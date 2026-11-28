@@ -1,0 +1,47 @@
+# Bots plugin
+
+Dhiyaan's BB plugin for persistent bots, forked from tobi/bb-bots-sidebar. The goal is bots inside BB that look and feel like OpenBot's desktop app. Most of the work is frontend: BB already has the primitives (threads, spawn and tell, parent links, plugin storage, agent tools, configure, contributeEnv, events).
+
+The root AGENTS.md is Tobi's development guide. Its data and state contract still holds. Its plugin identity section changes when this plugin gets its own id.
+
+## Product
+
+- Home stays BB's own coding-agent view. Bots get their own tab, or their own window if the desktop shell allows it. Devin Desktop is the reference for that split.
+- The sidebar shows bots, with their threads inline, and normal threads together. Never Tobi's split, with bots on top and chats squeezed into a bottom panel.
+- Copy OpenBot's bot surfaces: sidebar rows, avatar and identity, bot page, model and harness picker, switch markers, composer and skills modal. Copy them; don't redesign them.
+- Skip OpenBot's Workflows, Usage and Threads views. The Library is a separate plugin.
+
+## Standing decisions
+
+- Keep Tobi's data and logic layers: contract.ts, lib/bot-store.ts, the routing in server.ts, lib/private-state.ts, launch presets, the pure libs and hooks, and the tests. Rewrite app.tsx and components/.
+- A harness switch starts a new thread with a handoff of about 32,000 characters of recent history and work log. It is linked the way BB's composer handoff links threads and shown as one conversation.
+- A switch marker shows for every switch, manual and automatic.
+- Each bot has its own skill list. Its threads and their child threads see only those skills.
+- Give the plugin its own id before it is installed anywhere next to Tobi's.
+
+## References
+
+- docs/plan/plan.md: the phases and spikes.
+- docs/plan/openbot-design.md: OpenBot's design system, covering tokens, motion, surface anatomy and a Kobalte-to-shadcn map. OpenBot's components are shadcn-shaped, so porting them to BB's kit is close to mechanical.
+- OpenBot source: github.com/nightly-labs/openbot.
+- The reference frames (BOT-7) are the acceptance test for "looks the same". Dhiyaan makes them with one visual worker.
+
+## Safety
+
+- Never install a build of this plugin, or any plugin that takes an exclusive slot (thread list, sidebar navigation, composer), on the live BB server. It would replace Dhiyaan's daily sidebar. Use a dev instance (BOT-2).
+- A purely additive page (a nav panel) may go on the live server only when the task says so. Remove it when the task ends.
+- Don't touch Dhiyaan's installed bots-sidebar or any other plugin's data.
+
+## Run and verify
+
+- `npm ci`, then `npm test` (vitest) and `npm run typecheck`. `npm run build` runs `bb plugin build`.
+- Installs, builds and tests run on Dahj or Soji, not the Mac.
+- Each spike answers one yes-or-no question. Put throwaway code under spikes/<ticket>/. Write the answer, with evidence (commands, screenshots, file paths), in docs/spikes/<ticket>.md. Open a pull request to main.
+
+## Skills by kind of work
+
+- Every task: worker.
+- Plugin code: bb-plugin-authoring.
+- Matching OpenBot's look: build-design and emil-design-eng. Motion: better-motion.
+- Screenshots of a local server: browser-automation, headless on Dahj or Soji. Mac apps: cua-driver.
+- Showing frames to Dhiyaan: show-images.
