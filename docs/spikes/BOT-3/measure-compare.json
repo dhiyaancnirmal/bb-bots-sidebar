@@ -1,0 +1,141 @@
+{
+ "diffs": [],
+ "ref": {
+  "marker": {
+   "height": 24,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 0px",
+   "gap": "normal",
+   "labelPadEnd": "0px",
+   "width": 680
+  },
+  "markerContent": {
+   "height": 18,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 0px",
+   "gap": "4px",
+   "labelPadEnd": "0px"
+  },
+  "markerLabel": {
+   "height": 18,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 6px",
+   "gap": "normal",
+   "labelPadEnd": "6px"
+  },
+  "markerTime": {
+   "height": 18,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 0px",
+   "gap": "normal",
+   "labelPadEnd": "0px"
+  },
+  "userBubble": {
+   "height": 38,
+   "fontSize": "15px",
+   "lineHeight": "24.375px",
+   "color": "rgb(255, 255, 255)",
+   "background": "rgb(36, 36, 36)",
+   "radius": "22px",
+   "padding": "8px 12px",
+   "gap": "normal",
+   "labelPadEnd": "12px"
+  },
+  "agentBubble": {
+   "height": 107.1,
+   "fontSize": "15px",
+   "lineHeight": "24.375px",
+   "color": "rgb(255, 255, 255)",
+   "background": "rgb(33, 33, 33)",
+   "radius": "22px",
+   "padding": "8px 12px",
+   "gap": "normal",
+   "labelPadEnd": "12px"
+  }
+ },
+ "route": {
+  "marker": {
+   "height": 24,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 0px",
+   "gap": "normal",
+   "labelPadEnd": "0px",
+   "width": 680
+  },
+  "markerContent": {
+   "height": 18,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 0px",
+   "gap": "4px",
+   "labelPadEnd": "0px"
+  },
+  "markerLabel": {
+   "height": 18,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 6px",
+   "gap": "normal",
+   "labelPadEnd": "6px"
+  },
+  "markerTime": {
+   "height": 18,
+   "fontSize": "13px",
+   "lineHeight": "18px",
+   "color": "rgb(151, 151, 151)",
+   "background": "rgba(0, 0, 0, 0)",
+   "radius": "0px",
+   "padding": "0px 0px",
+   "gap": "normal",
+   "labelPadEnd": "0px"
+  },
+  "userBubble": {
+   "height": 66.8,
+   "fontSize": "15px",
+   "lineHeight": "24.375px",
+   "color": "rgb(255, 255, 255)",
+   "background": "rgb(36, 36, 36)",
+   "radius": "22px",
+   "padding": "8px 12px",
+   "gap": "normal",
+   "labelPadEnd": "12px"
+  },
+  "agentBubble": {
+   "height": 42.4,
+   "fontSize": "15px",
+   "lineHeight": "24.375px",
+   "color": "rgb(255, 255, 255)",
+   "background": "rgb(33, 33, 33)",
+   "radius": "22px",
+   "padding": "8px 12px",
+   "gap": "normal",
+   "labelPadEnd": "12px"
+  }
+ }
+}

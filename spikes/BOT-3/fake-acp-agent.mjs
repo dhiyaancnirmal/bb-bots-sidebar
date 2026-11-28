@@ -14,10 +14,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const chunks = (text) => text.match(/.{1,48}(\s|$)/gs) ?? [text];
 
+// Prompt keywords (BB adds its own text to prompts, so plain words are unreliable):
+//   SLOWDEMO      stream a long reply at ~700ms per chunk, to watch a live turn
+//   MARKDOWNDEMO  reply with a list and a code block instead of tool calls
+let delay = 15;
 async function say(sessionId, text) {
   for (const c of chunks(text)) {
     notify(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: c } });
-    await sleep(15);
+    await sleep(delay);
   }
 }
 
@@ -35,8 +39,12 @@ async function tool(sessionId, { title, kind, rawInput, output }) {
 }
 
 async function prompt(sessionId, text) {
-  const lower = text.toLowerCase();
-  if (lower.includes("tools")) {
+  delay = text.includes("SLOWDEMO") ? 700 : 15;
+  if (text.includes("SLOWDEMO")) {
+    await say(sessionId, `**${name}** is thinking out loud, one phrase at a time. ` + "This sentence is long on purpose so the transcript grows while the turn is still running. ".repeat(4) + "Done.\n");
+    return;
+  }
+  if (!text.includes("MARKDOWNDEMO")) {
     await say(sessionId, `**${name}** here. I'll look at the greeter module first.\n\n`);
     await tool(sessionId, { title: "Read src/greeter.ts", kind: "read", rawInput: { path: "src/greeter.ts" }, output: "export const greet = (n: string) => `hi ${n}`;\n" });
     await tool(sessionId, { title: "Run npm test", kind: "execute", rawInput: { command: "npm test" }, output: "PASS src/greeter.test.ts\nTests: 3 passed\n" });
@@ -45,7 +53,8 @@ async function prompt(sessionId, text) {
   }
   await say(
     sessionId,
-    `Hello from **${name}**. You wrote: "${text.slice(0, 80).replace(/\n/g, " ")}".\n\n` +
+    // Do not echo the prompt: BB wraps it in its own system instructions.
+    `Hello from **${name}**.\n\n` +
       "Here is a short plan:\n\n1. Read the `greeter` module\n2. Add a `farewell` helper\n3. Cover it with a test\n\n" +
       "```ts\nexport const farewell = (n: string) => `bye ${n}`;\n```\n",
   );

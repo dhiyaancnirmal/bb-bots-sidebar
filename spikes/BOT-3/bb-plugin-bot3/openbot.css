@@ -164,3 +164,51 @@
   padding: 24px;
   color: var(--ob-muted);
 }
+
+/* Route 1: the host Markdown component brings BB's 13px type; pull it up to
+   OpenBot's 15px/1.625 (the bubble sets both). */
+.ob-bubble-content [data-markdown-preview],
+.ob-bubble-content [data-markdown-preview] p {
+  font-size: inherit;
+  line-height: inherit;
+}
+.ob-bubble-content [data-markdown-preview] p {
+  margin: 0;
+}
+/* OpenBot: 12px between blocks (.message-markdown > :not(:first-child)). */
+.ob-bubble-content [data-markdown-preview] > * + * {
+  margin-top: var(--ob-space-3);
+}
+/* Inline code: the host paints BB's light chip; use a dark OpenBot-toned one. */
+.ob-bubble-content [data-markdown-preview] :not(pre) > code {
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+}
+
+/* Route 2 (experimental): restyle BB's own ThreadChat DOM. Every selector
+   below reaches into BB's Tailwind classes or data attributes, so any BB
+   release can break it. Colours already follow the --foreground/--background
+   variables set on .ob-root. */
+.ob-embedded .bg-background {
+  background: transparent;
+}
+.ob-embedded [data-timeline-row-id] .rounded-xl.border {
+  border-color: transparent;
+  border-radius: var(--ob-radius-bubble);
+  background: var(--ob-raised);
+  padding: 8px 12px;
+  font-size: 15px;
+  line-height: 1.625;
+}
+.ob-embedded [data-markdown-preview]:not(.rounded-xl *) {
+  width: fit-content;
+  max-width: min(80%, 720px);
+  border-radius: var(--ob-radius-bubble);
+  background: var(--ob-surface);
+  padding: 8px 12px;
+  font-size: 15px;
+  line-height: 1.625;
+}
+.ob-embedded [data-markdown-preview] p {
+  margin: 0;
+}

@@ -6,6 +6,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Markdown, ThreadChat, definePluginApp, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 import type { rpcContract, Link } from "./server";
+import { mount } from "./content-script";
 import "./openbot.css";
 
 // ---- data ------------------------------------------------------------------
@@ -30,7 +31,12 @@ type Segment = { threadId: string; rows: Row[]; incoming: Link | null };
 function useLinks() {
   const rpc = useRpc<typeof rpcContract>();
   const [links, setLinks] = useState<Link[] | null>(null);
-  const refetch = () => void rpc.call("links_get", null).then((r) => setLinks(r.links));
+  const refetch = () =>
+    void rpc.call("links_get", null).then((r) => {
+      setLinks(r.links);
+      // Route 3's content script has no RPC access; hand it the links here.
+      localStorage.setItem("bot3-links", JSON.stringify(r.links));
+    });
   useEffect(refetch, [rpc]);
   useRealtime("links-changed", refetch);
   return links;
@@ -62,8 +68,11 @@ function useSegments(root: string, links: Link[] | null): Segment[] | string {
         }),
       ).then((s) => live && setSegments(s), (e) => live && setSegments(`error: ${String(e)}`));
     void load();
+    // No push channel exists for a plugin page's timeline reads, so poll.
+    const timer = setInterval(() => void load(), 1000);
     return () => {
       live = false;
+      clearInterval(timer);
     };
   }, [sdk, root, links]);
   return segments;
@@ -178,13 +187,20 @@ function Embedded({ subPath }: { subPath: string }) {
   const root = subPath.split("/").filter(Boolean)[0] ?? "";
   const links = useLinks();
   const chain = links && root ? chainFrom(root, links) : [];
+  const withComposer = subPath.split("/").includes("full");
   return (
     <div className="ob-root ob-embedded" data-testid="route2" style={{ overflowY: "auto", height: "100%" }}>
       <div className="ob-column">
         {chain.map(({ id, incoming }, i) => (
           <div key={id} data-thread={id}>
             {incoming ? <SwitchMarker link={incoming} /> : null}
-            <ThreadChat threadId={id} variant="timeline" layout="document" className={`ob-chat-${i}`} />
+            {/* /embedded/<root>/full: the last chat is a full ThreadChat, composer included */}
+            <ThreadChat
+              threadId={id}
+              variant={withComposer && i === chain.length - 1 ? "full" : "timeline"}
+              layout="document"
+              className={`ob-chat-${i}`}
+            />
           </div>
         ))}
       </div>
@@ -192,7 +208,28 @@ function Embedded({ subPath }: { subPath: string }) {
   );
 }
 
+// ---- Probe: what does `afterTag` return? ------------------------------------------
+
+function TagProbe({ subPath }: { subPath: string }) {
+  const sdk = useSdk();
+  const threadId = subPath.split("/").filter(Boolean)[0] ?? "";
+  const [out, setOut] = useState("loading");
+  useEffect(() => {
+    if (!threadId) return;
+    (async () => {
+      const first = await sdk.threads.timeline({ threadId, includeNestedRows: "true" });
+      const again = await sdk.threads.timeline({ threadId, afterTag: first.tag });
+      setOut(
+        JSON.stringify({ firstKeys: Object.keys(first), firstRows: first.rows.length, tag: first.tag, againKeys: Object.keys(again), again: JSON.stringify(again).slice(0, 400) }, null, 1),
+      );
+    })().catch((e) => setOut(`ERR ${String(e)}`));
+  }, [sdk, threadId]);
+  return <pre data-testid="tagprobe" style={{ fontSize: 11, whiteSpace: "pre-wrap", padding: 8 }}>{out}</pre>;
+}
+
 export default definePluginApp((app) => {
+  app.contentScripts.register({ id: "restyle-thread", mount });
+  app.slots.navPanel({ id: "tagprobe", title: "BOT-3 tag probe", icon: "Bug", path: "tagprobe", component: TagProbe });
   app.slots.navPanel({ id: "transcript", title: "BOT-3 route 1", icon: "MessageSquare", path: "transcript", component: Transcript });
   app.slots.navPanel({ id: "embedded", title: "BOT-3 route 2", icon: "Layers", path: "embedded", component: Embedded });
 });
