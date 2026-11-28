@@ -7,6 +7,7 @@ import {
 import type { ExperimentalBadge, ExperimentalPageTitle, PluginNavPanelProps, PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { BotPage, parseBotRoute } from "./components/ob/bot-page";
 import { BOTS_PANEL_PATH, BotsList } from "./components/ob/sidebar";
+import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { ThreadBotHeaderAction, ThreadBotInfoRow, ThreadBotPromptSection } from "./components/thread-bot-picker";
 import { useBotData } from "./hooks/use-bot-data";
 import { useCompactViewport } from "./hooks/use-compact";
@@ -70,4 +71,5 @@ export default definePluginApp((app) => {
     experimental_usePageTitle: useBotsPageTitle,
     experimental_useBadge: useBotsBadge,
   });
+  registerSidebarToggle(app);
 });
