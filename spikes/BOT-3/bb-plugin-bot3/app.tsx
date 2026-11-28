@@ -1,0 +1,198 @@
+// BOT-3 spike frontend. Three routes to "draw a BB thread the OpenBot way":
+//   1. /plugins/bot3/transcript/<root>  own renderer over sdk.threads.timeline
+//   2. /plugins/bot3/embedded/<root>    stacked ThreadChat (variant="timeline")
+//   3. content script (see content-script.ts) restyling BB's own thread view
+// <root> is the first thread of a chain; `bb bot3 link` says what follows it.
+import { useEffect, useState, type ReactNode } from "react";
+import { Markdown, ThreadChat, definePluginApp, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
+import type { rpcContract, Link } from "./server";
+import "./openbot.css";
+
+// ---- data ------------------------------------------------------------------
+
+type Row = {
+  id: string;
+  kind: string;
+  createdAt: number;
+  role?: "user" | "assistant";
+  text?: string;
+  workKind?: string;
+  status?: string;
+  output?: string;
+  command?: string;
+  presentation?: { label?: { completed?: string; pending?: string }; title?: string; icon?: { glyph?: string } };
+  children?: Row[] | null;
+  operationKind?: string;
+};
+
+type Segment = { threadId: string; rows: Row[]; incoming: Link | null };
+
+function useLinks() {
+  const rpc = useRpc<typeof rpcContract>();
+  const [links, setLinks] = useState<Link[] | null>(null);
+  const refetch = () => void rpc.call("links_get", null).then((r) => setLinks(r.links));
+  useEffect(refetch, [rpc]);
+  useRealtime("links-changed", refetch);
+  return links;
+}
+
+/** root → root's followers, following `from -> to` links. */
+function chainFrom(root: string, links: Link[]): { id: string; incoming: Link | null }[] {
+  const out = [{ id: root, incoming: null as Link | null }];
+  for (let cur = root, guard = 0; guard < 20; guard++) {
+    const next = links.find((l) => l.from === cur);
+    if (!next) break;
+    out.push({ id: next.to, incoming: next });
+    cur = next.to;
+  }
+  return out;
+}
+
+function useSegments(root: string, links: Link[] | null): Segment[] | string {
+  const sdk = useSdk();
+  const [segments, setSegments] = useState<Segment[] | string>("loading");
+  useEffect(() => {
+    if (!links || !root) return;
+    let live = true;
+    const load = () =>
+      Promise.all(
+        chainFrom(root, links).map(async ({ id, incoming }) => {
+          const t = await sdk.threads.timeline({ threadId: id, includeNestedRows: "true" });
+          return { threadId: id, rows: t.rows as unknown as Row[], incoming };
+        }),
+      ).then((s) => live && setSegments(s), (e) => live && setSegments(`error: ${String(e)}`));
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [sdk, root, links]);
+  return segments;
+}
+
+/** Turn rows hold tool calls in `children`; the final answer is a sibling row. */
+function flatten(rows: Row[]): Row[] {
+  return rows.flatMap((r) => (r.kind === "turn" ? flatten(r.children ?? []) : [r]));
+}
+
+// ---- OpenBot-shaped pieces ----------------------------------------------------
+
+function formatTime(ms: number | string): string {
+  const d = new Date(ms);
+  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+/** ChatActionMarker anatomy: .ui-marker > summary > content > label + <time>. */
+function SwitchMarker({ link }: { link: Link }) {
+  return (
+    <div className="ob-row">
+      <div className="ob-marker" role="group" aria-label={link.text} data-kind={link.kind}>
+        <div className="ob-marker-summary">
+          <span className="ob-marker-content">
+            <span className="ob-marker-label">{link.text}</span>
+            <time className="ob-marker-time" dateTime={link.at}>
+              {formatTime(link.at)}
+            </time>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Bubble({ role, children }: { role: "user" | "assistant"; children: ReactNode }) {
+  return (
+    <div className="ob-row">
+      <div className={`ob-entry ob-entry-${role}`}>
+        <div className={`ob-bubble ob-bubble-${role === "user" ? "secondary" : "muted"}`}>
+          <div className="ob-bubble-content">{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ToolLine({ row }: { row: Row }) {
+  const p = row.presentation;
+  return (
+    <div className="ob-row ob-row-tool">
+      <div className="ob-tool" data-status={row.status}>
+        <span className="ob-tool-glyph" aria-hidden>
+          {p?.icon?.glyph === "Terminal" ? ">_" : "▤"}
+        </span>
+        <span className="ob-tool-label">{p?.label?.completed ?? row.workKind}</span>
+        <span className="ob-tool-title">{p?.title ?? row.command}</span>
+      </div>
+    </div>
+  );
+}
+
+function Rows({ rows }: { rows: Row[] }) {
+  return (
+    <>
+      {flatten(rows).map((r) => {
+        if (r.kind === "conversation" && r.text?.trim()) {
+          return r.role === "user" ? (
+            <Bubble key={r.id} role="user">
+              <p className="ob-copy">{r.text}</p>
+            </Bubble>
+          ) : (
+            <Bubble key={r.id} role="assistant">
+              <Markdown content={r.text} />
+            </Bubble>
+          );
+        }
+        if (r.kind === "work") return <ToolLine key={r.id} row={r} />;
+        return null; // system rows (provisioning etc.) are not drawn
+      })}
+    </>
+  );
+}
+
+// ---- Route 1: own renderer ------------------------------------------------------
+
+function Transcript({ subPath }: { subPath: string }) {
+  const root = subPath.split("/").filter(Boolean)[0] ?? "";
+  const links = useLinks();
+  const segments = useSegments(root, links);
+  return (
+    <div className="ob-root" data-testid="route1">
+      <div className="ob-column">
+        {typeof segments === "string" ? (
+          <div className="ob-note">{segments}</div>
+        ) : (
+          segments.map((s) => (
+            <div key={s.threadId} data-thread={s.threadId}>
+              {s.incoming ? <SwitchMarker link={s.incoming} /> : null}
+              <Rows rows={s.rows} />
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Route 2: stacked ThreadChat ------------------------------------------------
+
+function Embedded({ subPath }: { subPath: string }) {
+  const root = subPath.split("/").filter(Boolean)[0] ?? "";
+  const links = useLinks();
+  const chain = links && root ? chainFrom(root, links) : [];
+  return (
+    <div className="ob-root ob-embedded" data-testid="route2" style={{ overflowY: "auto", height: "100%" }}>
+      <div className="ob-column">
+        {chain.map(({ id, incoming }, i) => (
+          <div key={id} data-thread={id}>
+            {incoming ? <SwitchMarker link={incoming} /> : null}
+            <ThreadChat threadId={id} variant="timeline" layout="document" className={`ob-chat-${i}`} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default definePluginApp((app) => {
+  app.slots.navPanel({ id: "transcript", title: "BOT-3 route 1", icon: "MessageSquare", path: "transcript", component: Transcript });
+  app.slots.navPanel({ id: "embedded", title: "BOT-3 route 2", icon: "Layers", path: "embedded", component: Embedded });
+});
