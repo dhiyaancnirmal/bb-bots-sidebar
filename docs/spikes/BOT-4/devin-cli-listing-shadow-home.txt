@@ -1,0 +1,8 @@
+Available skills
+
+  /show-images [user,model] (/u/nas01/ugrad/dnirmal/.agents/skills/sho
+  /worker [user,model] (/u/nas01/ugrad/dnirmal/.agents/skills/worker) 
+  devin-cli [model] (/u/nas01/ugrad/dnirmal/.local/share/devin/cli/_ve
+  /declarative-repo-setup [model,user] (built-in) - Generate and verif
+  /upload-secrets [model,user] (built-in) - Securely upload local secr
+

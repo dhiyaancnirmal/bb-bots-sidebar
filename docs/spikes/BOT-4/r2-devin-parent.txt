@@ -1,0 +1,4 @@
+Final message of thread thr_tnp648gypa (Devin, HOME=<scout shadow home>), as returned to the parent:
+
+account-pool acp-provider automations bb-account bb-cli bb-cloud-ai bb-plugin-authoring browser-automation claude-code-provider codex-provider concurrency-limit declarative-repo-setup git github-pr-status inline-vis iphone-queue media-viewer plugin-commands prompt-cache provider-retry push-notifications secrets share-server-links show-images skill-creator storage-retention submit-a-plugin tasks thread-list tutor upload-secrets worker workflows
+COUNT: 34 (the model's own count; its list lacks devin-cli, which the child lists, so the two recitations differ by model noise only)
