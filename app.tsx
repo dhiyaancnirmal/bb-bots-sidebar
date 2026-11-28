@@ -14,7 +14,9 @@ import { buildBotView } from "./lib/bot-view";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
 function HomeSidebar({ activeThreadId, isCompactViewport, onNavigate }: PluginThreadListProps) {
-  return <BotsList mode="home" activeThreadId={activeThreadId} activeBotId={null} compact={isCompactViewport} onNavigate={onNavigate} />;
+  // BB also flags coarse pointers. Phone row metrics are for phone widths only, so a wide touch screen keeps the desktop rows.
+  const narrow = useCompactViewport();
+  return <BotsList mode="home" activeThreadId={activeThreadId} activeBotId={null} compact={isCompactViewport && narrow} onNavigate={onNavigate} />;
 }
 
 /** The Bots page's own sidebar: the bot list, with the open bot's threads unfolded. */

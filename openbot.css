@@ -15,6 +15,9 @@
   --ob-bg-sidebar: var(--sidebar-background, var(--background));
   --ob-bg-selected: color-mix(in srgb, var(--foreground) 9%, var(--ob-bg-sidebar));
   --ob-bg-page: var(--background);
+  --ob-bg-surface: var(--background);
+  --ob-bg-control-hover: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  --ob-bg-control-active: color-mix(in srgb, var(--foreground) 9%, var(--background));
   --ob-bg-bubble-agent: color-mix(in srgb, var(--foreground) 5%, var(--background));
   --ob-bg-bubble-user: color-mix(in srgb, var(--foreground) 8%, var(--background));
   --ob-accent: #007cf7;
@@ -40,7 +43,7 @@
 /* ---- Sidebar list ---- */
 .ob-list { display: flex; height: 100%; min-height: 0; flex-direction: column; }
 .ob-panel-root { height: 100%; min-height: 0; }
-.ob-scroll { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; padding: 4px 4px 12px; scrollbar-width: none; }
+.ob-scroll { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; padding: 8px 4px 12px; scrollbar-width: none; }
 .ob-scroll::-webkit-scrollbar { display: none; }
 
 .ob-section-toggle {
@@ -135,7 +138,7 @@
 .ob-item:hover:has(> .agent-row-new) .agent-row-time, .ob-item:has(> .agent-row-new:focus-visible) .agent-row-time { visibility: hidden; }
 /* Touch: no inline +. The chevron stays at the row end and "New conversation" closes each thread list. */
 .ob-thread-new { display: none; }
-@media (hover: none) {
+@media (pointer: coarse) {
   .agent-row-new-thread { display: none; }
   .agent-row-toggle { top: 50%; margin-top: -11px; opacity: 1; }
   .ob-item:has(> .agent-row-toggle) .agent-row-copy { padding-inline-end: 22px; }
@@ -155,7 +158,7 @@
   color: var(--ob-text-secondary); font-size: var(--ob-text-md); font-weight: 400; text-align: start;
 }
 .ob-thread-row:hover { background: var(--ob-hover); color: var(--ob-text-primary); }
-.ob-thread-row[aria-current="page"] { background: var(--ob-bg-selected); color: var(--ob-text-primary); }
+.ob-thread-row[aria-current="page"] { background: var(--ob-bg-surface); color: var(--ob-text-primary); }
 .ob-thread-row:active { transform: scale(0.99); }
 .ob-thread-icon { display: inline-flex; width: 16px; flex: none; justify-content: center; color: var(--ob-text-muted); }
 .ob-thread-icon svg { width: 14px; height: 14px; }
@@ -167,15 +170,11 @@
 .ob-note[role="alert"] { color: var(--ob-danger); }
 .ob-chat-row { display: flex; width: 100%; min-height: 34px; align-items: center; gap: 8px; border-radius: var(--ob-radius-md); padding: 0 8px; color: var(--ob-text-secondary); font-size: var(--ob-text-md); text-align: start; }
 .ob-chat-row:hover { background: var(--ob-hover); color: var(--ob-text-primary); }
-.ob-chat-row[aria-current="page"] { background: var(--ob-bg-selected); color: var(--ob-text-primary); }
+.ob-chat-row[aria-current="page"] { background: var(--ob-bg-surface); color: var(--ob-text-primary); }
 
 /* ---- Phone widths: OpenBot mobile rows (apps/mobile/DESIGN.md, Home chat rows) ---- */
 .ob[data-compact] .agent-row { --agent-row-avatar-size: 60px; height: auto; min-height: 68px; gap: 12px; padding: 8px 12px 8px 8px; width: 100%; margin-inline: 0; }
-.ob[data-compact] .agent-row-title:has(.agent-role-badge) {
-  --role-collapsed: calc(2ch + 9px);
-  display: grid; grid-template-columns: fit-content(calc(100% - var(--role-collapsed) - 5px)) minmax(var(--role-collapsed), 1fr);
-}
-.agent-row-title strong { font-size: 17.5px; line-height: 22px; font-weight: 600; }
+.ob[data-compact] .agent-row-title strong { font-size: 17.5px; line-height: 22px; font-weight: 600; }
 .ob[data-compact] .agent-row-preview { font-size: 15.5px; line-height: 20px; }
 .ob[data-compact] .agent-role-badge { font-size: 15.5px; height: auto; border: 0; background: none; padding: 0; color: var(--ob-text-muted); }
 .ob[data-compact] .ob-thread-row { height: 44px; font-size: 16px; }
@@ -213,14 +212,15 @@
 .ob-page-header { display: flex; height: 38px; min-height: 38px; flex: none; align-items: center; gap: 7px; padding: 0 12px 0 8px; }
 .ob-page-avatar { display: grid; width: 22px; height: 22px; place-items: center; flex: none; }
 .ob-page-name { margin: 0; font-size: var(--ob-text-lg); line-height: 22px; font-weight: 500; white-space: nowrap; }
-.ob-tabs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 2px; margin-inline-start: 8px; overflow-x: auto; scrollbar-width: none; }
+.ob-tabs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 4px; margin-inline-start: 8px; overflow-x: auto; scrollbar-width: none; }
 .ob-tabs::-webkit-scrollbar { display: none; }
 .ob-tab {
-  display: inline-flex; max-width: 200px; height: 28px; flex: none; align-items: center; gap: 6px; border-radius: 999px; padding: 0 10px 0 8px;
-  color: var(--ob-text-muted); font-size: var(--ob-text-md); transition: color 0ms, background-color 0ms, transform 160ms var(--ob-ease-out);
+  display: inline-flex; width: 140px; min-width: 96px; max-width: 140px; height: 28px; flex: 0 1 auto; align-items: center; gap: 6px;
+  border-radius: var(--ob-radius-md); padding: 0 8px 0 6px; color: var(--ob-text-secondary); font-size: var(--ob-text-sm); font-weight: 400;
+  transition: color 250ms cubic-bezier(0.22, 1, 0.36, 1), background-color 250ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms var(--ob-ease-out);
 }
-.ob-tab:hover { background: var(--ob-hover); color: var(--ob-text-primary); }
-.ob-tab[aria-selected="true"] { background: var(--ob-bg-selected); color: var(--ob-text-primary); }
+.ob-tab:hover { background: var(--ob-bg-control-hover); color: var(--ob-text-primary); }
+.ob-tab[aria-selected="true"] { background: var(--ob-bg-control-active); color: var(--ob-text-primary); }
 .ob-tab:active { transform: scale(0.97); }
 .ob-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ob-chat { min-height: 0; flex: 1; }

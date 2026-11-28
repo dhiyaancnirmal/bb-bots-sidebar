@@ -93,9 +93,18 @@ it("offers Edit bot from the row's context menu without changing anything", asyn
   expect(slot.inspection.rpcCalls.every((call) => ["bots_list", "bot_prepare", "workflow_runs"].includes(call.method))).toBe(true);
 });
 
-it("uses phone row metrics in compact mode", async () => {
-  const { slot } = await mount({ compact: true });
-  expect(slot.container.querySelector(".ob")?.hasAttribute("data-compact")).toBe(true);
+const media = (matches: boolean) => vi.stubGlobal("matchMedia", (query: string) => ({ matches, media: query, addEventListener() {}, removeEventListener() {} }));
+
+it("uses OpenBot's phone row metrics only on a phone-width screen", async () => {
+  media(true);
+  const phone = await mount({ compact: true });
+  expect(phone.slot.container.querySelector(".ob")?.hasAttribute("data-compact")).toBe(true);
+  cleanup();
+  // A wide screen with a coarse pointer is flagged compact by BB but keeps the desktop rows.
+  media(false);
+  const tablet = await mount({ compact: true });
+  expect(tablet.slot.container.querySelector(".ob")?.hasAttribute("data-compact")).toBe(false);
+  vi.unstubAllGlobals();
 });
 
 it("explains an empty bot list", async () => {
