@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { adaptTimeline, buildHandoffPrompt, excerpt, HANDOFF_CHARACTERS, renderHandoffPacket, type HandoffMessage } from "./handoff-packet";
+import { adaptTimeline, buildHandoffPrompt, continuedThread, excerpt, firstUserText, stripHandoff, HANDOFF_CHARACTERS, renderHandoffPacket, type HandoffMessage } from "./handoff-packet";
 
 const SRC = "thr_source1";
 const opts = { sourceThreadId: SRC, from: "Claude", to: "Codex", reason: "manual" };
 
 function conversation(count: number, size: number): HandoffMessage[] {
   return Array.from({ length: count }, (_, i) => ({
+    threadId: SRC,
     ref: String(i + 1),
     createdAt: new Date(Date.UTC(2026, 10, 28, 10, i)).toISOString(),
     author: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
@@ -37,6 +38,7 @@ describe("renderHandoffPacket", () => {
     expect(packet).not.toContain("message 2 xxxx"); // the oldest is cut from the recent block
     expect(packet).toContain("--- older excerpts ---");
     expect(packet).toContain(`bb thread log ${SRC} --message`);
+    expect(packet).toContain(`[@thread:${SRC}#msg=120]`);
   });
 
   it("truncates one huge latest message with a pointer, not the whole packet", () => {
@@ -70,8 +72,32 @@ describe("adaptTimeline", () => {
       { id: "r2", kind: "conversation", seq: 9, createdAt: 3, role: "assistant" as const, text: "done" },
       { id: "s1", kind: "system", createdAt: 0 },
     ];
-    const messages = adaptTimeline(rows);
+    const messages = adaptTimeline("thr_t", rows);
     expect(messages.map((m) => [m.ref, m.author])).toEqual([["3", "user"], ["9", "assistant"]]);
+    expect(messages[0]!.threadId).toBe("thr_t");
     expect(messages[0]!.steps).toBe("- Ran: npm test");
+  });
+});
+
+describe("switch chains", () => {
+  const prompt = buildHandoffPrompt(renderHandoffPacket(conversation(4, 50), opts)!, SRC, "Which code word?");
+
+  it("keeps only the typed message of a handoff prompt, so packets never nest", () => {
+    expect(stripHandoff(prompt)).toBe("Which code word?");
+    expect(stripHandoff(buildHandoffPrompt(renderHandoffPacket(conversation(2, 20), opts)!, SRC))).toBe("");
+    expect(stripHandoff("hello")).toBe("hello");
+  });
+
+  it("finds the thread a handoff continues, only at the start of the first message", () => {
+    expect(continuedThread(prompt)).toBe(SRC);
+    expect(continuedThread(`See Continue from @thread:${SRC}`)).toBeNull();
+    const rows = [{ id: "r", kind: "conversation", seq: 1, createdAt: 1, role: "user" as const, text: prompt }];
+    expect(continuedThread(firstUserText(rows))).toBe(SRC);
+    expect(adaptTimeline("thr_next", rows)[0]!.text).toBe("Which code word?");
+  });
+
+  it("a packet built over a chain stays within budget", () => {
+    const chain = [...conversation(60, 1_500), ...conversation(60, 1_500).map((m) => ({ ...m, threadId: "thr_next" }))];
+    expect(renderHandoffPacket(chain, { ...opts, sourceThreadId: "thr_next" })!.length).toBeLessThanOrEqual(HANDOFF_CHARACTERS);
   });
 });

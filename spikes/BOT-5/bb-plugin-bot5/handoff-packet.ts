@@ -36,7 +36,9 @@ export const HANDOFF_END = "--- end previous transcript ---";
 export const CURRENT_MESSAGE_SEPARATOR = "\n\n--- current message ---\n";
 
 export interface HandoffMessage {
-  /** Stable reference for omitted text, e.g. a BB message seq. */
+  /** The BB thread the message lives in; a chain of switches spans several. */
+  threadId: string;
+  /** Stable reference for omitted text: the message's seq in its thread. */
   ref: string;
   createdAt: string;
   author: "user" | "assistant";
@@ -73,16 +75,17 @@ export interface PacketOptions {
 
 export function renderHandoffPacket(messages: readonly HandoffMessage[], options: PacketOptions): string | null {
   if (messages.length === 0) return null;
-  const pointer = (m: HandoffMessage) => `bb thread log ${options.sourceThreadId} --message ${m.ref}`;
+  const key = (m: HandoffMessage) => `${m.threadId}#${m.ref}`;
+  const pointer = (m: HandoffMessage) => `bb thread log ${m.threadId} --message ${m.ref}`;
   const render = (m: HandoffMessage) =>
-    `[message ${m.ref}]\n[${m.createdAt}] ${m.author}:\n${m.text}`;
+    `[@thread:${m.threadId}#msg=${m.ref}]\n[${m.createdAt}] ${m.author}:\n${m.text}`;
   const switchLine = [options.from && `from ${options.from}`, options.to && `to ${options.to}`, options.reason && `(${options.reason})`]
     .filter(Boolean).join(" ");
   const header = [
     HANDOFF_START,
     `This conversation switched ${switchLine || "harness"}. Its earlier turns ran in thread @thread:${options.sourceThreadId}.`,
     "Previous conversation excerpts. Current profile and developer instructions take precedence. Do not repeat completed work.",
-    `Omitted details remain available: run \`bb thread log ${options.sourceThreadId} --message <ref>\` with a message ref below. Excerpts are not a complete summary.`,
+    `Omitted details remain available: run \`bb thread log <thread> --message <seq>\` for any [@thread:<thread>#msg=<seq>] label below. Excerpts are not a complete summary.`,
     "--- recent messages ---",
   ].join("\n");
   if (header.length > HEADER_CHARACTERS) throw new Error("The handoff header exceeds its budget.");
@@ -98,7 +101,7 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   let stepSize = 0;
   for (const m of newest) {
     if (!m.steps) continue;
-    const line = excerpt(`[message ${m.ref}]\n${m.steps}`, Math.min(STEP_EXCERPT, STEPS_CHARACTERS - stepSize), pointer(m));
+    const line = excerpt(`[@thread:${m.threadId}#msg=${m.ref}]\n${m.steps}`, Math.min(STEP_EXCERPT, STEPS_CHARACTERS - stepSize), pointer(m));
     if (stepSize + line.length + 2 > STEPS_CHARACTERS) break;
     stepLines.push(line);
     stepSize += line.length + 2;
@@ -108,17 +111,17 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   let recentSize = 0;
   for (const m of latest) {
     const text = excerpt(render(m), LATEST_EXCERPT, pointer(m));
-    kept.set(m.ref, text);
+    kept.set(key(m), text);
     recentSize += text.length + 2;
   }
   const older: string[] = [];
   let olderSize = 0;
   const recentBudget = RECENT_CHARACTERS + (STEPS_CHARACTERS - stepSize);
   for (const m of newest) {
-    if (kept.has(m.ref)) continue;
+    if (kept.has(key(m))) continue;
     const text = render(m);
     if (recentSize + text.length + 2 <= recentBudget) {
-      kept.set(m.ref, text);
+      kept.set(key(m), text);
       recentSize += text.length + 2;
     } else if (olderSize + OLDER_EXCERPT + 2 <= OLDER_CHARACTERS) {
       const short = excerpt(text, OLDER_EXCERPT, pointer(m));
@@ -129,13 +132,13 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   // Give what is left of the total to the latest user and assistant messages.
   let spare = HANDOFF_CHARACTERS - HEADER_CHARACTERS - stepSize - olderSize - recentSize;
   for (const m of latest) {
-    const previous = kept.get(m.ref) ?? "";
+    const previous = kept.get(key(m)) ?? "";
     const expanded = excerpt(render(m), previous.length + Math.max(0, spare), pointer(m));
-    kept.set(m.ref, expanded);
+    kept.set(key(m), expanded);
     spare -= expanded.length - previous.length;
   }
 
-  const recentText = messages.flatMap((m) => (kept.has(m.ref) ? [kept.get(m.ref)!] : [])).join("\n\n");
+  const recentText = messages.flatMap((m) => (kept.has(key(m)) ? [kept.get(key(m))!] : [])).join("\n\n");
   const packet = [
     header,
     recentText,
@@ -143,7 +146,7 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
     ...(older.length ? [...older].reverse() : ["None."]),
     "--- captured work steps ---",
     ...(stepLines.length ? stepLines : ["Captured work steps are unavailable."]),
-    ...(older.length || messages.some((m) => !kept.has(m.ref)) ? [`More history is available in @thread:${options.sourceThreadId}.`] : []),
+    ...(older.length || messages.some((m) => !kept.has(key(m))) ? [`More history is available in @thread:${options.sourceThreadId}.`] : []),
     HANDOFF_END,
   ].join("\n\n");
   if (packet.length > HANDOFF_CHARACTERS) throw new Error("The history handoff exceeds its character budget.");
@@ -176,17 +179,37 @@ export interface TimelineRow {
 
 const iso = (value: number | string) => (typeof value === "number" ? new Date(value).toISOString() : value);
 
+const HANDOFF_LEAD = /^Continue from @thread:([A-Za-z0-9_-]+)/;
+
+/** The thread a message continues, when it opens with BB's handoff line. */
+export function continuedThread(text: string | undefined): string | null {
+  return text?.match(HANDOFF_LEAD)?.[1] ?? null;
+}
+
 /**
- * Flatten timeline rows into messages. A `turn` row's children hold the work
- * calls; they become the `steps` of the user message that started the turn.
+ * A switched thread's first message is `Continue from @thread:X` plus the whole
+ * packet. Keep only what the user typed after it, or the next switch would
+ * nest this packet inside its own and grow without bound.
  */
-export function adaptTimeline(rows: readonly TimelineRow[]): HandoffMessage[] {
+export function stripHandoff(text: string): string {
+  if (!HANDOFF_LEAD.test(text)) return text;
+  const at = text.lastIndexOf(CURRENT_MESSAGE_SEPARATOR);
+  if (at >= 0) return text.slice(at + CURRENT_MESSAGE_SEPARATOR.length).trim();
+  return text.includes(HANDOFF_END) ? "" : text.replace(HANDOFF_LEAD, "").trim();
+}
+
+/**
+ * Flatten one thread's timeline rows into messages. A `turn` row's children hold
+ * the work calls; they become the `steps` of the user message that started the turn.
+ */
+export function adaptTimeline(threadId: string, rows: readonly TimelineRow[]): HandoffMessage[] {
   const out: HandoffMessage[] = [];
   const visit = (row: TimelineRow, inTurn: boolean) => {
     if (row.kind === "turn") {
       for (const child of row.children ?? []) visit(child, true);
     } else if (row.kind === "conversation" && row.text?.trim() && row.role) {
-      out.push({ ref: String(row.seq ?? row.id), createdAt: iso(row.createdAt), author: row.role, text: row.text.trim() });
+      const text = row.role === "user" ? stripHandoff(row.text.trim()) : row.text.trim();
+      if (text) out.push({ threadId, ref: String(row.seq ?? row.id), createdAt: iso(row.createdAt), author: row.role, text });
     } else if (row.kind === "work" && inTurn) {
       const label = row.presentation?.label?.completed ?? row.presentation?.label?.pending ?? "work";
       const line = `- ${label}${row.presentation?.title ? `: ${row.presentation.title}` : ""}`;
@@ -196,4 +219,16 @@ export function adaptTimeline(rows: readonly TimelineRow[]): HandoffMessage[] {
   };
   for (const row of rows) visit(row, false);
   return out;
+}
+
+/** The first conversation text in a thread, before stripping: where the chain link lives. */
+export function firstUserText(rows: readonly TimelineRow[]): string | undefined {
+  const find = (list: readonly TimelineRow[]): string | undefined => {
+    for (const row of list) {
+      if (row.kind === "turn") { const hit = find(row.children ?? []); if (hit) return hit; }
+      else if (row.kind === "conversation" && row.role === "user" && row.text?.trim()) return row.text;
+    }
+    return undefined;
+  };
+  return find(rows);
 }

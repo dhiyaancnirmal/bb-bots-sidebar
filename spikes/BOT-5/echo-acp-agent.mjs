@@ -21,15 +21,20 @@ rl.on("line", (line) => {
   try { m = JSON.parse(line); } catch { return; }
   const { id, method, params } = m;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: {} }, authMethods: [] } });
+    send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: {} }, authMethods: [] } });
   } else if (method === "session/new") {
-    send({ id, result: { sessionId: `${name.toLowerCase()}-s${++sessionSeq}`, modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }] } } });
+    send({ id, result: { sessionId: `${name.toLowerCase()}-${process.pid}-${Date.now()}-${++sessionSeq}`, modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }] } } });
+  } else if (method === "session/load") {
+    // BB resumes the same session for a follow-up message; there is no state to restore.
+    send({ id, result: { modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }] } } });
   } else if (method === "session/prompt") {
     const blocks = params.prompt ?? [];
     const text = blocks.map((p) => p.text ?? `[${p.type}:${p.uri ?? p.name ?? ""}]`).join("\n");
     const file = path.join(dir, `${name}-${Date.now()}-${++promptSeq}.txt`);
     fs.writeFileSync(file, text, { mode: 0o600 });
-    const note = `**${name}** received ${text.length} characters in ${blocks.length} block(s). Saved to ${path.basename(file)}.`;
+    // LONGREPLY in the prompt makes a long answer, to build a thread past the handoff budget.
+    const long = text.includes("LONGREPLY") ? ` ${"This is filler for a long made-up answer. ".repeat(45)}` : "";
+    const note = `${long ? `**${name}** answers at length.${long}\n\n` : ""}**${name}** received ${text.length} characters in ${blocks.length} block(s). Saved to ${path.basename(file)}.`;
     notify(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: note } });
     send({ id, result: { stopReason: "end_turn" } });
   } else if (id !== undefined) {
