@@ -10,7 +10,8 @@ export const libraryThreadSchema = z.object({
   projectId: id.nullable(),
   /** Which bot owns the thread, from the bots plugin's store. Null when the bots plugin is absent or the thread is unassigned. */
   botId: id.nullable(),
-  hostId: id,
+  /** The machine that holds the thread's files; empty only when the machine is unknown. */
+  hostId: z.string(),
   archived: z.boolean(),
   updatedAt: z.number(),
   fileCount: z.number(),

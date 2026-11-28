@@ -211,7 +211,7 @@ export default async function plugin(bb: BbPluginApi) {
     for (const [threadId, count] of counts) {
       const info = threadInfo.get(threadId);
       if (!info) continue;
-      threads.push({ id: threadId, title: info.title, projectId: info.projectId, botId: botOf.get(threadId) ?? null, hostId: info.hostId, archived: info.archived, updatedAt: info.updatedAt, fileCount: count });
+      threads.push({ id: threadId, title: info.title, projectId: info.projectId, botId: botOf.get(threadId) ?? null, hostId: store.location(threadId)?.hostId || info.hostId, archived: info.archived, updatedAt: info.updatedAt, fileCount: count });
     }
     const usedProjects = new Set(threads.map((thread) => thread.projectId));
     const usedBots = new Set(threads.map((thread) => thread.botId));

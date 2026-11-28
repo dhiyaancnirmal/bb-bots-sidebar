@@ -274,7 +274,7 @@ export function LibraryPage({ index, error, onRetry, actions, scheme, compact, n
           {shown.length === 0 ? (
             visibleCards.length === 0 ? (scope.length === 0 ? <div className="file-list-message"><p className="file-list-message-title">No files here</p></div> : <FileNoMatches filtered={filtered} onClear={clearFilters} />) : null
           ) : view === "list" ? (
-            <FileList label={head.title} groups={groupFilesByDay(shown, now).map((group) => (sort === "newest" ? group : { ...group, label: "" })).reduce<ReturnType<typeof groupFilesByDay>>((merged, group) => (sort === "newest" ? [...merged, group] : [{ key: "all", label: "", files: [...(merged[0]?.files ?? []), ...group.files] }]), [])}
+            <FileList label={head.title} groups={sort === "newest" ? groupFilesByDay(shown, now) : [{ key: "all", label: "", files: shown }]}
               summary={summary} botNameOf={botNameOf} pictureUrl={pictureUrl} selection={listSelection} onPreview={(file) => actions.open(file)} onAction={act} />
           ) : (
             <ul ref={gridRef} className="library-grid" data-layout={view}>
