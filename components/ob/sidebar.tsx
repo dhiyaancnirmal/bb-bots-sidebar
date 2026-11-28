@@ -78,8 +78,14 @@ function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread }) {
   </span>;
 }
 
-function ThreadRow({ thread, current, index, onOpen }: { thread: PluginSidebarThread; current: boolean; index: number; onOpen: (thread: PluginSidebarThread) => void }) {
-  return <li className="ob-thread-item" style={{ "--sidebar-thread-index": index } as CSSProperties}>
+function ThreadRow({ thread, current, depth, expanded, hasChildren, onToggleChildren, onOpen }: {
+  thread: PluginSidebarThread; current: boolean; depth: number; expanded: boolean; hasChildren: boolean;
+  onToggleChildren: (thread: PluginSidebarThread, open: boolean) => void; onOpen: (thread: PluginSidebarThread) => void;
+}) {
+  return <div className="ob-thread-row-shell" style={{ "--ob-thread-depth": depth } as CSSProperties}>
+    {hasChildren ? <button type="button" className="ob-thread-disclosure" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} replies to ${thread.displayTitle}`} title={`${expanded ? "Hide" : "Show"} replies`} onClick={() => onToggleChildren(thread, expanded)}>
+      <ChevronDown />
+    </button> : <span className="ob-thread-disclosure-slot" aria-hidden="true" />}
     <ThreadMenu thread={thread}>
       <button type="button" className="ob-thread-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
@@ -87,6 +93,22 @@ function ThreadRow({ thread, current, index, onOpen }: { thread: PluginSidebarTh
         <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>
+  </div>;
+}
+
+function ThreadTreeRow({ thread, row, activeThreadId, depth, index, childOpen, onToggleChildren, onOpen }: {
+  thread: PluginSidebarThread; row: BotViewRow; activeThreadId: string | null; depth: number; index: number;
+  childOpen: (row: BotViewRow, thread: PluginSidebarThread) => boolean;
+  onToggleChildren: (thread: PluginSidebarThread, open: boolean) => void;
+  onOpen: (thread: PluginSidebarThread) => void;
+}) {
+  const children = row.childrenByParent.get(thread.id) ?? [];
+  const expanded = childOpen(row, thread);
+  return <li className="ob-thread-item" style={{ "--sidebar-thread-index": index } as CSSProperties}>
+    <ThreadRow thread={thread} current={activeThreadId === thread.id} depth={depth} expanded={expanded} hasChildren={children.length > 0} onToggleChildren={onToggleChildren} onOpen={onOpen} />
+    {children.length > 0 && expanded ? <ul className="ob-thread-children">
+      {children.map((child, childIndex) => <ThreadTreeRow key={child.id} thread={child} row={row} activeThreadId={activeThreadId} depth={depth + 1} index={childIndex} childOpen={childOpen} onToggleChildren={onToggleChildren} onOpen={onOpen} />)}
+    </ul> : null}
   </li>;
 }
 
@@ -103,8 +125,10 @@ function CardThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThrea
 }
 
 type NewKind = "default" | "project" | "worktree";
-function BotItem({ row, open, selected, activeThreadId, compact, onToggle, onOpenBot, onOpenThread, onNew, onEdit }: {
+function BotItem({ row, open, selected, activeThreadId, compact, childOpen, onToggleChildren, onToggle, onOpenBot, onOpenThread, onNew, onEdit }: {
   row: BotViewRow; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean;
+  childOpen: (row: BotViewRow, thread: PluginSidebarThread) => boolean;
+  onToggleChildren: (thread: PluginSidebarThread, open: boolean) => void;
   onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onNew: (bot: BotMetadata, kind?: NewKind) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void;
 }) {
   const portalScope = usePortalScopeProps();
@@ -170,7 +194,7 @@ function BotItem({ row, open, selected, activeThreadId, compact, onToggle, onOpe
     <div className="ob-threads" data-open={open ? "" : undefined} inert={!open}>
       <div className="ob-threads-clip">
         <ul className="ob-threads-list" aria-label={`${bot.name}’s conversations`}>
-          {shown.map((thread, index) => <ThreadRow key={thread.id} thread={thread} index={index} current={activeThreadId === thread.id} onOpen={onOpenThread} />)}
+          {shown.map((thread, index) => <ThreadTreeRow key={thread.id} thread={thread} row={row} activeThreadId={activeThreadId} depth={0} index={index} childOpen={childOpen} onToggleChildren={onToggleChildren} onOpen={onOpenThread} />)}
           {canCollapse ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": shown.length } as CSSProperties}>
             <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={all} onClick={() => setAll(!all)}>
               <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
@@ -216,9 +240,12 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
   const [actionError, setActionError] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ConversationTarget | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
+  const [sectionDraft, setSectionDraft] = useState<string | null>(null);
+  const [sectionPending, setSectionPending] = useState(false);
   const [assigning, setAssigning] = useState<PluginSidebarThread | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [openBots, setOpenBots] = useState<Set<string>>(() => new Set());
+  const [childOverrides, setChildOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const reportError = useCallback((cause: unknown) => setActionError(cause instanceof Error ? cause.message : String(cause)), []);
 
   const view = useMemo(() => buildBotView({ bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, activeThreadId }),
@@ -260,8 +287,45 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
     }, reportError);
   };
   const toggleSection = (key: string) => setCollapsed((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  const createSection = async () => {
+    const name = sectionDraft?.trim();
+    if (!name || sectionPending) return;
+    setSectionPending(true);
+    setActionError(null);
+    try {
+      await data.rpc.call("section_create", { name });
+      setSectionDraft(null);
+      await data.refresh();
+    } catch (cause) {
+      reportError(cause);
+    } finally {
+      setSectionPending(false);
+    }
+  };
+  const unsectionedRows = view.rows.filter((row) => row.bot.sectionId === null);
+  const sectionGroups = data.sections.map((section) => ({ section, rows: view.rows.filter((row) => row.bot.sectionId === section.id) }));
+  const renderBotRow = (row: BotViewRow) => <BotItem key={row.bot.id} row={row} compact={compact}
+    open={openBots.has(row.bot.id)} selected={activeOwner === row.bot.id}
+    activeThreadId={activeThreadId} childOpen={childOpen} onToggleChildren={toggleChildren} onToggle={() => toggle(row.bot.id)} onOpenBot={openBot}
+    onOpenThread={openThread} onNew={newConversation} onEdit={(bot, tab) => void editor.edit(bot, tab)} />;
 
   const loading = sidebar.status === "loading" || !loaded;
+  const revealedChildPaths = useRef<string | null>(null);
+  useEffect(() => {
+    if (loading || !activeThreadId || revealedChildPaths.current === activeThreadId) return;
+    revealedChildPaths.current = activeThreadId;
+    const activePath = new Set(view.rows.flatMap((row) => [...row.activePath]));
+    if (!activePath.size) return;
+    setChildOverrides((current) => {
+      const next = new Map(current);
+      for (const id of activePath) next.delete(id);
+      return next;
+    });
+  }, [activeThreadId, loading, view]);
+  const childOpen = useCallback((row: BotViewRow, thread: PluginSidebarThread) => childOverrides.get(thread.id) ?? row.activePath.has(thread.id), [childOverrides]);
+  const toggleChildren = useCallback((thread: PluginSidebarThread, open: boolean) => {
+    setChildOverrides((current) => new Map([...current, [thread.id, !open]]));
+  }, []);
   const botsCollapsed = collapsed.has("bots");
   const chatsCollapsed = collapsed.has("chats");
   return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined}>
@@ -278,22 +342,40 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
           <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content {...portalScope} align="end" sideOffset={4} aria-label="Create" className="ob-menu">
             <DropdownMenu.Item className="ob-menu-item" onSelect={editor.create}>Bot</DropdownMenu.Item>
+            <DropdownMenu.Item className="ob-menu-item" onSelect={() => setSectionDraft("")}>Section</DropdownMenu.Item>
             <DropdownMenu.Item className="ob-menu-item" onSelect={() => setCreatingProject(true)}>Project</DropdownMenu.Item>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
       </div>
+      {sectionDraft !== null ? <div className="ob-section-create">
+        <input className="ob-input" aria-label="New section name" placeholder="Section name" value={sectionDraft} maxLength={80} autoFocus disabled={sectionPending}
+          onChange={(event) => setSectionDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Escape") setSectionDraft(null); if (event.key === "Enter") void createSection(); }} />
+        <button type="button" className="ob-small-button" disabled={sectionPending || !sectionDraft.trim()} onClick={() => void createSection()}>Add</button>
+        <button type="button" className="ob-small-button ob-small-button-quiet" disabled={sectionPending} onClick={() => setSectionDraft(null)}>Cancel</button>
+      </div> : null}
       <div className="ob-collapse" data-collapsed={botsCollapsed ? "" : undefined}><div>
-        <ul>
-          {view.rows.map((row) => <BotItem key={row.bot.id} row={row} compact={compact}
-            open={openBots.has(row.bot.id)} selected={activeOwner === row.bot.id}
-            activeThreadId={activeThreadId} onToggle={() => toggle(row.bot.id)} onOpenBot={openBot}
-            onOpenThread={openThread} onNew={newConversation} onEdit={(bot, tab) => void editor.edit(bot, tab)} />)}
-        </ul>
+        {unsectionedRows.length ? <ul>{unsectionedRows.map(renderBotRow)}</ul> : null}
+        {sectionGroups.map(({ section, rows: sectionRows }) => {
+          const key = `section:${section.id}`;
+          const sectionCollapsed = collapsed.has(key);
+          return <section key={section.id} className="ob-bot-section" aria-label={section.name}>
+            <div className="ob-section-head">
+              <button type="button" className="ob-section-toggle" aria-expanded={!sectionCollapsed} onClick={() => toggleSection(key)}>
+                <span className="ob-section-name">{section.name}</span><span className="ob-section-count" aria-hidden="true">({sectionRows.length})</span><span className="ob-sr-only">{sectionRows.length} bots</span>
+                <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={sectionCollapsed ? "" : undefined} /></span>
+              </button>
+            </div>
+            <div className="ob-collapse" data-collapsed={sectionCollapsed ? "" : undefined}><div>
+              {sectionRows.length ? <ul>{sectionRows.map(renderBotRow)}</ul> : <p className="ob-note">No bots in this section yet.</p>}
+            </div></div>
+          </section>;
+        })}
         {loaded && !bots.length ? <p className="ob-note">No bots yet. Create one with the + above.</p> : null}
       </div></div>
       <div className="ob-section-head">
         <button type="button" className="ob-section-toggle" aria-expanded={!chatsCollapsed} onClick={() => toggleSection("chats")}>
-          <span className="ob-section-name">Threads</span><span className="ob-section-count" aria-hidden="true">({view.chats.length})</span><span className="ob-sr-only">{view.chats.length} threads</span>
+          <span className="ob-section-name">Chats</span><span className="ob-section-count" aria-hidden="true">({view.chats.length})</span><span className="ob-sr-only">{view.chats.length} chats</span>
           <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={chatsCollapsed ? "" : undefined} /></span>
         </button>
       </div>

@@ -25,6 +25,10 @@ export interface BotViewRow {
   bot: BotMetadata;
   /** Top-level conversations in the bot's own order, finished ones hidden. */
   threads: PluginSidebarThread[];
+  /** Forks and spawned children below each conversation, in the bot's own order. */
+  childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
+  /** The open conversation and every ancestor that must stay revealed. */
+  activePath: ReadonlySet<string>;
   /** Count of every live top-level conversation, hidden or not. */
   total: number;
   status: ThreadStatus;
@@ -62,11 +66,13 @@ export function buildBotView(input: {
   const rows = input.bots.map((bot): BotViewRow => {
     const all = byBot.get(bot.id) ?? [];
     const { shown } = splitCompletedConversations(all, input.completions ?? new Map(), input.activeThreadId ?? null);
-    const tree = orderedBotConversationTree(shown, bot.threadOrder);
+    const tree = orderedBotConversationTree(shown, bot.threadOrder, input.activeThreadId ?? null);
     const roots = orderedBotConversationTree(all, bot.threadOrder).roots;
     return {
       bot,
       threads: tree.roots,
+      childrenByParent: tree.childrenByParent,
+      activePath: tree.activePath,
       total: roots.length,
       status: strongestStatus(all.map(threadStatus)),
       unread: all.filter((thread) => thread.isUnread).length,
