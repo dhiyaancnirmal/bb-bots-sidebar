@@ -43,5 +43,5 @@ The root AGENTS.md is Tobi's development guide. Its data and state contract stil
 - Every task: worker.
 - Plugin code: bb-plugin-authoring.
 - Matching OpenBot's look: build-design and emil-design-eng. Motion: better-motion.
-- Screenshots of a local server: browser-automation, headless on Dahj or Soji. Mac apps: cua-driver.
+- Screenshots of a local server: browser-automation, headless on Dahj or Soji. Mac apps: browser, which routes them to Cua Driver.
 - Showing frames to Dhiyaan: show-images.
