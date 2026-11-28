@@ -119,8 +119,8 @@ The first worker on this ticket (Devin, about two hours, nothing committed) left
 - **Its dead end:** it looked for `pngjs`, `jpeg-js` and `pixelmatch`, found none and noted Pillow 10.2 is present. The session stops during onboarding exploration: no screenshot script or compare was written. `compare.py` uses Pillow, and capture uses `page.screenshot({ path, type: "png" })` (it had captured JPEG through `p.shot`).
 - **Mine, not from it:** ports 47331/47332, the clean-environment launch, `run.sh`, `compare.py`, the seeds and the slot reading.
 
-I stopped its still-running servers and deleted its scratch under `/dev/shm/dnirmal/BOT-2/` (instance data, `create-bot.json`, `home.html`, two synthetic repos) before the handoff message arrived. The session log recorded every command, and `seed.sh` rebuilds an equivalent synthetic set.
+I stopped its still-running servers and deleted its scratch under `/dev/shm/$USER/BOT-2/` (instance data, `create-bot.json`, `home.html`, two synthetic repos) before the handoff message arrived. The session log recorded every command, and `seed.sh` rebuilds an equivalent synthetic set.
 
 ## Clean-up
 
-`run.sh --down` stops the server and all its children (`dev.sh down` kills by the data-dir path in each process's command line) and the browser closes on exit. Verify with `pgrep -u dnirmal -af 'dnirmal/BOT-2|4733|chrom'`. The data dir stays at `/dev/shm/dnirmal/BOT-2/` (about 400 MB with `bb-app` installed); `dev.sh reset` wipes everything but the install.
+`run.sh --down` stops the server and all its children (`dev.sh down` kills by the data-dir path in each process's command line) and the browser closes on exit. Verify with `pgrep -u "$USER" -af '$USER/BOT-2|4733|chrom'`. The data dir stays at `/dev/shm/$USER/BOT-2/` (about 400 MB with `bb-app` installed); `dev.sh reset` wipes everything but the install.
