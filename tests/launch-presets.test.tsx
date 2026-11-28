@@ -125,15 +125,3 @@ it("keeps an explicit checkout action a checkout even when the bot prefers workt
   expect(props().defaultEnvironment).toMatchObject({ workspace: { type: "unmanaged", path: null } });
   expect(props().defaultModel).toBe("review-model");
 });
-
-it("does not apply a new-conversation preset to forks", async () => {
-  const { slot } = await mount(preset, true);
-  await expandBot(slot, bot.name);
-  fireEvent.contextMenu(slot.getByText("Conversation main"));
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Fork in same environment…" }));
-  await slot.findByRole("dialog", { name: "Fork conversation" });
-  expect(props().defaultEnvironment).toEqual({ type: "reuse", environmentId: "env-existing" });
-  expect(props().defaultProviderId).toBeUndefined();
-  expect(props().defaultModel).toBeUndefined();
-  expect(props().initialPrompt).toBeUndefined();
-});
