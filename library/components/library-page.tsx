@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
-import { ChevronDown, ChevronRight, Folder, LayoutDashboard, LayoutGrid, List, ListTree, MessageSquare, Search } from "lucide-react";
+import { ArrowUpDown, ChevronDown,ChevronRight, Folder, LayoutDashboard, LayoutGrid, List, ListTree, MessageSquare, Search } from "lucide-react";
 import type { LibraryIndex, LibraryThread } from "@/contract";
 import { Button, MenuContent, MenuItem, MenuRoot, MenuTrigger, SchemeContext } from "@/components/ui";
 import { FileList, FileListStatus, FileNoMatches, FileRowMenu, FileSelectionMark, FileTypeFilters, FileVisual, isSelectClick, type FileAction, type FileSelection } from "@/components/file-list";
@@ -123,19 +123,21 @@ export function LibraryPage({ index, error, onRetry, actions, scheme, compact, n
 
   const toggle = useCallback((file: ViewFile, event: MouseEvent) => {
     if (busy) return;
-    const current = selection ?? { ids: new Set<string>(), anchor: null };
-    const ids = new Set(current.ids);
-    const from = current.anchor ? shown.findIndex((candidate) => candidate.id === current.anchor) : -1;
-    const to = shown.indexOf(file);
-    if (event.shiftKey && from >= 0 && to >= 0) {
-      for (const candidate of shown.slice(Math.min(from, to), Math.max(from, to) + 1)) ids.add(candidate.id);
-      setSelection({ ids, anchor: current.anchor });
-      return;
-    }
-    if (ids.has(file.id)) ids.delete(file.id);
-    else ids.add(file.id);
-    setSelection({ ids, anchor: file.id });
-  }, [busy, selection, shown]);
+    const shift = event.shiftKey;
+    setSelection((before) => {
+      const current = before ?? { ids: new Set<string>(), anchor: null };
+      const ids = new Set(current.ids);
+      const from = current.anchor ? shown.findIndex((candidate) => candidate.id === current.anchor) : -1;
+      const to = shown.indexOf(file);
+      if (shift && from >= 0 && to >= 0) {
+        for (const candidate of shown.slice(Math.min(from, to), Math.max(from, to) + 1)) ids.add(candidate.id);
+        return { ids, anchor: current.anchor };
+      }
+      if (ids.has(file.id)) ids.delete(file.id);
+      else ids.add(file.id);
+      return { ids, anchor: file.id };
+    });
+  }, [busy, shown]);
 
   const allSelected = shown.length > 0 && selected.length === shown.length;
   const toggleAll = () => {
@@ -228,8 +230,9 @@ export function LibraryPage({ index, error, onRetry, actions, scheme, compact, n
     <MenuRoot>
       <MenuTrigger asChild>
         <button type="button" className="ui-select-trigger library-sort" data-size="sm" aria-label="Sort files" hidden={selecting}>
-          <span>{FILE_SORTS.find((entry) => entry.value === sort)?.label}</span>
-          <ChevronDown aria-hidden="true" width={14} height={14} />
+          <ArrowUpDown className="library-sort-icon" aria-hidden="true" width={14} height={14} />
+          <span className="library-sort-label">{FILE_SORTS.find((entry) => entry.value === sort)?.label}</span>
+          <ChevronDown className="library-sort-chevron" aria-hidden="true" width={14} height={14} />
         </button>
       </MenuTrigger>
       <MenuContent align="end">

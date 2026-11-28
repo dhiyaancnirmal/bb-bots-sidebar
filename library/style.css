@@ -2443,3 +2443,143 @@ html:not(.library-dragging)
     scrollbar-width: none;
   }
 }
+
+/* ---- Plugin adapter: what the BB host and the React port need beyond OpenBot's own CSS ---- */
+.library-host {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.library-path-tools > [hidden],
+.library-views[hidden] {
+  display: none;
+}
+
+.library-views {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: var(--openbot-space-0-5);
+}
+
+.library-root .ui-select-trigger {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: var(--openbot-space-1-5);
+  padding: 0 var(--openbot-space-2);
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-sm);
+  background: transparent;
+  color: var(--openbot-text-secondary);
+  font-size: var(--openbot-text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--openbot-duration-hover) ease,
+    color var(--openbot-duration-hover) ease;
+}
+
+.library-root .ui-select-trigger:focus-visible {
+  outline: 2px solid var(--openbot-accent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .library-root .ui-select-trigger:hover {
+    background: var(--openbot-bg-control-hover);
+    color: var(--openbot-text-primary);
+  }
+}
+
+.library-notes {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: var(--openbot-space-1);
+  list-style: none;
+}
+
+.library-compact-search {
+  grid-row: 2;
+  grid-column: 1;
+  padding: 0 var(--openbot-space-3) var(--openbot-space-1-5);
+}
+
+.library-browse {
+  flex: 0 0 auto;
+  margin-inline-end: var(--openbot-space-1);
+}
+
+/* The selection pill is always mounted so it can leave as well as enter. */
+.library-pill {
+  translate: -50% 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    translate var(--openbot-duration-normal) var(--openbot-ease-out),
+    opacity var(--openbot-duration-fast) ease-out,
+    background-color var(--openbot-duration-normal) var(--openbot-ease-out),
+    border-color var(--openbot-duration-normal) var(--openbot-ease-out);
+}
+
+.library-pill[data-open] {
+  translate: -50% 0;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Narrow page (the plugin measures its own width): one column, the tree becomes a menu. */
+.library-root[data-compact] .library-shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--library-head-height, 54px) auto minmax(0, 1fr);
+}
+
+.library-root[data-compact] .library-path-head,
+.library-root[data-compact] .library-shell > .library-frame {
+  grid-column: 1;
+}
+
+.library-root[data-compact] .library-shell > .library-frame {
+  grid-row: 3;
+}
+
+.library-root[data-compact] .library-path-head {
+  padding-inline: var(--openbot-space-2);
+}
+
+.library-root[data-compact] .library-shell .library-page {
+  padding-inline: var(--openbot-space-3);
+}
+
+.library-root[data-compact] .library-shell .file-list-filters {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.library-root[data-compact] .library-grid[data-layout="grid"] {
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+}
+
+/* The sort control shows its icon only; the label and chevron appear once there is room. */
+.library-sort-icon { flex: 0 0 auto; }
+.library-sort-label,
+.library-sort-chevron { display: none; }
+
+.library-host { container: library-host / inline-size; }
+
+@container library-host (min-width: 480px) {
+  .library-sort-icon { display: none; }
+  .library-sort-label,
+  .library-sort-chevron { display: inline; }
+}
+
+/* A phone-wide page fits two folder cards across; OpenBot's 196px minimum would give one huge card. */
+.library-root[data-compact] .library-folder-cards {
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: var(--openbot-space-3) var(--openbot-space-2);
+}
