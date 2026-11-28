@@ -29,9 +29,27 @@ async function mount(options: { compact?: boolean; activeThreadId?: string | nul
       conversation_create: () => ({ threadId: "created" }),
     },
   });
-  await slot.findByText("Orion");
+  await waitFor(() => expect(slot.queryByText("Loading…")).toBeNull());
   return { slot, onNavigate };
 }
+
+
+it("registers only BB's Home thread list, with no Bots nav panel", () => {
+  expect(app.threadLists.map((registration) => registration.id)).toEqual(["bot-projects"]);
+  expect(app.navPanels).toEqual([]);
+});
+
+it("keeps an empty bot in place when its row opens, then starts from its row +", async () => {
+  const empty: BotMetadata = { ...lyra, id: "empty", name: "Empty", role: "Researcher" };
+  const { slot } = await mount({ bots: [empty] });
+  fireEvent.click(slot.getByRole("button", { name: /^Empty, Researcher/ }));
+  expect(slot.inspection.navigateCalls).toEqual([]);
+  expect(slot.getByRole("button", { name: "Hide Empty’s conversations" }).getAttribute("aria-expanded")).toBe("true");
+  expect(slot.getByText("No conversations yet.")).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: "New conversation with Empty" }));
+  await slot.findByRole("dialog", { name: /New conversation/ });
+  expect(slot.inspection.navigateCalls).toEqual([]);
+});
 
 it("shows bots with their threads inline and every other thread in the same list", async () => {
   const { slot } = await mount();

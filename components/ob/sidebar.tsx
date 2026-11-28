@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { experimental_useSidebarThreads, useBbNavigate } from "@get-bb/plugin-sdk/app";
+import * as Popover from "@radix-ui/react-popover";
+import {
+  experimental_ThreadStatusGlyph as ThreadStatusGlyph,
+  experimental_useSidebarThreads,
+  useBbNavigate,
+  useSidebarThreadDraft,
+  useSidebarThreadRowStatus,
+} from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata } from "../../contract";
 import { useBotData } from "../../hooks/use-bot-data";
@@ -10,29 +18,30 @@ import { useStartConversation } from "../../hooks/use-start-conversation";
 import { buildBotView, sidebarTime, threadStatus, type BotViewRow, type ThreadStatus } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
-import { SidebarConversationStatus } from "../sidebar-conversation-status";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
 import { AssignConversationDialog } from "../assign-conversation-dialog";
 import { worktreeLaunchEnvironment, projectLaunchEnvironment } from "../../lib/worktree-launch";
 import { ProjectCreateDialog } from "../project-create-dialog";
-import { Bell, ChevronDown, Plus, XMark } from "./icons";
+import { ChevronDown, MessageCirclePlus, MessageCircleQuestionMark, Plus, Split, XMark } from "./icons";
 import { ThreadMenu } from "./thread-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "../../openbot.css";
 
-export const BOTS_PANEL_PATH = "bots";
 const EARLIER_LIMIT = 3;
+const CARD_OPEN_DELAY = 700;
+const CARD_CLOSE_DELAY = 220;
 
-export type SidebarMode = "home" | "panel";
+function statusLabel(status: ThreadStatus, unread: number) {
+  return status === "waiting" ? "Waiting for you" : status === "error" ? "Unread error" : status === "working" ? "Working" : status === "unread" ? `${unread} unread` : "";
+}
 
 function StatusBadge({ status, unread }: { status: ThreadStatus; unread: number }) {
   if (status === "idle") return null;
-  const label = status === "waiting" ? "Waiting for you" : status === "error" ? "Unread error" : status === "working" ? "Working" : `${unread} unread`;
-  return <span className="agent-row-agent-status" data-state={status} role="img" aria-label={label}>
-    {status === "working" ? <span className="agent-row-thinking-dots" aria-hidden="true"><i /><i /><i /></span> : null}
-    {status === "waiting" ? <Bell /> : null}
+  return <span className={`agent-row-agent-status agent-row-agent-status-${status}`} data-state={status} aria-hidden="true">
+    {status === "working" ? <span className="agent-row-thinking-dots"><i /><i /><i /></span> : null}
+    {status === "waiting" ? <MessageCircleQuestionMark /> : null}
     {status === "error" ? <XMark /> : null}
-    {status === "unread" ? (unread > 9 ? "9+" : unread) : null}
+    {status === "unread" ? <span className="agent-row-unread-count">{unread > 9 ? "9+" : unread}</span> : null}
   </span>;
 }
 
@@ -49,13 +58,45 @@ export function shownThreads(threads: readonly PluginSidebarThread[], openId: st
   return { shown, hidden: earlier.length - shownEarlier.length, canCollapse: earlier.length > EARLIER_LIMIT };
 }
 
-function ThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThread; current: boolean; onOpen: (thread: PluginSidebarThread) => void }) {
-  return <li className="ob-thread-item">
+function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread }) {
+  const { hasUnsubmittedDraft } = useSidebarThreadDraft(thread.id);
+  const rowStatus = useSidebarThreadRowStatus(thread.id);
+  const indicator = thread.hasPendingInteraction ? "waiting-for-input"
+    : thread.indicator === "unread-error" ? thread.indicator
+    : hasUnsubmittedDraft ? "draft" : thread.indicator;
+  if (rowStatus || hasUnsubmittedDraft || indicator === "queued-waiting" || indicator === "queued-failed") {
+    return <ThreadStatusGlyph indicator={indicator} rowStatus={rowStatus} size="compact" />;
+  }
+  const status = threadStatus(thread);
+  if (status === "idle") return <Split />;
+  const label = statusLabel(status, thread.isUnread ? 1 : 0);
+  return <span className="ob-thread-state" data-kind={status} role="img" aria-label={label}>
+    {status === "working" ? <span className="ob-thread-state-working"><span className="agent-row-thinking-dots"><i /><i /><i /></span></span> : null}
+    {status === "waiting" ? <span className="ob-thread-state-icon"><MessageCircleQuestionMark /></span> : null}
+    {status === "error" ? <span className="ob-thread-state-icon"><XMark /></span> : null}
+    {status === "unread" ? <span className="ob-thread-unread" /> : null}
+  </span>;
+}
+
+function ThreadRow({ thread, current, index, onOpen }: { thread: PluginSidebarThread; current: boolean; index: number; onOpen: (thread: PluginSidebarThread) => void }) {
+  return <li className="ob-thread-item" style={{ "--sidebar-thread-index": index } as CSSProperties}>
     <ThreadMenu thread={thread}>
       <button type="button" className="ob-thread-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
-        <span className="ob-thread-icon"><SidebarConversationStatus thread={thread} /></span>
+        <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
         <span className="ob-thread-title">{thread.displayTitle}</span>
         <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
+      </button>
+    </ThreadMenu>
+  </li>;
+}
+
+function CardThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThread; current: boolean; onOpen: (thread: PluginSidebarThread) => void }) {
+  return <li>
+    <ThreadMenu thread={thread}>
+      <button type="button" className="ob-thread-card-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
+        <span className="ob-thread-card-icon"><OpenBotThreadStatus thread={thread} /></span>
+        <span className="ob-thread-card-title">{thread.displayTitle}</span>
+        <span className="ob-thread-card-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>
   </li>;
@@ -69,21 +110,48 @@ function BotItem({ row, open, selected, activeThreadId, compact, onToggle, onOpe
   const portalScope = usePortalScopeProps();
   const { bot } = row;
   const [all, setAll] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
+  const openTimer = useRef<number | null>(null);
+  const closeTimer = useRef<number | null>(null);
   const { shown, hidden, canCollapse } = shownThreads(row.threads, activeThreadId, all);
   const latest = row.threads[0];
   const preview = latest ? latest.displayTitle : "No conversations yet";
-  return <li className="ob-item">
+  const stateText = statusLabel(row.status, row.unread);
+  const clearCardTimers = useCallback(() => {
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current);
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+    openTimer.current = null;
+    closeTimer.current = null;
+  }, []);
+  const closeCard = useCallback(() => { clearCardTimers(); setCardOpen(false); }, [clearCardTimers]);
+  const armCard = useCallback(() => {
+    clearCardTimers();
+    if (open || !row.threads.length) return;
+    openTimer.current = window.setTimeout(() => setCardOpen(true), CARD_OPEN_DELAY);
+  }, [clearCardTimers, open, row.threads.length]);
+  const leaveCard = useCallback(() => {
+    clearCardTimers();
+    closeTimer.current = window.setTimeout(() => setCardOpen(false), CARD_CLOSE_DELAY);
+  }, [clearCardTimers]);
+  const keepCard = useCallback(() => clearCardTimers(), [clearCardTimers]);
+  useEffect(() => clearCardTimers, [clearCardTimers]);
+  useEffect(() => { if (open) closeCard(); }, [open, closeCard]);
+
+  return <Popover.Root open={cardOpen} onOpenChange={(next) => { if (!next) closeCard(); }}>
+    <Popover.Anchor asChild>
+    <li className="ob-item">
     <ContextMenu.Root>
     <ContextMenu.Trigger asChild>
     <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
-        aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}. ${preview}`} onClick={() => onOpenBot(bot)}>
+        aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}. ${preview}${stateText ? `. ${stateText}` : ""}`}
+        onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
         <span className="agent-row-avatar">
           <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.threads} idleVariant={0} selected={false} size={compact ? 48 : 46} />
           <StatusBadge status={row.status} unread={row.unread} />
         </span>
         <span className="agent-row-copy">
           <span className="agent-row-heading">
-            <span className="agent-row-title"><strong dir="auto">{bot.name}</strong>{bot.role ? <span className="agent-role-badge" title={bot.role}>{bot.role}</span> : null}</span>
+            <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto">{bot.name}</strong></span>{bot.role ? <span className="agent-role-badge" title={bot.role}><span dir="auto">{bot.role}</span></span> : null}</span>
             {row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
           </span>
           <span className="agent-row-preview" dir="auto">{preview}</span>
@@ -96,20 +164,20 @@ function BotItem({ row, open, selected, activeThreadId, compact, onToggle, onOpe
     </ContextMenu.Content></ContextMenu.Portal>
     </ContextMenu.Root>
       <button type="button" className="agent-row-new agent-row-new-thread" aria-label={`New conversation with ${bot.name}`} title={`New conversation with ${bot.name}`} onClick={() => onNew(bot)}><Plus /></button>
-      <button type="button" className="agent-row-new agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} onClick={onToggle}>
-        <ChevronDown style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 160ms var(--ob-ease-out)" }} />
+      <button type="button" className="agent-row-new agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} title={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} onClick={onToggle}>
+        <ChevronDown className="agent-row-toggle-icon" />
       </button>
     <div className="ob-threads" data-open={open ? "" : undefined} inert={!open}>
       <div className="ob-threads-clip">
         <ul className="ob-threads-list" aria-label={`${bot.name}’s conversations`}>
-          {shown.map((thread) => <ThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={onOpenThread} />)}
-          {canCollapse ? <li className="ob-thread-item">
+          {shown.map((thread, index) => <ThreadRow key={thread.id} thread={thread} index={index} current={activeThreadId === thread.id} onOpen={onOpenThread} />)}
+          {canCollapse ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": shown.length } as CSSProperties}>
             <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={all} onClick={() => setAll(!all)}>
-              <span className="ob-thread-icon"><ChevronDown style={{ transform: all ? "rotate(180deg)" : undefined }} /></span>
+              <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
               <span className="ob-thread-title">{all ? "Show less" : `${hidden} more`}</span>
             </button>
           </li> : null}
-          <li className="ob-thread-item ob-thread-new">
+          <li className="ob-thread-item ob-thread-new" style={{ "--sidebar-thread-index": shown.length + (canCollapse ? 1 : 0) } as CSSProperties}>
             <button type="button" className="ob-thread-row ob-thread-more" onClick={() => onNew(bot)}>
               <span className="ob-thread-icon"><Plus /></span><span className="ob-thread-title">New conversation</span>
             </button>
@@ -118,16 +186,27 @@ function BotItem({ row, open, selected, activeThreadId, compact, onToggle, onOpe
         </ul>
       </div>
     </div>
-  </li>;
+    </li>
+    </Popover.Anchor>
+    {row.threads.length ? <Popover.Portal><Popover.Content {...portalScope} side="right" align="start" sideOffset={14} collisionPadding={8} className="ob-menu ob-threads-card" aria-label={`${bot.name}’s conversations`}
+      onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()} onPointerEnter={keepCard} onPointerLeave={leaveCard}>
+      <button type="button" className="ob-thread-card-row ob-thread-card-new" onClick={() => { closeCard(); onNew(bot); }}>
+        <span className="ob-thread-card-icon"><MessageCirclePlus /></span><span className="ob-thread-card-title">New conversation</span>
+      </button>
+      <ul className="ob-thread-card-list">
+        {row.threads.map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
+      </ul>
+    </Popover.Content></Popover.Portal> : null}
+  </Popover.Root>;
 }
 
 /**
- * The bot list: OpenBot's sidebar. In Home mode it is BB's thread list, so
- * bots with their conversations inline and every other thread share one list.
- * In panel mode it is the Bots page's own sidebar, and rows open bot pages.
+ * The bot list: OpenBot's sidebar adapted to BB's Home thread list. Bots with
+ * their conversations inline and every other thread share one list; every row
+ * opens BB's normal thread view.
  */
-export function BotsList({ mode, activeThreadId, activeBotId, compact, onNavigate }: {
-  mode: SidebarMode; activeThreadId: string | null; activeBotId: string | null; compact: boolean; onNavigate: () => void;
+export function BotsList({ activeThreadId, compact, onNavigate }: {
+  activeThreadId: string | null; compact: boolean; onNavigate: () => void;
 }) {
   const sidebar = experimental_useSidebarThreads();
   const navigate = useBbNavigate();
@@ -146,35 +225,31 @@ export function BotsList({ mode, activeThreadId, activeBotId, compact, onNavigat
     [bots, sidebar.threads, threadBindings, detachedThreadIds, completions, activeThreadId]);
   const firstOf = useCallback((bot: BotMetadata) => view.rows.find((row) => row.bot.id === bot.id)?.threads[0], [view]);
   const start = useStartConversation(data, firstOf);
-  const editor = useBotEditor(data, { onError: reportError, onCreated: (bot) => { navigate.toPluginPanel(BOTS_PANEL_PATH, { subPath: bot.id }); onNavigate(); } });
+  const editor = useBotEditor(data, { onError: reportError, onCreated: (bot) => setOpenBots((current) => new Set([...current, bot.id])) });
 
   // A conversation in view, or a bot starting work, unfolds its bot once. After that the user decides.
   const activeOwner = activeThreadId ? view.owners.get(activeThreadId) ?? null : null;
-  const unfoldId = activeOwner ?? (mode === "panel" ? activeBotId : null);
-  useEffect(() => { if (unfoldId) setOpenBots((current) => current.has(unfoldId) ? current : new Set([...current, unfoldId])); }, [unfoldId, activeThreadId]);
-  const workingKey = view.rows.filter((row) => row.status === "working").map((row) => row.bot.id).join(" ");
+  useEffect(() => { if (activeOwner) setOpenBots((current) => current.has(activeOwner) ? current : new Set([...current, activeOwner])); }, [activeOwner, activeThreadId]);
+  const liveKey = view.rows.filter((row) => row.status === "working" || row.status === "waiting").map((row) => row.bot.id).join(" ");
   const seenWorking = useRef(new Set<string>());
   useEffect(() => {
-    const now = new Set(workingKey ? workingKey.split(" ") : []);
+    const now = new Set(liveKey ? liveKey.split(" ") : []);
     const started = [...now].filter((id) => !seenWorking.current.has(id));
     seenWorking.current = now;
     if (started.length) setOpenBots((current) => new Set([...current, ...started]));
-  }, [workingKey]);
+  }, [liveKey]);
 
   const toggle = (id: string) => setOpenBots((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const openThread = (thread: PluginSidebarThread, botId?: string) => {
-    if (mode === "panel" && botId) navigate.toPluginPanel(BOTS_PANEL_PATH, { subPath: `${botId}/${thread.id}` });
-    else navigate.toThread(thread.id);
+  const openThread = (thread: PluginSidebarThread) => {
+    navigate.toThread(thread.id);
     onNavigate();
   };
   const openBot = (bot: BotMetadata) => {
     const first = firstOf(bot);
-    if (mode === "home" && first) { navigate.toThread(first.id); onNavigate(); return; }
-    navigate.toPluginPanel(BOTS_PANEL_PATH, { subPath: first ? `${bot.id}/${first.id}` : bot.id });
-    onNavigate();
+    if (first) { navigate.toThread(first.id); onNavigate(); return; }
+    toggle(bot.id);
   };
   const newConversation = (bot: BotMetadata, kind: NewKind = "default") => {
-    if (mode === "panel" && kind === "default") { navigate.toPluginPanel(BOTS_PANEL_PATH, { subPath: bot.id }); onNavigate(); return; }
     setActionError(null);
     start.prepare(bot).then((target) => {
       // A bot with no work project has only its personal home: nothing to branch from.
@@ -189,15 +264,15 @@ export function BotsList({ mode, activeThreadId, activeBotId, compact, onNavigat
   const loading = sidebar.status === "loading" || !loaded;
   const botsCollapsed = collapsed.has("bots");
   const chatsCollapsed = collapsed.has("chats");
-  return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined} data-mode={mode}>
-    <nav className="ob-scroll" aria-label={mode === "home" ? "Bots and threads" : "Bots"}>
+  return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined}>
+    <nav className="ob-scroll" aria-label="Bots and threads">
       {loading ? <p className="ob-note">Loading…</p> : null}
       {sidebar.status === "error" || error || actionError ? <p role="alert" className="ob-note">{actionError ?? error ?? "Could not load the sidebar."}</p> : null}
       {warnings.map((warning) => <p key={warning} role="status" className="ob-note">{warning}</p>)}
       <div className="ob-section-head">
         <button type="button" className="ob-section-toggle" aria-expanded={!botsCollapsed} onClick={() => toggleSection("bots")}>
-          <span className="ob-section-name">Bots</span><span className="ob-section-count">{bots.length}</span>
-          <ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} />
+          <span className="ob-section-name">Bots</span><span className="ob-section-count" aria-hidden="true">({bots.length})</span><span className="ob-sr-only">{bots.length} bots</span>
+          <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} /></span>
         </button>
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
@@ -210,33 +285,31 @@ export function BotsList({ mode, activeThreadId, activeBotId, compact, onNavigat
       <div className="ob-collapse" data-collapsed={botsCollapsed ? "" : undefined}><div>
         <ul>
           {view.rows.map((row) => <BotItem key={row.bot.id} row={row} compact={compact}
-            open={openBots.has(row.bot.id)} selected={mode === "panel" && activeBotId === row.bot.id && !activeThreadId}
+            open={openBots.has(row.bot.id)} selected={activeOwner === row.bot.id}
             activeThreadId={activeThreadId} onToggle={() => toggle(row.bot.id)} onOpenBot={openBot}
-            onOpenThread={(thread) => openThread(thread, row.bot.id)} onNew={newConversation} onEdit={(bot, tab) => void editor.edit(bot, tab)} />)}
+            onOpenThread={openThread} onNew={newConversation} onEdit={(bot, tab) => void editor.edit(bot, tab)} />)}
         </ul>
         {loaded && !bots.length ? <p className="ob-note">No bots yet. Create one with the + above.</p> : null}
       </div></div>
-      {mode === "home" ? <>
-        <div className="ob-section-head">
-          <button type="button" className="ob-section-toggle" aria-expanded={!chatsCollapsed} onClick={() => toggleSection("chats")}>
-            <span className="ob-section-name">Threads</span><span className="ob-section-count">{view.chats.length}</span>
-            <ChevronDown className="ob-section-chevron" data-collapsed={chatsCollapsed ? "" : undefined} />
-          </button>
-        </div>
-        <div className="ob-collapse" data-collapsed={chatsCollapsed ? "" : undefined}><div>
-          <ul>
-            {view.chats.map((thread) => <li key={thread.id}>
-              <ThreadMenu thread={thread} items={[{ label: "Assign to bot…", run: () => setAssigning(thread) }]}>
-                <button type="button" className="ob-chat-row" aria-current={activeThreadId === thread.id ? "page" : undefined} onClick={() => openThread(thread)}>
-                  <span className="ob-thread-icon"><SidebarConversationStatus thread={thread} /></span>
-                  <span className="ob-thread-title">{thread.displayTitle}</span>
-                  <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
-                </button>
-              </ThreadMenu>
-            </li>)}
-          </ul>
-        </div></div>
-      </> : null}
+      <div className="ob-section-head">
+        <button type="button" className="ob-section-toggle" aria-expanded={!chatsCollapsed} onClick={() => toggleSection("chats")}>
+          <span className="ob-section-name">Threads</span><span className="ob-section-count" aria-hidden="true">({view.chats.length})</span><span className="ob-sr-only">{view.chats.length} threads</span>
+          <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={chatsCollapsed ? "" : undefined} /></span>
+        </button>
+      </div>
+      <div className="ob-collapse" data-collapsed={chatsCollapsed ? "" : undefined}><div>
+        <ul>
+          {view.chats.map((thread) => <li key={thread.id}>
+            <ThreadMenu thread={thread} items={[{ label: "Assign to bot…", run: () => setAssigning(thread) }]}>
+              <button type="button" className="ob-chat-row" aria-current={activeThreadId === thread.id ? "page" : undefined} onClick={() => openThread(thread)}>
+                <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
+                <span className="ob-thread-title">{thread.displayTitle}</span>
+                <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
+              </button>
+            </ThreadMenu>
+          </li>)}
+        </ul>
+      </div></div>
     </nav>
     {conversation ? <ConversationDialog target={conversation} onClose={() => setConversation(null)} onCreate={async (request) => {
       const threadId = await start.create(conversation, request);
