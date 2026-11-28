@@ -2583,3 +2583,29 @@ html:not(.library-dragging)
   grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   gap: var(--openbot-space-3) var(--openbot-space-2);
 }
+
+/*
+ * OpenBot's menus run on Kobalte, which marks an open popup with data-expanded. Radix marks it
+ * data-state="open" (and closing "closed"), so the open and exit animations are keyed to that instead.
+ */
+.ui-action-menu {
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+}
+
+.ui-action-menu[data-state="open"] {
+  animation: ui-menu-in var(--ui-menu-duration) var(--ui-menu-ease) both;
+}
+
+.ui-action-menu[data-state="closed"] {
+  animation: ui-menu-out var(--ui-menu-duration) var(--ui-menu-ease) both;
+}
+
+.library-tile-menu[data-state="open"] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-action-menu[data-state] {
+    animation: none;
+  }
+}
