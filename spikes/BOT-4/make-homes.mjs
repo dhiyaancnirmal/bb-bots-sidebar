@@ -11,9 +11,11 @@
 //   home/    a shadow $HOME for harnesses that find skills under ~/.agents/skills (Devin).
 //            Every top-level entry of the real home is symlinked except .agents, which gets
 //            its own skills/ with only the bot's skills.
-// Credential files are never linked or copied: .credentials.json, auth.json, .env*.
+// Credential files are never linked or copied by name: .credentials.json, auth.json, .env.
+// Caveat: the shadow home links WHOLE directories (.local, .config, .bb-machines, .gnupg, ...) and
+// the claude dir links ~/.claude.json, and those directories hold stores. They are linked, not read.
 import {
-  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -27,7 +29,19 @@ const HOME = homedir();
 const AGENTS_SKILLS = path.join(HOME, ".agents", "skills");
 const NEVER = new Set([".credentials.json", "auth.json", ".env", "credentials.json"]);
 const root = path.join(path.resolve(outDir), botId);
-rmSync(root, { recursive: true, force: true });
+// Re-running updates in place: remove only the symlinks and config.toml this script makes. Everything
+// else in a home (projects/, sessions/, Codex state, files a thread wrote into the shadow home) is
+// the thread's session store and must survive a rebuild.
+const clear = (dir) => {
+  if (!existsSync(dir)) return;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name);
+    if (e.isSymbolicLink()) unlinkSync(f);
+    else if (e.isDirectory() && ["skills", ".agents", ".claude", ".codex", ".cursor", ".windsurf", ".gemini", ".opencode"].includes(e.name)) clear(f);
+  }
+};
+for (const d of ["claude", "codex", "home"]) clear(path.join(root, d));
+if (existsSync(path.join(root, "codex", "config.toml"))) unlinkSync(path.join(root, "codex", "config.toml"));
 
 for (const s of skills) {
   if (!existsSync(path.join(AGENTS_SKILLS, s, "SKILL.md"))) throw new Error(`no such skill: ${s}`);
@@ -73,7 +87,7 @@ for (const e of readdirSync(HOME)) {
   if (e === ".agents" || NEVER.has(e)) continue;
   try {
     if (SKILL_FOLDERS.has(e)) {
-      mkdirSync(path.join(home, e));
+      mkdirSync(path.join(home, e), { recursive: true });
       for (const c of readdirSync(path.join(HOME, e))) {
         if (c !== "skills") link(path.join(HOME, e, c), path.join(home, e, c));
       }

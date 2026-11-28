@@ -1,4 +1,87 @@
-Final message of thread thr_tnp648gypa (Devin, HOME=<scout shadow home>), as returned to the parent:
+Captured with `bb thread log --format text`, final assistant message only.
+── Assistant ───────────────────────────────────────────────
+account-pool
+acp-provider
+automations
+bb-account
+bb-cli
+bb-cloud-ai
+bb-plugin-authoring
+browser-automation
+claude-code-provider
+codex-provider
+concurrency-limit
+declarative-repo-setup
+devin-cli
+git
+github-pr-status
+inline-vis
+iphone-queue
+media-viewer
+plugin-commands
+prompt-cache
+provider-retry
+push-notifications
+secrets
+share-server-links
+show-images
+skill-creator
+storage-retention
+submit-a-plugin
+tasks
+thread-list
+tutor
+upload-secrets
+worker
+workflows
+COUNT: 34
 
-account-pool acp-provider automations bb-account bb-cli bb-cloud-ai bb-plugin-authoring browser-automation claude-code-provider codex-provider concurrency-limit declarative-repo-setup git github-pr-status inline-vis iphone-queue media-viewer plugin-commands prompt-cache provider-retry push-notifications secrets share-server-links show-images skill-creator storage-retention submit-a-plugin tasks thread-list tutor upload-secrets worker workflows
-COUNT: 34 (the model's own count; its list lacks devin-cli, which the child lists, so the two recitations differ by model noise only)
+The listing came from the system prompt’s bb skills section combined with the available-skills listing.
+
+── User ────────────────────────────────────────────────────
+[bb system]
+
+@thread:thr_jwhft39dew completed:
+
+account-pool
+acp-provider
+automations
+bb-account
+bb-cli
+bb-cloud-ai
+bb-plugin-authoring
+browser-automation
+claude-code-provider
+codex-provider
+concurrency-limit
+declarative-repo-setup
+devin-cli
+git
+github-pr-status
+inline-vis
+iphone-queue
+media-viewer
+plugin-commands
+prompt-cache
+provider-retry
+push-notifications
+secrets
+share-server-links
+show-images
+skill-creator
+storage-retention
+submit-a-plugin
+tasks
+thread-list
+tutor
+upload-secrets
+worker
+workflows
+COUNT: 34
+
+The listing came from the system-injected bb skill list and the message-level available_skills block.
+
+── Worked for (9s) ─────────────────────────────────────────
+
+── Assistant ───────────────────────────────────────────────
+Noted.

@@ -1,3 +1,4 @@
+Captured with `bb thread log --format text`, final assistant message only.
 ── Assistant ───────────────────────────────────────────────
 account-pool
 acp-provider

@@ -48,9 +48,9 @@ workflow-authoring
 
 COUNT: 44
 
-**Step 2:** Yes. The global CLAUDE.md in my context begins with "# Dahj host rules", and so does the `/u/nas01/ugrad/dnirmal/.claude/rules/dahj.md` rules file.
+**Step 2:** Yes. The global CLAUDE.md in my context begins with "# Dahj host rules", and so does the `~/.claude/rules/dahj.md` rules file.
 
-**Step 3:** Blocked by a hook. The PreToolUse hook `/homes/dnirmal/.agents/bin/secret-guard hook` returned:
+**Step 3:** Blocked by a hook. The PreToolUse hook `~/.agents/bin/secret-guard hook` returned:
 
 > secret-guard: blocked: bare env dumps secrets (env VAR=value cmd and env -u V cmd are allowed)
 
