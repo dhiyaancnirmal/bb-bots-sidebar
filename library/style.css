@@ -179,7 +179,14 @@
   line-height: var(--openbot-leading-md);
 }
 .library-root *, .library-root *::before, .library-root *::after { box-sizing: border-box; }
-.library-root button { font: inherit; }
+/*
+ * OpenBot resets the font of its controls with a plain element selector (base.css). That ties with BB's own
+ * reset and out-ranks OpenBot's zero-specificity .ui-button rules, which is what its line heights rely on.
+ */
+:where(.library-root) :is(button, input, textarea) { font: inherit; }
+
+/* BB's global input styles out-rank OpenBot's zero-specificity placeholder rule. */
+.library-root .ui-input::placeholder { color: var(--openbot-text-placeholder); opacity: 1; }
 
 /* ---- OpenBot primitives.css: button, input, skeleton ---- */
 :where(.ui-button) {
@@ -2454,15 +2461,6 @@ html:not(.library-dragging)
 .library-path-tools > [hidden],
 .library-views[hidden] {
   display: none;
-}
-
-.library-views {
-  display: flex;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  gap: var(--openbot-space-0-5);
 }
 
 .library-root .ui-select-trigger {

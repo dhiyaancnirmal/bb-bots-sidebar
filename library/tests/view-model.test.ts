@@ -80,9 +80,11 @@ describe("searching, sorting and grouping files", () => {
     ]);
   });
 
-  it("types a file from its mime type before its extension", () => {
-    expect(fileTypeOf({ name: "download", mimeType: "image/png" })).toBe("images");
+  it("types a file by its extension, and by its mime type only when the extension says nothing", () => {
+    // Servers answer TypeScript (.ts) with video/mp2t.
+    expect(fileTypeOf({ name: "bump.ts", mimeType: "video/mp2t" })).toBe("code");
     expect(fileTypeOf({ name: "clip.mp4", mimeType: null })).toBe("media");
+    expect(fileTypeOf({ name: "download", mimeType: "image/png" })).toBe("images");
     expect(fileTypeOf({ name: "Makefile", mimeType: null })).toBe("other");
   });
 });

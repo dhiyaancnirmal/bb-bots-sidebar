@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en" data-openbot-color-scheme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Library reference (OpenBot CSS)</title>
+    <!-- OpenBot's own stylesheets, fetched unmodified by reference.sh and concatenated in OpenBot's load order. -->
+    <script>for (const href of ["./openbot.css", "./standins.css"]) document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));</script>
+    <style>
+      /* The window page OpenBot puts the Library in: the whole viewport. */
+      html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+      #root > .library-root { height: 100%; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./entry.tsx"></script>
+  </body>
+</html>

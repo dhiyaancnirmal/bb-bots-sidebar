@@ -90,7 +90,8 @@ export function writeFixture(thread, dir, now = Date.now()) {
 
 if (process.argv[1] && process.argv[1].endsWith("fixture.mjs")) {
   const [command, ...dirs] = process.argv.slice(2);
-  if (command === "write") FIXTURE.forEach((thread, i) => dirs[i] && writeFixture(thread, dirs[i]));
+  // FIXTURE_NOW (ms) pins "now", so the dev instance and the reference page agree on every date.
+  if (command === "write") FIXTURE.forEach((thread, i) => dirs[i] && writeFixture(thread, dirs[i], Number(process.env.FIXTURE_NOW) || Date.now()));
   else if (command === "json") console.log(JSON.stringify(FIXTURE.map((t) => ({ id: t.id, files: t.files.map((f) => ({ path: f.path, bytes: f.body().length, ageMs: f.ageMs })) })), null, 1));
   else { console.error("usage: fixture.mjs write <dir>... | json"); process.exit(2); }
 }

@@ -33,13 +33,17 @@ export function isImageName(name: string): boolean {
 }
 
 export function fileTypeOf(file: { name: string; mimeType?: string | null }): FileType {
-  const mime = file.mimeType ?? "";
   const extension = extensionOf(file.name);
-  if (mime.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) return "images";
-  if (mime.startsWith("audio/") || mime.startsWith("video/") || MEDIA_EXTENSIONS.has(extension)) return "media";
+  // The extension decides first: a server answers `.ts` (TypeScript) with video/mp2t. The mime type only
+  // classifies files whose extension says nothing.
+  if (IMAGE_EXTENSIONS.has(extension)) return "images";
+  if (MEDIA_EXTENSIONS.has(extension)) return "media";
   if (SPREADSHEET_EXTENSIONS.has(extension)) return "spreadsheets";
   if (CODE_EXTENSIONS.has(extension)) return "code";
   if (DOCUMENT_EXTENSIONS.has(extension)) return "documents";
+  const mime = file.mimeType ?? "";
+  if (mime.startsWith("image/")) return "images";
+  if (mime.startsWith("audio/") || mime.startsWith("video/")) return "media";
   return "other";
 }
 

@@ -211,7 +211,7 @@ export function LibraryPage({ index, error, onRetry, actions, scheme, compact, n
 
   const listSelection: FileSelection = { active: selecting, isSelected, onToggle: toggle };
   const head = index ? locationLabel(place, index) : { title: "Library" };
-  const peek = useCallback((threadId: string) => files.filter((file) => file.threadId === threadId).sort((a, b) => b.createdAt - a.createdAt).slice(0, 3), [files]);
+  const peek = useCallback((threadId: string) => files.filter((file) => file.threadId === threadId).sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name)).slice(0, 3), [files]);
   const cards = useMemo(() => (index ? cardThreads(place, tree, threads, files) : []), [index, place, tree, threads, files]);
   const visibleCards = useMemo(() => { const q = search.trim().toLocaleLowerCase(); return q ? cards.filter((thread) => thread.title.toLocaleLowerCase().includes(q)) : cards; }, [cards, search]);
   const summary = useMemo(() => ({ count: shown.length, bytes: shown.reduce((sum, file) => sum + (file.size ?? 0), 0), unknown: shown.filter((file) => file.size === null).length }), [shown]);
