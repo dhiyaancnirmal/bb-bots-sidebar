@@ -2602,6 +2602,13 @@ html:not(.library-dragging)
   opacity: 1;
 }
 
+/* Touch has no hover to reveal the tile's actions, so they stay visible. */
+@media (hover: none) {
+  .library-tile-menu {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-action-menu[data-state] {
     animation: none;

@@ -3,13 +3,12 @@
  * Everything else on the page is OpenBot's own, unmodified CSS.
  *  - Inter Variable: OpenBot ships it; the file comes from the dev instance's bb-app (see reference.sh).
  *  - the bot badge: OpenBot draws the animated character; the Library only knows a color and a name.
- *  - the sort control: OpenBot's Library has no sort; this one is the plugin's addition.
+ *  - the sort control: OpenBot's Library has no sort; this one is the plugin's addition, so it is hidden here.
  *  - the selection pill: OpenBot mounts it only while something is selected.
  */
 @font-face { font-family: "Inter Variable"; src: url("./inter.woff2") format("woff2"); font-weight: 100 900; }
 .agent-avatar { display: inline-grid; flex: none; place-items: center; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 600; line-height: 1; }
-.ui-select-trigger { display: inline-flex; height: 28px; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--openbot-border); border-radius: 6px; background: transparent; color: var(--openbot-text-secondary); font-size: 13px; }
-.library-sort-icon, .library-sort-chevron { display: none; }
+.library-sort { display: none; }
 .library-pill:not([data-open]) { display: none; }
 /* OpenBot sets its type on the document in its app stylesheet, which this page does not carry. */
 body { font-family: var(--openbot-font-sans); font-size: var(--openbot-text-md); line-height: var(--openbot-leading-md); }
