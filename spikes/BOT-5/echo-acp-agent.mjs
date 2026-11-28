@@ -8,7 +8,7 @@ import path from "node:path";
 import readline from "node:readline";
 
 const name = process.argv[2] ?? "Alpha";
-const dir = process.env.BOT5_PROMPT_DIR ?? "/dev/shm/dnirmal/BOT-5/prompts";
+const dir = process.env.BOT5_PROMPT_DIR ?? `/dev/shm/${process.env.USER}/BOT-5/prompts`;
 fs.mkdirSync(dir, { recursive: true });
 const rl = readline.createInterface({ input: process.stdin });
 let sessionSeq = 0;
