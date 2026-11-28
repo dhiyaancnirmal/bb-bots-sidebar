@@ -1,6 +1,6 @@
 #!/bin/bash
 # Poll a running slow thread's raw events and report the delta event's text length over time.
-T=/dev/shm/dnirmal/BOT-3/bin/tbb
+T=${BOT3_ROOT:-/dev/shm/$USER/BOT-3}/bin/tbb
 H=$($T thread spawn --project proj_d3efvecd79 --provider acp-alpha --title "Live H (Alpha)" --prompt "SLOWDEMO events probe" --json | node -e 'process.stdin.on("data",d=>console.log(JSON.parse(d).id))')
 echo "thread $H"
 for i in $(seq 1 14); do

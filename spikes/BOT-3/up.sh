@@ -6,7 +6,7 @@
 #   ./up.sh stop    stop it (kills only the PID this script recorded)
 set -euo pipefail
 umask 077
-ROOT=/dev/shm/dnirmal/BOT-3
+ROOT=${BOT3_ROOT:-/dev/shm/$USER/BOT-3}
 NODE=${NODE:-$HOME/.local/opt/node/bin/node}
 mkdir -p "$ROOT"/{data,logs,home,pkg,bbapp,bin}
 

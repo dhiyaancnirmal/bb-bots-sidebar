@@ -15,7 +15,7 @@
 
 Everything ran on Dahj, bound to `127.0.0.1`, with test content only. Nothing was installed on the live BB server.
 
-- **Throwaway BB server.** The public npm package `bb-app@0.50.1` ships the real server and the web UI. The copy installed on Dahj (`~/.bb-machines/.../bb-app`) is a host-only subset with no `server/dist`, so it cannot serve. `spikes/BOT-3/up.sh start` installs the full package into `/dev/shm/dnirmal/BOT-3/bbapp` and starts it with `--data-dir /dev/shm/dnirmal/BOT-3/data --server-bind-host 127.0.0.1 --server-port 47301 --host-daemon-port 47302 --no-in-app-updates --bundled`. It needs no sign-in: the onboarding flow clicks through without connecting any account. A `tbb` wrapper unsets the thread env vars and pins `BB_SERVER_URL`/`BB_HOST_DAEMON_PORT`, so the CLI cannot reach the live server. BOT-2 is solving the same bring-up; this command may save them time.
+- **Throwaway BB server.** The public npm package `bb-app@0.50.1` ships the real server and the web UI. The copy installed on Dahj (`~/.bb-machines/.../bb-app`) is a host-only subset with no `server/dist`, so it cannot serve. `spikes/BOT-3/up.sh start` installs the full package into `$ROOT/bbapp` and starts it with `--data-dir $ROOT/data --server-bind-host 127.0.0.1 --server-port 47301 --host-daemon-port 47302 --no-in-app-updates --bundled`. It needs no sign-in: the onboarding flow clicks through without connecting any account. A `tbb` wrapper unsets the thread env vars and pins `BB_SERVER_URL`/`BB_HOST_DAEMON_PORT`, so the CLI cannot reach the live server. BOT-2 is solving the same bring-up; this command may save them time.
 - **Thread content without credentials.** `spikes/BOT-3/fake-acp-agent.mjs` is a small scripted ACP agent (about 80 lines). BB's built-in ACP provider runs it as a custom agent (`bb plugin config provider-acp set customAgents ...`), so BB produces real threads: user and assistant messages, a file read and a command tool call, a provisioning row. Three agents (Alpha, Beta, Gamma) stand in for three harnesses.
 - **Spike plugin** `spikes/BOT-3/bb-plugin-bot3` (plugin id `bot3`, never `bots-sidebar`): `server.ts` stores the links (`bb bot3 link <from> <to> --kind manual|automatic --text ...`), `app.tsx` has the route 1 and route 2 pages, `content-script.ts` is route 3, `openbot.css` holds the styles.
 - **Test chain.** Seam A (Alpha) → *manual switch* → Seam B (Beta) → *automatic switch* → Seam C (Gamma).
@@ -133,8 +133,8 @@ What this costs BOT-9, in order of risk:
 ## Reproduce
 
 ```sh
-spikes/BOT-3/up.sh start                     # server on 127.0.0.1:47301, CLI at /dev/shm/dnirmal/BOT-3/bin/tbb
-T=/dev/shm/dnirmal/BOT-3/bin/tbb
+spikes/BOT-3/up.sh start                     # server on 127.0.0.1:47301, CLI at $ROOT/bin/tbb (ROOT defaults to /dev/shm/$USER/BOT-3)
+T=${BOT3_ROOT:-/dev/shm/$USER/BOT-3}/bin/tbb
 $T plugin config provider-acp set customAgents '[{"id":"alpha","displayName":"Alpha Agent","command":"node","args":["<repo>/spikes/BOT-3/fake-acp-agent.mjs","Alpha"]}, ...]'
 (cd spikes/BOT-3/bb-plugin-bot3 && npm ci && $T plugin build && $T plugin install . --yes)
 $T project create --name "Greeter demo" --root <a git repo> --host <host id>
