@@ -1,0 +1,40 @@
+── Assistant ───────────────────────────────────────────────
+account-pool
+acp-provider
+automations
+bb-account
+bb-cli
+bb-cloud-ai
+bb-plugin-authoring
+browser-automation
+claude-code-provider
+codex-provider
+concurrency-limit
+git
+github-pr-status
+imagegen
+inline-vis
+iphone-queue
+media-viewer
+openai-docs
+plugin-commands
+prompt-cache
+provider-retry
+push-notifications
+secrets
+share-server-links
+show-images
+show-images
+skill-creator
+skill-creator
+skill-installer
+storage-retention
+submit-a-plugin
+tasks
+thread-list
+tutor
+worker
+workflows
+COUNT: 36
+
+The listing came from the developer-provided “Available skills” section in my context and includes duplicate names from distinct entries.
