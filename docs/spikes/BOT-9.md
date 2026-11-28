@@ -108,7 +108,7 @@ dev-instance seed problem, not the plugin's.
 `spikes/BOT-9/reference/sidebar.html` loads OpenBot's real CSS, which is not in
 this repo (PolyForm Noncommercial). To rebuild the reference frames:
 
-1. Clone `github.com/nightly-labs/openbot` under `/dev/shm/dnirmal/`.
+1. Clone `github.com/nightly-labs/openbot` under `/dev/shm/$USER/`.
 2. In an empty serving folder, copy `sidebar.html` and add symlinks: `ob` to the
    clone's `packages` folder, `app-shell.css` to
    `src/renderer/src/styles/app-shell.css`, and `inter.woff2` to BB's Inter
