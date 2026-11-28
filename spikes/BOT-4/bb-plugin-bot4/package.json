@@ -1,0 +1,19 @@
+{
+  "name": "bb-plugin-bot4",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "bb": ">=0.50", "bbPluginSdk": ">=0.6.157" },
+  "bb": {
+    "name": "Bot4",
+    "description": "BOT-4 spike: per-bot skill lists inherited by child threads.",
+    "branding": { "icon": "ListTodo" },
+    "server": "./server.ts",
+    "skills": ["skills"]
+  },
+  "dependencies": { "zod": "^4.6.5" },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.157",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,7 @@
+Staged skill catalogs on the throwaway server (data/runtime/global-skills/<hash>/skills), copied from `ls` output while the server ran (stopping the server deletes the directory; this file is transcribed, not a raw capture).
+The thread-to-catalog mapping is INFERRED from the plugin's configure log (`bb bot4 log`), not read from BB.
+Five threads, three catalogs. Skills other than scout-*/forge-* are BB's own bb-global-skills (22 names here), identical in all three.
+
+catalog 5e41d977 (threads: [scout] parent, child, grandchild): scout-notes scout-triage  + bb-global
+catalog a7c00cce (thread:  [forge] parent):                    forge-build forge-deploy  + bb-global
+catalog 9499d2d5 (thread:  plain chat, no bot):                (none of the bot skills)  + bb-global
