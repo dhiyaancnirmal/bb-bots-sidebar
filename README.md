@@ -302,6 +302,11 @@ bb plugin build
 bb plugin install . --yes
 ```
 
+The Library plugin lives in `library/` and installs on its own. Its checks do not
+run in the root `npm test`. After `npm ci` inside `library/`, run
+`npm run typecheck:library` and `npm run test:library` from the root (or
+`npm run typecheck` and `npm test` inside `library/`).
+
 The source began with BB's standard scaffold, not another sidebar plugin. Avatar
 appearance options are adapted from [bloub](https://github.com/jeremy-prt/bloub).
 See [third-party notices](THIRD_PARTY_NOTICES.md) for its MIT attribution.
