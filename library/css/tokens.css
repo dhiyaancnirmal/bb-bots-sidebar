@@ -1,0 +1,181 @@
+/*
+ * OpenBot design tokens used by the Library, scoped to the plugin root.
+ * Values are OpenBot's own (packages/brand/src/tokens.css, tokens-light.css); only the names a
+ * Library surface reads are kept. The root carries data-scheme="dark" or "light" (see app.tsx).
+ */
+.library-root {
+  --openbot-space-0-5: 2px;
+  --openbot-space-1: 4px;
+  --openbot-space-1-5: 6px;
+  --openbot-space-2: 8px;
+  --openbot-space-3: 12px;
+  --openbot-space-4: 16px;
+  --openbot-space-6: 24px;
+  --openbot-space-8: 32px;
+
+  --openbot-text-sm: 13px;
+  --openbot-text-md: 14px;
+  --openbot-text-lg: 15px;
+  --openbot-text-2xl: 18px;
+  --openbot-leading-sm: 18px;
+  --openbot-leading-md: 20px;
+  --openbot-leading-lg: 22px;
+  --openbot-tracking-tight: -0.1px;
+  --openbot-weight-regular: 400;
+  --openbot-weight-medium: 500;
+  --openbot-weight-semibold: 600;
+  --openbot-font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "Noto Sans Arabic", sans-serif;
+  --openbot-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  --openbot-radius-xs: 4px;
+  --openbot-radius-sm: 6px;
+  --openbot-radius-md: 8px;
+  --openbot-radius-card: 14px;
+  --openbot-radius-pill: 999px;
+
+  --openbot-icon-xs: 12px;
+  --openbot-icon-sm: 14px;
+  --openbot-icon-md: 16px;
+  --openbot-icon-lg: 20px;
+  --openbot-icon-stroke: 2;
+  --openbot-icon-stroke-lg: 1.5;
+
+  --openbot-control-xs: 24px;
+  --openbot-control-sm: 28px;
+  --openbot-control-md: 32px;
+  --openbot-control-lg: 36px;
+  --openbot-control-xl: 40px;
+
+  --openbot-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --openbot-duration-hover: 0ms;
+  --openbot-duration-fast: 120ms;
+  --openbot-duration-normal: 160ms;
+  --openbot-duration-slow: 200ms;
+  --openbot-layer-dropdown: 40;
+  --openbot-layer-popover: 60;
+  --openbot-layer-tooltip: 70;
+  --openbot-focus-ring: 0 0 0 1px var(--openbot-border-focus);
+
+  --openbot-text-on-accent: #ffffff;
+  --openbot-accent: #007cf7;
+}
+
+.library-root[data-scheme="dark"] {
+  color-scheme: dark;
+  --openbot-bg-canvas: #1a1a1a;
+  --openbot-bg-sheet: #141414;
+  --openbot-bg-sheet-inset: #101010;
+  --openbot-bg-surface: #212121;
+  --openbot-bg-surface-raised: #242424;
+  --openbot-bg-control: #212121;
+  --openbot-bg-control-hover: #242424;
+  --openbot-bg-control-active: #2a2a2a;
+  --openbot-bg-overlay: rgba(26, 26, 26, 0.92);
+  --openbot-border: rgba(255, 255, 255, 0.035);
+  --openbot-border-strong: rgba(255, 255, 255, 0.045);
+  --openbot-border-focus: #979797;
+  --openbot-text-primary: #ffffff;
+  --openbot-text-secondary: #dcdcdc;
+  --openbot-text-muted: #979797;
+  --openbot-text-dim: #6a6a6a;
+  --openbot-text-placeholder: #bfbfbf;
+  --openbot-text-on-light: #141414;
+  --openbot-surface-light: #f0f0f0;
+  --openbot-accent-hover: #1f8fff;
+  --openbot-accent-text: #42a0ff;
+  --openbot-accent-soft: rgba(0, 124, 247, 0.16);
+  --openbot-accent-strong: rgba(0, 124, 247, 0.34);
+  --openbot-danger-text: #ff6069;
+  --openbot-danger-soft: rgba(253, 47, 59, 0.16);
+  --openbot-danger-soft-hover: rgba(253, 47, 59, 0.28);
+  --openbot-danger-focus: rgba(253, 47, 59, 0.4);
+  --openbot-danger: #fd2f3b;
+  --openbot-danger-border: rgba(253, 47, 59, 0.5);
+  --openbot-hover: rgba(255, 255, 255, 0.06);
+  --openbot-shadow-ring: rgba(228, 228, 228, 0.04);
+  --openbot-shadow-popover-ambient: rgba(0, 0, 0, 0.1);
+  --openbot-shadow-menu: rgba(0, 0, 0, 0.45);
+  --openbot-file-default: #42a0ff;
+  --openbot-file-default-soft: rgba(0, 124, 247, 0.14);
+  --openbot-file-blue: #74b9ff;
+  --openbot-file-blue-soft: rgba(116, 185, 255, 0.14);
+  --openbot-file-yellow: #ff9412;
+  --openbot-file-yellow-soft: rgba(255, 148, 18, 0.12);
+  --openbot-file-orange: #f0a06a;
+  --openbot-file-orange-soft: rgba(240, 160, 106, 0.14);
+  --openbot-file-teal: #6bc7d9;
+  --openbot-file-teal-soft: rgba(107, 199, 217, 0.14);
+  --openbot-file-green: #31cf76;
+  --openbot-file-green-soft: rgba(49, 207, 118, 0.12);
+  --openbot-file-red: #fd2f3b;
+  --openbot-file-red-soft: rgba(253, 47, 59, 0.16);
+  --openbot-file-pink: #d98ac9;
+  --openbot-file-pink-soft: rgba(217, 138, 201, 0.14);
+}
+
+.library-root[data-scheme="light"] {
+  color-scheme: light;
+  --openbot-bg-canvas: #f5f5f6;
+  --openbot-bg-sheet: #ffffff;
+  --openbot-bg-sheet-inset: #f0f0f2;
+  --openbot-bg-surface: #ffffff;
+  --openbot-bg-surface-raised: #fcfcfc;
+  --openbot-bg-control: #ffffff;
+  --openbot-bg-control-hover: #f0f0f2;
+  --openbot-bg-control-active: #e8e8eb;
+  --openbot-bg-overlay: rgba(245, 245, 246, 0.92);
+  --openbot-border: rgba(20, 20, 20, 0.07);
+  --openbot-border-strong: rgba(20, 20, 20, 0.1);
+  --openbot-border-focus: #6b6b70;
+  --openbot-text-primary: #141414;
+  --openbot-text-secondary: #3a3a3c;
+  --openbot-text-muted: #6b6b70;
+  --openbot-text-dim: #8e8e93;
+  --openbot-text-placeholder: #8e8e93;
+  --openbot-text-on-light: #141414;
+  --openbot-surface-light: #f0f0f0;
+  --openbot-accent-hover: #006ad4;
+  --openbot-accent-text: #0064c8;
+  --openbot-accent-soft: rgba(0, 124, 247, 0.12);
+  --openbot-accent-strong: rgba(0, 124, 247, 0.26);
+  --openbot-danger-text: #c0141d;
+  --openbot-danger-soft: rgba(232, 34, 45, 0.12);
+  --openbot-danger-soft-hover: rgba(232, 34, 45, 0.2);
+  --openbot-danger-focus: rgba(232, 34, 45, 0.3);
+  --openbot-danger: #e8222d;
+  --openbot-danger-border: rgba(232, 34, 45, 0.45);
+  --openbot-hover: rgba(20, 20, 20, 0.05);
+  --openbot-shadow-ring: rgba(20, 20, 20, 0.04);
+  --openbot-shadow-popover-ambient: rgba(0, 0, 0, 0.1);
+  --openbot-shadow-menu: rgba(0, 0, 0, 0.18);
+  --openbot-file-default: #0064c8;
+  --openbot-file-default-soft: rgba(0, 124, 247, 0.12);
+  --openbot-file-blue: #1a66c4;
+  --openbot-file-blue-soft: rgba(31, 111, 209, 0.12);
+  --openbot-file-yellow: #9c5200;
+  --openbot-file-yellow-soft: rgba(240, 138, 0, 0.14);
+  --openbot-file-orange: #a8521a;
+  --openbot-file-orange-soft: rgba(181, 90, 31, 0.12);
+  --openbot-file-teal: #127589;
+  --openbot-file-teal-soft: rgba(22, 132, 155, 0.12);
+  --openbot-file-green: #187a41;
+  --openbot-file-green-soft: rgba(31, 168, 90, 0.12);
+  --openbot-file-red: #c0141d;
+  --openbot-file-red-soft: rgba(232, 34, 45, 0.12);
+  --openbot-file-pink: #a3478f;
+  --openbot-file-pink-soft: rgba(163, 71, 143, 0.12);
+}
+
+/* The page and its portaled menus read as OpenBot: its type, its canvas. */
+.library-root {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  background: var(--openbot-bg-canvas);
+  color: var(--openbot-text-primary);
+  font-family: var(--openbot-font-sans);
+  font-size: var(--openbot-text-md);
+  line-height: var(--openbot-leading-md);
+}
+.library-root *, .library-root *::before, .library-root *::after { box-sizing: border-box; }
+.library-root button { font: inherit; }
