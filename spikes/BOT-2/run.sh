@@ -5,16 +5,16 @@
 #
 #   spikes/BOT-2/run.sh [--checkout DIR] [--path /] [--thread-title TITLE]
 #                       [--out FILE.png] [--ref REF.png] [--viewport 1440x900]
-#                       [--no-install] [--no-seed] [--down]
+#                       [--no-install] [--down]
 #
 #   --checkout DIR     plugin checkout to install (default: this repo)
-#   --path P           page path on the dev instance (default /; plugin pages are
-#                      /plugins/bots-sidebar/..., thread views /projects/<p>/threads/<t>)
-#   --thread-title T   open the seeded thread with this title instead of --path
+#   --path P           page path on the dev instance (default /). With --thread-title,
+#                      {thread} and {project} in P become that thread's ids, e.g.
+#                      /plugins/bot3/transcript/{thread}
+#   --thread-title T   a seeded thread: with no --path, open its thread view
 #   --out FILE         PNG to write (default $BOT2_ROOT/shots/page.png)
 #   --ref FILE         reference PNG; prints compare.py's JSON and writes FILE.diff.png
 #   --no-install       reuse the plugin already installed
-#   --no-seed          skip the synthetic bots and threads (for plugins other than this one)
 #   --down             stop the dev instance afterwards (the browser always closes)
 # Env: BOT2_ROOT (/dev/shm/$USER/BOT-2), BOT2_PORT (47331), BOT2_BROWSER_MACHINE
 # (machine the headless browser runs on; default this host's name). Run it from a
@@ -25,7 +25,7 @@ umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 export BOT2_ROOT=${BOT2_ROOT:-/dev/shm/$USER/BOT-2}
 export BOT2_PORT=${BOT2_PORT:-47331}
-CHECKOUT=$(cd "$HERE/../.." && pwd); PAGE=/; TITLE=""; OUT=""; REF=""; VIEW=1440x900; INSTALL=1; SEED=1; DOWN=0
+CHECKOUT=$(cd "$HERE/../.." && pwd); PAGE=/; TITLE=""; OUT=""; REF=""; VIEW=1440x900; INSTALL=1; DOWN=0
 while [ $# -gt 0 ]; do case "$1" in
   --checkout) CHECKOUT=$(cd "$2" && pwd); shift 2;;
   --path) PAGE=$2; shift 2;;
@@ -34,9 +34,8 @@ while [ $# -gt 0 ]; do case "$1" in
   --ref) REF=$2; shift 2;;
   --viewport) VIEW=$2; shift 2;;
   --no-install) INSTALL=0; shift;;
-  --no-seed) SEED=0; shift;;
   --down) DOWN=1; shift;;
-  *) sed -n '2,24p' "$0" >&2; exit 2;;
+  *) sed -n '2,25p' "$0" >&2; exit 2;;
 esac; done
 OUT=${OUT:-$BOT2_ROOT/shots/page.png}
 mkdir -p "$(dirname "$OUT")"; OUT=$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")
@@ -46,12 +45,15 @@ THREAD_ARGS=(); [ -n "${BOT2_THREAD:-}" ] && THREAD_ARGS=(--thread "$BOT2_THREAD
 
 "$HERE/dev.sh" up
 [ "$INSTALL" = 1 ] && "$HERE/dev.sh" install "$CHECKOUT"
-[ "$SEED" = 1 ] && "$HERE/seed.sh"
+"$HERE/seed.sh"
 
 if [ -n "$TITLE" ]; then
-  PAGE=$("$BOT2_ROOT/bin/tbb" thread list --json | node -e '
+  IDS=$("$BOT2_ROOT/bin/tbb" thread list --json | node -e '
     const j=JSON.parse(require("fs").readFileSync(0,"utf8")); const t=(j.threads||j).find(t=>t.title===process.argv[1]);
-    if(!t){console.error("no thread titled "+process.argv[1]);process.exit(1)} console.log("/projects/"+t.projectId+"/threads/"+t.id)' "$TITLE")
+    if(!t){console.error("no thread titled "+process.argv[1]);process.exit(1)} console.log(t.projectId+" "+t.id)' "$TITLE")
+  PROJ=${IDS% *}; TID=${IDS#* }
+  [ "$PAGE" = / ] && PAGE=/projects/{project}/threads/{thread}
+  PAGE=${PAGE//\{project\}/$PROJ}; PAGE=${PAGE//\{thread\}/$TID}
 fi
 
 OPEN=$(bb browser-automation open --backend local --headless --machine "$MACHINE" "${THREAD_ARGS[@]}" --json)
