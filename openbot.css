@@ -173,15 +173,15 @@
 .ob-chat-row[aria-current="page"] { background: var(--ob-bg-surface); color: var(--ob-text-primary); }
 
 /* ---- Phone widths: OpenBot mobile rows (apps/mobile/DESIGN.md, Home chat rows) ---- */
-.ob[data-compact] .agent-row { --agent-row-avatar-size: 60px; height: auto; min-height: 68px; gap: 12px; padding: 8px 12px 8px 8px; width: 100%; margin-inline: 0; }
-.ob[data-compact] .agent-row-title strong { font-size: 17.5px; line-height: 22px; font-weight: 600; }
+.ob[data-compact] .agent-row { --agent-row-avatar-size: 48px; height: auto; min-height: 60px; gap: 10px; padding: 8px 12px 8px 8px; width: 100%; margin-inline: 0; }
+.ob[data-compact] .agent-row-title strong { font-size: 16.5px; line-height: 22px; font-weight: 600; }
 .ob[data-compact] .agent-row-preview { font-size: 15.5px; line-height: 20px; }
 .ob[data-compact] .agent-role-badge { font-size: 15.5px; height: auto; border: 0; background: none; padding: 0; color: var(--ob-text-muted); }
 .ob[data-compact] .ob-thread-row { height: 44px; font-size: 16px; }
 .ob[data-compact] .ob-chat-row { min-height: 44px; font-size: 16px; }
 .ob[data-compact] .ob-section-toggle { height: 40px; }
 .ob[data-compact] .agent-row-new { top: 12px; width: 28px; height: 28px; }
-.ob[data-compact] .ob-empty { padding-left: 80px; }
+.ob[data-compact] .ob-empty { padding-left: 68px; }
 
 @media (prefers-reduced-motion: reduce) {
   .ob *, .ob *::before, .ob *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

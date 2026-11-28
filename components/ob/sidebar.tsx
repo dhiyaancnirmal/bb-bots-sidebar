@@ -78,7 +78,7 @@ function BotItem({ row, open, selected, activeThreadId, compact, onToggle, onOpe
     <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
         aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}. ${preview}`} onClick={() => onOpenBot(bot)}>
         <span className="agent-row-avatar">
-          <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.threads} idleVariant={0} selected={false} size={compact ? 60 : 46} />
+          <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.threads} idleVariant={0} selected={false} size={compact ? 48 : 46} />
           <StatusBadge status={row.status} unread={row.unread} />
         </span>
         <span className="agent-row-copy">

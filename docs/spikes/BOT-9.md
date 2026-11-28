@@ -20,29 +20,29 @@ BB server:
 Question: does BB restore tabs and their routes on relaunch, and can a plugin
 run `panel.newTab`?
 
-**Answer: neither matters for a top-level Bots tab, because BB's tabs are not
-top-level.** Cmd+T (`panel.newTab`) opens a tab in a thread's side panel, not a
-second app tab with its own route.
+**Plugin: no.** `PluginCommandContext` (SDK 0.6.79 declarations, read in full)
+has three members: `threadId`, `projectId` and `openPanel(options)`. A command
+cannot run a host action such as `panel.newTab`. `openPanel` opens one of the
+plugin's own panel components in the focused side panel. For navigation,
+`useBbNavigate().toPluginPanel(path, { subPath })` moves the current view to the
+plugin panel and has no new-tab option.
 
-Evidence, from the 0.6.157 host bundle and the pinned SDK declarations:
+**What Cmd+T does in the web build (BOT-2 dev instance, 0.6.157), observed:**
+Ctrl+T on a thread page opened a "New tab" in that thread's right side panel,
+beside the Info and Git tabs. After a reload the side panel came back with its
+tabs. The state is stored per thread in localStorage under
+`bb.thread.fixedPanelTabsState-<threadId>-1`, with a `lastUsedAt` stamp; the
+bundle expires entries after 14 days (`12096e5` ms). The route in the main area
+was reloaded from the URL, so a route restore comes from the URL, not from a
+tab.
 
-- `panel.newTab`, `panel.nextNewTabItem` and `panel.previousNewTabItem` sit in
-  the keybinding table with the other `panel.*` actions (side panel).
-- The tab state key is `bb.thread.fixedPanelTabsState`. The persisted entry
-  has a 14 day TTL (`12096e5` ms) and holds panel tab ids such as
-  `new-tab:new-tab:none` and `git-diff:git-diff:none`. Tab restore is therefore
-  per thread side panel, with a 14 day cutoff. A route is not restored by it.
-- `PluginCommandContext` carries `threadId`, `projectId` and `openPanel`. It
-  has nothing that runs a host action, so a plugin cannot invoke `panel.newTab`.
-- `useBbNavigate().toPluginPanel(path, { subPath })` is the one way a plugin
-  moves to its panel. It navigates the current view.
-
-Consequence for the plan in `docs/plan/plan.md`: Bots is a rail destination in
-the main view, not a second app tab. Dhiyaan can still keep a second BB window on
-the Bots rail icon by hand (BOT-6).
-No code depends on this. I did not drive Cmd+T in the dev instance; the
-statements above come from the bundle and declarations, not from a recorded
-relaunch.
+**Not verified here:** whether the Mac desktop shell's top-level tabs (the ones
+BOT-6 saw in Devin Desktop and in bb.app's File > New Tab) restore their routes
+after a relaunch. Dahj has no desktop shell, so I could only drive the web build,
+where Cmd+T gave a side-panel tab. The coordinator should check
+the desktop relaunch once on the Mac. BOT-6's conclusion stands until then:
+Bots is a nav panel that the user opens in a second tab or window by hand.
+Nothing in slice 1 depends on the answer.
 
 ## Mobile
 
@@ -81,13 +81,37 @@ python3 -I spikes/BOT-9/side-by-side.py OURS.png REF.png OUT.png --ours-box x,y,
 
 ## Known differences
 
+- The header pair shows our active tab truncated ("Plan the empty…") where
+  OpenBot shows the full title. Both use OpenBot's 140 px tab width; the reference
+  has fewer tabs and more room.
 - The avatar art is Tobi's `BotIcon`, not OpenBot's Bloub shapes.
 - The Bots section header has a "+" (create bot or project). OpenBot's sidebar
   has none, because its bot creation lives elsewhere.
 - The bot page shows no OpenBot per-thread chrome (model and harness picker,
   switch markers, skills). Those are later slices.
-- On the dev instance a message cannot be sent from the composer: no model is
-  configured there, so the send button stays disabled. Starting a conversation
-  is covered by `tests/bot-page.test.tsx` (the page calls `conversation_create`
-  with the composer's request) and by the server tests that call
-  `conversation_create` against the SDK fake host.
+- Mobile entry: Bots is reached from the rail icon. There is no "open Bots"
+  control in the Home list's section header.
+- Dark theme is not checked.
+
+## Start a conversation, checked live
+
+In the dev instance: Bots panel, Lyra, picked Demo 1 (the scripted ACP agent) in
+the composer, typed a message, Enter. The page created thread `thr_ksh2yhhkkd`
+through `conversation_create`, opened it, and the thread appeared under Lyra in
+the panel sidebar and in the Home sidebar (frames `e5-panel-after.png` and
+`e5-home-after.png`). The agent turn itself failed with MODULE_NOT_FOUND: the
+dev instance's ACP provider still points at a deleted BOT-3 worktree path. That is a
+dev-instance seed problem, not the plugin's.
+
+## Reference setup
+
+`spikes/BOT-9/reference/sidebar.html` loads OpenBot's real CSS, which is not in
+this repo (PolyForm Noncommercial). To rebuild the reference frames:
+
+1. Clone `github.com/nightly-labs/openbot` under `/dev/shm/dnirmal/`.
+2. In an empty serving folder, copy `sidebar.html` and add symlinks: `ob` to the
+   clone's `packages` folder, `app-shell.css` to
+   `src/renderer/src/styles/app-shell.css`, and `inter.woff2` to BB's Inter
+   Variable file (from the dev instance's `bb-app` assets).
+3. Serve it with `python3 -m http.server --bind 127.0.0.1 <port>`, open
+   `sidebar.html` (add `?phone` for the 390 px layout) and screenshot it.
