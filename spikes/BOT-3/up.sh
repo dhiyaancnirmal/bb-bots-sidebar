@@ -7,6 +7,9 @@
 set -euo pipefail
 umask 077
 ROOT=${BOT3_ROOT:-/dev/shm/$USER/BOT-3}
+# Parallel spikes share this machine: give each its own port pair (BOT3_PORT, BOT3_PORT+1).
+PORT=${BOT3_PORT:-47301}
+HPORT=$((PORT + 1))
 NODE=${NODE:-$HOME/.local/opt/node/bin/node}
 mkdir -p "$ROOT"/{data,logs,home,pkg,bbapp,bin}
 
@@ -20,15 +23,15 @@ start)
   cat > "$ROOT/bin/tbb" <<EOF
 #!/bin/bash
 exec env -u BB_THREAD_ID -u BB_PROJECT_ID -u BB_ENVIRONMENT_ID -u BB_CLI -u BB_THREAD_STORAGE \\
-  BB_SERVER_URL=http://127.0.0.1:47301 BB_HOST_DAEMON_PORT=47302 HOME=$ROOT/home \\
+  BB_SERVER_URL=http://127.0.0.1:$PORT BB_HOST_DAEMON_PORT=$HPORT HOME=$ROOT/home \\
   $NODE $ROOT/bbapp/node_modules/bb-app/dist/bb.js "\$@"
 EOF
   chmod 700 "$ROOT/bin/tbb"
   env HOME="$ROOT/home" taskset -c 0-15 nohup "$NODE" "$ROOT/bbapp/node_modules/bb-app/dist/bb-app.js" \
-    --data-dir "$ROOT/data" --server-bind-host 127.0.0.1 --server-port 47301 --host-daemon-port 47302 \
+    --data-dir "$ROOT/data" --server-bind-host 127.0.0.1 --server-port $PORT --host-daemon-port $HPORT \
     --no-in-app-updates --bundled > "$ROOT/logs/server.log" 2>&1 &
   echo $! > "$ROOT/logs/server.pid"
-  echo "server pid $(cat "$ROOT/logs/server.pid"); app http://127.0.0.1:47301; CLI: $ROOT/bin/tbb"
+  echo "server pid $(cat "$ROOT/logs/server.pid"); app http://127.0.0.1:$PORT; CLI: $ROOT/bin/tbb"
   ;;
 stop)
   kill "$(cat "$ROOT/logs/server.pid")"

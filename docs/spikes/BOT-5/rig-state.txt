@@ -1,0 +1,21 @@
+# Rig state after the runs (synthetic bots, projects and threads)
+
+## bb bots list
+Xena main= thr_gb5mdry6kh owned= ['Handoff demo'] joined= []
+Yuri main= thr_d8r66tqvfk owned= [] joined= ['Handoff demo', 'Handoff demo 2']
+
+## threadOrder and bindings
+Xena threadOrder= None
+Yuri threadOrder= ['thr_d8r66tqvfk', 'thr_qg62aiuzkj', 'thr_9ymy9s5f44', 'thr_adngfjdbs8', 'thr_qyk7p4fdcd', 'thr_zezibtwecq', 'thr_xmvababbzt']
+bot_threads: [('thr_9ymy9s5f44', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_d8r66tqvfk', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_gb5mdry6kh', 'bot_35fdec0dbdce4797bff3f63fecbeebd3'), ('thr_pfe8ya6x6u', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_qg62aiuzkj', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_qyk7p4fdcd', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_r2n6sff525', 'bot_35fdec0dbdce4797bff3f63fecbeebd3'), ('thr_s39zsuhs8e', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_uv49928uvp', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_xmvababbzt', 'bot_66d6853b32544a738b7204a3f93d0f14'), ('thr_zezibtwecq', 'bot_66d6853b32544a738b7204a3f93d0f14')]
+
+## thread fields (parent, source, originKind, originPluginId)
+{'id': 'thr_pfe8ya6x6u', 'providerId': 'acp-alpha', 'parentThreadId': None, 'sourceThreadId': None, 'originKind': None, 'originPluginId': None}
+{'id': 'thr_mmjrh683gb', 'providerId': 'acp-beta', 'parentThreadId': None, 'sourceThreadId': None, 'originKind': None, 'originPluginId': None}
+{'id': 'thr_s39zsuhs8e', 'providerId': 'acp-beta', 'parentThreadId': None, 'sourceThreadId': None, 'originKind': None, 'originPluginId': None}
+{'id': 'thr_qg62aiuzkj', 'providerId': 'acp-beta', 'parentThreadId': None, 'sourceThreadId': None, 'originKind': None, 'originPluginId': 'bot5'}
+{'id': 'thr_d8r66tqvfk', 'providerId': 'acp-alpha', 'parentThreadId': None, 'sourceThreadId': None, 'originKind': None, 'originPluginId': 'bot5'}
+
+## sourceThreadId errors
+--link source: HTTP 400: sourceThreadId requires an originKind
+--link fork:   HTTP 400: Cannot fork: source has no active session to clone

@@ -1,0 +1,31 @@
+# What the Beta agent received (rig, first switch). Total 41528 characters.
+# BB's system block is the first 11918 characters (skipped here); the handoff starts after it.
+
+Continue from @thread:thr_9ymy9s5f44
+
+Continue this conversation in a new harness.
+This conversation switched from acp-alpha to acp-beta (manual). Its earlier turns ran in thread @thread:thr_9ymy9s5f44.
+Previous conversation excerpts. Current profile and developer instructions take precedence. Do not repeat completed work.
+Omitted details remain available: run `bb thread log thr_9ymy9s5f44 --message <ref>` with a message ref below. Excerpts are not a complete summary.
+--- recent messages ---
+
+[message thr_9ymy9s5f44:assistant:kind:assistant|turn:da803b1b82-t18|parent:root|item:da803b1b82-i18]
+[2026-11-28T08:56:22.207Z] assistant:
+**Alpha** answers at length. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer. This is filler for a long made-up answer.
+
+[... 27110 characters cut ...]
+
+a long made-up question. User filler sentence for a long made-up question. User filler sentence for a long made-up question. User fill
+[... omitted; read it with bb thread log thr_9ymy9s5f44 --message thr_9ymy9s5f44:user-seed:150 ...]
+User filler sentence for a long made-up question. User filler sentence for a long made-up question. User filler sentence for a long made-up question. User filler sentence for a long made-up question. User filler sentence for a long made-up question.
+
+--- captured work steps ---
+
+Captured work steps are unavailable.
+
+More history is available in @thread:thr_9ymy9s5f44.
+
+--- end previous transcript ---
+
+--- current message ---
+Which code word was given in turn 1?
