@@ -7,8 +7,8 @@ Dhiyaan's own BB plugin for persistent bots that looks and feels like OpenBot's 
 ## Shape
 
 - Home stays BB's normal coding-agent view.
-- Bots get their own tab, and their own window if the desktop shell allows it. Devin Desktop is the reference for the tab and window split. Inside it, copy OpenBot's bot surfaces directly.
-- The sidebar can show bots and normal threads together, OpenBot style: bot rows with their threads inline. Never the split Tobi's has, with bots on top and chats squeezed into a bottom panel.
+- Bots get their own tab, as in Devin Desktop: Home in the first tab for coding agents, Bots in the second. A plugin can't open a BB window (BOT-6), so Bots is a nav panel the user opens in a second BB tab (Cmd+T). Inside it, copy OpenBot's bot surfaces directly.
+- BB's Home sidebar shows bots and normal threads together, OpenBot style: bot rows with their threads inline. Never the split Tobi's has, with bots on top and chats squeezed into a bottom panel. This takes the exclusive thread list slot, so build it in the dev instance (BOT-2).
 - The Library is a separate plugin (BOT-10).
 - Keep the inbox: the org plugin's Queue page. Its links get fixed separately (BOT-11).
 - Skip OpenBot's Workflows and Usage tabs. The Threads view is low priority.

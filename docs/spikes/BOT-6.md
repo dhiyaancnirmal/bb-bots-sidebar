@@ -9,6 +9,26 @@ A user can open a second BB window by hand and go to the plugin page there. Use
 a Bots nav panel: a rail destination with its own sidebar, the same shape as
 Devin's Bots.
 
+**Correction (coordinator, 2026-11-28, after Dhiyaan's answer).** Devin's split
+is a tab, not a window. Devin has browser-style tabs in its title bar. Dhiyaan
+keeps two of them: Home first, for coding sessions, and Bots second. A new tab
+(the "+" button) opens at Home. Each tab has its own rail and sidebar, so the
+Home tab shows Sessions and the Bots tab shows the bot list. Checked with Cua
+Driver: two tabs labelled "Bots" and "Home" in one 840 × 973 window.
+
+BB has tabs too. File > New Tab (Cmd+T, command `panel.newTab`) and Reopen
+Closed Tab (Cmd+Shift+T) open panel tabs at the default page. The app SDK's
+`navigate` can open a plugin panel, a thread or a split, but it has no
+new-tab option. So the Devin shape maps to BB this way: the user opens a
+second tab once and points it at the Bots panel. Still open: whether BB
+restores tabs and their routes on relaunch, and whether a plugin can run
+`panel.newTab`.
+
+The sidebar that shows bots and normal threads together is BB's Home sidebar
+(Dhiyaan, 2026-11-28), not the Bots panel's. That needs the exclusive thread
+list slot, as Tobi's plugin uses it, so it must be tried in BOT-2's dev
+instance first.
+
 Checked 2026-11-28 on the Mac: Devin Desktop 1.141.2, bb.app 0.50.1, host
 plugin SDK 0.6.157 (`bb plugin types --check` in this repo reports
 "host is 0.6.157"). The repo still pins SDK 0.6.79.
