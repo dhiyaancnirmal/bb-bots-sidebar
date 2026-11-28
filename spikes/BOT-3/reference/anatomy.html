@@ -1,0 +1,57 @@
+<!doctype html>
+<html data-openbot-color-scheme="dark" lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenBot anatomy (reference)</title>
+<link rel="stylesheet" href="ob/brand/src/tokens.css">
+<link rel="stylesheet" href="ob/ui/src/styles/primitives.css">
+<link rel="stylesheet" href="ob/ui/src/features/conversation/styles/messages.css">
+<link rel="stylesheet" href="ob/ui/src/features/conversation/styles/message-content.css">
+<link rel="stylesheet" href="ob/ui/src/features/conversation/styles/timeline.css">
+<style>
+  html, body { margin: 0; background: var(--openbot-bg-canvas); color: var(--openbot-text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", sans-serif; font-size: 14px; }
+  .stage { width: 860px; margin: 0 auto; padding: 12px 0 24px; }
+  .row { padding-top: var(--openbot-chat-entry-gap); }
+  .chat-action-marker { display: flex; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="row">
+    <div class="message-entry message-entry-user">
+      <div class="ui-message" data-align="end"><div class="ui-message-content">
+        <div class="message-shell"><div class="ui-bubble ui-bubble-variant-secondary" data-align="end" data-author="user"><div class="ui-bubble-content"><p class="message-copy">Please add a farewell helper to the greeter.</p></div></div></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="row">
+    <div class="message-entry message-entry-agent">
+      <div class="ui-message"><div class="ui-message-content">
+        <div class="message-shell"><div class="ui-bubble ui-bubble-variant-muted" data-author="assistant"><div class="ui-bubble-content"><div class="message-markdown"><p>Hello from <strong>Alpha</strong>. Here is a short plan:</p><ol><li>Read the <code>greeter</code> module</li><li>Add a <code>farewell</code> helper</li></ol></div></div></div></div>
+      </div></div>
+    </div>
+  </div>
+  <!-- manual switch -->
+  <div class="row">
+    <div class="ui-marker chat-action-marker chat-action-marker-model-switch" role="group" aria-label="Switched to Beta Agent · Demo 2">
+      <div class="chat-action-marker-summary"><span class="ui-marker-content chat-action-marker-content"><span class="chat-action-marker-label">Switched to Beta Agent</span><time class="chat-action-marker-time" datetime="2026-11-28T10:42:00Z">5:42 AM</time></span></div>
+    </div>
+  </div>
+  <div class="row" style="padding-top: var(--openbot-chat-marker-gap)">
+    <div class="message-entry message-entry-user"><div class="ui-message" data-align="end"><div class="ui-message-content"><div class="message-shell"><div class="ui-bubble ui-bubble-variant-secondary" data-align="end" data-author="user"><div class="ui-bubble-content"><p class="message-copy">Now cover it with a test.</p></div></div></div></div></div></div>
+  </div>
+  <div class="row">
+    <div class="message-entry message-entry-agent"><div class="ui-message"><div class="ui-message-content"><div class="message-shell"><div class="ui-bubble ui-bubble-variant-muted" data-author="assistant"><div class="ui-bubble-content"><div class="message-markdown"><p>Hello from <strong>Beta</strong>. Added the test.</p></div></div></div></div></div></div></div>
+  </div>
+  <!-- automatic switch -->
+  <div class="row">
+    <div class="ui-marker chat-action-marker chat-action-marker-model-switch" role="group" aria-label="Usage limit reached. Switched to Gamma Agent">
+      <div class="chat-action-marker-summary"><span class="ui-marker-content chat-action-marker-content"><span class="chat-action-marker-label">Usage limit reached. Switched to Gamma Agent.</span><time class="chat-action-marker-time" datetime="2026-11-28T10:51:00Z">5:51 AM</time></span></div>
+    </div>
+  </div>
+  <div class="row" style="padding-top: var(--openbot-chat-marker-gap)">
+    <div class="message-entry message-entry-agent"><div class="ui-message"><div class="ui-message-content"><div class="message-shell"><div class="ui-bubble ui-bubble-variant-muted" data-author="assistant"><div class="ui-bubble-content"><div class="message-markdown"><p>Hello from <strong>Gamma</strong>. Continuing from the handoff.</p></div></div></div></div></div></div></div>
+  </div>
+</div>
+</body></html>

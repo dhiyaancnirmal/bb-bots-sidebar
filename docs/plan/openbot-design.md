@@ -461,7 +461,7 @@ Messages:
 - Chat entry gap is `--openbot-space-3` (12px).
 - Branch dividers and markers are centered in the message flow.
 - Chat marker width is `min(var(--openbot-chat-marker-width), calc(100% - var(--openbot-space-6)))`; marker height 24px, maximum width token 680px, font 13px/18px, muted color.
-- Marker content gap is `--openbot-space-1` (4px); label/time do not wrap; unavailable/context-reset/model-switch/channel-change labels get 4px inline-end padding.
+- Marker content gap is `--openbot-space-1` (4px); label/time do not wrap; unavailable/context-reset/model-switch/channel-change labels get 6px inline-end padding (`--openbot-space-1-5`).
 - Marker history open/close values: open 340ms with `cubic-bezier(0.4, 0, 0.2, 1)`; close 200ms with `cubic-bezier(0.32, 0.08, 0.24, 1)`; lift 170ms; fade 22px; entry 260ms; stagger 60ms (`messages.css`).
 
 Thread tabs:
