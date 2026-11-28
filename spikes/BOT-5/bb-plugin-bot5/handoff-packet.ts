@@ -90,8 +90,17 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   ].join("\n");
   if (header.length > HEADER_CHARACTERS) throw new Error("The handoff header exceeds its budget.");
 
-  // Newest first, like OpenBot's history pages.
-  const newest = [...messages].reverse();
+  // Newest first, like OpenBot's history pages. OpenBot reads only until about
+  // 28,000 characters (recent + older budgets) are in hand; older messages are
+  // reachable through the pointer, not through the packet.
+  const newest: HandoffMessage[] = [];
+  let windowSize = 0;
+  for (const m of [...messages].reverse()) {
+    newest.push(m);
+    windowSize += Math.min(render(m).length, RECENT_CHARACTERS / 2);
+    if (windowSize >= RECENT_CHARACTERS + OLDER_CHARACTERS) break;
+  }
+  const windowed = new Set(newest.map(key));
   const latest = (["user", "assistant"] as const)
     .map((author) => newest.find((m) => m.author === author))
     .filter((m): m is HandoffMessage => m !== undefined);
@@ -138,7 +147,7 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
     spare -= expanded.length - previous.length;
   }
 
-  const recentText = messages.flatMap((m) => (kept.has(key(m)) ? [kept.get(key(m))!] : [])).join("\n\n");
+  const recentText = messages.filter((m) => windowed.has(key(m))).flatMap((m) => (kept.has(key(m)) ? [kept.get(key(m))!] : [])).join("\n\n");
   const packet = [
     header,
     recentText,
@@ -146,7 +155,7 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
     ...(older.length ? [...older].reverse() : ["None."]),
     "--- captured work steps ---",
     ...(stepLines.length ? stepLines : ["Captured work steps are unavailable."]),
-    ...(older.length || messages.some((m) => !kept.has(key(m))) ? [`More history is available in @thread:${options.sourceThreadId}.`] : []),
+    ...(older.length || messages.length > newest.length || messages.some((m) => !kept.has(key(m))) ? [`More history is available in @thread:${options.sourceThreadId}.`] : []),
     HANDOFF_END,
   ].join("\n\n");
   if (packet.length > HANDOFF_CHARACTERS) throw new Error("The history handoff exceeds its character budget.");
@@ -169,7 +178,9 @@ export function buildHandoffPrompt(packet: string, sourceThreadId: string, userM
 export interface TimelineRow {
   id: string;
   kind: string;
-  seq?: number;
+  /** The message's seq in its thread: what `bb thread log --message <seq>` and `#msg=` take. */
+  messageSeq?: number;
+  sourceSeqEnd?: number;
   createdAt: number | string;
   role?: "user" | "assistant";
   text?: string;
@@ -209,7 +220,7 @@ export function adaptTimeline(threadId: string, rows: readonly TimelineRow[]): H
       for (const child of row.children ?? []) visit(child, true);
     } else if (row.kind === "conversation" && row.text?.trim() && row.role) {
       const text = row.role === "user" ? stripHandoff(row.text.trim()) : row.text.trim();
-      if (text) out.push({ threadId, ref: String(row.seq ?? row.id), createdAt: iso(row.createdAt), author: row.role, text });
+      if (text) out.push({ threadId, ref: String(row.messageSeq ?? row.sourceSeqEnd ?? row.id), createdAt: iso(row.createdAt), author: row.role, text });
     } else if (row.kind === "work" && inTurn) {
       const label = row.presentation?.label?.completed ?? row.presentation?.label?.pending ?? "work";
       const line = `- ${label}${row.presentation?.title ? `: ${row.presentation.title}` : ""}`;

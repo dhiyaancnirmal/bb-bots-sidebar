@@ -56,6 +56,12 @@ describe("renderHandoffPacket", () => {
   });
 });
 
+it("reads only the newest ~28,000 characters, as OpenBot does", () => {
+  const packet = renderHandoffPacket(conversation(200, 1_500), opts)!;
+  expect(packet).not.toContain("message 1 x"); // the oldest never enters the window
+  expect(packet).toContain("More history is available");
+});
+
 describe("buildHandoffPrompt", () => {
   it("starts with BB's own handoff line so BB and the bot router recognise it", () => {
     const prompt = buildHandoffPrompt("PACKET", SRC, "What next?");
@@ -67,9 +73,9 @@ describe("buildHandoffPrompt", () => {
 describe("adaptTimeline", () => {
   it("flattens turn rows, keeps conversation text and folds work calls into steps", () => {
     const rows = [
-      { id: "r1", kind: "conversation", seq: 3, createdAt: 1, role: "user" as const, text: "hello" },
+      { id: "r1", kind: "conversation", messageSeq: 3, createdAt: 1, role: "user" as const, text: "hello" },
       { id: "t1", kind: "turn", createdAt: 2, children: [{ id: "w1", kind: "work", createdAt: 2, presentation: { label: { completed: "Ran" }, title: "npm test" } }] },
-      { id: "r2", kind: "conversation", seq: 9, createdAt: 3, role: "assistant" as const, text: "done" },
+      { id: "r2", kind: "conversation", messageSeq: 9, createdAt: 3, role: "assistant" as const, text: "done" },
       { id: "s1", kind: "system", createdAt: 0 },
     ];
     const messages = adaptTimeline("thr_t", rows);

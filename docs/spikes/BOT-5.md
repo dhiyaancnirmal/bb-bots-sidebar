@@ -14,8 +14,8 @@
 | What does the new thread receive? | The first message as written, after BB's own system block. Nothing else. | Echo agent dump, below. |
 | Can a plugin add a structural link? | **No.** `sourceThreadId` alone is rejected (`HTTP 400: sourceThreadId requires an originKind`). With `originKind: "fork"` it is rejected too (`Cannot fork: source has no active session to clone`): a fork clones the source's provider session, so it cannot cross harnesses. | `bb bot5 switch --link source` and `--link fork`. |
 | Does Tobi's `routeNewThread` keep a handoff with its bot? | **Yes**, for the native text and for plugin-spawned handoffs, with one gap (below). | Rig runs below, with a discriminating setup and two negative controls. |
-| Does OpenBot's builder port? | Yes. Same 32,000 budget, 24,000 recent, 4,000 older (600-character excerpts), 2,000 work steps, 2,000 header. | `handoff-packet.ts`, 10 tests. |
-| Real Claude to Codex? | **Yes**, on the live server: Haiku 5.5 to GPT-6.2-Sol, with the history carried. | Live demo below. |
+| Does OpenBot's builder port? | Yes. Same 32,000 budget, 24,000 recent, 4,000 older (600-character excerpts), 2,000 work steps, 2,000 header. | `handoff-packet.ts`, 11 tests. |
+| Real Claude to Codex? | **History: yes**, on the live server (Haiku 5.5 to GPT-6.2-Sol, answered from the packet). **Binding on that real pair: not shown**, because the bots plugin is not installed on live (`unknown plugin "bots-sidebar"`) and must not be. | Demos A and B below. |
 
 ## 1. The handoff path in BB
 
@@ -26,7 +26,7 @@ Source: the app bundle of `bb-app@0.50.1` (installed by BOT-3's `up.sh`; the cop
 - `Cp({draft, execution, seed, sendAt})` builds the request: `environment: {type: "reuse", environmentId}` (or `project-default`), `executionInputSources` (all `explicit`), `input`, `model`, `permissionMode`, `projectId`, `providerId`, `reasoningLevel`, optional `serviceTier` and `sendAt`, and `startedOnBehalfOf: null`. That is the whole link.
 - A fork, by contrast, sends `originKind: "fork"`, `sourceThreadId` and `sourceSeqEnd`.
 - The SDK's `threads.spawn` takes the same `CreateThreadRequest`, so a plugin can send exactly this request. `bb guide threads` says the same: a handoff is `bb thread spawn` with `--prompt 'Continue from @thread:ID ...'`.
-- The composer handle (`submit`, `setSelection`) can also start the native handoff from a plugin's own composer, but that sends the draft only. It cannot attach a packet any more than the user can.
+- The composer handle's `submit` and `setSelection` can start the native handoff from a plugin's own composer, as the picker does. The draft is what the user types, so it is a way to open BB's handoff, not to attach a plugin-built packet. (Not run.)
 
 The agent receives the first message verbatim. On the rig, an echo agent recorded the whole prompt: BB's system block (11,918 characters here, mostly the skills list) comes first, then `Continue from @thread:thr_pfe8ya6x6u` and the user's text. The mention is not expanded.
 
@@ -68,20 +68,21 @@ The link has no structural form, so **the plugin must store each switch itself**
 | Header | 2,000 | `HEADER_CHARACTERS` | same |
 | Recent messages | 24,000 (plus unused steps budget) | `RECENT_CHARACTERS` | same |
 | Older messages | 4,000, 600 characters each | `OLDER_CHARACTERS` | same |
+| Window read | newest messages until about 28,000 characters (recent + older) | `readHandoffHistory` | same; older ones are reachable only through the pointer |
 | Work steps | 2,000, 1,000 per entry | `STEPS_CHARACTERS` | same |
 | Latest user and assistant message | always kept, up to 8,000, then expanded with spare budget | yes | same |
 
 Differences, on purpose:
 
-- **Pointers.** OpenBot tells the next agent to call `history_read`. BB has no such tool, so every message carries a `[@thread:<id>#msg=<seq>]` label and cut text points at `bb thread log <id> --message <seq>`.
-- **Input.** `adaptTimeline` turns BB's `threads.timeline` rows into messages, and folds each turn's work calls into one-line steps (OpenBot reads captured provider work steps). The live demo driver maps the raw event log instead, because the live server must not get a plugin.
-- **Chains.** A switched thread's first message holds the previous packet. `stripHandoff` keeps only what the user typed, and the plugin walks `Continue from` links back (up to 8 threads), so packets never nest. Before this fix a switch of a switch produced a 30,589-character packet from a two-message thread; the walk gives 44 messages across 3 threads and a 29,943-character packet.
+- **Pointers.** OpenBot tells the next agent to call `history_read`. BB has no such tool, so every message carries a `[@thread:<id>#msg=<seq>]` label and cut text points at `bb thread log <id> --message <seq>`. `<seq>` is the timeline row's `messageSeq` (user and assistant rows both have it); `seq` does not exist, and a first draft that used the row `id` produced dead pointers. Checked: `bb thread log thr_9ymy9s5f44 --message 150` and `thr_d8r66tqvfk --message 9` print the right messages on the rig, and `--message 1`, `31`, `36` and `44` on the live Claude thread.
+- **Input.** `adaptTimeline` turns BB's `threads.timeline` rows into messages, and folds each turn's work calls into one-line steps (OpenBot reads captured provider work steps). Checked on a rig thread that ran real tool calls (BOT-3's `fake-acp-agent`): the packet's work log read `- Read file: greeter.ts` and `- Ran command: npm test`. Claude and Codex rows were not read through the SDK. The live demo driver maps the raw event log instead, because the live server must not get a plugin.
+- **Chains.** A switched thread's first message holds the previous packet. `stripHandoff` keeps only what the user typed, and the plugin walks `Continue from` links back (up to 8 threads), so packets never nest. Before this fix a switch of a switch produced a 30,589-character packet from a two-message thread; the walk gives 44 messages across 3 threads and a 26,857-character packet (after the 28,000-character window was added; 29,943 before).
 - **No secret redaction.** OpenBot calls `redactSecrets`, from its logging package. The plugin must add one before it ships.
 - **Order of text.** `Continue from @thread:<id>`, blank line, packet, then `--- current message ---` and the user's message. BB's own thread view shows the first message as written, packet included, so the bot page's renderer should hide the block (BOT-3 route 1 draws its own rows).
 
 What the packet cannot do: facts only in the oldest turns are cut. A made-up code word in turn 1 of a 24-turn thread did not survive (`OSPREY-11` absent from the 29,943 characters), as in OpenBot ("Excerpts are not a complete summary"). The pointer lets the agent fetch them. A bot's MEMORY.md is the right place for facts that must survive.
 
-Tests (`npx vitest run --config spikes/BOT-5/vitest.config.ts`, 10 pass): empty input, short thread kept whole, 120 messages of 1,500 characters stay within 32,000 and keep the newest, one 100,000-character message is cut with a pointer, no split surrogate pairs, the prompt starts with BB's line, chain stripping, no nesting, a chain stays within budget.
+Tests (`npx vitest run --config spikes/BOT-5/vitest.config.ts`, 11 pass): empty input, short thread kept whole, 120 messages of 1,500 characters stay within 32,000 and keep the newest, one 100,000-character message is cut with a pointer, no split surrogate pairs, the prompt starts with BB's line, chain stripping, no nesting, a chain stays within budget.
 
 ## 4. Demo A: rig, binding and chain (no credentials)
 
@@ -93,7 +94,7 @@ The rig is `bb-app@0.50.1` on `127.0.0.1:47351` with its own data dir (`BOT3_POR
 | switch 1 | `thr_qg62aiuzkj` | acp-beta | **Yuri** | `[thr_qg62aiuzkj, thr_9ymy9s5f44, …]` |
 | switch 2 (of the switch) | `thr_d8r66tqvfk` | acp-alpha | **Yuri** | `[thr_d8r66tqvfk, thr_qg62aiuzkj, thr_9ymy9s5f44, …]` |
 
-Switch 1: 40 source messages, packet 29,510 characters, first message 29,610. The echo agent received exactly 29,610 characters after BB's 11,918-character system block. New threads carry `parentThreadId: null`, `sourceThreadId: null`, `originKind: null`, `originPluginId: "bot5"`.
+Switch 1 (before the 28,000-character window was added): 40 source messages, packet 29,510 characters, first message 29,610. The echo agent received exactly 29,610 characters after BB's 11,918-character system block. New threads carry `parentThreadId: null`, `sourceThreadId: null`, `originKind: null`, `originPluginId: "bot5"`.
 
 ## 5. Demo B: real Claude to Codex, on the live server
 
@@ -104,9 +105,9 @@ A Claude thread and its switch, both made-up content, no tools, medium reasoning
 | Source | `thr_z7rx7u7diz` | claude-code, `claude-haiku-5-5` | 2 turns: code word KESTREL-31, ticket 4471, city Lisbon |
 | Switch | `thr_4xyzhkfe3f` | codex, `gpt-6.2-sol` | 4 source messages, packet 1,295 characters, first message 1,486 |
 
-Asked "What are the code word, the ticket number and the city from the earlier conversation?", the Codex thread answered: *"The code word is KESTREL-31, the ticket number is 4471, and the city is Lisbon."* That proves the history arrived across harnesses. Its fields: `parentThreadId: null`, `sourceThreadId: null`, `originKind: null`; its first message starts `Continue from @thread:thr_z7rx7u7diz`.
+The Codex thread ran no tool items (its event log holds one `agentMessage` item and nothing else). Asked "What are the code word, the ticket number and the city from the earlier conversation?", the Codex thread answered: *"The code word is KESTREL-31, the ticket number is 4471, and the city is Lisbon."* That proves the history arrived across harnesses. Its fields: `parentThreadId: null`, `sourceThreadId: null`, `originKind: null`; its first message starts `Continue from @thread:thr_z7rx7u7diz`.
 
-**Binding before and after on a real pair is not shown**, on purpose: the live server must not get the bots plugin, and the rig has no credentials. The two demos together cover it: binding and order on the rig with the same first-message shape the live switch used, and the harness change on live. Both live threads ran in the project's default environment, which is a worktree on the Mac, not on this machine.
+**Binding before and after on a real Claude to Codex pair is not shown.** The acceptance asks for it, but the bots plugin is not installed on the live server (`bb plugin rpc call bots-sidebar bots_list` there answers `unknown plugin`), the brief forbids installing it, and the rig has no credentials. So the evidence is split: binding and order on the rig (section 4, same first-message shape), and the harness change with history on live. The coordinator should rule whether that meets the line. Both live threads were created in the project's default environment, which is a worktree on the Mac, not on this machine; both environments report `destroyed` after archiving. I did not check the Mac's branch refs (`bb/bot-5-demo-switched-to-codex-thr_4xyzhkfe3f` was created).
 
 ## 6. What BOT-9 builds from this
 
@@ -118,10 +119,15 @@ Asked "What are the code word, the ticket number and the city from the earlier c
 
 ## Not settled
 
-- Streaming and real-provider timeline rows: the packet builder reads rows from the rig's ACP threads and from raw events on live. Claude and Codex `threads.timeline` rows (work-call labels) were not read through the SDK.
+- Real-provider timeline rows: the builder read `threads.timeline` rows from the rig's ACP threads, and raw events on live. Claude and Codex rows (work-call labels, commentary inside turns) were not read through the SDK.
 - The largest first message BB accepts: 30,023 characters went through the SDK and a 1,486-character file through `--prompt-file`. No limit was probed.
 - Automatic switches (a provider failing mid-turn) were not run.
-- A handoff started from BB's composer with a plugin-built packet: the composer handle takes a draft, so it should work, but I did not call it.
+- BB's own composer handoff on the rig: the web UI was not driven. The path is read from the bundle and reproduced with the same first-message shape through spawn.
+- The brief says the switch is "linked the way BB's composer handoff links threads". That link does not exist (section 1); the link has to be the plugin's own record plus the mention.
+
+## Evidence files
+
+`docs/spikes/BOT-5/`: `rig-switch-1.json`, `rig-switch-2.json` (the second is the first switch's successor, run before the chain fix), `live-switch.json`, `received-prompt-head.txt` (what the agent received, system block skipped), `rig-state.txt` (bots, order, bindings and thread fields after the runs). All content is synthetic.
 
 ## Reproduce
 
