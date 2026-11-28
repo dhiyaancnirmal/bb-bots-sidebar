@@ -67,6 +67,10 @@ existing conversation histories and track legacy home project IDs for compatibil
 
 # Bots sidebar UX contract
 
+> Superseded for the UI by `.bb/AGENTS.md` (BOT-9): the sidebar and pages now copy
+> OpenBot, and the hover-checkbox, drag, completion and section rules below are
+> not built in the new UI yet. The data and state contract above still holds.
+
 Preserve the approved interaction model below. An older source snapshot once
 reintroduced removed controls during development. Do not restore old snapshots
 or reintroduce hover toolbars when making unrelated changes.
