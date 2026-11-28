@@ -1,164 +1,106 @@
-import { useId } from "react";
-import type { BotAvatar } from "../lib/appearance";
-import { eyeFitTransform, shapePath } from "../lib/appearance";
+import { useEffect, useRef, useState } from "react";
+import type { BotAvatar as StoredBotAvatar } from "../lib/appearance";
+import { normalizeAvatar } from "../lib/appearance";
+import { usePrefersReducedMotion } from "./ui/hooks/use-media-query";
 
-/** Existing curious/happy/focused/sleepy paths are unchanged; extra faces are small SVG stand-ins. */
-export function Eyes({ expression }: { expression: BotAvatar["expression"] }) {
-  if (expression === "happy") {
-    return (
-      <g className="bot-eyes" fill="none" stroke="#000" strokeLinecap="round" strokeWidth="7">
-        <path d="M25 46Q35 35 45 46" />
-        <path d="M56 46Q66 35 76 46" />
-      </g>
-    );
-  }
-  if (expression === "focused") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <path d="M24 35L45 39L44 48L25 46Z" />
-        <path d="M56 39L77 35L76 46L57 48Z" />
-      </g>
-    );
-  }
-  if (expression === "sleepy") {
-    return (
-      <g className="bot-eyes" fill="none" stroke="#000" strokeLinecap="round" strokeWidth="6">
-        <path d="M27 45H44" />
-        <path d="M58 45H75" />
-      </g>
-    );
-  }
-  if (expression === "neutral") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <rect x="30" y="34" width="11" height="24" rx="5.5" />
-        <rect x="59" y="34" width="11" height="24" rx="5.5" />
-      </g>
-    );
-  }
-  if (expression === "surprised") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <circle cx="35" cy="44" r="10" />
-        <circle cx="65" cy="44" r="10" />
-      </g>
-    );
-  }
-  if (expression === "excited") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <ellipse cx="34" cy="40" rx="9" ry="12" transform="rotate(-8 34 40)" />
-        <ellipse cx="66" cy="40" rx="9" ry="12" transform="rotate(8 66 40)" />
-      </g>
-    );
-  }
-  if (expression === "laughing") {
-    return (
-      <g className="bot-eyes" fill="none" stroke="#000" strokeLinecap="round" strokeWidth="6">
-        <path d="M24 50Q35 36 46 50" />
-        <path d="M54 50Q65 36 76 50" />
-      </g>
-    );
-  }
-  if (expression === "angry") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <path d="M22 30L46 40L44 50L23 46Z" />
-        <path d="M54 40L78 30L77 46L56 50Z" />
-      </g>
-    );
-  }
-  if (expression === "sad") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <path d="M24 42L45 32L44 46L25 50Z" />
-        <path d="M55 32L76 42L75 50L56 46Z" />
-      </g>
-    );
-  }
-  if (expression === "scared") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <circle cx="34" cy="44" r="12" />
-        <circle cx="66" cy="44" r="12" />
-      </g>
-    );
-  }
-  if (expression === "suspicious") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <rect x="28" y="34" width="12" height="22" rx="6" />
-        <rect x="58" y="42" width="16" height="8" rx="4" />
-      </g>
-    );
-  }
-  if (expression === "confused") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <rect x="28" y="30" width="11" height="26" rx="5.5" transform="rotate(-18 33.5 43)" />
-        <rect x="56" y="40" width="18" height="10" rx="5" transform="rotate(14 65 45)" />
-      </g>
-    );
-  }
-  if (expression === "proud") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <ellipse cx="34" cy="36" rx="8" ry="5" transform="rotate(14 34 36)" />
-        <ellipse cx="66" cy="36" rx="8" ry="5" transform="rotate(-14 66 36)" />
-      </g>
-    );
-  }
-  if (expression === "shy") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <ellipse cx="30" cy="50" rx="6" ry="8" />
-        <ellipse cx="58" cy="50" rx="6" ry="8" />
-      </g>
-    );
-  }
-  if (expression === "unimpressed") {
-    return (
-      <g className="bot-eyes" fill="#000">
-        <rect x="22" y="42" width="18" height="6" rx="3" />
-        <rect x="52" y="42" width="18" height="6" rx="3" />
-      </g>
-    );
-  }
-  return (
-    <g className="bot-eyes" fill="#000">
-      <rect x="29" y="31" width="13" height="28" rx="6.5" transform="rotate(-14 35.5 45)" />
-      <rect x="58" y="29" width="12" height="25" rx="6" transform="rotate(8 64 41.5)" />
-    </g>
-  );
-}
+export const PLUSH_ASSET_BASE = "/api/v1/plugins/bots-sidebar/http/plush/";
 
-export function BotIcon({
-  avatar,
-  size = 30,
-  label,
-  working = false,
-  idleVariant = 0,
-  selected = false,
-}: {
-  avatar: BotAvatar;
+type BotAvatarProps = {
+  avatar: StoredBotAvatar;
   size?: number;
   label?: string;
   working?: boolean;
   idleVariant?: number;
   selected?: boolean;
-}) {
-  const id = useId().replaceAll(":", "");
-  const path = shapePath(avatar.shape);
-  const fit = eyeFitTransform(avatar.shape);
-  const eyes = fit
-    ? <g transform={fit}><Eyes expression={avatar.expression} /></g>
-    : <Eyes expression={avatar.expression} />;
+  /** Plush is OpenBot's default; flat is kept as an explicit fallback/test rendering. */
+  variant?: "plush" | "flat";
+};
+
+type SolidRender = typeof import("@solidjs/web")["render"];
+type FlatBot = typeof import("@norbert_bodziony/bloub")["BloubBot"];
+type Poses = typeof import("@norbert_bodziony/bloub")["POSES"];
+type PlushBot = typeof import("@norbert_bodziony/bloub/plush")["PlushBot"];
+
+type SolidRuntime = { render: SolidRender; BloubBot: FlatBot; PlushBot: PlushBot; POSES: Poses };
+let runtimePromise: Promise<SolidRuntime> | null = null;
+
+function loadSolidRuntime(): Promise<SolidRuntime> {
+  runtimePromise ??= Promise.all([
+    import("@solidjs/web"),
+    import("@norbert_bodziony/bloub"),
+    import("@norbert_bodziony/bloub/plush"),
+  ]).then(([web, flat, plush]) => ({ render: web.render, BloubBot: flat.BloubBot, PlushBot: plush.PlushBot, POSES: flat.POSES }));
+  return runtimePromise;
+}
+
+function hashPhase(text: string) {
+  let hash = 0;
+  for (let index = 0; index < text.length; index++) hash = (hash * 31 + text.charCodeAt(index)) >>> 0;
+  return (hash % 997) / 31;
+}
+
+/** OpenBot's Bloub avatar, mounted through its Solid component inside a React-owned host. */
+export function BotAvatar({
+  avatar: storedAvatar,
+  size = 30,
+  label,
+  working = false,
+  idleVariant = 0,
+  selected = false,
+  variant = "plush",
+}: BotAvatarProps) {
+  const host = useRef<HTMLSpanElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const [failed, setFailed] = useState(false);
+  const avatar = normalizeAvatar(storedAvatar);
+  const paused = reducedMotion || avatar.motion === "still";
+  const asleep = !working && avatar.expression === "somnolent";
+  const phase = hashPhase(`${avatar.shape}:${avatar.color}:${avatar.expression}:${idleVariant}`);
+
+  useEffect(() => {
+    if (!host.current) return;
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    setFailed(false);
+    void loadSolidRuntime().then(({ render, BloubBot, PlushBot, POSES }) => {
+      if (cancelled || !host.current) return;
+      host.current.replaceChildren();
+      const state = working ? "thinking" : asleep ? "asleep" : "idle";
+      const expression = working ? "attentif" : avatar.expression;
+      const common = {
+        size: 100,
+        shape: avatar.shape,
+        color: avatar.color,
+        expression,
+        follow: false,
+        autoPause: true,
+        initialPhase: phase,
+        ariaLabel: "",
+        class: "bloub-avatar-svg",
+        ...(reducedMotion ? { frozenAt: POSES[state === "thinking" || state === "asleep" ? "idle" : state] ?? 0 } : { paused }),
+        fps: avatar.motion === "playful" ? 80 : 30,
+      };
+      dispose = render(() => variant === "flat"
+        ? BloubBot({ ...common, state: working ? "idle" : asleep ? "idle" : "idle" } as never)
+        : PlushBot({
+            ...common,
+            state,
+            assetBase: PLUSH_ASSET_BASE,
+            eyeScale: 1.08,
+            style: { transform: "scale(1.15)" },
+          } as never), host.current);
+    }).catch(() => { if (!cancelled) setFailed(true); });
+    return () => {
+      cancelled = true;
+      dispose?.();
+      host.current?.replaceChildren();
+    };
+  }, [avatar.shape, avatar.color, avatar.expression, avatar.motion, working, asleep, paused, phase, variant]);
+
   return (
-    <svg
-      className={`bot-avatar bot-motion-${avatar.motion} ${working ? "bot-state-working" : `bot-state-idle bot-idle-${idleVariant % 3}`}`}
-      width={size}
-      height={size}
-      viewBox="0 0 100 100"
+    <span
+      className={`bot-avatar bot-avatar-openbot bot-motion-${avatar.motion} ${working ? "bot-state-working" : `bot-state-idle bot-idle-${idleVariant % 3}`}`}
+      style={{ width: size, height: size, "--bot-avatar-color": avatar.color, "--agent-avatar-breathe": working ? "0.03" : undefined } as React.CSSProperties}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
@@ -166,22 +108,15 @@ export function BotIcon({
       data-shape={avatar.shape}
       data-expression={avatar.expression}
       data-motion={avatar.motion}
+      data-state={working ? "working" : asleep ? "asleep" : "idle"}
+      data-selected={selected || undefined}
+      data-breathe={working && !reducedMotion ? "" : undefined}
     >
-      <circle className="bot-work-ring" cx="50" cy="50" r="47" fill="none" stroke={avatar.color} strokeWidth="2.5" />
-      {selected ? (
-        <>
-          <path d={path} fill={avatar.color} stroke="#0a0a0c" strokeWidth="3.5" strokeLinejoin="round" />
-          {eyes}
-        </>
-      ) : (
-        <>
-          <mask id={`bot-eyes-${id}`} maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
-            <path d={path} fill="#fff" />
-            {eyes}
-          </mask>
-          <path d={path} fill={avatar.color} mask={`url(#bot-eyes-${id})`} />
-        </>
-      )}
-    </svg>
+      <span ref={host} className="bot-avatar-solid" aria-hidden="true" />
+      {failed ? <span className="bot-avatar-fallback" style={{ background: avatar.color }} aria-hidden="true" /> : null}
+    </span>
   );
 }
+
+/** Compatibility name used by the existing sidebar, picker, editor, and bot page. */
+export const BotIcon = BotAvatar;

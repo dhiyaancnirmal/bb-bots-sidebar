@@ -89,7 +89,13 @@
   position: relative; display: grid; width: var(--agent-row-avatar-size); height: var(--agent-row-avatar-size);
   flex: 0 0 var(--agent-row-avatar-size); place-items: center;
 }
-.agent-row-avatar .bot-avatar { width: var(--agent-row-avatar-size); height: var(--agent-row-avatar-size); }
+.agent-row-avatar .bot-avatar {
+  --agent-avatar-optical-offset: calc(var(--agent-row-avatar-size) * -0.14);
+  --agent-avatar-outline: var(--ob-bg-sidebar);
+  width: var(--agent-row-avatar-size);
+  height: var(--agent-row-avatar-size);
+}
+.ob .agent-row-active .agent-row-avatar .bot-avatar { --agent-avatar-outline: var(--ob-bg-selected); }
 .ob .agent-row-active .agent-row-agent-status { --felt-ring: var(--ob-bg-selected); }
 .agent-row-agent-status {
   --felt-ring: var(--ob-bg-sidebar);

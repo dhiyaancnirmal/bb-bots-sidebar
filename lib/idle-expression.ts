@@ -7,12 +7,12 @@ export const GLANCE_MAX_MS = 12 * 60_000;
 export const GLANCE_DURATION_MIN_MS = 3_000;
 export const GLANCE_DURATION_MAX_MS = 5_000;
 
-const RECENT_EXPRESSIONS: BotAvatar["expression"][] = ["curious", "neutral", "happy", "surprised", "confused", "proud", "shy"];
-const IDLE_EXPRESSIONS: BotAvatar["expression"][] = ["unimpressed", "sleepy"];
+const RECENT_EXPRESSIONS: BotAvatar["expression"][] = ["curieux", "neutre", "heureux", "surpris", "confus", "fier", "timide"];
+const IDLE_EXPRESSIONS: BotAvatar["expression"][] = ["blase", "somnolent"];
 
 export function idleExpression(base: BotAvatar["expression"], idleMs: number): BotAvatar["expression"] {
-  if (idleMs >= SLEEPY_AFTER_MS) return "sleepy";
-  if (idleMs >= BORED_AFTER_MS) return "unimpressed";
+  if (idleMs >= SLEEPY_AFTER_MS) return "somnolent";
+  if (idleMs >= BORED_AFTER_MS) return "blase";
   return base;
 }
 

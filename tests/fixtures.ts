@@ -18,7 +18,7 @@ export function thread(id: string, updatedAt: number, overrides: Partial<PluginS
 }
 export const bot: BotMetadata = {
   id: "bot", name: "Test bot", role: "Assistant", hiddenUntilActivity: false, hiddenAt: null, mainThreadId: "main",
-  avatar: { color: "#168b75", shape: "round", expression: "curious", motion: "still" },
+  avatar: { color: "#2fbfa0", shape: "cercle", expression: "curieux", motion: "still" },
   sectionId: null, order: 0, hostId: "host", stateReady: true, legacyHomeProjectId: null, linkedProjectIds: ["project"],
   soul: "", agents: "", memory: "", settings: {}, updatedAt: 1, legacyProjectId: "project",
   stateHashes: { "SOUL.md": null, "AGENTS.md": null, "MEMORY.md": null, "settings.json": null },

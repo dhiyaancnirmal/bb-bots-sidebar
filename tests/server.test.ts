@@ -16,6 +16,18 @@ function legacyRecord() {
 }
 
 describe("private bot identities", () => {
+  it("serves the plugin-owned Plush textures through exact authenticated plugin routes", async () => {
+    const host = await setup();
+    const response = await host.harness.behavior.fetchHttp("GET", "/plush/forme-cercle.webp");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/webp");
+    expect(response.headers.get("cache-control")).toContain("immutable");
+    const body = new Uint8Array(await response.arrayBuffer());
+    expect(body.length).toBeGreaterThan(1000);
+    expect(Array.from(body.slice(8, 12)).map((byte) => String.fromCharCode(byte)).join("")).toBe("WEBP");
+    await expect(host.harness.behavior.fetchHttp("GET", "/plush/../bot.svg")).rejects.toThrow(/no http route/);
+  });
+
   it("persists launch presets privately and preserves them through older clients and reloads", async () => {
     const host = await setup();
     const launchPreset = { execution: { providerId: "test-harness", model: "example", reasoningLevel: "deep", serviceTier: "priority", permissionMode: null }, workspace: "worktree", initialPrompt: "Review the changes." };
