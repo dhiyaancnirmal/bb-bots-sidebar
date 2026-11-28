@@ -11,6 +11,9 @@ const refSel = {
   markerTime: ".chat-action-marker-time",
   userBubble: ".message-entry-user .ui-bubble-content",
   agentBubble: ".message-entry-agent .ui-bubble-content",
+  userCopy: ".message-entry-user .message-copy",
+  agentText: ".message-entry-agent .message-markdown p",
+  agentStrong: ".message-entry-agent .message-markdown strong",
 };
 const routeSel = {
   marker: ".ob-marker",
@@ -19,6 +22,9 @@ const routeSel = {
   markerTime: ".ob-marker-time",
   userBubble: ".ob-entry-user .ob-bubble-content",
   agentBubble: ".ob-bubble-muted .ob-bubble-content",
+  userCopy: ".ob-entry-user .ob-copy",
+  agentText: ".ob-bubble-muted [data-markdown-preview] p",
+  agentStrong: ".ob-bubble-muted [data-markdown-preview] strong",
 };
 
 const measure = (sel) =>
@@ -37,6 +43,8 @@ const measure = (sel) =>
         padding: c.paddingTop + " " + c.paddingRight,
         gap: c.columnGap,
         labelPadEnd: c.paddingInlineEnd,
+        margin: c.marginTop + " " + c.marginBottom,
+        weight: c.fontWeight,
         width: k === "marker" ? Math.round(r.width) : undefined,
       }];
     }),
@@ -56,7 +64,7 @@ for (const k of Object.keys(refSel)) {
     const a = ref[k][prop];
     const b = route[k][prop];
     // Bubble heights depend on the text; only compare shape/colour/type values.
-    if (prop === "height" && k.endsWith("Bubble")) continue;
+    if (prop === "height" && !k.startsWith("marker")) continue;
     if (a !== b) diffs.push(`${k}.${prop}: openbot=${a} route1=${b}`);
   }
 }

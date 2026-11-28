@@ -208,6 +208,38 @@ function Embedded({ subPath }: { subPath: string }) {
   );
 }
 
+// ---- Hybrid: route 1 for finished history, one native ThreadChat for the live thread ----
+
+function Hybrid({ subPath }: { subPath: string }) {
+  const root = subPath.split("/").filter(Boolean)[0] ?? "";
+  const links = useLinks();
+  const chain = links && root ? chainFrom(root, links) : [];
+  const segments = useSegments(root, links);
+  const live = chain[chain.length - 1];
+  const history = typeof segments === "string" ? [] : segments.slice(0, -1);
+  if (!live) return <div className="ob-root ob-note">loading</div>;
+  return (
+    <div className="ob-root ob-embedded" data-testid="hybrid" style={{ height: "100%" }}>
+      <ThreadChat
+        threadId={live.id}
+        variant="full"
+        layout="contained"
+        leadingContent={
+          <div className="ob-column">
+            {history.map((s) => (
+              <div key={s.threadId} data-thread={s.threadId}>
+                {s.incoming ? <SwitchMarker link={s.incoming} /> : null}
+                <Rows rows={s.rows} />
+              </div>
+            ))}
+            {live.incoming ? <SwitchMarker link={live.incoming} /> : null}
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
 // ---- Probe: what does `afterTag` return? ------------------------------------------
 
 function TagProbe({ subPath }: { subPath: string }) {
@@ -227,8 +259,56 @@ function TagProbe({ subPath }: { subPath: string }) {
   return <pre data-testid="tagprobe" style={{ fontSize: 11, whiteSpace: "pre-wrap", padding: 8 }}>{out}</pre>;
 }
 
+// ---- Probe: what does a plugin see DURING a running turn? ---------------------------
+// Samples timeline rows, the event list and the thread status every 400 ms for
+// 16 s, and puts a native ThreadChat (timeline variant) beside the samples so a
+// test can compare its whole-container text with the plugin-visible data.
+
+function StreamProbe({ subPath }: { subPath: string }) {
+  const sdk = useSdk();
+  const threadId = subPath.split("/").filter(Boolean)[0] ?? "";
+  const [samples, setSamples] = useState<string[]>([]);
+  useEffect(() => {
+    if (!threadId) return;
+    const t0 = Date.now();
+    let live = true;
+    const tick = async () => {
+      try {
+        const [tl, ev, th] = await Promise.all([
+          sdk.threads.timeline({ threadId, includeNestedRows: "true" }),
+          sdk.threads.events.list({ threadId, order: "desc", limit: "5" }),
+          sdk.threads.get({ threadId }),
+        ]);
+        const rows = flatten(tl.rows as unknown as Row[]).map((r) => `${r.kind}:${r.role ?? r.workKind ?? r.operationKind ?? ""}:${r.status ?? ""}:${r.text?.length ?? 0}`);
+        const evs = (ev as unknown as { events?: { type: string; seq: number }[] }).events ?? [];
+        const sample = `${((Date.now() - t0) / 1000).toFixed(1)}s status=${(th as unknown as { status: string }).status} maxSeq=${tl.maxSeq} thinking=${tl.activeThinking ? "yes" : "no"} rows=[${rows.join(" ")}] lastEvents=[${evs.map((e) => `${e.type}#${e.seq}`).join(",")}] native=${document.querySelector("[data-thread] ")?.textContent?.length ?? 0}`;
+        if (live) setSamples((s) => [...s, sample]);
+      } catch (e) {
+        if (live) setSamples((s) => [...s, `ERR ${String(e)}`]);
+      }
+    };
+    const timer = setInterval(() => void tick(), 400);
+    const stop = setTimeout(() => clearInterval(timer), 16000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      clearTimeout(stop);
+    };
+  }, [sdk, threadId]);
+  return (
+    <div style={{ padding: 8 }}>
+      <pre data-testid="streamprobe" style={{ fontSize: 10, whiteSpace: "pre-wrap" }}>{samples.join("\n")}</pre>
+      <div data-thread={threadId}>
+        <ThreadChat threadId={threadId} variant="timeline" layout="document" />
+      </div>
+    </div>
+  );
+}
+
 export default definePluginApp((app) => {
   app.contentScripts.register({ id: "restyle-thread", mount });
+  app.slots.navPanel({ id: "hybrid", title: "BOT-3 hybrid", icon: "Combine", path: "hybrid", component: Hybrid });
+  app.slots.navPanel({ id: "streamprobe", title: "BOT-3 stream probe", icon: "Bug", path: "streamprobe", component: StreamProbe });
   app.slots.navPanel({ id: "tagprobe", title: "BOT-3 tag probe", icon: "Bug", path: "tagprobe", component: TagProbe });
   app.slots.navPanel({ id: "transcript", title: "BOT-3 route 1", icon: "MessageSquare", path: "transcript", component: Transcript });
   app.slots.navPanel({ id: "embedded", title: "BOT-3 route 2", icon: "Layers", path: "embedded", component: Embedded });
