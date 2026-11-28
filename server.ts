@@ -16,6 +16,7 @@ import { botProjectContext } from "./lib/project-context";
 import { BOT_GUIDANCE, botInstructions } from "./lib/bot-instructions";
 import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
 import { createCompletion } from "./lib/completion-server";
+import { toggleThreadList } from "./lib/sidebar-toggle";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -478,5 +479,6 @@ export default async function plugin(bb: BbPluginApi) {
     state_read: ({ botId, file }) => serial(botId, async () => state.read(await state.prepare(botId), file)),
     state_update: ({ botId, file, content, expectedSha256 }) => serial(botId, async () => { await state.prepare(botId); return state.update(botId, file, content, expectedSha256); }),
     state_apply: ({ botId, change }) => applyBotState(botId, change),
+    sidebar_toggle: () => toggleThreadList(bb.sdk.system.uiPreferences),
   });
 }

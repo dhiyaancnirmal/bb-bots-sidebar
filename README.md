@@ -248,6 +248,9 @@ in bot state.
   No sidebar overlay toolbars or activity dates; the hidden toggle stays at bottom.
 - Chats contains unassigned conversations and is collapsible/resizable. Several
   bots may share a project without sharing identity or conversation ownership.
+- The **Toggle Bots sidebar** footer button (robot icon) switches the sidebar
+  between this list and Cursor Sidebar by setting the server-synced
+  `sidebar.threadListProvider` preference. `__automatic__` counts as Bots.
 
 ## Plugin identity
 
