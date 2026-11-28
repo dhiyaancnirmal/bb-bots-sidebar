@@ -17,7 +17,7 @@ const BOTS: Record<string, { skills: string[]; homes: string }> = {
 };
 // Root of the per-bot homes made by make-homes.mjs. Read from the plugin's own setting in a real
 // plugin; the spike takes an env var of the server process.
-const HOMES_ROOT = process.env.BOT4_HOMES ?? "/dev/shm/dnirmal/BOT-4/homes";
+const HOMES_ROOT = process.env.BOT4_HOMES ?? `/dev/shm/${process.env.USER}/BOT-4/homes`;
 
 export default async function plugin(bb: BbPluginApi) {
   const bound = new Map<string, string>(Object.entries((await bb.storage.kv.get<Record<string, string>>("bound")) ?? {}));

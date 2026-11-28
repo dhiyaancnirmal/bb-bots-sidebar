@@ -16,16 +16,16 @@ Test bot "scout" owns two skills, `worker` and `show-images`. After the change t
 
 ## Findings carried over from the previous worker
 
-The earlier Devin worker (thr_ayqg7a7daz) stopped after about two hours without committing. I read its summary (`/dev/shm/dnirmal/BOT-4/handoff/assistant-notes.md`), **not** the 4.9 MB session log, so the lists below are its own account. It established, and I re-checked against the installed SDK types where noted:
+The earlier Devin worker (thr_ayqg7a7daz) stopped after about two hours without committing. I read its summary (`/dev/shm/$USER/BOT-4/handoff/assistant-notes.md`), **not** the 4.9 MB session log, so the lists below are its own account. It established, and I re-checked against the installed SDK types where noted:
 
 - `bb.agents.configure` returns `{ tools, skills, instructions }`, and `skills` may name only the plugin's own manifest skills. Re-checked in `PluginAgentConfiguration` in the SDK.
 - The configure context carries `thread.parentThreadId` and `sourceThreadId`; `experimental_contributeEnv` receives `{ threadId, projectId, hostId }`. Re-checked.
-- From its read of the BB source (`/dev/shm/dnirmal/bot-4/bb-src`, not re-read by me): the server resolves configure first, then provider env, then stages `injectedSkillSources`. My throwaway-server log shows the same order (`configure` line, then `env` line, for each thread).
+- From its read of the BB source (`/dev/shm/$USER/bot-4/bb-src`, not re-read by me): the server resolves configure first, then provider env, then stages `injectedSkillSources`. My throwaway-server log shows the same order (`configure` line, then `env` line, for each thread).
 - What failed or was left undone, per its notes: `rg` was not installed; `bb skill list --json | head` was parsed by the BB CLI as an argument (rerun without the pipe); `/home/dhiyaan` does not exist on Dahj; an earlier Soji attempt (thr_ch2irwugty) failed twice with no cause given; no test thread was ever spawned (Codex returned 401 on Dahj at the time, Claude and Devin were never reached); no spike code or evidence was written. Codex works now and is tested for real below.
 
 ## What was run
 
-- **Real provider threads** on Dahj through the live BB server, in a scratch project ("BOT-4 scratch (temporary)", `proj_u75gsdm3er`, repo `/dev/shm/dnirmal/BOT-4/scratch-repo`). The coordinator set `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HOME` as **project-scoped machine env** on that project only (my credentials cannot change project env). Project env stands in for what `contributeEnv` returns for a bot's threads. Nothing was installed on the live server and the Bots project's env was not touched.
+- **Real provider threads** on Dahj through the live BB server, in a scratch project ("BOT-4 scratch (temporary)", `proj_u75gsdm3er`, repo `/dev/shm/$USER/BOT-4/scratch-repo`). The coordinator set `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HOME` as **project-scoped machine env** on that project only (my credentials cannot change project env). Project env stands in for what `contributeEnv` returns for a bot's threads. Nothing was installed on the live server and the Bots project's env was not touched.
 - **Throwaway server** (`spikes/BOT-4/up.sh`, bb-app 0.50.1, ports 47321/47322, own data dir) with the spike plugin `spikes/BOT-4/bb-plugin-bot4` (plugin id `bot4`, never `bots-sidebar`) and a scripted ACP agent (`fake-env-agent.mjs`) that echoes the `BOT4_*` variables it was launched with. This proves what the plugin hooks do per thread, including inheritance.
 - **Per-bot homes** are made by `spikes/BOT-4/make-homes.mjs <out> <bot> <skill>...`. It skips `.credentials.json`, `auth.json` and `.env` by name, but links whole directories that contain stores (see the Devin section).
 - Test threads: Claude Haiku 5.5, Codex gpt-6.2-sol, Devin SWE-2.1, all medium effort, at most three at a time; all archived.
