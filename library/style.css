@@ -2609,3 +2609,18 @@ html:not(.library-dragging)
     animation: none;
   }
 }
+
+/*
+ * OpenBot draws a bot as its animated character. The Library only knows a bot's color and name, so it
+ * shows a round badge with the initial; the sizes come from the rules above.
+ */
+.library-root .agent-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 11px;
+  font-weight: var(--openbot-weight-semibold);
+  line-height: 1;
+}
