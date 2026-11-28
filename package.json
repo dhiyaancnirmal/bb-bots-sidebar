@@ -9,7 +9,9 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build": "bb plugin build"
+    "build": "bb plugin build",
+    "test:library": "npm --prefix library test",
+    "typecheck:library": "npm --prefix library run typecheck"
   },
   "engines": {
     "bb": ">=0.47.1",
