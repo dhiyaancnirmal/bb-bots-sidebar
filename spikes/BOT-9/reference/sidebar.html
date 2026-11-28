@@ -1,0 +1,80 @@
+<!doctype html>
+<html data-openbot-color-scheme="light" lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenBot sidebar and agent header (reference)</title>
+<link rel="stylesheet" href="ob/brand/src/tokens.css">
+<link rel="stylesheet" href="ob/brand/src/tokens-light.css">
+<link rel="stylesheet" href="ob/ui/src/styles/primitives.css">
+<link rel="stylesheet" href="ob/ui/src/features/sidebar/sidebar-threads.css">
+<link rel="stylesheet" href="ob/ui/src/features/sidebar/sidebar-felt-badges.css">
+<link rel="stylesheet" href="ob/ui/src/features/conversation/styles/agent-threads.css">
+<link rel="stylesheet" href="ob/ui/src/features/conversation/styles/header-layout.css">
+<link rel="stylesheet" href="ob/ui/src/styles/sliding-tabs.css">
+<link rel="stylesheet" href="app-shell.css">
+<style>
+  @font-face { font-family: "Inter Variable"; font-weight: 100 900; src: url(inter.woff2) format("woff2-variations"); }
+  button { border: 0; background: none; font: inherit; color: inherit; padding: 0; cursor: default; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--openbot-bg-canvas); color: var(--openbot-text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", sans-serif; font-size: 14px; }
+  .frame { display: flex; height: 100%; }
+  .sidebar { width: 272px; flex: none; background: var(--openbot-bg-sidebar); }
+  .agent-list { height: 100%; }
+  .main { flex: 1; min-width: 0; }
+  .ref-avatar { width: 46px; height: 46px; border-radius: 46%; }
+  .ref-avatar-s { width: 22px; height: 22px; border-radius: 46%; flex: none; }
+  .ref-section { display: flex; align-items: center; }
+  .ref-section .sidebar-section-toggle { flex: 1; }
+  body.phone .sidebar { width: 100%; }
+  body.phone .main { display: none; }
+</style>
+</head>
+<body>
+<div class="frame">
+<aside class="sidebar panel-edge" id="agent-sidebar">
+<nav class="agent-list"><div class="agent-list-content" style="padding:4px 4px 0">
+  <div class="ref-section"><button class="sidebar-section-toggle" aria-expanded="true"><span class="sidebar-section-name">Bots</span><span class="sidebar-section-count">2</span></button></div>
+  <div class="sidebar-agent-item">
+    <button class="ui-button agent-row" type="button">
+      <span class="agent-row-avatar"><span class="ref-avatar" style="background:#6d5efc"></span>
+        <span class="agent-row-agent-status agent-row-agent-status-unread"><span class="agent-row-unread-count">2</span></span></span>
+      <span class="agent-row-copy"><span class="agent-row-heading"><span class="agent-row-title"><span class="agent-row-name"><strong>Orion</strong></span><span class="ui-badge agent-role-badge"><span>Frontend designer</span></span></span><span class="agent-row-time">4:07 AM</span></span>
+        <span class="agent-row-preview">Plan the empty state</span></span>
+    </button>
+    <div class="sidebar-threads" data-open><div class="sidebar-threads-clip"><ul class="sidebar-threads-list">
+      <li class="sidebar-thread-item"><button class="ui-button sidebar-thread-row" aria-current="page"><span class="sidebar-thread-icon"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="3.5"/></svg></span><span class="sidebar-thread-title">Plan the empty state</span><span class="sidebar-thread-time">4:07 AM</span></button></li>
+      <li class="sidebar-thread-item"><button class="ui-button sidebar-thread-row"><span class="sidebar-thread-icon"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="3.5"/></svg></span><span class="sidebar-thread-title">Tidy the settings page</span><span class="sidebar-thread-time">4:07 AM</span></button></li>
+    </ul></div></div>
+  </div>
+  <div class="sidebar-agent-item" style="margin-top:4px">
+    <button class="ui-button agent-row" type="button">
+      <span class="agent-row-avatar"><span class="ref-avatar" style="background:#e0612b"></span>
+        <span class="agent-row-agent-status agent-row-agent-status-unread"><span class="agent-row-unread-count">1</span></span></span>
+      <span class="agent-row-copy"><span class="agent-row-heading"><span class="agent-row-title"><span class="agent-row-name"><strong>Lyra</strong></span><span class="ui-badge agent-role-badge"><span>Release manager</span></span></span><span class="agent-row-time">4:07 AM</span></span>
+        <span class="agent-row-preview">Draft release notes</span></span>
+    </button>
+  </div>
+  <div class="ref-section" style="margin-top:6px"><button class="sidebar-section-toggle" aria-expanded="true"><span class="sidebar-section-name">Threads</span><span class="sidebar-section-count">1</span></button></div>
+  <ul class="sidebar-threads-list" style="padding:0">
+    <li><button class="ui-button sidebar-thread-row"><span class="sidebar-thread-icon"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="3.5"/></svg></span><span class="sidebar-thread-title">Loose chat</span><span class="sidebar-thread-time">4:07 AM</span></button></li>
+  </ul>
+</div></nav>
+</aside>
+<main class="main">
+  <header class="conversation-header" style="display:flex;align-items:center;gap:7px">
+    <span class="ref-avatar-s" style="background:#6d5efc"></span>
+    <span class="conversation-title" style="font-size:15px;font-weight:500;line-height:22px">Orion</span>
+    <span class="ui-badge agent-role-badge"><span>Frontend designer</span></span>
+    <div class="agent-threads-tabs-area" style="flex:1;margin-left:8px">
+      <div class="ui-sliding-tabs agent-threads-tabs" role="tablist">
+        <button class="ui-sliding-tabs-trigger agent-threads-tab" role="tab" aria-selected="true" style="background:var(--openbot-bg-control-active);color:var(--openbot-text-primary)"><span class="agent-threads-tab-title">Plan the empty state</span></button>
+        <button class="ui-sliding-tabs-trigger agent-threads-tab" role="tab"><span class="agent-threads-tab-title">Tidy the settings page</span></button>
+      </div>
+    </div>
+  </header>
+</main>
+</div>
+<script>if (new URLSearchParams(location.search).has("phone")) document.body.classList.add("phone");</script>
+</body>
+</html>
