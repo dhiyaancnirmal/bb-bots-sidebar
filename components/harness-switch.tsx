@@ -60,7 +60,10 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
-  const unchanged = execution.providerId === context.execution.providerId;
+  const unchanged = execution.providerId === context.execution.providerId
+    && execution.model === context.execution.model
+    && execution.reasoningLevel === context.execution.reasoningLevel
+    && (execution.serviceTier ?? null) === (context.execution.serviceTier ?? null);
 
   async function submit() {
     if (submitting.current) return;

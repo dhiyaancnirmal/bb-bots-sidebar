@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
@@ -6,19 +8,20 @@ import { renderSlot } from "./sidebar-host";
 import type { z } from "zod";
 import { rpcContract, type BotMetadata } from "../contract";
 import { bot, personalProjectId, thread } from "./fixtures";
+import { selectOption } from "./select-helper";
 
 const app = await loadPluginApp(() => import("../app"));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const hash = "a".repeat(64);
 const hashes = { "SOUL.md": hash, "AGENTS.md": hash, "MEMORY.md": hash, "settings.json": hash };
 type Update = z.infer<typeof rpcContract.bot_update.input>;
-async function mount({ update, prepareFailures = 0, expectFailure = false }: { update?: (input: Update) => BotMetadata | Promise<BotMetadata>; prepareFailures?: number; expectFailure?: boolean } = {}) {
+async function mount({ update, prepareFailures = 0, expectFailure = false, editorData = false }: { update?: (input: Update) => BotMetadata | Promise<BotMetadata>; prepareFailures?: number; expectFailure?: boolean; editorData?: boolean } = {}) {
   let current: BotMetadata = { ...bot, id: "remote-bot", name: "Remote bot", hostId: "remote", stateReady: false, soul: "Stale cached identity" };
   const onNavigate = vi.fn();
   const slot = renderSlot(app.threadLists[0]!, { activeThreadId: "main", activeProjectId: "project", isCompactViewport: false, onNavigate, searchQuery: "" }, {
     sidebarThreads: { projects: [{ id: "project", name: "Unrelated checkout", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: [thread("main", 100)] },
     rpc: {
-      bots_list: () => ({ bots: [{ ...current }], hosts: [], sections: [], projects: [], warnings: [], personalProjectId, threadBindings: [{ botId: current.id, threadId: "main" }] }),
+      bots_list: () => ({ bots: [{ ...current }], hosts: editorData ? [{ id: "remote", name: "Remote machine", connected: true }, { id: "other-host", name: "Other machine", connected: true }] : [], sections: editorData ? [{ id: "section-extra", name: "Extra section", order: 0 }] : [], projects: editorData ? [{ id: "project", name: "Linked project" }, { id: "extra-project", name: "Extra project" }] : [], warnings: [], personalProjectId, threadBindings: [{ botId: current.id, threadId: "main" }] }),
       bot_prepare: () => {
         if (prepareFailures-- > 0) throw new Error("Private state unavailable");
         if (!current.stateReady) current = { ...current, stateReady: true, soul: "Fresh private identity", agents: "Private instructions", memory: "- A private fact.\n", settings: { style: "concise" }, updatedAt: 10, stateHashes: hashes };
@@ -46,6 +49,15 @@ function file(dialog: HTMLElement, name: "SOUL.md" | "MEMORY.md" | "settings.jso
   fireEvent.change(within(dialog).getByRole("combobox", { name: "Context document" }), { target: { value: name } });
   return within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name });
 }
+
+
+it("keeps the editor Save/Cancel footer pinned and bordered through the editor-scoped selector", () => {
+  const css = readFileSync(join(process.cwd(), "openbot-forms.css"), "utf8");
+  const rule = css.match(/\.obf-editor \.obf-editor-footer\s*\{([^}]*)\}/);
+  expect(rule).toBeTruthy();
+  expect(rule![1]).toContain("flex: none");
+  expect(rule![1]).toContain("border-top: 1px solid var(--obf-dialog-ring)");
+});
 
 it("puts the three active logical files in Edit bot with one Save and no separate state action", async () => {
   const { slot, dialog, onNavigate } = await mount();
@@ -127,6 +139,71 @@ it("asks before discarding identity, skills, or fallback drafts", async () => {
   expect(confirm).toHaveBeenCalledTimes(3);
 });
 
+
+it("asks before discarding context, launch preset, machine, section, project, and avatar drafts", async () => {
+  const { dialog } = await mount({ editorData: true });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  let calls = 0;
+  const cancel = () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalledTimes(++calls);
+    expect(dialog.isConnected).toBe(true);
+  };
+
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Role" }), { target: { value: "Changed role" } });
+  cancel();
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Role" }), { target: { value: "Assistant" } });
+
+  fireEvent.change(file(dialog, "SOUL.md"), { target: { value: "Changed soul" } });
+  cancel();
+  fireEvent.change(file(dialog, "SOUL.md"), { target: { value: "Fresh private identity" } });
+
+  fireEvent.change(file(dialog, "MEMORY.md"), { target: { value: "- Changed memory.\n" } });
+  cancel();
+  fireEvent.change(file(dialog, "MEMORY.md"), { target: { value: "- A private fact.\n" } });
+
+  fireEvent.change(file(dialog, "settings.json"), { target: { value: '{"style":"detailed"}' } });
+  cancel();
+  fireEvent.change(file(dialog, "settings.json"), { target: { value: `${JSON.stringify({ style: "concise" }, null, 2)}\n` } });
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Bot" }));
+  const preferred = within(dialog).getByRole("checkbox", { name: "Use a preferred model" });
+  fireEvent.click(preferred);
+  cancel();
+  fireEvent.click(preferred);
+
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Section" }), { target: { value: "section-extra" } });
+  cancel();
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Section" }), { target: { value: "" } });
+
+  selectOption(within(dialog).getByLabelText("Machine"), "Other machine");
+  cancel();
+  selectOption(within(dialog).getByLabelText("Machine"), "Remote machine");
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: /Projects/ }));
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Linked project role" }), { target: { value: "owner" } });
+  cancel();
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Linked project role" }), { target: { value: "member" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add existing…" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Link Extra project" }));
+  cancel();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Unlink Extra project" }));
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Bot" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Customize avatar" }));
+  fireEvent.click(await within(document.body).findByRole("button", { name: "Color" }));
+  fireEvent.change(within(document.body).getByLabelText("Custom color"), { target: { value: "#123456" } });
+  cancel();
+  expect(confirm).toHaveBeenLastCalledWith("Discard unsaved bot state changes?");
+});
+
+it("does not treat formatting-only settings edits as unsaved changes", async () => {
+  const { dialog } = await mount();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  fireEvent.change(file(dialog, "settings.json"), { target: { value: '{"style":"concise"}' } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(confirm).not.toHaveBeenCalled();
+});
 
 it("keeps state drafts and their original revisions on conflicts and realtime refresh", async () => {
   const { slot, dialog, changeCurrent } = await mount({ update: () => { throw new Error("MEMORY.md changed while editing"); } });

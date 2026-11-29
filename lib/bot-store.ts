@@ -36,8 +36,15 @@ export function createBotStore(bb: BbPluginApi) {
     const row = raw(id);
     return row ? decode(row.data) : null;
   };
-  const list = (): BotMetadata[] => (db.prepare("SELECT data FROM bots").all() as { data: string }[])
-    .map((row) => decode(row.data)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const list = (): BotMetadata[] => (db.prepare("SELECT id, data FROM bots").all() as { id: string; data: string }[])
+    .flatMap((row) => {
+      try {
+        return [decode(row.data)];
+      } catch (error) {
+        bb.log.warn(`Skipping corrupt bot row ${row.id}: ${error instanceof Error ? error.message : String(error)}`);
+        return [];
+      }
+    }).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   const save = (bot: BotMetadata) => db.transaction(() => {
     const value = metadataSchema.parse(bot);
     const previous = raw(bot.id);

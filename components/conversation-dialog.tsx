@@ -29,12 +29,12 @@ export function ConversationDialog({ target, onClose, onCreate }: {
   const submitting = useRef(false);
   const title = target.kind === "bot" ? "New conversation" : target.kind === "worktree" ? "New conversation in worktree" : target.kind === "fork" ? "Fork conversation" : "New conversation in project";
   const description = target.kind === "bot"
-    ? `Chat with ${target.bot.name} without a project. Choose the machine and harness before sending.`
+    ? `Start a conversation with ${target.bot.name}. Choose the project, machine, and harness before sending.`
     : target.kind === "worktree"
-      ? "Start in a fresh worktree. Choose the branch and harness before sending."
+      ? "Start in a fresh worktree. Choose the project, branch, machine, and harness before sending."
       : target.kind === "fork"
         ? "Continue this conversation in the same BB environment."
-      : "Start in the project checkout. Change the project, machine, or harness here before sending.";
+      : "Start in a project checkout. Choose the project, machine, and harness before sending.";
   return <Dialog open onOpenChange={(open) => { if (!open && !submitting.current) onClose(); }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" onOpenAutoFocus={(event) => event.preventDefault()}>
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>

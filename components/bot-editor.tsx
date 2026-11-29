@@ -25,6 +25,9 @@ export type HostOption = { id: string; name: string; connected: boolean };
 export type ProjectOption = { id: string; name: string };
 export type BotEditFields = Pick<BotMetadata, "hostId" | "name" | "role" | "avatar" | "sectionId" | "linkedProjectIds" | "soul" | "settings" | "launchPreset" | "fallback" | "skillIds"> & { ownedProjectIds: string[]; memory?: string };
 type ProjectRole = "none" | "member" | "owner";
+function canonicalSettingsText(text: string) {
+  try { return JSON.stringify(JSON.parse(text)); } catch { return `invalid:${text}`; }
+}
 export type EditorTab = "setup" | "skills" | "context" | "projects";
 export type EditorTarget =
   | { kind: "create" }
@@ -81,9 +84,14 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const tabs = [{ id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }] as const;
   const changedSkills = JSON.stringify(skillIds) !== JSON.stringify(initialSkillIds);
   const changedFallback = JSON.stringify(fallback) !== JSON.stringify(initialFallback);
-  const initialDraft = useRef({ name, role, hostId, sectionId, avatar, linkedProjectIds, ownedProjectIds }).current;
-  const changedDraft = name !== initialDraft.name || role !== initialDraft.role || hostId !== initialDraft.hostId || sectionId !== initialDraft.sectionId
-    || JSON.stringify(avatar) !== JSON.stringify(initialDraft.avatar) || JSON.stringify(linkedProjectIds) !== JSON.stringify(initialDraft.linkedProjectIds)
+  const initialDraft = useRef({ name, role, hostId, sectionId, avatar, soul, memory, settingsText, launchPreset, fallback, skillIds, linkedProjectIds, ownedProjectIds }).current;
+  const dirty = name !== initialDraft.name || role !== initialDraft.role || hostId !== initialDraft.hostId || sectionId !== initialDraft.sectionId
+    || soul !== initialDraft.soul || memory !== initialDraft.memory || canonicalSettingsText(settingsText) !== canonicalSettingsText(initialDraft.settingsText)
+    || JSON.stringify(avatar) !== JSON.stringify(initialDraft.avatar)
+    || JSON.stringify(launchPreset) !== JSON.stringify(initialDraft.launchPreset)
+    || JSON.stringify(fallback) !== JSON.stringify(initialDraft.fallback)
+    || JSON.stringify(skillIds) !== JSON.stringify(initialDraft.skillIds)
+    || JSON.stringify(linkedProjectIds) !== JSON.stringify(initialDraft.linkedProjectIds)
     || JSON.stringify(ownedProjectIds) !== JSON.stringify(initialDraft.ownedProjectIds);
   const tabListRef = useRef<HTMLDivElement>(null);
   const [tabPill, setTabPill] = useState({ left: 0, width: 0 });
@@ -128,8 +136,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   }
   function closeEditor() {
     if (saving.current || pending || projectPending) return;
-    const stateDirty = soul !== initialSoul || memory !== initialMemory || settingsText !== initialSettingsText || JSON.stringify(launchPreset) !== JSON.stringify(initialLaunchPreset);
-    if (!(stateDirty || changedDraft || changedSkills || changedFallback) || window.confirm("Discard unsaved bot state changes?")) onClose();
+    if (!dirty || window.confirm("Discard unsaved bot state changes?")) onClose();
   }
   async function submit() {
     if (saving.current || pending || projectPending || projectDraft || sectionDraft !== null) return;

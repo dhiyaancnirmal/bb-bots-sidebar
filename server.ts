@@ -111,7 +111,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (botId && persist) for (const id of chain) store.bind(id, botId);
     return botId;
   }
-  const skillHomes = createProviderSkillHomes({ bb, store, resolveOwner });
+  const skillHomes = createProviderSkillHomes({ bb, store, resolveOwner: (threadId) => resolveOwner(threadId, false) });
   skillHomes.register();
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
@@ -125,6 +125,11 @@ export default async function plugin(bb: BbPluginApi) {
     if (id !== null && !store.sections().some((section) => section.id === id)) throw new Error("Section no longer exists");
   }
   async function validateConversationProject(bot: BotMetadata, projectId: string) {
+    if (projectId === await personalProjectId()) return;
+    if (projectId === bot.legacyHomeProjectId) throw new Error("Link an existing work project, not a legacy bot home");
+    await validateLinks([projectId]);
+  }
+  async function validateConversationMembership(bot: BotMetadata, projectId: string) {
     if (projectId !== await personalProjectId() && !bot.linkedProjectIds.includes(projectId)) throw new Error("Choose a projectless conversation or link this project to the bot first");
   }
   function saveBotIdentity({ botId, expectedUpdatedAt, expectedStateHashes, ownedProjectIds, memory, settings, ...fields }: z.infer<typeof rpcContract.bot_update.input>) {
@@ -222,9 +227,16 @@ export default async function plugin(bb: BbPluginApi) {
     }
     const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
     if (!canSwitchHarness(source) || !source.environmentId) throw new Error("Wait for the current turn to finish before switching harnesses.");
-    if (!execution.model || execution.providerId === source.providerId) throw new Error("Choose a model in a different harness.");
     const retry = failure && await pendingFailover(bb, source, failure.event);
     if (failure && !retry) throw new Error("This failed turn is no longer eligible for failover.");
+    const sourceExecution = retry?.execution ?? await readThreadModel(sourceThreadId);
+    // A same-provider switch is still a real switch when the model, reasoning
+    // level, or service tier changes; only a fully identical execution is a no-op.
+    const unchanged = execution.providerId === source.providerId
+      && execution.model === (sourceExecution?.model ?? "")
+      && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")
+      && (execution.serviceTier ?? null) === (sourceExecution?.serviceTier ?? null);
+    if (!execution.model || unchanged) throw new Error("Choose a model in a different harness.");
     const history = await readHarnessHistory(sourceThreadId, botId);
     const reason = failure?.reason ?? "manual";
     const packet = renderHandoffPacket(history, { sourceThreadId, from: source.providerId, to: execution.providerId, reason });
@@ -240,9 +252,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (failure && !await pendingFailover(bb, current, failure.event)) {
       throw new Error("This failed turn is no longer eligible for failover.");
     }
-    const sourceExecution = retry?.execution ?? await readThreadModel(sourceThreadId);
     const token = randomUUID();
-    store.stageStart(token, botId, source.projectId);
     const prefix = "Continue from ";
     const mention = `@thread:${sourceThreadId}`;
     const fallbackTitle = source.titleFallback?.split("[bb-bot-start:", 1)[0]?.trim();
@@ -259,18 +269,22 @@ export default async function plugin(bb: BbPluginApi) {
     }
     input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
     const permissionMode = execution.permissionMode ?? retry?.permissionMode;
-    const thread = await bb.sdk.threads.spawn({
-      ...execution, projectId: source.projectId, title, input,
-      ...(permissionMode ? { permissionMode } : {}),
-      environment: { type: "reuse", environmentId: source.environmentId },
-    });
-    store.recordHarnessSwitch(botId, {
-      threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId,
-      fromModel: sourceExecution?.model ?? "", model: execution.model, switchedAt: Date.now(), reason,
-    }, root);
-    store.cancelStart(token);
-    publish();
-    return { threadId: thread.id };
+    try {
+      store.stageStart(token, botId, source.projectId);
+      const thread = await bb.sdk.threads.spawn({
+        ...execution, projectId: source.projectId, title, input,
+        ...(permissionMode ? { permissionMode } : {}),
+        environment: { type: "reuse", environmentId: source.environmentId },
+      });
+      store.recordHarnessSwitch(botId, {
+        threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId,
+        fromModel: sourceExecution?.model ?? "", model: execution.model, switchedAt: Date.now(), reason,
+      }, root);
+      publish();
+      return { threadId: thread.id };
+    } finally {
+      store.cancelStart(token);
+    }
   }
   async function routeNewThread(thread: RoutingThread, atCreation: boolean, handoffFrom: string | null = null) {
     const existing = store.owner(thread.id);
@@ -371,7 +385,7 @@ export default async function plugin(bb: BbPluginApi) {
   const contextOwner = (ctx: PluginAgentConfigurationContext) => owner(ctx.thread);
   // One source for the agent configuration and the Info tab's prompt preview.
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_state", "bot_update_state", ...(bot.skillIds?.length ? ["bot_read_skill"] : [])], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
+    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state"], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
   bb.agents.configure((ctx) => {
     const botId = contextOwner(ctx);
     const bot = botId ? store.get(botId) : null;
@@ -414,7 +428,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (!token || ctx.thread.originPluginId !== bb.pluginId) continue;
       const start = store.pendingStartContext(token);
       if (!start) continue;
-      if (start.projectId === null) await validateConversationProject(store.require(start.botId), ctx.thread.projectId);
+      if (start.projectId === null) await validateConversationMembership(store.require(start.botId), ctx.thread.projectId);
       else if (start.projectId !== ctx.thread.projectId) throw new Error("Bot conversation start belongs to a different project");
       store.finishStart(token, ctx.thread.id); publish(); return { action: "proceed" };
     }
@@ -510,15 +524,22 @@ export default async function plugin(bb: BbPluginApi) {
       const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return next;
     }),
     conversation_create: async ({ botId, request, makeMain }) => {
+      const candidate = await serial(botId, () => state.prepare(botId));
+      await validateConversationProject(candidate, request.projectId);
       if (request.projectId !== await personalProjectId()) await updateProjectRole(botId, "join", request.projectId);
       return serial(botId, async () => {
         const bot = await state.prepare(botId);
-        await validateConversationProject(bot, request.projectId);
-        const token = randomUUID(); store.stageStart(token, botId, request.projectId);
-        const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded and managed by bot_read_state / bot_update_state, not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
-        store.bind(thread.id, botId); store.cancelStart(token);
-        if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
-        publish(); return { threadId: thread.id };
+        await validateConversationMembership(bot, request.projectId);
+        const token = randomUUID();
+        try {
+          store.stageStart(token, botId, request.projectId);
+          const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded and managed by bot_read_state / bot_update_state, not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
+          store.bind(thread.id, botId);
+          if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
+          publish(); return { threadId: thread.id };
+        } finally {
+          store.cancelStart(token);
+        }
       });
     },
     conversation_fork: async ({ botId, sourceThreadId, request }) => serial(botId, async () => {

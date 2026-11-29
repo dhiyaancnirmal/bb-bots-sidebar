@@ -114,6 +114,24 @@ describe("HarnessSwitch dialog", () => {
     await waitFor(() => expect(slot.inspection.navigateCalls.some((entry) => entry.method === "toThread" && entry.threadId === "next-thread")).toBe(true));
   });
 
+
+  it.each([
+    { label: "Model", value: "GPT-5.1" },
+    { label: "Reasoning level", value: "high" },
+    { label: "Service tier", value: "fast" },
+  ])("treats a same-provider $label change as a real switch", async ({ label, value }) => {
+    const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context(), { harness_switch: () => ({ threadId: "next-thread" }) }) });
+    fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+    expect((await slot.findByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(slot.getByLabelText(label), { target: { value } });
+    fireEvent.click(slot.getByRole("button", { name: "Apply execution selection" }));
+
+    await waitFor(() => expect((slot.getByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(slot.queryByText("Choose a model in a different harness.")).toBeNull();
+    cleanup();
+  });
+
   it("disables submission while the conversation is not switchable", async () => {
     const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context({ canSwitch: false })) });
     fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));

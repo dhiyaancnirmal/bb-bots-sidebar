@@ -112,7 +112,7 @@ describe("private bot identities", () => {
     expect(host.initialConfigurations[0]?.instructions).not.toContain("You are Nova.");
     expect(host.initialConfigurations[1]?.instructions).toContain("You are Nova.");
     expect(host.initialConfigurations[0]?.instructions).not.toContain(host.stateDirectory(first.id));
-    expect(host.initialConfigurations[0]?.tools).toEqual(["bot_read_state", "bot_update_state"]);
+    expect(host.initialConfigurations[0]?.tools).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
     const bindings = (await host.harness.behavior.callRpc("bots_list", null) as { threadBindings: unknown[] }).threadBindings;
     expect(bindings).toEqual(expect.arrayContaining([{ threadId: a.threadId, botId: first.id }, { threadId: b.threadId, botId: second.id }]));
     const submitted = host.harness.inspection.sdk.callsTo("threads.spawn")[0]![0] as { input: unknown[]; environment: unknown; executionInputSources: unknown };
@@ -138,16 +138,35 @@ describe("private bot identities", () => {
     expect(host.store.require(bot.id).mainThreadId).toBe(created.threadId);
   });
 
-  it("recovers first-turn ownership after a lost spawn response and reload", async () => {
+  it("retires a successful staged start once the thread is explicitly bound", async () => {
+    const host = await setup(); const bot = await host.create();
+    const pending = makeThreadResponse({ id: "pending", projectId: PERSONAL_ID, originPluginId: host.bb.pluginId });
+    host.threads.set(pending.id, pending);
+    host.harness.inspection.sdk.stub("threads.spawn", async () => pending);
+    const created = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) }) as { threadId: string };
+    expect(created.threadId).toBe(pending.id);
+    const countStarts = () => (host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count;
+    expect(countStarts()).toBe(0);
+    expect(host.store.owner(pending.id)).toBe(bot.id);
+    const sent = host.harness.inspection.sdk.callsTo("threads.spawn")[0]![0] as { input: ReturnType<typeof request>["input"] };
+    await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread: pending, input: { blocks: sent.input } }));
+    expect(countStarts()).toBe(0);
+    const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: pending.id }, project: { id: PERSONAL_ID } }));
+    expect(config.instructions).toContain("You are Atlas.");
+  });
+
+  it("cleans the staged start token when spawn throws, even after a lost create response", async () => {
     const host = await setup(); const bot = await host.create();
     const pending = makeThreadResponse({ id: "pending", projectId: PERSONAL_ID, originPluginId: host.bb.pluginId });
     host.harness.inspection.sdk.stub("threads.spawn", async () => { host.threads.set(pending.id, pending); throw new Error("Connection lost after creation"); });
     await expect(host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) })).rejects.toThrow(/Connection lost/);
     const sent = host.harness.inspection.sdk.callsTo("threads.spawn")[0]![0] as { input: ReturnType<typeof request>["input"] };
     await host.reload();
+    expect((host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count).toBe(0);
     await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread: pending, input: { blocks: sent.input } }));
     const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: pending.id }, project: { id: PERSONAL_ID } }));
-    expect(config.instructions).toContain("You are Atlas.");
+    expect(config.instructions).toBeNull();
+    expect(config.tools).toEqual([]);
   });
 
   it("inherits ownership into children and forks without project-based inference", async () => {
@@ -165,7 +184,9 @@ describe("private bot identities", () => {
     const host = await setup([project(), project("other")]); const a = await host.create("Atlas"); const b = await host.create("Nova");
     await host.harness.behavior.callRpc("conversation_create", { botId: a.id, request: request("other") });
     expect(host.store.require(a.id).linkedProjectIds).toContain("other");
+    const beforeInvalid = host.store.require(a.id).linkedProjectIds;
     await expect(host.harness.behavior.callRpc("conversation_create", { botId: a.id, request: request("missing") })).rejects.toThrow(/existing work project/);
+    expect(host.store.require(a.id).linkedProjectIds).toEqual(beforeInvalid);
     const created = await host.harness.behavior.callRpc("conversation_create", { botId: a.id, request: request(PERSONAL_ID) }) as { threadId: string };
     await expect(host.harness.behavior.callRpc("conversation_assign", { botId: b.id, threadId: created.threadId })).rejects.toThrow(/another bot/);
     await expect(host.harness.behavior.callRpc("main_set", { botId: b.id, threadId: created.threadId })).rejects.toThrow(/does not belong/);
@@ -374,4 +395,58 @@ it("rejects memory above 3000 through editor and raw-state RPCs without partial 
   await expect(host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: "x".repeat(3001), expectedSha256: hash("") })).rejects.toThrow();
   expect(host.store.require(bot.id)).toEqual(bot);
   expect(host.store.list()).toHaveLength(1);
+});
+
+describe("manual harness switching", () => {
+  async function switchable(host: Awaited<ReturnType<typeof backend>>, execution: Record<string, unknown> = { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" }) {
+    const bot = await host.create();
+    const source = makeThreadResponse({ id: "source", projectId: PERSONAL_ID, providerId: "pi", status: "idle", environmentId: "env-source", queuedMessageCount: 0, title: "Source thread" });
+    host.threads.set(source.id, source);
+    host.store.bind(source.id, bot.id);
+    host.timelines.set(source.id, [{ id: "m1", kind: "conversation", role: "user", text: "Remember the migration", createdAt: 1, messageSeq: 1 }]);
+    host.executionOptions.set(source.id, execution);
+    return { bot, source };
+  }
+
+  it.each([
+    ["model", { providerId: "pi", model: "pi-mini", reasoningLevel: "medium", serviceTier: "standard" }],
+    ["reasoning level", { providerId: "pi", model: "source-model", reasoningLevel: "high", serviceTier: "standard" }],
+    ["service tier", { providerId: "pi", model: "source-model", reasoningLevel: "medium", serviceTier: "priority" }],
+  ])("treats a same-provider %s change as a real switch", async (_label, execution) => {
+    const host = await setup();
+    const { bot, source } = await switchable(host);
+    const result = await host.harness.behavior.callRpc("harness_switch", { sourceThreadId: source.id, execution }) as { threadId: string };
+    const link = host.store.harnessLink(source.id, "next");
+    expect(link).toMatchObject({ sourceThreadId: source.id, threadId: result.threadId, fromProviderId: "pi", providerId: "pi", fromModel: "source-model", model: execution.model, reason: "manual" });
+    expect(host.store.owner(result.threadId)).toBe(bot.id);
+    const spawn = host.spawnInputs.find((entry) => entry.threadId === result.threadId);
+    expect(spawn).toMatchObject({ providerId: "pi", model: execution.model, reasoningLevel: execution.reasoningLevel, serviceTier: execution.serviceTier });
+  });
+
+  it("rejects a fully identical execution without spawning or leaking a start token", async () => {
+    const host = await setup();
+    const { source } = await switchable(host);
+    await expect(host.harness.behavior.callRpc("harness_switch", {
+      sourceThreadId: source.id,
+      execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium", serviceTier: "standard" },
+    })).rejects.toThrow(/different harness/);
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+    expect(host.store.harnessLink(source.id, "next")).toBeNull();
+    expect((host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count).toBe(0);
+  });
+
+  it("treats absent service tiers as equal when both sides omit them", async () => {
+    const host = await setup();
+    const { source } = await switchable(host, { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium" });
+    await expect(host.harness.behavior.callRpc("harness_switch", {
+      sourceThreadId: source.id,
+      execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium" },
+    })).rejects.toThrow(/different harness/);
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+    const changed = await host.harness.behavior.callRpc("harness_switch", {
+      sourceThreadId: source.id,
+      execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium", serviceTier: "priority" },
+    }) as { threadId: string };
+    expect(host.store.harnessLink(source.id, "next")?.threadId).toBe(changed.threadId);
+  });
 });
