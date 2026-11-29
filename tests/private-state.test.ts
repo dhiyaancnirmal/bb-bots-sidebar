@@ -11,7 +11,7 @@ import { applyState, BotStateConflictError, createPrivateBotState, stateContent,
 const hash = (content: string) => createHash("sha256").update(content).digest("hex");
 function bot(overrides: Partial<BotMetadata> = {}): BotMetadata {
   return {
-    id: "bot_atlas", name: "Atlas", role: "Research", avatar: { color: "#168b75", shape: "round", expression: "curious", motion: "still" },
+    id: "bot_atlas", name: "Atlas", role: "Research", avatar: { color: "#168b75", shape: "cercle", expression: "curieux", motion: "still" },
     hostId: "execution-offline", stateReady: true, legacyHomeProjectId: null, linkedProjectIds: ["project-user"],
     mainThreadId: "main-original", hiddenUntilActivity: false, hiddenAt: null, sectionId: null, order: 0,
     soul: "You are Atlas.\n", agents: "Legacy operating guidance.", memory: "- Cached own fact\n", settings: { concise: true },

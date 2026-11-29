@@ -119,6 +119,7 @@
 .ob-item + .ob-item { margin-top: 4px; }
 .ob .agent-row {
   --agent-row-avatar-size: 46px;
+  --agent-avatar-outline: var(--ob-bg-sidebar);
   display: flex; width: 100%; height: 62px; min-height: 62px; align-items: center; gap: 8px;
   border-radius: var(--ob-radius-md); padding: 8px; text-align: start; color: inherit;
   transition: background-color var(--ob-duration-hover) ease, transform var(--ob-duration-normal) ease;
@@ -132,7 +133,11 @@
   position: relative; display: grid; width: var(--agent-row-avatar-size); height: var(--agent-row-avatar-size);
   flex: 0 0 var(--agent-row-avatar-size); place-items: center;
 }
-.agent-row-avatar .bot-avatar { width: var(--agent-row-avatar-size); height: var(--agent-row-avatar-size); }
+.agent-row-avatar .bot-avatar {
+  --agent-avatar-optical-offset: calc(var(--agent-row-avatar-size) * -0.14);
+  width: var(--agent-row-avatar-size);
+  height: var(--agent-row-avatar-size);
+}
 .agent-row-agent-status {
   --sidebar-felt-ring: var(--agent-avatar-outline, var(--ob-bg-sidebar));
   --sidebar-felt-ring-width: 3.5px;

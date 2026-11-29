@@ -1,6 +1,6 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS } from "./lib/appearance";
+import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAvatarColor, normalizeAvatarExpression, normalizeAvatarMotion, normalizeAvatarShape } from "./lib/appearance";
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 
@@ -8,10 +8,10 @@ import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR } from "./lib/memory-limit";
 
 const id = z.string().min(1);
 export const avatarSchema = z.object({
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  shape: z.enum(AVATAR_SHAPE_IDS),
-  expression: z.enum(AVATAR_EXPRESSION_IDS),
-  motion: z.enum(AVATAR_MOTION_IDS),
+  color: z.preprocess(normalizeAvatarColor, z.string().regex(/^#[0-9a-fA-F]{6}$/)),
+  shape: z.preprocess(normalizeAvatarShape, z.enum(AVATAR_SHAPE_IDS)),
+  expression: z.preprocess(normalizeAvatarExpression, z.enum(AVATAR_EXPRESSION_IDS)),
+  motion: z.preprocess(normalizeAvatarMotion, z.enum(AVATAR_MOTION_IDS)),
 }).strict();
 export type BotAvatar = z.infer<typeof avatarSchema>;
 export const stateFileSchema = z.enum(["SOUL.md", "MEMORY.md", "settings.json"]);

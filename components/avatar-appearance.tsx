@@ -40,33 +40,37 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
       {category === "color" ? (
         <fieldset>
           <legend className="mb-1.5 text-xs font-medium text-muted-foreground">Color</legend>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-9 gap-0.5">
             {AVATAR_COLORS.map((color) => (
               <Tooltip key={color}>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    className="size-6 rounded-full border-2 border-background ring-offset-2 aria-pressed:ring-2 aria-pressed:ring-foreground"
-                    style={{ background: color }}
-                    aria-label={color}
+                    className="flex h-8 min-w-0 items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted aria-pressed:ring-1 aria-pressed:ring-foreground"
+                    aria-label={AVATAR_COLOR_LABELS[color]}
                     aria-pressed={avatar.color === color}
                     onClick={() => onChange({ ...avatar, color })}
-                  />
+                  >
+                    <span className="block size-[18px] rounded-full" style={{ background: color }} />
+                  </button>
                 </TooltipTrigger>
                 <TooltipContent>{AVATAR_COLOR_LABELS[color]}</TooltipContent>
               </Tooltip>
             ))}
-            <input type="color" className="size-6 cursor-pointer rounded border-0 bg-transparent p-0" aria-label="Custom color" value={avatar.color} onChange={(event) => onChange({ ...avatar, color: event.target.value })} />
+            <label className="relative flex h-8 min-w-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent has-focus-visible:ring-2 has-focus-visible:ring-ring" title="Custom color">
+              <span className="block size-[18px] rounded-full border border-border" style={{ background: avatar.color }} />
+              <input type="color" className="absolute inset-0 size-full cursor-pointer opacity-0" aria-label="Custom color" value={avatar.color} onChange={(event) => onChange({ ...avatar, color: event.target.value })} />
+            </label>
           </div>
         </fieldset>
       ) : null}
       {category === "shape" ? (
-        <div role="group" aria-label="Shape" className="grid grid-cols-4 gap-1">
+        <div role="group" aria-label="Shape" className="grid grid-cols-5 gap-1">
           {AVATAR_SHAPES.map((option) => (
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className="h-10 w-full [&_svg]:size-8" aria-label={option.label} aria-pressed={avatar.shape === option.id} onClick={() => onChange({ ...avatar, shape: option.id })}>
-                  <BotIcon avatar={{ ...avatar, shape: option.id, motion: "still" }} size={32} />
+                <Button type="button" variant="ghost" size="icon" className="h-11 w-full" aria-label={option.label} aria-pressed={avatar.shape === option.id} onClick={() => onChange({ ...avatar, shape: option.id })}>
+                  <BotIcon avatar={{ ...avatar, shape: option.id, motion: "still" }} size={30} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{option.label}</TooltipContent>
@@ -79,8 +83,8 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
           {AVATAR_EXPRESSIONS.map((option) => (
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className="h-10 w-full [&_svg]:size-8" aria-label={option.label} aria-pressed={avatar.expression === option.id} onClick={() => onChange({ ...avatar, expression: option.id })}>
-                  <BotIcon avatar={{ ...avatar, expression: option.id, motion: "still" }} size={32} />
+                <Button type="button" variant="ghost" size="icon" className="h-[46px] w-full" aria-label={option.label} aria-pressed={avatar.expression === option.id} onClick={() => onChange({ ...avatar, expression: option.id })}>
+                  <BotIcon avatar={{ ...avatar, expression: option.id, motion: "still" }} size={38} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{option.label}</TooltipContent>

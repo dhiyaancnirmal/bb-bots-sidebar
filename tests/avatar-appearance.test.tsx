@@ -5,13 +5,14 @@ import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AvatarAppearance } from "../components/avatar-appearance";
-import { BotIcon, Eyes } from "../components/bot-icon";
+import { BotIcon } from "../components/bot-icon";
 import {
   AVATAR_COLORS,
+  AVATAR_COLOR_LABELS,
   AVATAR_EXPRESSIONS,
   AVATAR_MOTIONS,
+  AVATAR_SHAPE_IDS,
   AVATAR_SHAPES,
-  shapePath,
   type BotAvatar,
 } from "../lib/appearance";
 import { bot, personalProjectId, thread } from "./fixtures";
@@ -24,7 +25,7 @@ afterEach(async () => {
   await new Promise(resolve => setTimeout(resolve, 0));
 });
 
-const base: BotAvatar = { color: "#168b75", shape: "round", expression: "curious", motion: "still" };
+const base: BotAvatar = { color: "#2fbfa0", shape: "cercle", expression: "curieux", motion: "still" };
 
 function mountPanel(avatar = base, onChange = vi.fn()) {
   return { ...render(<TooltipProvider><AvatarAppearance avatar={avatar} onChange={onChange} /></TooltipProvider>), onChange };
@@ -57,34 +58,68 @@ async function mountSidebar() {
   return slot;
 }
 
-it("renders every shape and expression as SVG", () => {
-  for (const shape of AVATAR_SHAPES) {
-    const { container, unmount } = render(<BotIcon avatar={{ ...base, shape: shape.id }} size={40} label={shape.label} />);
-    const svg = container.querySelector("svg.bot-avatar")!;
-    expect(svg.getAttribute("data-shape")).toBe(shape.id);
-    expect(svg.querySelector("path")?.getAttribute("d")).toBe(shapePath(shape.id));
-    expect(svg.querySelector(".bot-eyes")).toBeTruthy();
-    unmount();
+it("renders every Bloub shape and expression through the avatar component", async () => {
+  const shapes = render(<>{AVATAR_SHAPE_IDS.map((shape) => <BotIcon key={shape} variant="flat" avatar={{ ...base, shape }} size={40} label={shape} />)}</>);
+  await waitFor(() => expect(shapes.container.querySelectorAll("svg.bloub-avatar-svg")).toHaveLength(AVATAR_SHAPE_IDS.length));
+  for (const shape of AVATAR_SHAPE_IDS) {
+    expect(shapes.getByRole("img", { name: shape }).getAttribute("data-shape")).toBe(shape);
   }
+  shapes.unmount();
+
+  const expressions = render(<>{AVATAR_EXPRESSIONS.map((expression) => <BotIcon key={expression.id} variant="flat" avatar={{ ...base, expression: expression.id }} size={40} label={expression.label} selected />)}</>);
+  await waitFor(() => expect(expressions.container.querySelectorAll("svg.bloub-avatar-svg")).toHaveLength(AVATAR_EXPRESSIONS.length));
   for (const expression of AVATAR_EXPRESSIONS) {
-    const { container, unmount } = render(<BotIcon avatar={{ ...base, expression: expression.id }} size={40} label={expression.label} selected />);
-    const svg = container.querySelector("svg.bot-avatar")!;
-    expect(svg.getAttribute("data-expression")).toBe(expression.id);
-    expect(svg.querySelector(".bot-eyes")).toBeTruthy();
-    unmount();
+    expect(expressions.getByRole("img", { name: expression.label }).getAttribute("data-expression")).toBe(expression.id);
+  }
+  expressions.unmount();
+});
+
+it("uses Plush by default with plugin-owned texture URLs", async () => {
+  const { container } = render(<BotIcon avatar={{ ...base, shape: "galet", color: "#e8483f" }} label="Plush bot" />);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  await waitFor(() => {
+    const textures = Array.from(container.querySelectorAll("image")).map((node) => node.getAttribute("href") ?? node.getAttribute("xlink:href") ?? "");
+    expect(textures.some((href) => href.startsWith("/api/v1/plugins/bots-sidebar/http/plush/"))).toBe(true);
+  });
+  expect(container.querySelector(".bot-avatar")?.getAttribute("data-shape")).toBe("galet");
+});
+
+it("renders Plush behind bb's insertBefore crash-isolation wrapper", async () => {
+  const original = Node.prototype.insertBefore;
+  const hostWrapped = function (this: Node, node: Node, child?: Node | null) {
+    if (child !== null && child!.parentNode !== this) return original.call(this, node, null);
+    return original.call(this, node, child ?? null);
+  } as typeof original;
+  Node.prototype.insertBefore = hostWrapped;
+  try {
+    expect(() => document.createElement("div").insertBefore(document.createElement("span"), undefined as never)).toThrow("parentNode");
+    const { container } = render(<BotIcon avatar={{ ...base, shape: "galet", color: "#e8483f" }} label="Plush bot" />);
+    await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+    expect(container.querySelector(".bot-avatar-fallback")).toBeNull();
+  } finally {
+    Node.prototype.insertBefore = original;
   }
 });
 
-it("keeps the original four expression drawings", () => {
-  const { container: happy } = render(<svg><Eyes expression="happy" /></svg>);
-  expect(happy.querySelectorAll("path")).toHaveLength(2);
-  expect(happy.querySelector("path")?.getAttribute("d")).toBe("M25 46Q35 35 45 46");
-  const { container: focused } = render(<svg><Eyes expression="focused" /></svg>);
-  expect(focused.querySelector("path")?.getAttribute("d")).toBe("M24 35L45 39L44 48L25 46Z");
-  const { container: sleepy } = render(<svg><Eyes expression="sleepy" /></svg>);
-  expect(sleepy.querySelector("path")?.getAttribute("d")).toBe("M27 45H44");
-  const { container: curious } = render(<svg><Eyes expression="curious" /></svg>);
-  expect(curious.querySelectorAll("rect")).toHaveLength(2);
+it("exposes OpenBot's working, mood, motion, and reduced-motion states", () => {
+  const { container, rerender } = render(<BotIcon variant="flat" avatar={{ ...base, motion: "playful" }} working label="Working bot" />);
+  const avatar = () => container.querySelector(".bot-avatar")!;
+  expect(avatar().getAttribute("data-state")).toBe("working");
+  expect(avatar().getAttribute("data-mood")).toBe("working");
+  expect(avatar().hasAttribute("data-breathe")).toBe(true);
+  rerender(<BotIcon variant="flat" avatar={{ ...base, expression: "somnolent" }} label="Sleepy-faced bot" />);
+  expect(avatar().getAttribute("data-state")).toBe("idle");
+  expect(avatar().getAttribute("data-mood")).toBe("idle");
+  expect(avatar().getAttribute("data-expression")).toBe("somnolent");
+  expect(avatar().hasAttribute("data-breathe")).toBe(false);
+  rerender(<BotIcon variant="flat" avatar={base} mood="asleep" label="Hidden bot" />);
+  expect(avatar().getAttribute("data-state")).toBe("asleep");
+  expect(avatar().getAttribute("data-mood")).toBe("asleep");
+  rerender(<BotIcon variant="flat" avatar={base} mood="waiting" label="Waiting bot" />);
+  expect(avatar().getAttribute("data-state")).toBe("idle");
+  expect(avatar().getAttribute("data-mood")).toBe("waiting");
+  rerender(<BotIcon variant="flat" avatar={{ ...base, motion: "still" }} label="Still bot" />);
+  expect(avatar().getAttribute("data-motion")).toBe("still");
 });
 
 it("offers compact category choosers instead of a 16-row expression list", () => {
@@ -93,14 +128,18 @@ it("offers compact category choosers instead of a 16-row expression list", () =>
   expect(getByRole("button", { name: "Randomize appearance" })).toBeTruthy();
   const expressions = getByRole("group", { name: "Expression" });
   expect(expressions.querySelectorAll("button")).toHaveLength(16);
-  for (const svg of Array.from(expressions.querySelectorAll("svg"))) expect(svg.getAttribute("data-motion")).toBe("still");
+  for (const avatar of Array.from(expressions.querySelectorAll(".bot-avatar"))) expect(avatar.getAttribute("data-motion")).toBe("still");
   expect(queryByRole("group", { name: "Shape" })).toBeNull();
   fireEvent.click(getByRole("button", { name: "Shape" }));
   const shapes = getByRole("group", { name: "Shape" });
-  expect(shapes.querySelectorAll("button")).toHaveLength(8);
-  for (const svg of Array.from(shapes.querySelectorAll("svg"))) expect(svg.getAttribute("data-motion")).toBe("still");
+  expect(shapes.querySelectorAll("button")).toHaveLength(13);
+  expect(Array.from(shapes.querySelectorAll(".bot-avatar"), (avatar) => avatar.getAttribute("data-shape"))).toEqual(AVATAR_SHAPES.map((shape) => shape.id));
+  expect(shapes.querySelector('[data-shape="goutte"]')).toBeNull();
+  for (const avatar of Array.from(shapes.querySelectorAll(".bot-avatar"))) expect(avatar.getAttribute("data-motion")).toBe("still");
   fireEvent.click(getByRole("button", { name: "Color" }));
-  for (const color of AVATAR_COLORS) expect(getByRole("button", { name: color })).toBeTruthy();
+  const colors = getByRole("group", { name: "Color" });
+  expect(colors.querySelectorAll("button")).toHaveLength(17);
+  for (const color of AVATAR_COLORS) expect(getByRole("button", { name: AVATAR_COLOR_LABELS[color] })).toBeTruthy();
   expect(getByLabelText("Custom color")).toBeTruthy();
   fireEvent.click(getByRole("button", { name: "Motion" }));
   for (const motion of AVATAR_MOTIONS) expect(getByRole("button", { name: motion.label })).toBeTruthy();
@@ -128,13 +167,13 @@ it("does not reroll an existing bot when opening edit or switching tabs", async 
   expect(preview().getAttribute("data-expression")).toBe(bot.avatar.expression);
   expect(preview().getAttribute("data-motion")).toBe(bot.avatar.motion);
   fireEvent.click(within(dialog).getByRole("button", { name: "Customize avatar" }));
-  expect(preview().getAttribute("data-expression")).toBe("curious");
+  expect(preview().getAttribute("data-expression")).toBe("curieux");
   fireEvent.click(await slot.findByRole("button", { name: "Happy" }));
-  expect(preview().getAttribute("data-expression")).toBe("happy");
+  expect(preview().getAttribute("data-expression")).toBe("heureux");
   fireEvent.keyDown(slot.getByRole("dialog", { name: "Bot appearance" }), { key: "Escape" });
   fireEvent.click(within(dialog).getByRole("tab", { name: "Bot" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Customize avatar" }));
-  expect(preview().getAttribute("data-expression")).toBe("happy");
+  expect(preview().getAttribute("data-expression")).toBe("heureux");
   expect(preview().getAttribute("data-shape")).toBe(bot.avatar.shape);
 });
 
@@ -154,7 +193,6 @@ it("rolls a draft once and keeps it while switching editor tabs", async () => {
   expect(AVATAR_EXPRESSIONS.map((expression) => expression.id)).toContain(first.expression);
   expect(AVATAR_MOTIONS.map((motion) => motion.id)).toContain(first.motion);
   expect(AVATAR_COLORS).toContain(first.fill);
-  expect(preview().querySelector("path[mask]")?.getAttribute("fill")).toBe(first.fill);
   fireEvent.click(within(dialog).getByRole("tab", { name: /Projects/ }));
   fireEvent.click(within(dialog).getByRole("tab", { name: "Bot" }));
   fireEvent.click(within(dialog).getByRole("tab", { name: "Context" }));

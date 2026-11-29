@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { BbPluginApi, PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
 import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation } from "./contract";
@@ -24,7 +27,38 @@ const CHANGED = "project-bots-changed";
 const START_MARKER = /^\[bb-bot-start:([a-f0-9-]{36})\]/;
 const sha256 = (content: string) => createHash("sha256").update(content).digest("hex");
 
+function plushAssetDirectory() {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return join(basename(here) === "dist" ? dirname(here) : here, "assets", "plush");
+}
+
+function registerPlushAssets(bb: BbPluginApi) {
+  let files: string[] = [];
+  try {
+    files = readdirSync(plushAssetDirectory()).filter((file) => /^[a-z0-9][a-z0-9-]*\.webp$/i.test(file));
+  } catch {
+    return;
+  }
+  for (const file of files) {
+    bb.http.route("GET", `/plush/${file}`, () => {
+      try {
+        const body = readFileSync(join(plushAssetDirectory(), file));
+        return new Response(new Uint8Array(body), {
+          headers: {
+            "content-type": "image/webp",
+            "cache-control": "public, max-age=31536000, immutable",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      } catch {
+        return new Response("Not found", { status: 404 });
+      }
+    });
+  }
+}
+
 export default async function plugin(bb: BbPluginApi) {
+  registerPlushAssets(bb);
   const store = createBotStore(bb);
   const publish = () => bb.realtime.publish(CHANGED, { updatedAt: Date.now() });
   const state = createPrivateBotState(bb, store, publish);
