@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePortalScopeProps } from "../lib/portal-scope";
@@ -69,6 +69,30 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const sectionLabelId = useId();
   const contextDocumentLabelId = useId();
   const tabs = [{ id: "setup", label: "Bot" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }] as const;
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const [tabPill, setTabPill] = useState({ left: 0, width: 0 });
+  useLayoutEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    const update = () => {
+      const active = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (!active) return;
+      const next = { left: active.offsetLeft, width: active.offsetWidth };
+      setTabPill((current) => current.left === next.left && current.width === next.width ? current : next);
+    };
+    update();
+    const buttons = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    if (observer) {
+      observer.observe(list);
+      buttons.forEach((button) => observer.observe(button));
+    }
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [tab, linkedProjectIds.length]);
   function setProjectRole(projectId: string, next: ProjectRole) {
     const otherOwner = owners.find((owner) => owner.projectId === projectId && owner.botId !== botId);
     if (next === "owner" && otherOwner) return;
@@ -135,7 +159,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
             </div>
           </div>
           <div className="obf-editor-tabbar">
-            <div role="tablist" aria-label="Bot settings" className="obf-tabs" onKeyDown={(event) => {
+            <div ref={tabListRef} role="tablist" aria-label="Bot settings" className="obf-tabs" onKeyDown={(event) => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
               event.preventDefault(); event.stopPropagation();
               const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -143,6 +167,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
               setTab(tabs[next]!.id); buttons[next]?.focus();
             }}>
+              <span aria-hidden="true" className="obf-tab-pill" style={{ width: tabPill.width, transform: `translateX(${tabPill.left}px)` }} />
               {tabs.map((entry) => <button key={entry.id} id={`${tabsId}-${entry.id}`} type="button" role="tab" aria-selected={tab === entry.id} aria-controls={`${tabsId}-panel`} tabIndex={tab === entry.id ? 0 : -1} className="obf-tab truncate" onClick={() => setTab(entry.id)}>{entry.label}</button>)}
             </div>
           </div>
