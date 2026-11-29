@@ -61,12 +61,12 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
         </fieldset>
       ) : null}
       {category === "shape" ? (
-        <div role="group" aria-label="Shape" className="grid grid-cols-4 gap-1">
+        <div role="group" aria-label="Shape" className="grid grid-cols-5 gap-1">
           {AVATAR_SHAPES.map((option) => (
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className="h-10 w-full [&_svg]:size-8" aria-label={option.label} aria-pressed={avatar.shape === option.id} onClick={() => onChange({ ...avatar, shape: option.id })}>
-                  <BotIcon avatar={{ ...avatar, shape: option.id, motion: "still" }} size={32} />
+                <Button type="button" variant="ghost" size="icon" className="h-11 w-full" aria-label={option.label} aria-pressed={avatar.shape === option.id} onClick={() => onChange({ ...avatar, shape: option.id })}>
+                  <BotIcon avatar={{ ...avatar, shape: option.id, motion: "still" }} size={30} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{option.label}</TooltipContent>
@@ -79,8 +79,8 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
           {AVATAR_EXPRESSIONS.map((option) => (
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className="h-10 w-full [&_svg]:size-8" aria-label={option.label} aria-pressed={avatar.expression === option.id} onClick={() => onChange({ ...avatar, expression: option.id })}>
-                  <BotIcon avatar={{ ...avatar, expression: option.id, motion: "still" }} size={32} />
+                <Button type="button" variant="ghost" size="icon" className="h-[46px] w-full" aria-label={option.label} aria-pressed={avatar.expression === option.id} onClick={() => onChange({ ...avatar, expression: option.id })}>
+                  <BotIcon avatar={{ ...avatar, expression: option.id, motion: "still" }} size={38} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{option.label}</TooltipContent>

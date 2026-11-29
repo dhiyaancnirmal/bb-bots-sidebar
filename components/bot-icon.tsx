@@ -155,7 +155,7 @@ export function BotAvatar({
   return (
     <span
       className={`bot-avatar bot-avatar-openbot bot-motion-${avatar.motion} ${busy ? "bot-state-working" : `bot-state-idle bot-idle-${idleVariant % 3}`}`}
-      style={{ width: size, height: size, "--bot-avatar-color": avatar.color, "--agent-avatar-breathe": busy ? "0.03" : undefined } as React.CSSProperties}
+      style={{ width: size, height: size, "--bot-avatar-color": avatar.color, "--bot-avatar-size": `${size}px`, "--agent-avatar-breathe": busy ? "0.03" : undefined } as React.CSSProperties}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}

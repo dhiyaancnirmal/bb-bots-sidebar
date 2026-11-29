@@ -17,9 +17,9 @@
 .bot-avatar-solid > svg {
   display: block;
   width: 128%;
-  height: auto;
+  height: 128%;
   overflow: visible;
-  translate: var(--agent-avatar-optical-offset-x, 0) var(--agent-avatar-optical-offset, 0);
+  translate: var(--agent-avatar-optical-offset-x, 0) var(--agent-avatar-optical-offset, calc(var(--bot-avatar-size) * -0.14));
   transform-origin: center;
   pointer-events: none;
 }
