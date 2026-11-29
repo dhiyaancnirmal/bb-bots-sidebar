@@ -12,10 +12,11 @@
   --obf-text-muted: var(--ob-text-muted, color-mix(in srgb, var(--foreground) 58%, transparent));
   --obf-text-dim: var(--ob-text-dim, color-mix(in srgb, var(--foreground) 42%, transparent));
   --obf-text-placeholder: var(--obf-text-muted);
-  --obf-bg-surface: var(--ob-bg-surface, var(--background));
+  --obf-bg-surface: var(--ob-bg-surface, color-mix(in srgb, var(--foreground) 4%, var(--background)));
   --obf-bg-control: var(--ob-bg-control, var(--background));
   --obf-bg-control-hover: var(--ob-bg-control-hover, color-mix(in srgb, var(--foreground) 5%, var(--background)));
   --obf-bg-control-active: var(--ob-bg-control-active, color-mix(in srgb, var(--foreground) 9%, var(--background)));
+  --obf-field-bg: transparent;
   --obf-hover: var(--ob-hover, color-mix(in srgb, var(--foreground) 5.5%, transparent));
   --obf-border: var(--ob-border, color-mix(in srgb, var(--foreground) 7%, transparent));
   --obf-border-strong: color-mix(in srgb, var(--foreground) 12%, transparent);
