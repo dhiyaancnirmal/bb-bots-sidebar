@@ -51,8 +51,8 @@ describe("bot view", () => {
       bots: [bot("bot")], threads,
       bindings: ["root", "b", "c"].map((threadId) => ({ threadId, botId: "bot" })),
       harnessLinks: [
-        { sourceThreadId: "a", threadId: "b", fromProviderId: "alpha", providerId: "beta" },
-        { sourceThreadId: "b", threadId: "c", fromProviderId: "beta", providerId: "alpha" },
+        { sourceThreadId: "a", threadId: "b", fromProviderId: "alpha", providerId: "beta", fromModel: "alpha-model", model: "beta-model", switchedAt: 1 },
+        { sourceThreadId: "b", threadId: "c", fromProviderId: "beta", providerId: "alpha", fromModel: "beta-model", model: "alpha-model", switchedAt: 2 },
       ],
       activeThreadId: "a",
     }).rows[0]!;

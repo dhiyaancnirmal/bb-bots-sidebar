@@ -13,8 +13,8 @@ import { browseProjectDirectory, createWorkProject } from "./lib/project-creatio
 import { registerBotsCli } from "./lib/bots-cli";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
-import { adaptTimeline, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
-import { canFailOver, failoverReason, type FailoverReason } from "./lib/harness-failover";
+import { adaptTimeline, redactSecrets, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
+import { canSwitchHarness, pendingFailover, registerHarnessFailover, type FailoverReason } from "./lib/harness-failover";
 import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
@@ -193,9 +193,8 @@ export default async function plugin(bb: BbPluginApi) {
     return other && other.deletedAt === null ? link : null;
   }
 
-  function canSwitchHarness(thread: RoutingThread) {
-    return thread.deletedAt === null && thread.archivedAt === null
-      && Boolean(thread.environmentId) && !["active", "pending", "waiting", "queued"].includes(thread.status);
+  function readThreadModel(threadId: string) {
+    return bb.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
   }
 
   async function readHarnessHistory(sourceThreadId: string, botId: string) {
@@ -209,24 +208,6 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return messages;
   }
-  async function pendingFailover(source: RoutingThread, event: PluginTurnFailedEvent) {
-    if (source.status !== "error") return null;
-    const requests = await bb.sdk.threads.events.list({
-      threadId: source.id, types: ["client/turn/requested"], order: "desc", limit: "25",
-    });
-    const latest = requests[0];
-    if (latest?.type !== "client/turn/requested" || latest.data.requestId !== event.requestId) return null;
-    const originalId = latest.data.retryOfRequestId ?? event.requestId;
-    const original = requests.find((row) => row.type === "client/turn/requested" && row.data.requestId === originalId);
-    if (original?.type !== "client/turn/requested") return null;
-    // Accepted and rejected input can both contain attachments. Use the original
-    // public blocks and leave the plugin's previous hidden payload in its own thread.
-    const blocks = (original.data.input ?? []).filter((block) => block.visibility !== "agent-only");
-    const execution = await bb.sdk.threads.defaultExecutionOptions({ threadId: source.id });
-    if (!execution) return null;
-    return { blocks, permissionMode: execution.permissionMode };
-  }
-
   async function switchHarness(sourceThreadId: string, execution: HarnessSelection, failure?: { event: PluginTurnFailedEvent; reason: FailoverReason }) {
     const botId = await resolveOwner(sourceThreadId, false);
     if (!botId) throw new Error("Choose a conversation assigned to a bot.");
@@ -238,7 +219,7 @@ export default async function plugin(bb: BbPluginApi) {
     const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
     if (!canSwitchHarness(source) || !source.environmentId) throw new Error("Wait for the current turn to finish before switching harnesses.");
     if (!execution.model || execution.providerId === source.providerId) throw new Error("Choose a model in a different harness.");
-    const retry = failure && await pendingFailover(source, failure.event);
+    const retry = failure && await pendingFailover(bb, source, failure.event);
     if (failure && !retry) throw new Error("This failed turn is no longer eligible for failover.");
     const history = await readHarnessHistory(sourceThreadId, botId);
     const reason = failure?.reason ?? "manual";
@@ -249,15 +230,19 @@ export default async function plugin(bb: BbPluginApi) {
     if (!canSwitchHarness(current) || current.environmentId !== source.environmentId || (failure && current.status !== "error")) {
       throw new Error("The source conversation changed. Try again after it settles.");
     }
-    if (failure && (await bb.sdk.threads.queuedMessages.list({ threadId: sourceThreadId })).length) {
+    if (failure && (current.queuedMessageCount !== 0 || (await bb.sdk.threads.queuedMessages.list({ threadId: sourceThreadId })).length)) {
       throw new Error("This conversation has queued work.");
     }
+    if (failure && !await pendingFailover(bb, current, failure.event)) {
+      throw new Error("This failed turn is no longer eligible for failover.");
+    }
+    const sourceExecution = retry?.execution ?? await readThreadModel(sourceThreadId);
     const token = randomUUID();
     store.stageStart(token, botId, source.projectId);
     const prefix = "Continue from ";
     const mention = `@thread:${sourceThreadId}`;
     const fallbackTitle = source.titleFallback?.split("[bb-bot-start:", 1)[0]?.trim();
-    const title = source.title || fallbackTitle || "Bot conversation";
+    const title = redactSecrets(source.title || fallbackTitle || "Bot conversation");
     const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [
       { type: "text", text: prefix + mention, mentions: [{ start: prefix.length, end: prefix.length + mention.length, resource: { kind: "thread", label: title, threadId: sourceThreadId } }] },
     ];
@@ -269,12 +254,16 @@ export default async function plugin(bb: BbPluginApi) {
       }, ...retry.blocks);
     }
     input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
+    const permissionMode = execution.permissionMode ?? retry?.permissionMode;
     const thread = await bb.sdk.threads.spawn({
       ...execution, projectId: source.projectId, title, input,
-      ...(retry ? { permissionMode: retry.permissionMode } : {}),
+      ...(permissionMode ? { permissionMode } : {}),
       environment: { type: "reuse", environmentId: source.environmentId },
     });
-    store.recordHarnessSwitch(botId, { threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId, reason }, root);
+    store.recordHarnessSwitch(botId, {
+      threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId,
+      fromModel: sourceExecution?.model ?? "", model: execution.model, switchedAt: Date.now(), reason,
+    }, root);
     store.cancelStart(token);
     publish();
     return { threadId: thread.id };
@@ -429,26 +418,10 @@ export default async function plugin(bb: BbPluginApi) {
     return { action: "proceed" };
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
-  const retryChecks = new AbortController();
-  bb.onDispose(() => retryChecks.abort());
-  bb.events.on("turn.failed", async (event) => {
-    const reason = failoverReason(event);
-    if (!reason || store.harnessLink(event.threadId, "next")) return;
-    const botId = await resolveOwner(event.threadId, false);
-    if (!botId || !store.get(botId)?.fallback) return;
-    const source = await bb.sdk.threads.get({ threadId: event.threadId });
-    if (source.visibility === "hidden" || !canSwitchHarness(source)) return;
-    if (store.get(botId)?.fallback?.providerId === source.providerId) return;
-    try {
-      if (!await canFailOver(bb, event, source.providerId, retryChecks.signal)) return;
-      await serial("registry", async () => {
-        if (retryChecks.signal.aborted || await resolveOwner(source.id, false) !== botId) return;
-        const fallback = store.require(botId).fallback;
-        if (fallback && fallback.providerId !== source.providerId) await switchHarness(source.id, fallback, { event, reason });
-      });
-    } catch (error) {
-      if (!retryChecks.signal.aborted) bb.log.warn(`Automatic harness switch for ${source.id} skipped: ${error instanceof Error ? error.message : String(error)}`);
-    }
+  registerHarnessFailover(bb, {
+    store, serial,
+    resolveOwner: (threadId) => resolveOwner(threadId, false),
+    switchHarness,
   });
 
   registerBotsCli(bb, store, resolveOwner, completion.records);
@@ -466,8 +439,13 @@ export default async function plugin(bb: BbPluginApi) {
       const [previous, next] = await Promise.all([
         visibleHarnessLink(threadId, botId, "previous"), visibleHarnessLink(threadId, botId, "next"),
       ]);
+      const executionOptions = await readThreadModel(threadId);
       return {
-        execution: { providerId: thread.providerId, model: "", reasoningLevel: "medium" },
+        execution: {
+          providerId: thread.providerId, model: executionOptions?.model ?? "", reasoningLevel: executionOptions?.reasoningLevel ?? "medium",
+          ...(executionOptions?.serviceTier ? { serviceTier: executionOptions.serviceTier } : {}),
+          ...(executionOptions?.permissionMode ? { permissionMode: executionOptions.permissionMode } : {}),
+        },
         environmentId: thread.environmentId,
         canSwitch: canSwitchHarness(thread) && !store.harnessLink(threadId, "next"),
         previous, next,

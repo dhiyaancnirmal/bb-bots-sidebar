@@ -17,7 +17,11 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE thread_detached (thread_id TEXT PRIMARY KEY, detached_at INTEGER NOT NULL)",
     "CREATE TABLE harness_switches (thread_id TEXT PRIMARY KEY, source_thread_id TEXT NOT NULL UNIQUE, from_provider_id TEXT NOT NULL, provider_id TEXT NOT NULL)",
     "ALTER TABLE harness_switches ADD COLUMN reason TEXT NOT NULL DEFAULT 'manual'",
+    "ALTER TABLE harness_switches ADD COLUMN from_model TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE harness_switches ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE harness_switches ADD COLUMN switched_at INTEGER NOT NULL DEFAULT 0",
   ]);
+  const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
   const raw = (id: string) => db.prepare("SELECT data FROM bots WHERE id = ?").get(id) as { data: string } | undefined;
   function decode(data: string): BotMetadata {
@@ -86,16 +90,16 @@ export function createBotStore(bb: BbPluginApi) {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
     harnessLink(threadId: string, direction: "previous" | "next") {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
-      return (db.prepare(`SELECT thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, reason FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
+      return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
     },
     harnessLinks() {
-      return db.prepare("SELECT thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, reason FROM harness_switches ORDER BY rowid").all() as HarnessLink[];
+      return db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches ORDER BY rowid`).all() as HarnessLink[];
     },
     recordHarnessSwitch(botId: string, link: HarnessLink, placeBefore: string) {
       db.transaction(() => {
         bind(link.threadId, botId);
-        db.prepare("INSERT INTO harness_switches (thread_id, source_thread_id, from_provider_id, provider_id, reason) VALUES (?, ?, ?, ?, ?)")
-          .run(link.threadId, link.sourceThreadId, link.fromProviderId, link.providerId, link.reason ?? "manual");
+        db.prepare("INSERT INTO harness_switches (thread_id, source_thread_id, from_provider_id, provider_id, from_model, model, switched_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          .run(link.threadId, link.sourceThreadId, link.fromProviderId, link.providerId, link.fromModel, link.model, link.switchedAt, link.reason ?? "manual");
         const bot = get(botId)!;
         const order = [...(bot.threadOrder ?? [])];
         const index = order.indexOf(placeBefore);

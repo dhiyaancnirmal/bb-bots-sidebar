@@ -1,0 +1,40 @@
+import type { ExperimentalThreadHeaderRowProps } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate } from "@get-bb/plugin-sdk/app";
+import type { HarnessLink } from "../contract";
+import { sidebarTime } from "../lib/bot-view";
+import { useHarnessContext } from "./harness-switch";
+import "../openbot.css";
+
+export function harnessSwitchCopy(link: HarnessLink): string {
+  const model = link.model || link.providerId;
+  if (link.reason === "usage-limit") return `Usage limit reached. Switched to ${model}.`;
+  if (link.reason === "model-removed") return `Model unavailable. Switched to ${model}.`;
+  if (link.reason === "provider-error") return `Provider error. Switched to ${model}.`;
+  return `Switched to ${model}.`;
+}
+
+/** OpenBot's quiet timeline marker for a manual or automatic harness switch. */
+export function HarnessSwitchMarker({ threadId }: ExperimentalThreadHeaderRowProps) {
+  const navigate = useBbNavigate();
+  const { context } = useHarnessContext(threadId);
+  if (!context || (!context.previous && !context.next)) return null;
+  const link = context.previous ?? context.next!;
+  const timestamp = link.switchedAt ? sidebarTime(link.switchedAt) : "";
+  return <div className="ob-switch-marker-row">
+    <div className="ob-switch-marker" data-reason={link.reason ?? "manual"}>
+      <span className="ob-switch-marker-side">
+        {context.previous ? <button type="button" className="ob-switch-marker-jump" title="Open the previous harness thread"
+          aria-label="Open the previous harness thread" onClick={() => navigate.toThread(context.previous!.sourceThreadId)}>← Previous</button> : null}
+      </span>
+      <span className="ob-switch-marker-center">
+        <span className="ob-switch-marker-label" title={harnessSwitchCopy(link)}>{harnessSwitchCopy(link)}</span>
+        {timestamp ? <time className="ob-switch-marker-time" dateTime={new Date(link.switchedAt).toISOString()}>{timestamp}</time> : null}
+      </span>
+      <span className="ob-switch-marker-side ob-switch-marker-side-end">
+        {context.next ? <button type="button" className="ob-switch-marker-jump ob-switch-marker-continued"
+          title="This conversation continued in a newer harness thread" aria-label="This conversation continued in a newer harness thread. Open it"
+          onClick={() => navigate.toThread(context.next!.threadId)}>Continued →</button> : null}
+      </span>
+    </div>
+  </div>;
+}

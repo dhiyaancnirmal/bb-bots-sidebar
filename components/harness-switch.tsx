@@ -3,6 +3,7 @@ import {
   experimental_ProviderModelPicker as ProviderModelPicker,
   useBbNavigate,
   useRealtime,
+  useRealtimeConnectionState,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import type { ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
@@ -11,9 +12,44 @@ import type { rpcContract } from "../contract";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
-type HarnessContext = NonNullable<z.infer<typeof rpcContract.harness_context.output>>;
+export type HarnessContext = NonNullable<z.infer<typeof rpcContract.harness_context.output>>;
+export const BOTS_CHANGED = "project-bots-changed";
+export const HARNESS_SWITCH_EVENT = "bots-sidebar:open-harness-switch";
 
-function SwitchDialog({ threadId, context, onClose, onSwitch }: {
+export function requestHarnessSwitch(threadId: string) {
+  window.dispatchEvent(new CustomEvent(HARNESS_SWITCH_EVENT, { detail: threadId }));
+}
+
+/** Live harness/switch state for one thread. */
+export function useHarnessContext(threadId: string) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [context, setContext] = useState<HarnessContext | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const sequence = useRef(0);
+  const refresh = useCallback(() => {
+    const request = ++sequence.current;
+    return rpc.call("harness_context", { threadId }).then((value) => {
+      if (request === sequence.current) { setContext(value); setLoaded(true); }
+    }).catch(() => {
+      if (request === sequence.current) setLoaded(true);
+    });
+  }, [rpc, threadId]);
+  useEffect(() => {
+    setContext(null); setLoaded(false);
+    void refresh();
+    return () => { sequence.current++; };
+  }, [refresh]);
+  const connection = useRealtimeConnectionState();
+  const previousConnection = useRef(connection);
+  useEffect(() => {
+    if (connection === "connected" && previousConnection.current !== "connected") void refresh();
+    previousConnection.current = connection;
+  }, [connection, refresh]);
+  useRealtime(BOTS_CHANGED, () => { void refresh(); });
+  return { context, loaded, refresh };
+}
+
+export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   threadId: string;
   context: HarnessContext;
   onClose: () => void;
@@ -24,6 +60,7 @@ function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
+  const unchanged = execution.providerId === context.execution.providerId;
 
   async function submit() {
     if (submitting.current) return;
@@ -42,18 +79,26 @@ function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open && !submitting.current) onClose(); }}>
-    <DialogContent>
+    <DialogContent className="sm:max-w-md">
       <DialogHeader>
         <DialogTitle>Switch harness</DialogTitle>
         <DialogDescription>Choose another harness for this bot. BB sends recent messages and work steps to a new thread in the same workspace.</DialogDescription>
       </DialogHeader>
-      <ProviderModelPicker value={execution} onChange={setExecution} disabled={pending}
-        routing={context.environmentId ? { kind: "environment", environmentId: context.environmentId } : undefined} />
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      {!context.canSwitch ? <p role="status" className="text-sm text-muted-foreground">The conversation needs an idle workspace before you can switch.</p> : null}
+      <div className="obf-field">
+        <span className="obf-label">New harness</span>
+        <div className="obf-picker-field">
+          <ProviderModelPicker value={execution} onChange={setExecution} disabled={pending}
+            className="obf-picker-control max-w-full"
+            routing={context.environmentId ? { kind: "environment", environmentId: context.environmentId } : undefined} />
+        </div>
+        <span className="obf-hint">The current thread stays unchanged; the switch marker links both sides of the conversation.</span>
+      </div>
+      {unchanged ? <p role="status" className="obf-hint">Choose a model in a different harness.</p> : null}
+      {error ? <p role="alert" className="obf-error">{error}</p> : null}
+      {!context.canSwitch ? <p role="status" className="obf-hint">The conversation needs an idle workspace before you can switch.</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
-        <Button type="button" disabled={pending || !context.canSwitch || !execution.model || execution.providerId === context.execution.providerId} onClick={() => void submit()}>
+        <Button type="button" disabled={pending || !context.canSwitch || !execution.model || unchanged} onClick={() => void submit()}>
           {pending ? "Switching…" : "Continue in new harness"}
         </Button>
       </DialogFooter>
@@ -61,20 +106,68 @@ function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   </Dialog>;
 }
 
-export function HarnessSwitch({ threadId, compact }: { threadId: string; compact: boolean }) {
-  const rpc = useRpc<typeof rpcContract>();
+function HarnessSwitchDialogLoader({ threadId, onClose }: { threadId: string; onClose: () => void }) {
   const navigate = useBbNavigate();
-  const [context, setContext] = useState<HarnessContext | null>(null);
-  const [open, setOpen] = useState(false);
+  const { context, loaded, refresh } = useHarnessContext(threadId);
+  useEffect(() => { if (loaded && !context) onClose(); }, [context, loaded, onClose]);
+  if (!context) return null;
+  return <SwitchDialog threadId={threadId} context={context} onClose={onClose}
+    onSwitch={(nextThreadId) => { onClose(); void refresh(); navigate.toThread(nextThreadId); }} />;
+}
+
+/** App-level recipient for the thread menu's Switch harness action. */
+export function HarnessSwitchOverlay() {
+  const [threadId, setThreadId] = useState<string | null>(null);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const detail = event instanceof CustomEvent ? event.detail : null;
+      if (typeof detail === "string" && detail) setThreadId(detail);
+    };
+    window.addEventListener(HARNESS_SWITCH_EVENT, open);
+    return () => window.removeEventListener(HARNESS_SWITCH_EVENT, open);
+  }, []);
+  return threadId ? <HarnessSwitchDialogLoader threadId={threadId} onClose={() => setThreadId(null)} /> : null;
+}
+
+export type HarnessSwitchActionData = {
+  entries: Readonly<Record<string, HarnessContext>>;
+};
+
+/** Batched harness state for the thread-menu action. */
+export function useHarnessSwitchActionData(threadIds: readonly string[]): HarnessSwitchActionData {
+  const rpc = useRpc<typeof rpcContract>();
+  const [entries, setEntries] = useState<Readonly<Record<string, HarnessContext>>>({});
+  const [refreshIndex, setRefreshIndex] = useState(0);
   const sequence = useRef(0);
-  const refresh = useCallback(() => {
+  const idsKey = threadIds.join("\0");
+  useEffect(() => {
     const request = ++sequence.current;
-    void rpc.call("harness_context", { threadId }).then((value) => {
-      if (request === sequence.current) setContext(value);
-    }).catch(() => {});
-  }, [rpc, threadId]);
-  useEffect(() => { refresh(); return () => { sequence.current++; }; }, [refresh]);
-  useRealtime("project-bots-changed", refresh);
+    const ids = idsKey ? idsKey.split("\0") : [];
+    if (!ids.length) { setEntries({}); return; }
+    void Promise.all(ids.map(async (threadId) => {
+      try { return [threadId, await rpc.call("harness_context", { threadId })] as const; }
+      catch { return [threadId, null] as const; }
+    })).then((rows) => {
+      if (request !== sequence.current) return;
+      setEntries(() => Object.fromEntries(rows.filter((row): row is readonly [string, HarnessContext] => row[1] !== null)));
+    });
+  }, [rpc, idsKey, refreshIndex]);
+  useEffect(() => () => { sequence.current++; }, []);
+  const connection = useRealtimeConnectionState();
+  const previousConnection = useRef(connection);
+  useEffect(() => {
+    if (connection === "connected" && previousConnection.current !== "connected") setRefreshIndex((index) => index + 1);
+    previousConnection.current = connection;
+  }, [connection]);
+  useRealtime(BOTS_CHANGED, () => setRefreshIndex((index) => index + 1));
+  return { entries };
+}
+
+/** Compact harness control in the thread Info row. */
+export function HarnessSwitch({ threadId, compact }: { threadId: string; compact: boolean }) {
+  const navigate = useBbNavigate();
+  const { context, refresh } = useHarnessContext(threadId);
+  const [open, setOpen] = useState(false);
   if (!context) return null;
 
   const previous = context.previous;
@@ -86,10 +179,10 @@ export function HarnessSwitch({ threadId, compact }: { threadId: string; compact
       onClick={() => navigate.toThread(previous.sourceThreadId)}>{compact ? "←" : cause ? "← Automatic switch" : "← Switched harness"}</Button> : null}
     {next ? <Button type="button" size="sm" variant="ghost" aria-label={`Continue in ${next.providerId}`}
       onClick={() => navigate.toThread(next.threadId)}>{compact ? "→" : "Continued →"}</Button> :
-      <Button type="button" size="sm" variant="ghost" aria-label="Switch harness" onClick={() => { refresh(); setOpen(true); }}>
+      <Button type="button" size="sm" variant="ghost" aria-label="Switch harness" onClick={() => { void refresh(); setOpen(true); }}>
         {compact ? "⇄" : "Switch harness"}
       </Button>}
     {open ? <SwitchDialog threadId={threadId} context={context} onClose={() => setOpen(false)}
-      onSwitch={(nextThreadId) => { setOpen(false); refresh(); navigate.toThread(nextThreadId); }} /> : null}
+      onSwitch={(nextThreadId) => { setOpen(false); void refresh(); navigate.toThread(nextThreadId); }} /> : null}
   </div>;
 }

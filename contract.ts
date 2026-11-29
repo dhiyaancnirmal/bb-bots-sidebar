@@ -10,6 +10,7 @@ const id = z.string().min(1);
 export const harnessSelectionSchema = z.object({
   providerId: id.max(160), model: z.string().max(240),
   reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
+  permissionMode: z.enum(["accept-edits", "auto", "full"]).optional(),
 }).strict();
 export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
@@ -64,6 +65,7 @@ export const threadBotPromptSchema = z.object({
 export type ThreadBotPrompt = z.infer<typeof threadBotPromptSchema>;
 const harnessLinkSchema = z.object({
   sourceThreadId: id, threadId: id, fromProviderId: id, providerId: id,
+  fromModel: z.string().max(240), model: z.string().max(240), switchedAt: z.number().int().nonnegative(),
   reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed"]).optional(),
 }).strict();
 export type HarnessLink = z.infer<typeof harnessLinkSchema>;
