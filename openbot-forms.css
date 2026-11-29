@@ -471,6 +471,53 @@
 .obf-check-row > div { min-width: 0; flex: 1; }
 .obf-check-label { display: block; color: var(--obf-text-primary); font-size: 14px; font-weight: 500; line-height: 20px; }
 .obf-check-description { display: block; margin-top: 1px; color: var(--obf-text-muted); font-size: 13px; line-height: 18px; }
+.obf-row-group {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--obf-border);
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+}
+.obf-row-group > * + * { border-top: 1px solid var(--obf-border); }
+.obf-settings-row {
+  min-height: 42px;
+  margin: 0;
+  padding: 6px 12px;
+}
+.obf-check-row.obf-settings-row { min-height: 48px; }
+.obf-settings-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.obf-settings-row-label {
+  flex: none;
+  color: var(--obf-text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.obf-settings-row-value {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-end;
+}
+.obf-settings-row .obf-picker-field button,
+.obf-settings-row .obf-picker-control {
+  min-height: 32px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  padding-block: 4px !important;
+  padding-inline: 8px 0 !important;
+  color: var(--obf-text-secondary) !important;
+  font-size: 13px !important;
+}
+.obf-settings-row .obf-picker-field button:hover:not(:disabled),
+.obf-settings-row .obf-picker-control:hover:not(:disabled) {
+  color: var(--obf-text-primary) !important;
+}
 
 .obf-editor-error {
   flex: none;
