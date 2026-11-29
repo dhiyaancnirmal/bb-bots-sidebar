@@ -45,6 +45,10 @@ async function edit(slot: Awaited<ReturnType<typeof mount>>["slot"]) {
   fireEvent.click(await slot.findByRole("menuitem", { name: "Edit bot…" }));
   return await slot.findByRole("dialog", { name: "Edit bot" });
 }
+async function newConversation(slot: Awaited<ReturnType<typeof mount>>["slot"]) {
+  fireEvent.contextMenu(slot.getByText(bot.name));
+  fireEvent.click(await slot.findByRole("menuitem", { name: "New conversation…" }));
+}
 
 it("keeps old bots on project defaults and validates an incomplete preferred model before any write", async () => {
   const { slot } = await mount();
@@ -95,14 +99,14 @@ it("makes permission overrides explicit and passes the selected mode to new conv
   fireEvent.change(picker, { target: { value: "auto" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
   await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
-  fireEvent.click(slot.getByRole("button", { name: `New conversation with ${bot.name}` }));
+  await newConversation(slot);
   await slot.findByRole("dialog", { name: "New conversation" });
   expect(props().defaultPermissionMode).toBe("auto");
 });
 
 it.each([false, true])("seeds fresh conversations without overriding ownership or later user choices (owned=%s)", async owned => {
   const { slot, change } = await mount(preset, owned);
-  fireEvent.click(slot.getByRole("button", { name: `New conversation with ${bot.name}` }));
+  await newConversation(slot);
   await slot.findByRole("dialog", { name: owned ? "New conversation in worktree" : "New conversation" });
   expect(props()).toMatchObject({ defaultProviderId: "test-harness", defaultModel: "review-model", defaultReasoningLevel: "deep", defaultServiceTier: "priority", initialPrompt: preset.initialPrompt, defaultProjectId: owned ? "project" : personalProjectId });
   expect(props().defaultPermissionMode).toBeUndefined();
