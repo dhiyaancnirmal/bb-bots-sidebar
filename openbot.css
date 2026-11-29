@@ -20,7 +20,7 @@
   --ob-text-primary: light-dark(#141414, #ffffff);
   --ob-text-secondary: light-dark(#3a3a3c, #dcdcdc);
   --ob-text-muted: light-dark(#66666a, #979797);
-  --ob-text-readable: light-dark(#68686d, rgba(255, 255, 255, 0.52));
+  --ob-text-readable: light-dark(#606065, rgba(255, 255, 255, 0.52));
   --ob-text-dim: light-dark(#8e8e93, #6a6a6a);
   --ob-accent: #007cf7;
   --ob-accent-text: light-dark(#0064c8, #42a0ff);
