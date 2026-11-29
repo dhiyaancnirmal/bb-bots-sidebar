@@ -166,6 +166,13 @@
   gap: 8px;
 }
 .obf-footer > * + * { margin-inline-start: 0; }
+@media (min-width: 768px) {
+  .obf-dialog > .obf-footer {
+    margin: 18px -24px -24px;
+    border-top: 1px solid var(--obf-dialog-ring);
+    padding: 16px 24px;
+  }
+}
 
 /* OpenBot buttons: 8px radius, dense but quiet, and a brief physical press. */
 .obf-button {
@@ -695,6 +702,7 @@
   .obf-editor-header { padding: 4px 0 12px; }
   .obf-editor-scroll { padding: 0 0 18px; }
   .obf-dialog-mobile .obf-footer, .obf-editor-footer { flex-direction: row; justify-content: flex-end; }
+  .obf-dialog-mobile .obf-footer { border-top: 1px solid var(--obf-dialog-ring); padding-top: 14px; }
   .obf-editor-footer { padding: 14px 0 0; }
   .obf-editor-error { padding-inline: 0; }
   .obf-two-column { grid-template-columns: minmax(0, 1fr); }
