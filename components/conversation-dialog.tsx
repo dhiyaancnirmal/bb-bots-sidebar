@@ -45,8 +45,8 @@ export function ConversationDialog({ target, onClose, onCreate }: {
         catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); throw cause; }
         finally { submitting.current = false; setPending(false); }
       }} />
-      {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-      {pending ? <p role="status" className="text-xs text-muted-foreground">Creating conversation…</p> : null}
+      {error ? <p role="alert" className="obf-error">{error}</p> : null}
+      {pending ? <p role="status" className="obf-hint">Creating conversation…</p> : null}
     </DialogContent>
   </Dialog>;
 }

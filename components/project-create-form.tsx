@@ -58,7 +58,7 @@ export function ProjectCreateForm({ hosts, defaultHostId, defaultName = "", onCr
         {!loading && directory && !directory.entries.length ? <p className="p-2 text-sm text-muted-foreground">No subfolders</p> : null}
       </div>
       {directory?.truncated ? <p className="obf-hint">First 200 folders shown. You can also enter a path directly.</p> : null}
-      <div className="obf-inline-row"><Button type="button" size="sm" disabled={loading || !directory || Boolean(error)} onClick={() => { changed(); setPath(directory!.directory); closeBrowser(); }}>Use this folder</Button></div>
+      <div className="obf-inline-row obf-project-actions justify-end"><Button type="button" disabled={loading || !directory || Boolean(error)} onClick={() => { changed(); setPath(directory!.directory); closeBrowser(); }}>Use this folder</Button></div>
     </> : <>
       <div className="obf-two-column">
         <label className="obf-field"><span className="obf-label">Project name</span><Input autoFocus value={name} maxLength={120} disabled={creating} onChange={(event) => { changed(); setName(event.target.value); }} placeholder="My project" /></label>

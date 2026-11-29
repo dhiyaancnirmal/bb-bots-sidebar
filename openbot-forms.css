@@ -76,6 +76,7 @@
 .obf-dialog {
   border: 1px solid var(--obf-dialog-ring) !important;
   border-radius: var(--obf-radius-xl) !important;
+  outline: 0 !important;
   background: var(--obf-bg-surface) !important;
   box-shadow: none !important;
   color: var(--obf-text-primary);
@@ -709,7 +710,7 @@
   .obf-editor-header { padding: 4px 0 12px; }
   .obf-editor-scroll { padding: 0 0 18px; }
   .obf-dialog-mobile .obf-footer, .obf-editor-footer { flex-direction: row; justify-content: flex-end; }
-  .obf-dialog-mobile .obf-footer { border-top: 1px solid var(--obf-dialog-ring); padding-top: 14px; }
+  .obf-dialog-mobile .obf-footer, .obf-dialog-mobile .obf-project-actions { border-top: 1px solid var(--obf-dialog-ring); padding-top: 14px; }
   .obf-editor-footer { padding: 14px 0 0; }
   .obf-editor-error { padding-inline: 0; }
   .obf-two-column { grid-template-columns: minmax(0, 1fr); }
