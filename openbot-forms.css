@@ -9,7 +9,7 @@
 .obf-drawer-panel {
   --obf-text-primary: var(--ob-text-primary, var(--foreground));
   --obf-text-secondary: var(--ob-text-secondary, color-mix(in srgb, var(--foreground) 86%, transparent));
-  --obf-text-muted: var(--ob-text-muted, color-mix(in srgb, var(--foreground) 58%, transparent));
+  --obf-text-muted: var(--ob-text-muted, color-mix(in srgb, var(--foreground) 72%, transparent));
   --obf-text-dim: var(--ob-text-dim, color-mix(in srgb, var(--foreground) 42%, transparent));
   --obf-text-placeholder: var(--obf-text-muted);
   --obf-bg-surface: var(--ob-bg-surface, color-mix(in srgb, var(--foreground) 4%, var(--background)));
