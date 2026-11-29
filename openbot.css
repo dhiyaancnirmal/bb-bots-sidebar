@@ -216,11 +216,12 @@
 .ob-thread-more { color: var(--ob-text-muted); }
 .ob-thread-more[aria-expanded="true"] .ob-thread-more-icon { transform: rotate(180deg); }
 .ob-thread-more-icon { transition: transform var(--ob-duration-slow) var(--ob-ease-out); }
-.ob-thread-row-shell { display: flex; min-width: 0; align-items: center; padding-inline-start: calc(var(--ob-thread-depth, 0) * 14px); }
-.ob-thread-row-shell .ob-thread-row { width: auto; min-width: 0; flex: 1; padding-inline-start: 2px; }
+.ob-thread-row-shell { position: relative; min-width: 0; padding-inline-start: calc(var(--ob-thread-depth, 0) * 14px); }
+.ob-thread-row-shell .ob-thread-row { width: 100%; min-width: 0; padding-inline-start: 22px; }
 .ob-thread-disclosure, .ob-thread-disclosure-slot {
-  display: inline-flex; width: 16px; height: 16px; flex: 0 0 16px; align-items: center; justify-content: center; margin-inline-start: 4px;
-  color: var(--ob-text-muted);
+  position: absolute; z-index: 1; inset-inline-start: calc(var(--ob-thread-depth, 0) * 14px + 4px); top: 50%;
+  display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center;
+  color: var(--ob-text-muted); transform: translateY(-50%);
 }
 .ob-thread-disclosure { border-radius: var(--ob-radius-xs); transition: background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease; }
 .ob-thread-disclosure:hover, .ob-thread-disclosure:focus-visible { background: var(--ob-hover); color: var(--ob-text-primary); }
@@ -272,7 +273,8 @@
 .ob[data-compact] .agent-row-preview { font-size: 15.5px; line-height: 20px; }
 .ob[data-compact] .agent-role-badge { height: auto; border: 0; background: none; padding: 0; color: var(--ob-text-muted); font-size: 15.5px; }
 .ob[data-compact] .ob-thread-row, .ob[data-compact] .ob-chat-row { height: 44px; font-size: 16px; }
-.ob[data-compact] .ob-thread-disclosure, .ob[data-compact] .ob-thread-disclosure-slot { width: 24px; height: 24px; flex-basis: 24px; }
+.ob[data-compact] .ob-thread-row-shell .ob-thread-row { padding-inline-start: 30px; }
+.ob[data-compact] .ob-thread-disclosure, .ob[data-compact] .ob-thread-disclosure-slot { width: 24px; height: 24px; }
 .ob[data-compact] .ob-thread-disclosure svg { width: 18px; height: 18px; }
 .ob[data-compact] .ob-section-toggle { height: 40px; }
 .ob[data-compact] .agent-row-new { top: 12px; width: 28px; height: 28px; }
