@@ -171,7 +171,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               {tabs.map((entry) => <button key={entry.id} id={`${tabsId}-${entry.id}`} type="button" role="tab" aria-selected={tab === entry.id} aria-controls={`${tabsId}-panel`} tabIndex={tab === entry.id ? 0 : -1} className="obf-tab truncate" onClick={() => setTab(entry.id)}>{entry.label}</button>)}
             </div>
           </div>
-          <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="obf-editor-panel" data-motion="">
+          <div key={tab} id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="obf-editor-panel" data-motion="">
             {tab === "setup" ? <div>
               <div className="obf-two-column">
                 <div className="obf-field">
