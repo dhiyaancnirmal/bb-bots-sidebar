@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BloubBot, POSES } from "@norbert_bodziony/bloub";
 import { PlushBot } from "@norbert_bodziony/bloub/plush";
 import { render } from "@solidjs/web";
+import { createComponent } from "solid-js";
 import type { BotAvatar as StoredBotAvatar } from "../lib/appearance";
 import { normalizeAvatar } from "../lib/appearance";
 import { usePrefersReducedMotion } from "./ui/hooks/use-media-query";
@@ -20,6 +21,31 @@ type BotAvatarProps = {
 };
 
 type SolidDispose = () => void;
+
+const INSERT_BEFORE_UNDEFINED_PATCHED = Symbol.for("bb-plugin-bots-sidebar.insertBeforeUndefined");
+
+function insertBeforeAcceptsUndefined() {
+  try {
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    parent.insertBefore(child, undefined as never);
+    return parent.firstChild === child;
+  } catch {
+    return false;
+  }
+}
+
+function ensureSolidDomCompat() {
+  if (typeof Node === "undefined" || typeof document === "undefined") return;
+  const current = Node.prototype.insertBefore;
+  if ((current as unknown as Record<symbol, true>)[INSERT_BEFORE_UNDEFINED_PATCHED]) return;
+  if (insertBeforeAcceptsUndefined()) return;
+  const patched = function (this: Node, node: Node, child?: Node | null) {
+    return current.call(this, node, child === undefined ? null : child);
+  } as typeof current;
+  Object.defineProperty(patched, INSERT_BEFORE_UNDEFINED_PATCHED, { value: true });
+  Node.prototype.insertBefore = patched;
+}
 
 function hashPhase(text: string) {
   let hash = 0;
@@ -51,6 +77,7 @@ export function BotAvatar({
     let cancelled = false;
     setFailed(false);
     try {
+      ensureSolidDomCompat();
       host.current.replaceChildren();
       const state = working ? "thinking" : asleep ? "asleep" : "idle";
       const expression = working ? "attentif" : avatar.expression;
@@ -68,8 +95,8 @@ export function BotAvatar({
         fps: avatar.motion === "playful" ? 80 : 30,
       };
       dispose = render(() => variant === "flat"
-        ? BloubBot({ ...common, state: working ? "idle" : asleep ? "idle" : "idle" } as never)
-        : PlushBot({
+        ? createComponent(BloubBot, { ...common, state: working ? "idle" : asleep ? "idle" : "idle" } as never)
+        : createComponent(PlushBot, {
             ...common,
             state,
             assetBase: PLUSH_ASSET_BASE,

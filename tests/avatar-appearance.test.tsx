@@ -82,6 +82,23 @@ it("uses Plush by default with plugin-owned texture URLs", async () => {
   expect(container.querySelector(".bot-avatar")?.getAttribute("data-shape")).toBe("galet");
 });
 
+it("renders Plush behind bb's insertBefore crash-isolation wrapper", async () => {
+  const original = Node.prototype.insertBefore;
+  const hostWrapped = function (this: Node, node: Node, child?: Node | null) {
+    if (child !== null && child!.parentNode !== this) return original.call(this, node, null);
+    return original.call(this, node, child ?? null);
+  } as typeof original;
+  Node.prototype.insertBefore = hostWrapped;
+  try {
+    expect(() => document.createElement("div").insertBefore(document.createElement("span"), undefined as never)).toThrow("parentNode");
+    const { container } = render(<BotIcon avatar={{ ...base, shape: "galet", color: "#e8483f" }} label="Plush bot" />);
+    await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+    expect(container.querySelector(".bot-avatar-fallback")).toBeNull();
+  } finally {
+    Node.prototype.insertBefore = original;
+  }
+});
+
 it("exposes OpenBot's working, asleep, motion, and reduced-motion states", () => {
   const { container, rerender } = render(<BotIcon variant="flat" avatar={{ ...base, motion: "playful" }} working label="Working bot" />);
   const avatar = () => container.querySelector(".bot-avatar")!;
