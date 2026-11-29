@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { avatarSchema } from "../contract";
 import {
+  AVATAR_AUTOMATIC_COLORS,
   AVATAR_COLORS,
   AVATAR_EXPRESSION_IDS,
   AVATAR_MOTION_IDS,
   AVATAR_SHAPE_IDS,
+  AVATAR_SHAPES,
   isNeutralPresetColor,
   normalizeAvatar,
   normalizeAvatarColor,
@@ -26,14 +28,17 @@ describe("avatar appearance", () => {
     ]);
     expect(AVATAR_MOTION_IDS).toEqual(["calm", "playful", "still"]);
     expect(AVATAR_COLORS).toEqual([
-      "#8b5e3c", "#e8483f", "#f08a24", "#f0b429", "#3ecf8e",
-      "#2fbfa0", "#3b93f0", "#8b5cf6", "#e152b0",
+      "#e8483f", "#f08a24", "#f0b429", "#8ece34", "#3ecf8e", "#2fbfa0", "#38bdf8", "#3b93f0", "#34479c",
+      "#5d67ee", "#8b5cf6", "#e152b0", "#f27ba5", "#a8324e", "#8b5e3c", "#d6b98c", "#a3a3a3",
     ]);
+    expect(AVATAR_SHAPES.map((shape) => shape.id)).toEqual(AVATAR_SHAPE_IDS.filter((shape) => shape !== "goutte"));
     expect(new Set(AVATAR_COLORS).size).toBe(AVATAR_COLORS.length);
   });
 
-  it("keeps presets chromatic", () => {
-    for (const color of AVATAR_COLORS) expect(isNeutralPresetColor(color)).toBe(false);
+  it("keeps generated avatars chromatic while offering OpenBot's neutral presets manually", () => {
+    for (const color of AVATAR_AUTOMATIC_COLORS) expect(isNeutralPresetColor(color)).toBe(false);
+    expect(AVATAR_COLORS).toContain("#d6b98c");
+    expect(AVATAR_COLORS).toContain("#a3a3a3");
   });
 
   it("maps every legacy shape and expression onto Bloub choices", () => {
@@ -58,7 +63,7 @@ describe("avatar appearance", () => {
     expect(normalizeAvatarColor("#e44f67")).toBe("#e152b0");
     expect(normalizeAvatarColor("#168b75")).toBe("#2fbfa0");
     expect(normalizeAvatarColor("#123456")).toBe("#123456");
-    expect(normalizeAvatarColor("not-a-color")).toBe(AVATAR_COLORS[0]);
+    expect(normalizeAvatarColor("not-a-color")).toBe(AVATAR_AUTOMATIC_COLORS[0]);
   });
 
   it("normalizes a complete legacy stored avatar at the contract boundary", () => {
@@ -68,7 +73,7 @@ describe("avatar appearance", () => {
 
   it("normalizes invalid persisted values to a valid avatar", () => {
     expect(normalizeAvatar({ color: 4, shape: "triangle-up", expression: "meh", motion: "fast" })).toEqual({
-      color: AVATAR_COLORS[0], shape: "cercle", expression: "curieux", motion: "calm",
+      color: AVATAR_AUTOMATIC_COLORS[0], shape: "cercle", expression: "curieux", motion: "calm",
     });
   });
 
@@ -76,17 +81,17 @@ describe("avatar appearance", () => {
     const values = [0, 0.2, 0.4, 0.6, 0.8, 0.999];
     for (const value of values) {
       const avatar = randomAvatar(() => value);
-      expect(AVATAR_SHAPE_IDS).toContain(avatar.shape);
+      expect(AVATAR_SHAPES.map((shape) => shape.id)).toContain(avatar.shape);
       expect(AVATAR_EXPRESSION_IDS).toContain(avatar.expression);
       expect(AVATAR_MOTION_IDS).toContain(avatar.motion);
-      expect(AVATAR_COLORS).toContain(avatar.color as never);
+      expect(AVATAR_AUTOMATIC_COLORS).toContain(avatar.color as never);
       expect(isNeutralPresetColor(avatar.color)).toBe(false);
     }
   });
 
   it("seeds migration colors inside the chromatic palette", () => {
     const color = paletteColorForSeed("bot_ffffffffffffffff");
-    expect(AVATAR_COLORS).toContain(color);
+    expect(AVATAR_AUTOMATIC_COLORS).toContain(color);
     expect(isNeutralPresetColor(color)).toBe(false);
   });
 });

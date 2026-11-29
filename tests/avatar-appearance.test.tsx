@@ -11,6 +11,7 @@ import {
   AVATAR_COLOR_LABELS,
   AVATAR_EXPRESSIONS,
   AVATAR_MOTIONS,
+  AVATAR_SHAPE_IDS,
   AVATAR_SHAPES,
   type BotAvatar,
 } from "../lib/appearance";
@@ -57,11 +58,11 @@ async function mountSidebar() {
   return slot;
 }
 
-it("renders every OpenBot shape and expression through the Bloub component", async () => {
-  const shapes = render(<>{AVATAR_SHAPES.map((shape) => <BotIcon key={shape.id} variant="flat" avatar={{ ...base, shape: shape.id }} size={40} label={shape.label} />)}</>);
-  await waitFor(() => expect(shapes.container.querySelectorAll("svg.bloub-avatar-svg")).toHaveLength(AVATAR_SHAPES.length));
-  for (const shape of AVATAR_SHAPES) {
-    expect(shapes.getByRole("img", { name: shape.label }).getAttribute("data-shape")).toBe(shape.id);
+it("renders every Bloub shape and expression through the avatar component", async () => {
+  const shapes = render(<>{AVATAR_SHAPE_IDS.map((shape) => <BotIcon key={shape} variant="flat" avatar={{ ...base, shape }} size={40} label={shape} />)}</>);
+  await waitFor(() => expect(shapes.container.querySelectorAll("svg.bloub-avatar-svg")).toHaveLength(AVATAR_SHAPE_IDS.length));
+  for (const shape of AVATAR_SHAPE_IDS) {
+    expect(shapes.getByRole("img", { name: shape }).getAttribute("data-shape")).toBe(shape);
   }
   shapes.unmount();
 
@@ -131,9 +132,13 @@ it("offers compact category choosers instead of a 16-row expression list", () =>
   expect(queryByRole("group", { name: "Shape" })).toBeNull();
   fireEvent.click(getByRole("button", { name: "Shape" }));
   const shapes = getByRole("group", { name: "Shape" });
-  expect(shapes.querySelectorAll("button")).toHaveLength(14);
+  expect(shapes.querySelectorAll("button")).toHaveLength(13);
+  expect(Array.from(shapes.querySelectorAll(".bot-avatar"), (avatar) => avatar.getAttribute("data-shape"))).toEqual(AVATAR_SHAPES.map((shape) => shape.id));
+  expect(shapes.querySelector('[data-shape="goutte"]')).toBeNull();
   for (const avatar of Array.from(shapes.querySelectorAll(".bot-avatar"))) expect(avatar.getAttribute("data-motion")).toBe("still");
   fireEvent.click(getByRole("button", { name: "Color" }));
+  const colors = getByRole("group", { name: "Color" });
+  expect(colors.querySelectorAll("button")).toHaveLength(17);
   for (const color of AVATAR_COLORS) expect(getByRole("button", { name: AVATAR_COLOR_LABELS[color] })).toBeTruthy();
   expect(getByLabelText("Custom color")).toBeTruthy();
   fireEvent.click(getByRole("button", { name: "Motion" }));

@@ -20,22 +20,35 @@ export type BotAvatar = {
   motion: AvatarMotion;
 };
 
-/** OpenBot's chromatic palette. Its ink/cream/gray neutrals remain valid custom colors but are not presets. */
+/** OpenBot's avatar color choices, in the order its picker renders them. */
 export const AVATAR_COLORS = [
-  "#8b5e3c", "#e8483f", "#f08a24", "#f0b429", "#3ecf8e",
-  "#2fbfa0", "#3b93f0", "#8b5cf6", "#e152b0",
+  "#e8483f", "#f08a24", "#f0b429", "#8ece34", "#3ecf8e", "#2fbfa0", "#38bdf8", "#3b93f0", "#34479c",
+  "#5d67ee", "#8b5cf6", "#e152b0", "#f27ba5", "#a8324e", "#8b5e3c", "#d6b98c", "#a3a3a3",
+] as const;
+
+/** OpenBot's seeded chromatic colors; random and migrated avatars stay out of the neutral presets. */
+export const AVATAR_AUTOMATIC_COLORS = [
+  "#e8483f", "#f08a24", "#f0b429", "#3ecf8e", "#2fbfa0", "#3b93f0", "#8b5cf6", "#e152b0",
 ] as const;
 
 export const AVATAR_COLOR_LABELS: Record<(typeof AVATAR_COLORS)[number], string> = {
-  "#8b5e3c": "Brown",
   "#e8483f": "Red",
   "#f08a24": "Orange",
-  "#f0b429": "Amber",
+  "#f0b429": "Yellow",
+  "#8ece34": "Lime",
   "#3ecf8e": "Green",
-  "#2fbfa0": "Turquoise",
-  "#3b93f0": "Sky",
-  "#8b5cf6": "Purple",
-  "#e152b0": "Pink",
+  "#2fbfa0": "Cyan",
+  "#38bdf8": "Sky",
+  "#3b93f0": "Blue",
+  "#34479c": "Navy",
+  "#5d67ee": "Indigo",
+  "#8b5cf6": "Violet",
+  "#e152b0": "Magenta",
+  "#f27ba5": "Pink",
+  "#a8324e": "Wine",
+  "#8b5e3c": "Brown",
+  "#d6b98c": "Sand",
+  "#a3a3a3": "Grey",
 };
 
 export const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string }> = [
@@ -46,7 +59,6 @@ export const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string }> = [
   { id: "triangle", label: "Triangle" },
   { id: "hexagone", label: "Hexagon" },
   { id: "nuage", label: "Cloud" },
-  { id: "goutte", label: "Droplet" },
   { id: "carre", label: "Square" },
   { id: "losange", label: "Diamond" },
   { id: "pentagone", label: "Pentagon" },
@@ -115,9 +127,9 @@ export function normalizeAvatarMotion(value: unknown): AvatarMotion {
 }
 
 export function normalizeAvatarColor(value: unknown): string {
-  if (typeof value !== "string") return AVATAR_COLORS[0];
+  if (typeof value !== "string") return AVATAR_AUTOMATIC_COLORS[0];
   const lower = value.toLowerCase();
-  return LEGACY_COLORS[lower] ?? (/^#[0-9a-f]{6}$/i.test(value) ? lower : AVATAR_COLORS[0]);
+  return LEGACY_COLORS[lower] ?? (/^#[0-9a-f]{6}$/i.test(value) ? lower : AVATAR_AUTOMATIC_COLORS[0]);
 }
 
 export function normalizeAvatar(value: unknown): BotAvatar {
@@ -139,10 +151,10 @@ export function isNeutralPresetColor(hex: string): boolean {
   return Math.max(r, g, b) - Math.min(r, g, b) < 14;
 }
 
-export function paletteColorForSeed(seed: string): (typeof AVATAR_COLORS)[number] {
+export function paletteColorForSeed(seed: string): (typeof AVATAR_AUTOMATIC_COLORS)[number] {
   const n = Number.parseInt(seed.slice(-2), 16);
   const index = Number.isFinite(n) ? n : 0;
-  return AVATAR_COLORS[index % AVATAR_COLORS.length]!;
+  return AVATAR_AUTOMATIC_COLORS[index % AVATAR_AUTOMATIC_COLORS.length]!;
 }
 
 function pick<T>(items: readonly T[], random: () => number): T {
@@ -153,8 +165,8 @@ function pick<T>(items: readonly T[], random: () => number): T {
 /** One full roll of color/shape/expression/motion. Caller must lazy-init so drafts stay put. */
 export function randomAvatar(random: () => number = Math.random): BotAvatar {
   return {
-    color: pick(AVATAR_COLORS, random),
-    shape: pick(AVATAR_SHAPE_IDS, random),
+    color: pick(AVATAR_AUTOMATIC_COLORS, random),
+    shape: pick(AVATAR_SHAPES, random).id,
     expression: pick(AVATAR_EXPRESSION_IDS, random),
     motion: pick(AVATAR_MOTION_IDS, random),
   };
