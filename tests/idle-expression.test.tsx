@@ -7,6 +7,27 @@ import { BotIcon } from "../components/bot-icon";
 import { BORED_AFTER_MS, SLEEPY_AFTER_MS, GLANCE_MIN_MS, GLANCE_MAX_MS, GLANCE_DURATION_MIN_MS, expressionGlance, glanceDelay, glanceDuration, idleExpression } from "../lib/idle-expression";
 import { bot, thread } from "./fixtures";
 
+const avatarProbe = vi.hoisted(() => ({
+  plush: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("@norbert_bodziony/bloub/plush", async () => {
+  const actual = await vi.importActual<typeof import("@norbert_bodziony/bloub/plush")>("@norbert_bodziony/bloub/plush");
+  return {
+    ...actual,
+    PlushBot: (props: Record<string, unknown>) => {
+      avatarProbe.plush.push(props);
+      return actual.PlushBot(props as never);
+    },
+  };
+});
+
+function lastPlushProps() {
+  const props = avatarProbe.plush.at(-1);
+  expect(props).toBeTruthy();
+  return props!;
+}
+
 const NOW = 1_800_000_000_000;
 let visible = true;
 let reduced = false;
@@ -15,13 +36,14 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }); vi.setSystemTime(NOW);
   vi.spyOn(Math, "random").mockReturnValue(0);
   visible = true; reduced = false; mediaListeners = new Set();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visible ? "visible" : "hidden");
   vi.stubGlobal("matchMedia", (query: string) => ({ media: query, get matches() { return query.includes("prefers-reduced-motion") && reduced; }, onchange: null,
     addEventListener: (_event: string, listener: () => void) => { if (query.includes("prefers-reduced-motion")) mediaListeners.add(listener); },
     removeEventListener: (_event: string, listener: () => void) => { mediaListeners.delete(listener); },
   }));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); avatarProbe.plush.length = 0; vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const input = () => ({ botId: "bot", expression: "curieux" as const, motion: "calm" as const, awake: false, lastActivityAt: NOW as number | null });
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 function visibility(next: boolean) { act(() => { visible = next; document.dispatchEvent(new Event("visibilitychange")); }); }
@@ -150,6 +172,50 @@ it("maps sidebar activity to OpenBot waiting, failed, and working avatar moods",
   expect(avatar().getAttribute("data-mood")).toBe("failed");
   rerender(<SidebarBotIcon {...props} threads={[thread("main", NOW)]} />);
   expect(avatar().getAttribute("data-mood")).toBe("idle");
+});
+
+it("cycles sidebar working faces at OpenBot delays without remounting", async () => {
+  const rows = [thread("main", NOW, { indicator: "runtime" })];
+  const { container } = render(<SidebarBotIcon botId="bot" avatar={{ ...bot.avatar, motion: "calm" }} threads={rows} idleVariant={0} selected={false} />);
+  const props = lastPlushProps();
+  const mounts = avatarProbe.plush.length;
+  const svg = container.querySelector("svg.bloub-avatar-svg");
+  expect(svg).toBeTruthy();
+  expect(props.expression).toBe("neutre");
+  expect(props.state).toBe("idle");
+  expect(props.paused).toBe(false);
+
+  advance(699);
+  expect(props.expression).toBe("neutre");
+  advance(1);
+  await act(async () => {});
+  expect(props.expression).toBe("attentif");
+  expect(props.state).toBe("idle");
+  expect(avatarProbe.plush.length).toBe(mounts);
+  expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
+
+  advance(699);
+  expect(props.expression).toBe("attentif");
+  advance(1);
+  await act(async () => {});
+  expect(props.expression).toBe("neutre");
+  expect(avatarProbe.plush.length).toBe(mounts);
+  expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
+});
+
+it("freezes the working face and disables cycling under reduced motion", () => {
+  reduced = true;
+  const rows = [thread("main", NOW, { indicator: "runtime" })];
+  render(<SidebarBotIcon botId="bot" avatar={bot.avatar} threads={rows} idleVariant={0} selected={false} />);
+  const props = lastPlushProps();
+  expect(props.expression).toBe("attentif");
+  expect(props.state).toBe("idle");
+  expect(typeof props.frozenAt).toBe("number");
+
+  advance(10_000);
+  expect(props.expression).toBe("attentif");
+  expect(props.state).toBe("idle");
+  expect(typeof props.frozenAt).toBe("number");
 });
 
 it("changes only the sidebar expression, leaving saved metadata and editor/picker previews untouched", () => {

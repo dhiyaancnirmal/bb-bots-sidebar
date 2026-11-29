@@ -70,7 +70,7 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
                 <Button type="button" variant="ghost" size="icon" className="h-11 w-full" aria-label={option.label} aria-pressed={avatar.shape === option.id} onClick={() => onChange({ ...avatar, shape: option.id })}>
-                  <BotIcon avatar={{ ...avatar, shape: option.id, motion: "still" }} size={30} />
+                  <BotIcon avatar={{ ...avatar, shape: option.id, motion: "still" }} expressionLocked size={30} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{option.label}</TooltipContent>
@@ -84,7 +84,7 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
                 <Button type="button" variant="ghost" size="icon" className="h-[46px] w-full" aria-label={option.label} aria-pressed={avatar.expression === option.id} onClick={() => onChange({ ...avatar, expression: option.id })}>
-                  <BotIcon avatar={{ ...avatar, expression: option.id, motion: "still" }} size={38} />
+                  <BotIcon avatar={{ ...avatar, expression: option.id, motion: "still" }} expressionLocked size={38} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{option.label}</TooltipContent>

@@ -38,8 +38,10 @@
     drop-shadow(0 var(--agent-avatar-ring-width) 0 var(--agent-avatar-ring-color))
     drop-shadow(0 calc(-1 * var(--agent-avatar-ring-width)) 0 var(--agent-avatar-ring-color));
 }
-.bot-avatar[data-breathe] {
-  animation: agent-avatar-breathe 2.6s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .bot-avatar[data-breathe] {
+    animation: agent-avatar-breathe 2.6s ease-in-out infinite;
+  }
 }
 @keyframes agent-avatar-breathe {
   0%, 100% { scale: calc(1 - var(--agent-avatar-breathe, 0)); }
@@ -49,7 +51,4 @@
   position: absolute;
   inset: 16%;
   border-radius: 40% 46% 44% 48%;
-}
-@media (prefers-reduced-motion: reduce) {
-  .bot-avatar[data-breathe] { animation: none !important; }
 }
