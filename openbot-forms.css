@@ -405,6 +405,7 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 24px 24px;
   scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
   scrollbar-width: thin;
@@ -412,6 +413,7 @@
 .obf-editor-scroll::-webkit-scrollbar { width: 6px; }
 .obf-editor-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: color-mix(in srgb, var(--foreground) 18%, transparent); }
 .obf-editor-scroll::-webkit-scrollbar-track { background: transparent; }
+.obf-dialog-mobile, .obf-folder-list, .obf-select-viewport { overscroll-behavior: contain; }
 .obf-dialog-mobile::-webkit-scrollbar, .obf-folder-list::-webkit-scrollbar { display: none; }
 .obf-dialog-mobile, .obf-folder-list { scrollbar-width: none; }
 .obf-editor-identity { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 22px; }
