@@ -74,12 +74,16 @@
 }
 
 @keyframes obf-dialog-in {
-  from { opacity: 0; transform: translate(-50%, calc(-50% + 4px)) scale(0.97); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes obf-dialog-out {
-  from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  to { opacity: 0; transform: translate(-50%, calc(-50% + 2px)) scale(0.985); }
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(2px) scale(0.985); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obf-dialog[data-state="open"], .obf-dialog[data-state="closed"] { animation: none !important; }
 }
 
 .obf-drawer-panel {
