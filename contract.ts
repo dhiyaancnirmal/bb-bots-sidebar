@@ -7,6 +7,16 @@ import { launchPresetSchema } from "./lib/launch-preset";
 import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR } from "./lib/memory-limit";
 
 const id = z.string().min(1);
+export const harnessSelectionSchema = z.object({
+  providerId: id.max(160), model: z.string().max(240),
+  reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
+}).strict();
+export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
+const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
+const skillIdsSchema = z.array(id.max(512)).max(50).refine((ids) => new Set(ids).size === ids.length, "Select each skill once.").optional();
+const botOptions = { fallback: fallbackSchema, skillIds: skillIdsSchema };
+const skillCatalogItem = z.object({ id, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
+export type BotSkill = z.infer<typeof skillCatalogItem>;
 export const avatarSchema = z.object({
   color: z.preprocess(normalizeAvatarColor, z.string().regex(/^#[0-9a-fA-F]{6}$/)),
   shape: z.preprocess(normalizeAvatarShape, z.enum(AVATAR_SHAPE_IDS)),
@@ -18,6 +28,7 @@ export const stateFileSchema = z.enum(["SOUL.md", "MEMORY.md", "settings.json"])
 export type BotStateFile = z.infer<typeof stateFileSchema>;
 export const stateHashesSchema = z.object({ "SOUL.md": z.string().nullable(), "AGENTS.md": z.string().nullable(), "MEMORY.md": z.string().nullable(), "settings.json": z.string().nullable() }).strict();
 export const metadataSchema = z.object({
+  ...botOptions,
   id, name: z.string().min(1).max(120), role: z.string().max(80), avatar: avatarSchema,
   hostId: id, stateReady: z.boolean(), legacyHomeProjectId: id.nullable(), linkedProjectIds: z.array(id),
   mainThreadId: id.nullable(), hiddenUntilActivity: z.boolean(), hiddenAt: z.number().nullable(),
@@ -53,13 +64,9 @@ export const threadBotPromptSchema = z.object({
 export type ThreadBotPrompt = z.infer<typeof threadBotPromptSchema>;
 const harnessLinkSchema = z.object({
   sourceThreadId: id, threadId: id, fromProviderId: id, providerId: id,
+  reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed"]).optional(),
 }).strict();
 export type HarnessLink = z.infer<typeof harnessLinkSchema>;
-const harnessSelectionSchema = z.object({
-  providerId: id.max(160), model: z.string().max(240),
-  reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
-}).strict();
-export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const hostSchema = z.object({ id, name: z.string(), connected: z.boolean() }).strict();
 const projectSchema = z.object({ id, name: z.string() }).strict();
 const hostPathSchema = z.string().trim().min(1).max(4096).refine((value) => !value.includes("\0"), "Path must not contain NUL");
@@ -76,7 +83,7 @@ export const projectOwnerSchema = z.object({ projectId: id, botId: id }).strict(
 export type ProjectOwner = z.infer<typeof projectOwnerSchema>;
 const settingsObjectSchema = z.record(z.string(), z.json()).refine((value) => `${JSON.stringify(value, null, 2)}\n`.length <= 16384, "settings.json is too large");
 const memoryInputSchema = z.string().max(MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR);
-const editFields = { name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(4096), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
+const editFields = { ...botOptions, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(4096), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
 const stateOutput = z.object({ botId: id, file: stateFileSchema, content: z.string(), sha256: z.string() }).strict();
 export const stateUpdateSchema = z.object({ file: stateFileSchema, content: z.string(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().superRefine((value, ctx) => {
   const limit = value.file === "MEMORY.md" ? MEMORY_MAX_CHARS : value.file === "SOUL.md" ? 4096 : 16384;
@@ -121,6 +128,7 @@ export const workflowRunSchema = z.object({
 }).strict();
 
 export const rpcContract = defineRpcContract({
+  bot_skill_catalog: { input: z.null(), output: z.array(skillCatalogItem) },
   harness_context: {
     input: z.object({ threadId: id }).strict(),
     output: z.object({

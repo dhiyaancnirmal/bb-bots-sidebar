@@ -3,13 +3,16 @@ import {
   experimental_PermissionModePicker as PermissionModePicker,
 } from "@get-bb/plugin-sdk/app";
 import type { LaunchPreset } from "../lib/launch-preset";
+import type { HarnessSelection } from "../contract";
 import type { Dispatch, SetStateAction } from "react";
 
-export function LaunchPresetEditor({ value, onChange, hostId, disabled }: {
+export function LaunchPresetEditor({ value, onChange, hostId, disabled, fallback, onFallbackChange }: {
   value: LaunchPreset;
   onChange: Dispatch<SetStateAction<LaunchPreset>>;
   hostId: string;
   disabled: boolean;
+  fallback?: HarnessSelection | null;
+  onFallbackChange?: (value: HarnessSelection | null) => void;
 }) {
   const execution = value.execution;
   const routing = hostId ? { kind: "host" as const, hostId } : undefined;
@@ -31,6 +34,16 @@ export function LaunchPresetEditor({ value, onChange, hostId, disabled }: {
         </div>
       </div> : <p className="text-[11px] text-muted-foreground">Use the project’s model and permissions.</p>}
     </div>
+    {onFallbackChange ? <div className="space-y-2">
+      <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" className="accent-primary" checked={Boolean(fallback)} onChange={(event) => onFallbackChange(event.target.checked ? { providerId: "", model: "", reasoningLevel: "medium" } : null)} />
+        Use a fallback harness
+      </label>
+      {fallback ? <>
+        <ProviderModelPicker value={fallback} routing={routing} disabled={disabled || !hostId} className="h-8 max-w-full" onChange={onFallbackChange} />
+        <p className="text-xs text-muted-foreground">Continue in this harness after BB finishes retrying a provider failure.</p>
+      </> : null}
+    </div> : null}
     <label className="block space-y-1 text-xs font-medium text-muted-foreground">Project workspace
       <select aria-label="Project workspace" className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground" value={value.workspace} onChange={(event) => onChange({ ...value, workspace: event.target.value as LaunchPreset["workspace"] })}>
         <option value="checkout">Project checkout</option>

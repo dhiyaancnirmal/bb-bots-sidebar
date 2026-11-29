@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePortalScopeProps } from "../lib/portal-scope";
-import type { BotAvatar, BotMetadata, BotSection, ProjectOwner } from "../contract";
+import type { BotAvatar, BotMetadata, BotSection, HarnessSelection, ProjectOwner } from "../contract";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import { BotIcon } from "./bot-icon";
 import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
 import { emptyLaunchPreset, launchPresetSchema, type LaunchPreset } from "../lib/launch-preset";
 import { LaunchPresetEditor } from "./launch-preset-editor";
+import { BotSkillsEditor } from "./bot-skills-editor";
 
 export function ownedProjectIdsFor(botId: string, owners: ProjectOwner[]): string[] {
   return owners.filter((owner) => owner.botId === botId).map((owner) => owner.projectId);
@@ -22,9 +23,9 @@ export function ownedProjectIdsFor(botId: string, owners: ProjectOwner[]): strin
 
 export type HostOption = { id: string; name: string; connected: boolean };
 export type ProjectOption = { id: string; name: string };
-export type BotEditFields = Pick<BotMetadata, "hostId" | "name" | "role" | "avatar" | "sectionId" | "linkedProjectIds" | "soul" | "settings" | "launchPreset"> & { ownedProjectIds: string[]; memory?: string };
+export type BotEditFields = Pick<BotMetadata, "hostId" | "name" | "role" | "avatar" | "sectionId" | "linkedProjectIds" | "soul" | "settings" | "launchPreset" | "fallback" | "skillIds"> & { ownedProjectIds: string[]; memory?: string };
 type ProjectRole = "none" | "member" | "owner";
-export type EditorTab = "setup" | "context" | "projects";
+export type EditorTab = "setup" | "context" | "projects" | "skills";
 export type EditorTarget =
   | { kind: "create" }
   | { kind: "edit"; metadata: BotMetadata; projectOwners: ProjectOwner[]; tab?: EditorTab };
@@ -42,6 +43,10 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const [hostId, setHostId] = useState(editing ? target.metadata.hostId : hosts.find((host) => host.connected)?.id ?? hosts[0]?.id ?? "");
   const [memory, setMemory] = useState(editing ? target.metadata.memory : "");
   const [launchPreset, setLaunchPreset] = useState<LaunchPreset>(() => editing && target.metadata.launchPreset ? target.metadata.launchPreset : emptyLaunchPreset());
+  const initialFallback = editing ? target.metadata.fallback ?? null : null;
+  const [fallback, setFallback] = useState<HarnessSelection | null>(initialFallback);
+  const initialSkillIds = editing ? target.metadata.skillIds ?? [] : [];
+  const [skillIds, setSkillIds] = useState(initialSkillIds);
   const [settingsText, setSettingsText] = useState(() => `${JSON.stringify(editing ? target.metadata.settings : {}, null, 2)}\n`);
   const [stateFile, setStateFile] = useState<"SOUL.md" | "MEMORY.md" | "settings.json">("SOUL.md");
   const portalScope = usePortalScopeProps();
@@ -67,7 +72,9 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const [tab, setTab] = useState<EditorTab>(editing ? target.tab ?? "setup" : "setup");
   const tabsId = useId();
   const sectionLabelId = useId();
-  const tabs = [{ id: "setup", label: "Bot" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }] as const;
+  const tabs = [{ id: "setup", label: "Bot" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }, { id: "skills", label: "Skills" }] as const;
+  const changedSkills = JSON.stringify(skillIds) !== JSON.stringify(initialSkillIds);
+  const changedFallback = JSON.stringify(fallback) !== JSON.stringify(initialFallback);
   function setProjectRole(projectId: string, next: ProjectRole) {
     const otherOwner = owners.find((owner) => owner.projectId === projectId && owner.botId !== botId);
     if (next === "owner" && otherOwner) return;
@@ -87,7 +94,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   function closeEditor() {
     if (saving.current || pending || projectPending) return;
     const stateDirty = editing && (soul !== target.metadata.soul || memory !== target.metadata.memory || settingsText !== `${JSON.stringify(target.metadata.settings, null, 2)}\n` || JSON.stringify(launchPreset) !== JSON.stringify(target.metadata.launchPreset ?? emptyLaunchPreset()));
-    if (!stateDirty || window.confirm("Discard unsaved bot state changes?")) onClose();
+    if (!(stateDirty || changedSkills || changedFallback) || window.confirm("Discard unsaved bot state changes?")) onClose();
   }
   async function submit() {
     if (saving.current || pending || projectPending || projectDraft || sectionDraft !== null) return;
@@ -95,6 +102,10 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     try {
       const preset = launchPresetSchema.safeParse(launchPreset);
       if (!preset.success) { setTab("setup"); throw new Error(preset.error.issues[0]?.message ?? "Check the new conversation defaults."); }
+      if (fallback && (!fallback.providerId || !fallback.model || fallback.providerId === launchPreset.execution?.providerId)) {
+        setTab("setup");
+        throw new Error("Choose a fallback model in a different harness.");
+      }
       let parsed: unknown;
       try { parsed = JSON.parse(settingsText, (_key, value: unknown) => { if (typeof value === "number" && !Number.isFinite(value)) throw new Error("Settings numbers must be finite"); return value; }); }
       catch { setTab("context"); setStateFile("settings.json"); throw new Error("settings.json must contain valid JSON. Your draft is kept."); }
@@ -103,8 +114,9 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
       const memoryChanged = !editing || memory !== target.metadata.memory;
       if (memoryChanged && memory.length > MEMORY_MAX_CHARS) { setTab("context"); setStateFile("MEMORY.md"); throw new Error("MEMORY.md must be at most 3000 characters. Shorten your draft before saving; it has been kept."); }
       const fields = { hostId, name: name.trim(), role: role.trim(), avatar, sectionId, soul, ...(memoryChanged ? { memory } : {}), settings: parsed as BotMetadata["settings"], linkedProjectIds, ownedProjectIds, launchPreset: preset.data.execution || preset.data.initialPrompt || preset.data.workspace !== "checkout" ? preset.data : null };
-      if (target.kind === "edit") await onUpdate(fields);
-      else await onCreate({ ...fields, hostId });
+      const options = { ...(changedFallback ? { fallback } : {}), ...(changedSkills ? { skillIds } : {}) };
+      if (target.kind === "edit") await onUpdate({ ...fields, ...options });
+      else await onCreate({ ...fields, ...options, hostId });
       onClose();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { saving.current = false; setPending(false); }
   }
@@ -158,7 +170,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               <MachineSelect hosts={hosts} value={hostId} onValueChange={setHostId} disabled={pending} />
             </div>
             <p className="text-[11px] text-muted-foreground">State is stored privately in BB. Machine is the default for new conversations.</p>
-            <LaunchPresetEditor value={launchPreset} onChange={setLaunchPreset} hostId={hostId} disabled={pending} />
+            <LaunchPresetEditor value={launchPreset} onChange={setLaunchPreset} hostId={hostId} disabled={pending} fallback={fallback} onFallbackChange={setFallback} />
           </div> : null}
           {tab === "context" ? <div className="flex h-full min-h-0 flex-col gap-2">
             <div className="flex shrink-0 items-center justify-between gap-2">
@@ -172,6 +184,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
             <p className="shrink-0 text-[10px] text-muted-foreground">Private to this bot. Saved together with the bot; don’t store credentials here.</p>
           </div> : null}
           <div hidden={tab !== "projects"}><BotProjectsPanel projects={projects} owners={owners} botNames={botNames} botId={botId} botName={name} hostId={hostId} hosts={hosts} linkedProjectIds={linkedProjectIds} ownedProjectIds={ownedProjectIds} onRoleChange={setProjectRole} onBusyChange={setProjectPending} onDraftChange={setProjectDraft} onCreateProject={onCreateProject} onBrowseProjects={onBrowseProjects} /></div>
+          {tab === "skills" ? <BotSkillsEditor selected={skillIds} onChange={setSkillIds} disabled={pending} /> : null}
         </div>
         {error ? <p role="alert" className="max-h-20 shrink-0 overflow-y-auto px-4 pb-2 text-xs text-destructive">{error}</p> : null}
         <DialogFooter className="shrink-0 border-t border-border px-4 py-3"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={pending || projectPending || projectDraft || sectionDraft !== null || !name.trim() || (!editing && !hostId)}>{pending ? "Saving..." : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>

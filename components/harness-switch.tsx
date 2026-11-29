@@ -79,10 +79,11 @@ export function HarnessSwitch({ threadId, compact }: { threadId: string; compact
 
   const previous = context.previous;
   const next = context.next;
-  const switchLabel = previous ? `Switched from ${previous.fromProviderId} to ${previous.providerId}` : "";
+  const cause = previous?.reason === "usage-limit" ? "usage limit" : previous?.reason === "provider-error" ? "provider error" : previous?.reason === "model-removed" ? "model removed" : null;
+  const switchLabel = previous ? `Switched from ${previous.fromProviderId} to ${previous.providerId}${cause ? ` after ${cause}` : ""}` : "";
   return <div className="flex items-center gap-1">
     {previous ? <Button type="button" size="sm" variant="ghost" aria-label={`${switchLabel}. Open previous thread`}
-      onClick={() => navigate.toThread(previous.sourceThreadId)}>{compact ? "←" : "← Switched harness"}</Button> : null}
+      onClick={() => navigate.toThread(previous.sourceThreadId)}>{compact ? "←" : cause ? "← Automatic switch" : "← Switched harness"}</Button> : null}
     {next ? <Button type="button" size="sm" variant="ghost" aria-label={`Continue in ${next.providerId}`}
       onClick={() => navigate.toThread(next.threadId)}>{compact ? "→" : "Continued →"}</Button> :
       <Button type="button" size="sm" variant="ghost" aria-label="Switch harness" onClick={() => { refresh(); setOpen(true); }}>
