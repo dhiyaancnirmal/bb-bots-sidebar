@@ -3,8 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
-import { rpcContract, type BotMetadata, type BotSection } from "../contract";
+import { rpcContract, type BotMetadata, type BotSection, type ProjectOwner } from "../contract";
 import { bot, personalProjectId, thread } from "./fixtures";
+import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 
 const app = await loadPluginApp(() => import("../app"));
 afterEach(async () => { cleanup(); await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -16,17 +17,34 @@ const rows = [
   thread("o1-child", 250, { title: "Fork the plan", parentThreadId: "o1" }),
   thread("o2", 200, { title: "Tidy the settings page" }),
   thread("l1", 100, { title: "Draft release notes", isUnread: true }),
+  thread("l1-child", 90, { title: "Release worker", parentThreadId: "l1" }),
   thread("loose", 50, { title: "Loose chat" }),
 ];
 const bindings = [{ botId: "orion", threadId: "o1" }, { botId: "orion", threadId: "o2" }, { botId: "lyra", threadId: "l1" }];
 
-async function mount(options: { compact?: boolean; activeThreadId?: string | null; bots?: BotMetadata[]; sections?: BotSection[] } = {}) {
+async function mount(options: {
+  compact?: boolean;
+  activeThreadId?: string | null;
+  bots?: BotMetadata[];
+  sections?: BotSection[];
+  threads?: PluginSidebarThread[];
+  bindings?: { botId: string; threadId: string }[];
+  projectOwners?: ProjectOwner[];
+} = {}) {
   const onNavigate = vi.fn();
+  let created: BotMetadata | null = null;
+  const baseBots = options.bots ?? [orion, lyra];
+  const currentBots = () => [...baseBots, ...(created ? [created] : [])];
   const slot = renderSlot(app.threadLists[0]!, { activeThreadId: options.activeThreadId ?? null, activeProjectId: "project", isCompactViewport: options.compact ?? false, onNavigate, searchQuery: "" }, {
-    sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: rows },
+    sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: options.threads ?? rows },
     rpc: {
-      bots_list: () => rpcContract.bots_list.output.parse({ bots: options.bots ?? [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: options.sections ?? [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: bindings, warnings: [], personalProjectId }),
-      bot_prepare: (raw: unknown) => [orion, lyra].find((entry) => entry.id === rpcContract.bot_prepare.input.parse(raw).botId) ?? orion,
+      bots_list: () => rpcContract.bots_list.output.parse({ bots: currentBots(), hosts: [{ id: "host", name: "Local", connected: true }], sections: options.sections ?? [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: options.bindings ?? bindings, warnings: [], personalProjectId, projectOwners: options.projectOwners ?? [] }),
+      bot_prepare: (raw: unknown) => currentBots().find((entry) => entry.id === rpcContract.bot_prepare.input.parse(raw).botId) ?? orion,
+      bot_create: (raw: unknown) => {
+        const input = rpcContract.bot_create.input.parse(raw);
+        created = { ...bot, id: "created", name: input.name, role: input.role, hostId: input.hostId, avatar: input.avatar, sectionId: input.sectionId, linkedProjectIds: input.linkedProjectIds, soul: input.soul, memory: input.memory ?? "", settings: input.settings ?? {}, mainThreadId: null, updatedAt: 2 };
+        return created;
+      },
       section_create: (raw: unknown) => ({ id: "created-section", name: rpcContract.section_create.input.parse(raw).name, order: 0 }),
       conversation_create: () => ({ threadId: "created" }),
     },
@@ -35,39 +53,140 @@ async function mount(options: { compact?: boolean; activeThreadId?: string | nul
   return { slot, onNavigate };
 }
 
-
 it("registers only BB's Home thread list, with no Bots nav panel", () => {
   expect(app.threadLists.map((registration) => registration.id)).toEqual(["bot-projects"]);
   expect(app.navPanels).toEqual([]);
 });
 
-it("keeps an empty bot in place when its row opens, then starts from its row +", async () => {
+it("puts a labeled New bot action first in the scroll area and opens the create editor", async () => {
+  const { slot } = await mount();
+  const nav = slot.getByRole("navigation", { name: "Bots and threads" });
+  const action = within(nav).getByRole("button", { name: "New bot" });
+  expect(nav.firstElementChild).toBe(action);
+  expect(action.className).toBe("ob-new-bot");
+  fireEvent.click(action);
+  expect(await slot.findByRole("dialog", { name: "Create bot" })).toBeTruthy();
+});
+
+it("opens the first-message composer for a bot with no conversation instead of an empty inline list", async () => {
   const empty: BotMetadata = { ...lyra, id: "empty", name: "Empty", role: "Researcher" };
   const { slot } = await mount({ bots: [empty] });
   fireEvent.click(slot.getByRole("button", { name: /^Empty, Researcher/ }));
+  await slot.findByRole("dialog", { name: "New conversation" });
   expect(slot.inspection.navigateCalls).toEqual([]);
-  expect(slot.getByRole("button", { name: "Hide Empty’s conversations" }).getAttribute("aria-expanded")).toBe("true");
-  expect(slot.getByText("No conversations yet.")).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: "New conversation with Empty" }));
-  await slot.findByRole("dialog", { name: /New conversation/ });
-  expect(slot.inspection.navigateCalls).toEqual([]);
+  expect(slot.queryByText("No conversations yet.")).toBeNull();
+  expect(slot.queryByRole("button", { name: "New conversation with Empty" })).toBeNull();
+  expect(slot.queryByRole("button", { name: /Empty’s conversations/ })).toBeNull();
 });
 
-it("shows bots with their threads inline and every other thread in the same list", async () => {
+it("keeps bots collapsed by default, shows a chevron only for secondary roots, and never shows child rows", async () => {
   const { slot } = await mount();
-  const nav = slot.getByRole("navigation", { name: "Bots and threads" });
-  // One list: both sections live in the same scroll container, never a bottom panel.
-  expect(within(nav).getByRole("button", { name: /^Bots/ })).toBeTruthy();
-  expect(within(nav).getByRole("button", { name: /^Chats/ })).toBeTruthy();
-  const orionThreads = within(nav).getByRole("list", { name: "Orion’s conversations" });
-  expect(within(orionThreads).getAllByRole("button", { name: /^(Plan the empty state|Tidy the settings page)/ })).toHaveLength(2);
-  expect(within(nav).getByRole("button", { name: /Loose chat/ })).toBeTruthy();
-  // Loose chat belongs to no bot, so it is not listed under one.
-  expect(within(orionThreads).queryByText("Loose chat")).toBeNull();
-  expect(within(within(nav).getByRole("list", { name: "Lyra’s conversations" })).queryByText("Loose chat")).toBeNull();
+  const toggle = slot.getByRole("button", { name: "Show Orion’s conversations" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(slot.queryByRole("button", { name: /Lyra’s conversations/ })).toBeNull();
+  expect(slot.queryByText("Tidy the settings page")).toBeNull();
+  expect(slot.queryByText("Fork the plan")).toBeNull();
+  expect(slot.queryByText("Release worker")).toBeNull();
+  const row = slot.getByRole("button", { name: /^Orion, Frontend designer/ });
+  expect(row.parentElement?.classList.contains("agent-row-top")).toBe(true);
+  expect(toggle.parentElement).toBe(row.parentElement);
+  expect(toggle.classList.contains("agent-row-toggle")).toBe(true);
+  expect(toggle.classList.contains("agent-row-new")).toBe(false);
 });
 
+it("expands only secondary bot conversations from the explicit chevron", async () => {
+  const { slot } = await mount();
+  const before = slot.inspection.navigateCalls.length;
+  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
+  expect(slot.inspection.navigateCalls).toHaveLength(before);
+  expect(slot.getByRole("button", { name: "Hide Orion’s conversations" }).getAttribute("aria-expanded")).toBe("true");
+  expect(slot.getByRole("button", { name: /^Tidy the settings page/ })).toBeTruthy();
+  expect(slot.queryByText("Plan the empty state")).toBeNull();
+  expect(slot.queryByText("Fork the plan")).toBeNull();
+  expect(slot.queryByText("No conversations yet.")).toBeNull();
+  expect(slot.queryByRole("button", { name: "New conversation" })).toBeNull();
+  fireEvent.click(slot.getByRole("button", { name: /^Tidy the settings page/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
+  fireEvent.click(slot.getByRole("button", { name: "Hide Orion’s conversations" }));
+  expect(slot.queryByText("Tidy the settings page")).toBeNull();
+});
 
+it("does not auto-expand for an active or working secondary conversation", async () => {
+  const working = rows.map((item) => item.id === "o2" ? { ...item, indicator: "runtime" as const } : item);
+  const { slot } = await mount({ activeThreadId: "o2", threads: working });
+  expect(slot.getByRole("button", { name: "Show Orion’s conversations" }).getAttribute("aria-expanded")).toBe("false");
+  expect(slot.queryByText("Tidy the settings page")).toBeNull();
+});
+
+it("opens a bot's primary thread from its row and a chat from its own row", async () => {
+  const { slot, onNavigate } = await mount();
+  fireEvent.click(slot.getByRole("button", { name: /^Orion, Frontend designer/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o1" });
+  fireEvent.click(slot.getByRole("button", { name: /^Loose chat/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "loose" });
+  expect(onNavigate).toHaveBeenCalledTimes(2);
+});
+
+it("keeps generated thread titles out of bot subtitles and uses owned project names", async () => {
+  const { slot } = await mount({ projectOwners: [{ projectId: "project", botId: "lyra" }] });
+  const orionPreview = slot.getByRole("button", { name: /^Orion, Frontend designer/ }).querySelector(".agent-row-preview");
+  const lyraPreview = slot.getByRole("button", { name: /^Lyra, Release manager/ }).querySelector(".agent-row-preview");
+  expect(orionPreview?.textContent).toBe("");
+  expect(lyraPreview?.textContent).toBe("Synthetic");
+  expect(orionPreview?.textContent).not.toBe("Plan the empty state");
+  expect(lyraPreview?.textContent).not.toBe("Draft release notes");
+});
+
+it("keeps New conversation in the bot context menu", async () => {
+  const { slot } = await mount();
+  fireEvent.contextMenu(slot.getByText("Orion"));
+  fireEvent.click(await slot.findByRole("menuitem", { name: "New conversation…" }));
+  await slot.findByRole("dialog", { name: /New conversation/ });
+  expect(slot.inspection.rpcCalls.some((call) => call.method === "bot_prepare")).toBe(true);
+});
+
+it("opens the first-message composer immediately after creating a bot", async () => {
+  const { slot } = await mount();
+  fireEvent.click(slot.getByRole("button", { name: "New bot" }));
+  const editor = await slot.findByRole("dialog", { name: "Create bot" });
+  fireEvent.change(within(editor).getByLabelText("Bot name"), { target: { value: "Nova" } });
+  fireEvent.click(within(editor).getByRole("button", { name: "Create bot" }));
+  await slot.findByRole("dialog", { name: "New conversation" });
+  expect(slot.inspection.rpcCalls.some((call) => call.method === "bot_create" && (call.input as { name?: string }).name === "Nova")).toBe(true);
+  expect(slot.inspection.rpcCalls.some((call) => call.method === "bot_prepare" && (call.input as { botId?: string }).botId === "created")).toBe(true);
+});
+
+const chatThreads = [
+  ...rows,
+  thread("chat-parent", 75, { title: "Orchestrator", projectId: "project" }),
+  thread("chat-worker-cross", 74, { title: "Cross project worker", projectId: "other-project", parentThreadId: "chat-parent" }),
+  thread("chat-worker-same", 73, { title: "Same project worker", projectId: "project", parentThreadId: "chat-parent" }),
+  thread("chat-grandchild", 72, { title: "Nested worker", projectId: "project", parentThreadId: "chat-worker-cross" }),
+];
+
+it("shows and expands a real disclosure for same-project and cross-project chat children", async () => {
+  const { slot } = await mount({ threads: chatThreads });
+  const disclosure = slot.getByRole("button", { name: "Show 2 child conversations for Orchestrator" });
+  expect(disclosure.className).toContain("ob-chat-disclosure");
+  expect(disclosure.querySelector("svg")).toBeTruthy();
+  const before = slot.inspection.navigateCalls.length;
+  fireEvent.click(disclosure);
+  expect(slot.inspection.navigateCalls).toHaveLength(before);
+  expect(slot.getByRole("button", { name: /^Cross project worker/ })).toBeTruthy();
+  expect(slot.getByRole("button", { name: /^Same project worker/ })).toBeTruthy();
+  expect(slot.queryByText("Nested worker")).toBeNull();
+  fireEvent.click(slot.getByRole("button", { name: "Show 1 child conversation for Cross project worker" }));
+  expect(slot.getByRole("button", { name: /^Nested worker/ })).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: /^Cross project worker/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "chat-worker-cross" });
+});
+
+it("reveals the active chat child's ancestor path", async () => {
+  const { slot } = await mount({ threads: chatThreads, activeThreadId: "chat-grandchild" });
+  expect(slot.getByRole("button", { name: "Hide 2 child conversations for Orchestrator" }).getAttribute("aria-expanded")).toBe("true");
+  expect(slot.getByRole("button", { name: "Hide 1 child conversation for Cross project worker" }).getAttribute("aria-expanded")).toBe("true");
+  expect(slot.getByRole("button", { name: /^Nested worker/ }).getAttribute("aria-current")).toBe("page");
+});
 
 it("creates a section explicitly from the one header plus menu", async () => {
   const { slot } = await mount();
@@ -87,63 +206,15 @@ it("keeps explicitly sectioned bots under their custom section", async () => {
   expect(within(release).queryByRole("button", { name: /^Orion, Frontend designer/ })).toBeNull();
 });
 
-it("draws OpenBot's row anatomy: avatar, name, role badge, preview, unread status", async () => {
-  const { slot } = await mount();
+it("draws OpenBot's row anatomy: avatar, name, role badge, clean subtitle, unread status", async () => {
+  const { slot } = await mount({ projectOwners: [{ projectId: "project", botId: "lyra" }] });
   const row = slot.getByRole("button", { name: /^Lyra, Release manager/ });
   expect(row.querySelector(".agent-row-avatar .bot-avatar")).toBeTruthy();
   expect(row.querySelector(".agent-row-title strong")?.textContent).toBe("Lyra");
   expect(row.querySelector(".agent-role-badge")?.textContent).toBe("Release manager");
-  expect(row.querySelector(".agent-row-preview")?.textContent).toBe("Draft release notes");
+  expect(row.querySelector(".agent-row-preview")?.textContent).toBe("Synthetic");
   expect(row.querySelector(".agent-row-agent-status")?.getAttribute("data-state")).toBe("unread");
   expect(slot.getByRole("button", { name: /^Orion, Frontend designer/ }).querySelector(".agent-row-agent-status")).toBeNull();
-});
-
-it("opens a bot's first thread from its row and a thread from its own row", async () => {
-  const { slot, onNavigate } = await mount();
-  fireEvent.click(slot.getByRole("button", { name: /^Orion, Frontend designer/ }));
-  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o1" });
-  fireEvent.click(slot.getByRole("button", { name: /Loose chat/ }));
-  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "loose" });
-  expect(onNavigate).toHaveBeenCalledTimes(2);
-});
-
-it("unfolds the bot that owns the open thread and lets the user fold it again", async () => {
-  const { slot } = await mount({ activeThreadId: "o2" });
-  const toggle = slot.getByRole("button", { name: "Hide Orion’s conversations" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(slot.getByRole("button", { name: /Tidy the settings page/ }).getAttribute("aria-current")).toBe("page");
-  fireEvent.click(toggle);
-  expect(slot.getByRole("button", { name: "Show Orion’s conversations" }).getAttribute("aria-expanded")).toBe("false");
-  expect(slot.getByRole("button", { name: "Show Lyra’s conversations" }).getAttribute("aria-expanded")).toBe("false");
-});
-
-
-it("keeps forked children closed by default, then opens them from the leading disclosure", async () => {
-  const { slot, onNavigate } = await mount();
-  expect(slot.queryByText("Fork the plan")).toBeNull();
-  fireEvent.click(slot.getByRole("button", { name: "Show replies to Plan the empty state" }));
-  const child = slot.getByRole("button", { name: /Fork the plan/ });
-  fireEvent.click(child);
-  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o1-child" });
-  expect(onNavigate).toHaveBeenCalledTimes(1);
-});
-
-it("reveals the active fork's ancestor path and lets the user fold it again", async () => {
-  const { slot } = await mount({ activeThreadId: "o1-child" });
-  expect(slot.getByRole("button", { name: "Hide Orion’s conversations" }).getAttribute("aria-expanded")).toBe("true");
-  const disclosure = slot.getByRole("button", { name: "Hide replies to Plan the empty state" });
-  expect(disclosure.getAttribute("aria-expanded")).toBe("true");
-  expect(slot.getByRole("button", { name: /Fork the plan/ }).getAttribute("aria-current")).toBe("page");
-  fireEvent.click(disclosure);
-  expect(slot.queryByText("Fork the plan")).toBeNull();
-});
-
-it("starts a conversation from the row + in the bot's own project and binds it to that bot", async () => {
-  const { slot, onNavigate } = await mount();
-  fireEvent.click(slot.getByRole("button", { name: "New conversation with Lyra" }));
-  await slot.findByRole("dialog", { name: /New conversation/ });
-  expect(slot.inspection.rpcCalls.some((call) => call.method === "bot_prepare")).toBe(true);
-  expect(onNavigate).not.toHaveBeenCalled();
 });
 
 it("offers Edit bot from the row's context menu without changing anything", async () => {
@@ -161,7 +232,6 @@ it("uses OpenBot's phone row metrics only on a phone-width screen", async () => 
   const phone = await mount({ compact: true });
   expect(phone.slot.container.querySelector(".ob")?.hasAttribute("data-compact")).toBe(true);
   cleanup();
-  // A wide screen with a coarse pointer is flagged compact by BB but keeps the desktop rows.
   media(false);
   const tablet = await mount({ compact: true });
   expect(tablet.slot.container.querySelector(".ob")?.hasAttribute("data-compact")).toBe(false);
