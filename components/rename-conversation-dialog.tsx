@@ -38,11 +38,11 @@ export function RenameConversationDialog({ title, onSave, onClose, heading = "Re
         <DialogTitle>{heading}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
-      <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
-        Name
+      <label className="obf-field">
+        <span className="obf-label">Name</span>
         <Input autoFocus value={name} disabled={pending} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); } }} />
       </label>
-      {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="obf-error">{error}</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
         <Button type="button" disabled={pending || !name.trim()} onClick={() => void save()}>{pending ? "Saving…" : "Save"}</Button>

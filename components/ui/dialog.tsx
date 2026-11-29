@@ -3,6 +3,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Slot } from "@radix-ui/react-slot";
 
 import { cn } from "../../lib/utils";
+import "../../openbot-forms.css";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { useBrowserDimmingModal } from "../../hooks/useBrowserDimmingModal";
 import {
@@ -191,7 +192,7 @@ const DialogOverlay = React.forwardRef<
     ref={ref}
     {...usePortalScopeProps()}
     className={cn(
-      "fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "obf-overlay fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className,
     )}
     {...props}
@@ -232,11 +233,12 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           onAfterCloseAutoFocus={onAfterCloseAutoFocus}
           labelledBy={titleId}
           describedBy={descriptionId}
+          contentClassName="obf-drawer-panel"
         >
           <div
             ref={ref}
             className={cn(
-              "grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]",
+              "obf-dialog obf-dialog-mobile grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]",
               className,
               "max-w-none",
             )}
@@ -259,14 +261,14 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             queueMicrotask(() => onAfterCloseAutoFocus?.());
           }}
           className={cn(
-            "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-sm duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
+            "obf-dialog fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-sm duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-lg",
             className,
           )}
           {...props}
         >
           {children}
           {hideCloseButton ? null : (
-            <DialogPrimitive.Close className="absolute right-4 top-4 cursor-pointer rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground">
+            <DialogPrimitive.Close type="button" className="obf-close absolute right-4 top-4 cursor-pointer rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground">
               <svg
                 className="h-4 w-4"
                 viewBox="0 0 20 20"
@@ -293,7 +295,7 @@ const DialogHeader = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn("flex flex-col space-y-1.5 text-left", className)}
+    className={cn("obf-header flex flex-col space-y-1.5 text-left", className)}
     {...props}
   />
 );
@@ -305,7 +307,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "obf-footer flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
       className,
     )}
     {...props}
@@ -330,7 +332,7 @@ const DialogTitle = React.forwardRef<
     const titleProps = {
       id: resolvedId,
       className: cn(
-        "text-base font-semibold leading-none tracking-tight",
+        "obf-title text-base font-semibold leading-none tracking-tight",
         className,
       ),
       ...props,
@@ -354,7 +356,7 @@ const DialogTitle = React.forwardRef<
       asChild={asChild}
       {...(id === undefined ? {} : { id })}
       className={cn(
-        "text-base font-semibold leading-none tracking-tight",
+        "obf-title text-base font-semibold leading-none tracking-tight",
         className,
       )}
       {...props}
@@ -382,7 +384,7 @@ const DialogDescription = React.forwardRef<
   if (isCompactViewport) {
     const descriptionProps = {
       id: resolvedId,
-      className: cn("text-sm text-muted-foreground", className),
+      className: cn("obf-description text-sm text-muted-foreground", className),
       ...props,
     };
     if (asChild) {
@@ -403,7 +405,7 @@ const DialogDescription = React.forwardRef<
       ref={ref}
       asChild={asChild}
       {...(id === undefined ? {} : { id })}
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("obf-description text-sm text-muted-foreground", className)}
       {...props}
     >
       {children}

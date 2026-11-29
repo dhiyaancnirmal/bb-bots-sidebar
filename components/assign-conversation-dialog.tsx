@@ -20,8 +20,8 @@ export function AssignConversationDialog({ bots, title, onAssign, onClose }: {
   }, [bots, botId]);
   return <Dialog open onOpenChange={(open) => { if (!open && !saving.current) onClose(); }}><DialogContent>
     <DialogHeader><DialogTitle>Assign conversation to bot</DialogTitle><DialogDescription>Associate “{title}” with a bot. Its unassigned descendants will follow it; its project and history stay unchanged. The bot joins its work project as a member if needed.</DialogDescription></DialogHeader>
-    {bots.length ? <div className="space-y-1.5"><label htmlFor={selectId} className="block text-xs font-medium text-muted-foreground">Bot</label><Select value={botId} onValueChange={setBotId} disabled={pending}><SelectTrigger id={selectId}><SelectValue placeholder="Choose a bot" /></SelectTrigger><SelectContent>{bots.map((bot) => <SelectItem key={bot.id} value={bot.id}>{bot.name}</SelectItem>)}</SelectContent></Select></div> : <p className="text-sm text-muted-foreground">No bots yet. Create a bot first.</p>}
-    {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+    {bots.length ? <div className="obf-field"><label htmlFor={selectId} className="obf-label">Bot</label><Select value={botId} onValueChange={setBotId} disabled={pending}><SelectTrigger id={selectId} className="obf-select-trigger"><SelectValue placeholder="Choose a bot" /></SelectTrigger><SelectContent>{bots.map((bot) => <SelectItem key={bot.id} value={bot.id}>{bot.name}</SelectItem>)}</SelectContent></Select></div> : <p className="text-sm text-muted-foreground">No bots yet. Create a bot first.</p>}
+    {error ? <p role="alert" className="obf-error">{error}</p> : null}
     <DialogFooter><Button type="button" variant="ghost" disabled={pending} onClick={() => { if (!saving.current) onClose(); }}>Cancel</Button><Button type="button" disabled={pending || !bots.some((bot) => bot.id === botId)} onClick={async () => {
       if (saving.current || !bots.some((bot) => bot.id === botId)) return;
       saving.current = true; setPending(true); setError(null);
