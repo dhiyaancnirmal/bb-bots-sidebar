@@ -19,7 +19,7 @@
   --obf-field-bg: transparent;
   --obf-hover: var(--ob-hover, color-mix(in srgb, var(--foreground) 5.5%, transparent));
   --obf-border: var(--ob-border, color-mix(in srgb, var(--foreground) 7%, transparent));
-  --obf-border-strong: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --obf-border-strong: color-mix(in srgb, var(--foreground) 55%, transparent);
   --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 8%, var(--background));
   --obf-tabs-pill-bg: var(--background);
   --obf-border-focus: var(--obf-text-muted);
@@ -62,7 +62,7 @@
   --obf-bg-control-active: color-mix(in srgb, var(--foreground) 10%, var(--background));
   --obf-field-bg: rgb(0 0 0 / 0.1);
   --obf-border: color-mix(in srgb, var(--foreground) 3.5%, transparent);
-  --obf-border-strong: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+  --obf-border-strong: color-mix(in srgb, var(--foreground) 45%, transparent);
   --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 4%, var(--background));
   --obf-tabs-pill-bg: color-mix(in srgb, var(--foreground) 10%, var(--background));
 }
