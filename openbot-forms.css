@@ -754,6 +754,7 @@
   .obf-dialog-mobile .obf-footer, .obf-dialog-mobile .obf-project-actions { border-top: 1px solid var(--obf-dialog-ring); padding-top: 14px; }
   .obf-editor-footer { padding: 14px 0 0; }
   .obf-editor-error { padding-inline: 0; }
+  .obf-input, .obf-dialog textarea, .obf-dialog select:not([hidden]) { font-size: 16px; }
   .obf-two-column { grid-template-columns: minmax(0, 1fr); }
   .obf-tabs { width: 100%; }
   .obf-tab { flex: 1; padding-inline: 8px; }
