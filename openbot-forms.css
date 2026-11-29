@@ -360,6 +360,44 @@
   width: min(460px, calc(100vw - 32px)) !important;
   padding: 0 !important;
 }
+
+@media (min-width: 768px) {
+  .obf-editor.obf-dialog {
+    position: fixed !important;
+    inset: 0 0 0 auto !important;
+    left: auto !important;
+    top: 0 !important;
+    width: min(360px, 100vw) !important;
+    max-width: 360px !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    transform: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    border-width: 0 0 0 1px !important;
+    border-radius: 0 !important;
+  }
+  .obf-editor.obf-dialog[data-state="open"] {
+    animation: obf-editor-in var(--obf-duration-slow) var(--obf-ease-out) both !important;
+  }
+  .obf-editor.obf-dialog[data-state="closed"] {
+    animation: obf-editor-out 120ms ease-in both !important;
+  }
+  .obf-editor .obf-two-column {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .obf-editor .obf-two-column > .obf-field + .obf-field { margin-top: 0; }
+}
+
+@keyframes obf-editor-in {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes obf-editor-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(10px); }
+}
 .obf-editor-form { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .obf-editor-header { flex: none; padding: 22px 24px 14px; }
 .obf-editor-scroll {
