@@ -16,5 +16,5 @@ export function SidebarBotIcon({ botId, avatar, threads, idleVariant, selected, 
   const needsAttention = waiting || failed;
   const lastActivityAt = current.length ? current.reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0) : null;
   const expression = useIdleExpression({ botId, expression: avatar.expression, motion: avatar.motion, awake: working || needsAttention, lastActivityAt });
-  return <BotIcon avatar={expression === avatar.expression ? avatar : { ...avatar, expression }} size={size} mood={mood} idleVariant={idleVariant} selected={selected} />;
+  return <BotIcon avatar={expression === avatar.expression ? avatar : { ...avatar, expression }} size={size} mood={mood} workingFaces idleVariant={idleVariant} selected={selected} />;
 }

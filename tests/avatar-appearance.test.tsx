@@ -5,7 +5,8 @@ import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AvatarAppearance } from "../components/avatar-appearance";
-import { BotIcon } from "../components/bot-icon";
+import { POSES } from "@norbert_bodziony/bloub";
+import { BotIcon, type BotAvatarMood } from "../components/bot-icon";
 import {
   AVATAR_COLORS,
   AVATAR_COLOR_LABELS,
@@ -17,9 +18,40 @@ import {
 } from "../lib/appearance";
 import { bot, personalProjectId, thread } from "./fixtures";
 
+const avatarProbe = vi.hoisted(() => ({
+  plush: [] as Array<Record<string, unknown>>,
+  flat: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("@norbert_bodziony/bloub/plush", async () => {
+  const actual = await vi.importActual<typeof import("@norbert_bodziony/bloub/plush")>("@norbert_bodziony/bloub/plush");
+  return {
+    ...actual,
+    PlushBot: (props: Record<string, unknown>) => {
+      avatarProbe.plush.push(props);
+      return actual.PlushBot(props as never);
+    },
+  };
+});
+
+vi.mock("@norbert_bodziony/bloub", async () => {
+  const actual = await vi.importActual<typeof import("@norbert_bodziony/bloub")>("@norbert_bodziony/bloub");
+  return {
+    ...actual,
+    BloubBot: (props: Record<string, unknown>) => {
+      avatarProbe.flat.push(props);
+      return actual.BloubBot(props as never);
+    },
+  };
+});
+
 const app = await loadPluginApp(() => import("../app"));
 afterEach(async () => {
   cleanup();
+  avatarProbe.plush.length = 0;
+  avatarProbe.flat.length = 0;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   // Radix restores focus on the next task. Let it finish before jsdom's
   // CustomEvent realm is torn down and the next file creates a fresh one.
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -56,6 +88,23 @@ async function mountSidebar() {
   });
   await slot.findByText("Test bot");
   return slot;
+}
+
+function lastPlushProps() {
+  const props = avatarProbe.plush.at(-1);
+  expect(props).toBeTruthy();
+  return props!;
+}
+
+function avatarValues(props: Record<string, unknown>) {
+  return {
+    expression: props.expression,
+    state: props.state,
+    fps: props.fps,
+    paused: props.paused,
+    frozenAt: props.frozenAt,
+    follow: props.follow,
+  };
 }
 
 it("renders every Bloub shape and expression through the avatar component", async () => {
@@ -102,6 +151,7 @@ it("renders Plush behind bb's insertBefore crash-isolation wrapper", async () =>
 });
 
 it("exposes OpenBot's working, mood, motion, and reduced-motion states", () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { container, rerender } = render(<BotIcon variant="flat" avatar={{ ...base, motion: "playful" }} working label="Working bot" />);
   const avatar = () => container.querySelector(".bot-avatar")!;
   expect(avatar().getAttribute("data-state")).toBe("working");
@@ -122,6 +172,150 @@ it("exposes OpenBot's working, mood, motion, and reduced-motion states", () => {
   expect(avatar().getAttribute("data-motion")).toBe("still");
 });
 
+it("wakes an idle calm avatar with a hover face at 80 fps without remounting", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Hover bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const svg = container.querySelector("svg.bloub-avatar-svg");
+  const props = lastPlushProps();
+  const mounts = avatarProbe.plush.length;
+  expect(avatarValues(props)).toMatchObject({ expression: "curieux", state: "idle", fps: 30, paused: true, frozenAt: undefined });
+
+  fireEvent.pointerEnter(container.querySelector("button")!);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("surpris"));
+  expect(avatarValues(props)).toMatchObject({ state: "idle", fps: 80, paused: false });
+  expect(avatarProbe.plush.length).toBe(mounts);
+  expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
+
+  fireEvent.pointerLeave(container.querySelector("button")!);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("curieux"));
+  expect(avatarValues(props)).toMatchObject({ state: "idle", fps: 30, paused: true });
+  expect(avatarProbe.plush.length).toBe(mounts);
+  expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
+});
+
+it("uses the same hover face for visible keyboard focus and restores it on focusout", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Focus bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const props = lastPlushProps();
+  const button = container.querySelector("button")!;
+  vi.spyOn(button, "matches").mockImplementation(function (this: Element, selector: string) {
+    if (selector === ":focus-visible") return true;
+    return Element.prototype.matches.call(this, selector);
+  });
+
+  fireEvent.focusIn(button);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("surpris"));
+  fireEvent.focusOut(button);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("curieux"));
+});
+
+it("excludes the resting expression and previous hover face from later hover choices", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.999);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Hover bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const props = lastPlushProps();
+  const button = container.querySelector("button")!;
+
+  fireEvent.pointerEnter(button);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("attentif"));
+  fireEvent.pointerLeave(button);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("curieux"));
+  fireEvent.pointerEnter(button);
+  await waitFor(() => expect(avatarValues(props).expression).toBe("excite"));
+});
+
+it.each([
+  ["working", "thinking", "attentif"],
+  ["waiting", "notify", "curieux"],
+  ["failed", "failed", "neutre"],
+] as Array<[BotAvatarMood, string, string]>)("keeps the %s mood ahead of hover", async (mood, state, expression) => {
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "neutre", motion: "calm" }} mood={mood} label="Busy bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const props = lastPlushProps();
+
+  fireEvent.pointerEnter(container.querySelector("button")!);
+  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
+  expect(avatarValues(props)).toMatchObject({ expression, state });
+});
+
+it("keeps a controlled preview on its selected expression while hovered", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} expressionLocked label="Preview bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const props = lastPlushProps();
+
+  fireEvent.pointerEnter(container.querySelector("button")!);
+  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
+  expect(avatarValues(props)).toMatchObject({ expression: "curieux", state: "idle" });
+});
+
+it("suppresses the hover morph for still avatars", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "curieux", motion: "still" }} label="Still bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const props = lastPlushProps();
+
+  fireEvent.pointerEnter(container.querySelector("button")!);
+  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
+  expect(avatarValues(props)).toMatchObject({ expression: "curieux", state: "idle", paused: true });
+});
+
+it("freezes the pose and suppresses the hover morph under reduced motion", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: query.includes("prefers-reduced-motion"),
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  const { container } = render(<button type="button"><BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Reduced bot" /></button>);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const props = lastPlushProps();
+  expect(avatarValues(props).frozenAt).toBe(POSES.idle);
+
+  fireEvent.pointerEnter(container.querySelector("button")!);
+  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
+  expect(avatarValues(props)).toMatchObject({ expression: "curieux", state: "idle", frozenAt: POSES.idle, paused: true });
+});
+
+it("uses 80 fps for playful motion and pointer following without remounting", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { container, rerender } = render(<BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Motion bot" />);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const svg = container.querySelector("svg.bloub-avatar-svg");
+  const props = lastPlushProps();
+  const mounts = avatarProbe.plush.length;
+  expect(avatarValues(props).fps).toBe(30);
+
+  rerender(<BotIcon avatar={{ ...base, expression: "curieux", motion: "playful" }} label="Motion bot" />);
+  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
+  expect(avatarValues(props).paused).toBe(false);
+  rerender(<BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} followPointer label="Motion bot" />);
+  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
+  expect(avatarValues(props)).toMatchObject({ follow: true, paused: false });
+  expect(avatarProbe.plush.length).toBe(mounts);
+  expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
+});
+
+it("updates shape, color, and resting expression through the same Solid host", async () => {
+  const { container, rerender } = render(<BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Morphing bot" />);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  const svg = container.querySelector("svg.bloub-avatar-svg");
+  const props = lastPlushProps();
+  const mounts = avatarProbe.plush.length;
+
+  rerender(<BotIcon avatar={{ ...base, color: "#e152b0", shape: "nuage", expression: "heureux", motion: "calm" }} label="Morphing bot" />);
+  await waitFor(() => expect(props.expression).toBe("heureux"));
+  expect(props.shape).toBe("nuage");
+  expect(props.color).toBe("#e152b0");
+  expect(avatarProbe.plush.length).toBe(mounts);
+  expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
+});
+
 it("offers compact category choosers instead of a 16-row expression list", () => {
   const { getByRole, queryByRole, getByLabelText } = mountPanel({ ...base, motion: "playful" });
   expect(getByRole("group", { name: "Appearance category" })).toBeTruthy();
@@ -129,6 +323,8 @@ it("offers compact category choosers instead of a 16-row expression list", () =>
   const expressions = getByRole("group", { name: "Expression" });
   expect(expressions.querySelectorAll("button")).toHaveLength(16);
   for (const avatar of Array.from(expressions.querySelectorAll(".bot-avatar"))) expect(avatar.getAttribute("data-motion")).toBe("still");
+  fireEvent.pointerEnter(within(expressions).getByRole("button", { name: "Neutral" }));
+  expect(avatarProbe.plush[0]?.expression).toBe("neutre");
   expect(queryByRole("group", { name: "Shape" })).toBeNull();
   fireEvent.click(getByRole("button", { name: "Shape" }));
   const shapes = getByRole("group", { name: "Shape" });
