@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
-import type { BotMetadata, BotSection, ProjectOwner, rpcContract } from "../contract";
+import type { BotMetadata, BotSection, HarnessLink, ProjectOwner, rpcContract } from "../contract";
 
 export type HostOption = { id: string; name: string; connected: boolean };
 export type ProjectOption = { id: string; name: string };
@@ -18,6 +18,7 @@ export function useBotData() {
   const [projectOwners, setProjectOwners] = useState<ProjectOwner[]>([]);
   const [completions, setCompletions] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [detachedThreadIds, setDetachedThreadIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [harnessLinks, setHarnessLinks] = useState<HarnessLink[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refreshSequence = useRef(0);
@@ -38,6 +39,7 @@ export function useBotData() {
         setProjectOwners(result.projectOwners ?? []);
         setCompletions(new Map((result.completions ?? []).map(({ threadId, completedAt }) => [threadId, completedAt])));
         setDetachedThreadIds(new Set(result.detachedThreadIds ?? []));
+        setHarnessLinks(result.harnessLinks ?? []);
         setLoaded(true);
         setError(null);
         return result;
@@ -55,5 +57,5 @@ export function useBotData() {
     previousConnection.current = connectionState;
   }, [connectionState, refresh]);
   useRealtime("project-bots-changed", refresh);
-  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, loaded, error, refresh };
+  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, harnessLinks, loaded, error, refresh };
 }

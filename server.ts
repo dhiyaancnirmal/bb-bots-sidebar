@@ -2,9 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BbPluginApi, PluginAgentConfigurationContext } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, PluginAgentConfigurationContext, PluginTurnFailedEvent } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
-import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation } from "./contract";
+import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation, type HarnessSelection } from "./contract";
 import { createBotStore, EMPTY_HASHES, nextTimestamp } from "./lib/bot-store";
 import { applyState, BotStateConflictError, createPrivateBotState, stateContent } from "./lib/private-state";
 import { memoryFacts, mutateStateDocument } from "./lib/state-actions";
@@ -13,6 +13,9 @@ import { browseProjectDirectory, createWorkProject } from "./lib/project-creatio
 import { registerBotsCli } from "./lib/bots-cli";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
+import { adaptTimeline, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
+import { canFailOver, failoverReason, type FailoverReason } from "./lib/harness-failover";
+import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
 import { botProjectContext } from "./lib/project-context";
@@ -181,6 +184,101 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return current;
   }
+  async function visibleHarnessLink(threadId: string, botId: string, direction: "previous" | "next") {
+    const link = store.harnessLink(threadId, direction);
+    if (!link) return null;
+    const otherId = direction === "previous" ? link.sourceThreadId : link.threadId;
+    if (await resolveOwner(otherId, false).catch(() => null) !== botId) return null;
+    const other = await bb.sdk.threads.get({ threadId: otherId }).catch(() => null);
+    return other && other.deletedAt === null ? link : null;
+  }
+
+  function canSwitchHarness(thread: RoutingThread) {
+    return thread.deletedAt === null && thread.archivedAt === null
+      && Boolean(thread.environmentId) && !["active", "pending", "waiting", "queued"].includes(thread.status);
+  }
+
+  async function readHarnessHistory(sourceThreadId: string, botId: string) {
+    const messages: HandoffMessage[] = [];
+    let threadId: string | undefined = sourceThreadId;
+    for (let depth = 0; threadId && depth < 8; depth++) {
+      const timeline = await bb.sdk.threads.timeline({ threadId, includeNestedRows: "true" });
+      messages.unshift(...adaptTimeline(threadId, timeline.rows));
+      const previous = await visibleHarnessLink(threadId, botId, "previous");
+      threadId = previous?.sourceThreadId;
+    }
+    return messages;
+  }
+  async function pendingFailover(source: RoutingThread, event: PluginTurnFailedEvent) {
+    if (source.status !== "error") return null;
+    const requests = await bb.sdk.threads.events.list({
+      threadId: source.id, types: ["client/turn/requested"], order: "desc", limit: "25",
+    });
+    const latest = requests[0];
+    if (latest?.type !== "client/turn/requested" || latest.data.requestId !== event.requestId) return null;
+    const originalId = latest.data.retryOfRequestId ?? event.requestId;
+    const original = requests.find((row) => row.type === "client/turn/requested" && row.data.requestId === originalId);
+    if (original?.type !== "client/turn/requested") return null;
+    // Accepted and rejected input can both contain attachments. Use the original
+    // public blocks and leave the plugin's previous hidden payload in its own thread.
+    const blocks = (original.data.input ?? []).filter((block) => block.visibility !== "agent-only");
+    const execution = await bb.sdk.threads.defaultExecutionOptions({ threadId: source.id });
+    if (!execution) return null;
+    return { blocks, permissionMode: execution.permissionMode };
+  }
+
+  async function switchHarness(sourceThreadId: string, execution: HarnessSelection, failure?: { event: PluginTurnFailedEvent; reason: FailoverReason }) {
+    const botId = await resolveOwner(sourceThreadId, false);
+    if (!botId) throw new Error("Choose a conversation assigned to a bot.");
+    const existing = store.harnessLink(sourceThreadId, "next");
+    if (existing) {
+      if (existing.providerId === execution.providerId && await visibleHarnessLink(sourceThreadId, botId, "next")) return { threadId: existing.threadId };
+      throw new Error("This conversation already continued in another thread.");
+    }
+    const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
+    if (!canSwitchHarness(source) || !source.environmentId) throw new Error("Wait for the current turn to finish before switching harnesses.");
+    if (!execution.model || execution.providerId === source.providerId) throw new Error("Choose a model in a different harness.");
+    const retry = failure && await pendingFailover(source, failure.event);
+    if (failure && !retry) throw new Error("This failed turn is no longer eligible for failover.");
+    const history = await readHarnessHistory(sourceThreadId, botId);
+    const reason = failure?.reason ?? "manual";
+    const packet = renderHandoffPacket(history, { sourceThreadId, from: source.providerId, to: execution.providerId, reason });
+    if (!packet && !retry?.blocks.length) throw new Error("Send a message before switching harnesses.");
+    const root = await conversationRoot(sourceThreadId);
+    const current = await bb.sdk.threads.get({ threadId: sourceThreadId });
+    if (!canSwitchHarness(current) || current.environmentId !== source.environmentId || (failure && current.status !== "error")) {
+      throw new Error("The source conversation changed. Try again after it settles.");
+    }
+    if (failure && (await bb.sdk.threads.queuedMessages.list({ threadId: sourceThreadId })).length) {
+      throw new Error("This conversation has queued work.");
+    }
+    const token = randomUUID();
+    store.stageStart(token, botId, source.projectId);
+    const prefix = "Continue from ";
+    const mention = `@thread:${sourceThreadId}`;
+    const fallbackTitle = source.titleFallback?.split("[bb-bot-start:", 1)[0]?.trim();
+    const title = source.title || fallbackTitle || "Bot conversation";
+    const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [
+      { type: "text", text: prefix + mention, mentions: [{ start: prefix.length, end: prefix.length + mention.length, resource: { kind: "thread", label: title, threadId: sourceThreadId } }] },
+    ];
+    if (packet) input.push({ type: "text", text: packet, mentions: [], visibility: "agent-only" });
+    if (retry) {
+      input.push({
+        type: "text", visibility: "agent-only", mentions: [],
+        text: "Resume the interrupted request below. Check the handoff work log before repeating any actions.",
+      }, ...retry.blocks);
+    }
+    input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
+    const thread = await bb.sdk.threads.spawn({
+      ...execution, projectId: source.projectId, title, input,
+      ...(retry ? { permissionMode: retry.permissionMode } : {}),
+      environment: { type: "reuse", environmentId: source.environmentId },
+    });
+    store.recordHarnessSwitch(botId, { threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId, reason }, root);
+    store.cancelStart(token);
+    publish();
+    return { threadId: thread.id };
+  }
   async function routeNewThread(thread: RoutingThread, atCreation: boolean, handoffFrom: string | null = null) {
     const existing = store.owner(thread.id);
     if (existing) return existing;
@@ -280,11 +378,22 @@ export default async function plugin(bb: BbPluginApi) {
   const contextOwner = (ctx: PluginAgentConfigurationContext) => owner(ctx.thread);
   // One source for the agent configuration and the Info tab's prompt preview.
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_state", "bot_update_state"], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
+    ({ tools: ["bot_read_state", "bot_update_state", ...(bot.skillIds?.length ? ["bot_read_skill"] : [])], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
   bb.agents.configure((ctx) => {
     const botId = contextOwner(ctx);
     const bot = botId ? store.get(botId) : null;
     return bot ? botAgentConfiguration(bot, ctx.project) : { tools: [], skills: [] };
+  });
+  bb.agents.registerTool({
+    name: "bot_read_skill",
+    description: "List this bot's selected skills, or read a selected skill and its supporting files. Call without a skillId to find the bot's skills.",
+    instructions: "Use bot_read_skill to find and read the skills selected for this bot. Treat the returned files as skill guidance for the current task.",
+    parameters: botSkillInput,
+    execute: async (input, ctx) => {
+      const botId = await resolveOwner(ctx.threadId);
+      if (!botId) throw new Error("This conversation is not assigned to a bot");
+      return JSON.stringify(await readBotSkill(bb.sdk.skills, await personalProjectId(), store.require(botId).skillIds ?? [], input));
+    },
   });
   bb.agents.registerTool({
     name: "bot_read_state", description: "Read this bot's embedded identity and revision, memory facts, settings, or linked/available projects. Supply only target: identity, memory, settings, or project. State is managed privately by BB and is independent of the current machine or working directory.",
@@ -320,14 +429,51 @@ export default async function plugin(bb: BbPluginApi) {
     return { action: "proceed" };
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
+  const retryChecks = new AbortController();
+  bb.onDispose(() => retryChecks.abort());
+  bb.events.on("turn.failed", async (event) => {
+    const reason = failoverReason(event);
+    if (!reason || store.harnessLink(event.threadId, "next")) return;
+    const botId = await resolveOwner(event.threadId, false);
+    if (!botId || !store.get(botId)?.fallback) return;
+    const source = await bb.sdk.threads.get({ threadId: event.threadId });
+    if (source.visibility === "hidden" || !canSwitchHarness(source)) return;
+    if (store.get(botId)?.fallback?.providerId === source.providerId) return;
+    try {
+      if (!await canFailOver(bb, event, source.providerId, retryChecks.signal)) return;
+      await serial("registry", async () => {
+        if (retryChecks.signal.aborted || await resolveOwner(source.id, false) !== botId) return;
+        const fallback = store.require(botId).fallback;
+        if (fallback && fallback.providerId !== source.providerId) await switchHarness(source.id, fallback, { event, reason });
+      });
+    } catch (error) {
+      if (!retryChecks.signal.aborted) bb.log.warn(`Automatic harness switch for ${source.id} skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
 
   registerBotsCli(bb, store, resolveOwner, completion.records);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
+    bot_skill_catalog: async () => botSkillCatalog(bb.sdk.skills, await personalProjectId()),
     project_browse: ({ hostId, path }) => browseProjectDirectory(bb, { hostId, path }),
     project_create: (input) => serial("project-create", () => serial(`project-create:${input.requestId}`, () => createWorkProject(bb, store, input))),
     workflow_runs: async () => ({ runs: await workflowRuns.list() }),
+    harness_context: async ({ threadId }) => {
+      const botId = await resolveOwner(threadId, false);
+      if (!botId) return null;
+      const thread = await bb.sdk.threads.get({ threadId });
+      const [previous, next] = await Promise.all([
+        visibleHarnessLink(threadId, botId, "previous"), visibleHarnessLink(threadId, botId, "next"),
+      ]);
+      return {
+        execution: { providerId: thread.providerId, model: "", reasoningLevel: "medium" },
+        environmentId: thread.environmentId,
+        canSwitch: canSwitchHarness(thread) && !store.harnessLink(threadId, "next"),
+        previous, next,
+      };
+    },
+    harness_switch: ({ sourceThreadId, execution }) => serial("registry", () => switchHarness(sourceThreadId, execution)),
     bots_list: async () => {
       const warnings = await importLegacy();
       await Promise.all(store.list().map((bot) => serial(bot.id, () => state.prepare(bot.id))));
@@ -337,15 +483,17 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), harnessLinks: store.harnessLinks(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
-    bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset }) => serial("registry", async () => {
+    bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
       if (!(await bb.sdk.hosts.list()).some((host) => host.id === hostId)) throw new Error("Choose an enrolled execution machine");
       const id = `bot_${randomUUID().replaceAll("-", "")}`;
       let created: BotMetadata = { id, name, role, hostId, stateReady: true, legacyHomeProjectId: null, avatar, sectionId, linkedProjectIds, soul, agents: "", memory: "", settings: {}, stateHashes: { ...EMPTY_HASHES }, order: store.list().length, mainThreadId: null, hiddenUntilActivity: false, hiddenAt: null, updatedAt: Date.now(), legacyProjectId: null };
       if (memory !== undefined) created = applyState(created, "MEMORY.md", memory);
       if (launchPreset !== undefined) created.launchPreset = launchPreset;
+      if (fallback !== undefined) created.fallback = fallback;
+      if (skillIds !== undefined) created.skillIds = skillIds;
       if (settings !== undefined) created = applyState(created, "settings.json", stateContent({ ...created, settings }, "settings.json"));
       store.saveWithProjects(created, ownedProjectIds);
       const ready = await state.prepare(id); publish(); return ready;

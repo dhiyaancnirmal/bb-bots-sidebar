@@ -3,18 +3,23 @@ import {
   experimental_PermissionModePicker as PermissionModePicker,
 } from "@get-bb/plugin-sdk/app";
 import type { LaunchPreset } from "../lib/launch-preset";
+import type { HarnessSelection } from "../contract";
 import { useId, type Dispatch, type SetStateAction } from "react";
 
-export function LaunchPresetEditor({ value, onChange, hostId, disabled }: {
+export function LaunchPresetEditor({ value, onChange, hostId, disabled, fallback, onFallbackChange }: {
   value: LaunchPreset;
   onChange: Dispatch<SetStateAction<LaunchPreset>>;
   hostId: string;
   disabled: boolean;
+  fallback?: HarnessSelection | null;
+  onFallbackChange?: (value: HarnessSelection | null) => void;
 }) {
   const execution = value.execution;
   const routing = hostId ? { kind: "host" as const, hostId } : undefined;
   const preferredDescriptionId = useId();
   const permissionsDescriptionId = useId();
+  const fallbackDescriptionId = useId();
+  const fallbackInvalid = Boolean(fallback && (!fallback.providerId || !fallback.model || fallback.providerId === execution?.providerId));
   return <fieldset disabled={disabled} className="obf-section">
     <legend className="obf-section-title">New conversations</legend>
     <div className="obf-row-group">
@@ -39,6 +44,19 @@ export function LaunchPresetEditor({ value, onChange, hostId, disabled }: {
             <PermissionModePicker providerId={execution.providerId} value={execution.permissionMode} routing={routing} disabled={disabled || !hostId} align="start" onChange={(permissionMode) => onChange(current => current.execution?.providerId === execution.providerId && current.execution.permissionMode !== null ? { ...current, execution: { ...current.execution, permissionMode } } : current)} />
           </div>
         </div> : null}
+      </> : null}
+      {onFallbackChange ? <>
+        <label className="obf-check-row obf-settings-row">
+          <div><span className="obf-check-label">Use a fallback harness</span><span id={fallbackDescriptionId} className="obf-check-description">Used after BB exhausts provider retries</span></div>
+          <input type="checkbox" aria-label="Use a fallback harness" aria-describedby={fallbackDescriptionId} checked={Boolean(fallback)} onChange={(event) => onFallbackChange(event.target.checked ? { providerId: "", model: "", reasoningLevel: "medium" } : null)} />
+        </label>
+        {fallback ? <div className="obf-settings-row obf-settings-row-control">
+          <span className="obf-settings-row-label">Fallback model</span>
+          <div className="obf-settings-row-value obf-picker-field">
+            <ProviderModelPicker value={fallback} routing={routing} disabled={disabled || !hostId} className="obf-picker-control max-w-full" onChange={onFallbackChange} />
+          </div>
+        </div> : null}
+        {fallback && fallbackInvalid ? <p role="status" className="obf-row-note obf-error">Choose a fallback model in a different harness.</p> : null}
       </> : null}
     </div>
     <label className="obf-field"><span className="obf-label">Project workspace</span>

@@ -567,6 +567,93 @@
 .obf-settings-row .obf-picker-control:hover:not(:disabled) {
   color: var(--obf-text-primary) !important;
 }
+.obf-row-note {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* Skills use the same grouped settings-row anatomy, with copy on the left and a switch on the right. */
+.obf-skills-editor {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.obf-skills-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.obf-skills-heading .obf-hint { flex: 1; margin: 0 0 0 4px; }
+.obf-skills-heading .obf-count { padding: 1px 0 0; }
+.obf-skills-list {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--obf-border);
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+}
+.obf-skills-list > * + * { border-top: 1px solid var(--obf-border); }
+.obf-skill-row {
+  min-height: 48px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background-color var(--obf-duration-hover) ease;
+}
+.obf-skill-row:hover, .obf-skill-row:focus-within { background: var(--obf-bg-control-hover); }
+.obf-skill-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+.obf-skill-name {
+  color: var(--obf-text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.obf-skill-provider {
+  overflow: hidden;
+  color: var(--obf-text-dim);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.obf-skill-row .obf-check-description { overflow-wrap: anywhere; }
+.obf-skill-missing {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+}
+.obf-skill-missing-copy {
+  overflow: hidden;
+  color: var(--obf-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.obf-empty-state {
+  border: 1px solid var(--obf-border);
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+  padding: 16px 12px;
+  color: var(--obf-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+.obf-tab-motion[data-motion] { animation: obf-tab-in 150ms ease-in-out both; }
 
 .obf-editor-error {
   flex: none;

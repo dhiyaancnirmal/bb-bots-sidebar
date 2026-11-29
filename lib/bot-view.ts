@@ -1,5 +1,5 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type { BotMetadata } from "../contract";
+import type { BotMetadata, HarnessLink } from "../contract";
 import { conversationOwners, isBusy, isWorking, orderedBotConversationTree, splitCompletedConversations } from "./conversations";
 
 export type ThreadStatus = "idle" | "working" | "waiting" | "unread" | "error";
@@ -50,17 +50,36 @@ export function buildBotView(input: {
   bindings: readonly { threadId: string; botId: string }[];
   detached?: ReadonlySet<string>;
   completions?: ReadonlyMap<string, number>;
+  harnessLinks?: readonly HarnessLink[];
   activeThreadId?: string | null;
 }): BotView {
   const live = input.threads.filter((thread) => !thread.isArchived && !thread.isHidden);
   const owners = conversationOwners(live, input.bindings, input.detached);
+  const displayThreads = new Map(live.map((thread) => [thread.id, thread]));
+  // The latest harness occupies the conversation's slot. Earlier segments stay
+  // accessible underneath it without changing BB's real parent or archive tree.
+  for (const link of input.harnessLinks ?? []) {
+    const source = displayThreads.get(link.sourceThreadId);
+    const next = displayThreads.get(link.threadId);
+    const botId = owners.get(link.threadId);
+    if (!source || !next || !botId || owners.get(source.id) !== botId) continue;
+    let parentId = source.parentThreadId;
+    const ancestors = new Set<string>();
+    while (parentId && !ancestors.has(parentId)) {
+      ancestors.add(parentId);
+      parentId = displayThreads.get(parentId)?.parentThreadId ?? null;
+    }
+    if (ancestors.has(next.id)) continue;
+    displayThreads.set(next.id, { ...next, parentThreadId: source.parentThreadId });
+    displayThreads.set(source.id, { ...source, parentThreadId: next.id });
+  }
   const byBot = new Map<string, PluginSidebarThread[]>();
   const chatRows: PluginSidebarThread[] = [];
   for (const thread of live) {
     const botId = owners.get(thread.id);
     if (!botId) { chatRows.push(thread); continue; }
     const list = byBot.get(botId) ?? [];
-    list.push(thread);
+    list.push(displayThreads.get(thread.id) ?? thread);
     byBot.set(botId, list);
   }
   const rows = input.bots.map((bot): BotViewRow => {

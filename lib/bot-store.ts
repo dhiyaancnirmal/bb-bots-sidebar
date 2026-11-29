@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { metadataSchema, sectionSchema, type BotMetadata, type BotSection } from "../contract";
+import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -15,6 +15,8 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE thread_completion (thread_id TEXT PRIMARY KEY, completed_at INTEGER, reopened_at INTEGER)",
     // A user's explicit "No bot": stops parent/fork inheritance at this thread.
     "CREATE TABLE thread_detached (thread_id TEXT PRIMARY KEY, detached_at INTEGER NOT NULL)",
+    "CREATE TABLE harness_switches (thread_id TEXT PRIMARY KEY, source_thread_id TEXT NOT NULL UNIQUE, from_provider_id TEXT NOT NULL, provider_id TEXT NOT NULL)",
+    "ALTER TABLE harness_switches ADD COLUMN reason TEXT NOT NULL DEFAULT 'manual'",
   ]);
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
   const raw = (id: string) => db.prepare("SELECT data FROM bots WHERE id = ?").get(id) as { data: string } | undefined;
@@ -82,6 +84,25 @@ export function createBotStore(bb: BbPluginApi) {
   }
   return {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
+    harnessLink(threadId: string, direction: "previous" | "next") {
+      const column = direction === "previous" ? "thread_id" : "source_thread_id";
+      return (db.prepare(`SELECT thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, reason FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
+    },
+    harnessLinks() {
+      return db.prepare("SELECT thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, reason FROM harness_switches ORDER BY rowid").all() as HarnessLink[];
+    },
+    recordHarnessSwitch(botId: string, link: HarnessLink, placeBefore: string) {
+      db.transaction(() => {
+        bind(link.threadId, botId);
+        db.prepare("INSERT INTO harness_switches (thread_id, source_thread_id, from_provider_id, provider_id, reason) VALUES (?, ?, ?, ?, ?)")
+          .run(link.threadId, link.sourceThreadId, link.fromProviderId, link.providerId, link.reason ?? "manual");
+        const bot = get(botId)!;
+        const order = [...(bot.threadOrder ?? [])];
+        const index = order.indexOf(placeBefore);
+        order.splice(index < 0 ? order.length : index, 0, link.threadId);
+        save({ ...bot, threadOrder: order, updatedAt: nextTimestamp(bot.updatedAt) });
+      }).immediate();
+    },
     detachedIds: () => (db.prepare("SELECT thread_id AS threadId FROM thread_detached ORDER BY thread_id").all() as { threadId: string }[]).map((row) => row.threadId),
     /**
      * The user's explicit choice of bot for a conversation (and the descendants that

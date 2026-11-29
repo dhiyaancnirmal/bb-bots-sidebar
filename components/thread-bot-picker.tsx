@@ -6,6 +6,7 @@ import type { rpcContract, ThreadBot, ThreadBotPrompt } from "../contract";
 import { BotIcon } from "./bot-icon";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger } from "./ui/select";
 import { cn } from "../lib/utils";
+import { HarnessSwitch } from "./harness-switch";
 
 const NONE = "__no_bot__";
 export const BOTS_CHANGED = "project-bots-changed";
@@ -96,7 +97,10 @@ function ThreadBotSelect({ threadId, variant, compact = false }: { threadId: str
 
 /** Thread header: assign the thread to a bot or to none, whichever sidebar is shown. */
 export function ThreadBotHeaderAction({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
-  return <ThreadBotSelect threadId={threadId} variant="header" compact={isCompactViewport} />;
+  return <div className="flex items-center">
+    <ThreadBotSelect threadId={threadId} variant="header" compact={isCompactViewport} />
+    <HarnessSwitch key={threadId} threadId={threadId} compact={isCompactViewport} />
+  </div>;
 }
 
 /** Thread Info tab: the bot beside BB's own Parent row. */
