@@ -241,7 +241,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
   const data = useBotData();
-  const { bots, threadBindings, detachedThreadIds, completions, loaded, error, warnings } = data;
+  const { bots, threadBindings, detachedThreadIds, completions, harnessLinks, loaded, error, warnings } = data;
   const [actionError, setActionError] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ConversationTarget | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -253,8 +253,8 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
   const [childOverrides, setChildOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const reportError = useCallback((cause: unknown) => setActionError(cause instanceof Error ? cause.message : String(cause)), []);
 
-  const view = useMemo(() => buildBotView({ bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, activeThreadId }),
-    [bots, sidebar.threads, threadBindings, detachedThreadIds, completions, activeThreadId]);
+  const view = useMemo(() => buildBotView({ bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, activeThreadId }),
+    [bots, sidebar.threads, threadBindings, detachedThreadIds, completions, harnessLinks, activeThreadId]);
   const firstOf = useCallback((bot: BotMetadata) => view.rows.find((row) => row.bot.id === bot.id)?.threads[0], [view]);
   const start = useStartConversation(data, firstOf);
   const editor = useBotEditor(data, { onError: reportError, onCreated: (bot) => setOpenBots((current) => new Set([...current, bot.id])) });

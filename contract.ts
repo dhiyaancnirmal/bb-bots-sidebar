@@ -51,6 +51,15 @@ export const threadBotPromptSchema = z.object({
   sections: z.array(z.object({ id: z.enum(["bot", "tools"]), title: z.string(), text: z.string() }).strict()),
 }).strict();
 export type ThreadBotPrompt = z.infer<typeof threadBotPromptSchema>;
+const harnessLinkSchema = z.object({
+  sourceThreadId: id, threadId: id, fromProviderId: id, providerId: id,
+}).strict();
+export type HarnessLink = z.infer<typeof harnessLinkSchema>;
+const harnessSelectionSchema = z.object({
+  providerId: id.max(160), model: z.string().max(240),
+  reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
+}).strict();
+export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const hostSchema = z.object({ id, name: z.string(), connected: z.boolean() }).strict();
 const projectSchema = z.object({ id, name: z.string() }).strict();
 const hostPathSchema = z.string().trim().min(1).max(4096).refine((value) => !value.includes("\0"), "Path must not contain NUL");
@@ -112,11 +121,22 @@ export const workflowRunSchema = z.object({
 }).strict();
 
 export const rpcContract = defineRpcContract({
+  harness_context: {
+    input: z.object({ threadId: id }).strict(),
+    output: z.object({
+      execution: harnessSelectionSchema, environmentId: id.nullable(), canSwitch: z.boolean(),
+      previous: harnessLinkSchema.nullable(), next: harnessLinkSchema.nullable(),
+    }).strict().nullable(),
+  },
+  harness_switch: {
+    input: z.object({ sourceThreadId: id, execution: harnessSelectionSchema }).strict(),
+    output: z.object({ threadId: id }).strict(),
+  },
   thread_bot: { input: z.object({ threadId: id }).strict(), output: threadBotSchema },
   thread_bot_prompt: { input: z.object({ threadId: id }).strict(), output: threadBotPromptSchema },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
-  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional() }).strict() },
+  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional() }).strict() },
   project_browse: { input: projectBrowseInputSchema, output: projectBrowseOutputSchema },
   project_create: { input: projectCreateInputSchema, output: projectSchema },
   bot_create: { input: z.object({ ...editFields, hostId: id, launchPreset: launchPresetSchema.nullable().optional() }).strict(), output: metadataSchema },

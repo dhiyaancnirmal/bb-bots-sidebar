@@ -45,6 +45,24 @@ describe("bot view", () => {
     expect(view.rows[0]!.childrenByParent.get("root")?.map((t) => t.id)).toEqual(["child"]);
   });
 
+  it("shows successive harnesses in the same sidebar conversation", () => {
+    const threads = [thread("root"), thread("a", { parentThreadId: "root" }), thread("b"), thread("c")];
+    const row = buildBotView({
+      bots: [bot("bot")], threads,
+      bindings: ["root", "b", "c"].map((threadId) => ({ threadId, botId: "bot" })),
+      harnessLinks: [
+        { sourceThreadId: "a", threadId: "b", fromProviderId: "alpha", providerId: "beta" },
+        { sourceThreadId: "b", threadId: "c", fromProviderId: "beta", providerId: "alpha" },
+      ],
+      activeThreadId: "a",
+    }).rows[0]!;
+    expect(row.threads.map(({ id }) => id)).toEqual(["root"]);
+    expect(row.childrenByParent.get("root")?.map(({ id }) => id)).toEqual(["c"]);
+    expect(row.childrenByParent.get("c")?.map(({ id }) => id)).toEqual(["b"]);
+    expect(row.activePath).toEqual(new Set(["a", "b", "c", "root"]));
+    expect(threads[2]!.parentThreadId).toBeNull();
+  });
+
   it("hides completed threads except the one in view", () => {
     const completions = new Map([["done", Date.now() + 1000]]);
     const args = { bots: [bot("a")], threads: [thread("done"), thread("open")], bindings: ["done", "open"].map((threadId) => ({ threadId, botId: "a" })), completions };
