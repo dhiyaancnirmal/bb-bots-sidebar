@@ -72,6 +72,16 @@ it("renders every OpenBot shape and expression through the Bloub component", asy
   expressions.unmount();
 });
 
+it("uses Plush by default with plugin-owned texture URLs", async () => {
+  const { container } = render(<BotIcon avatar={{ ...base, shape: "galet", color: "#e8483f" }} label="Plush bot" />);
+  await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
+  await waitFor(() => {
+    const textures = Array.from(container.querySelectorAll("image")).map((node) => node.getAttribute("href") ?? node.getAttribute("xlink:href") ?? "");
+    expect(textures.some((href) => href.startsWith("/api/v1/plugins/bots-sidebar/http/plush/"))).toBe(true);
+  });
+  expect(container.querySelector(".bot-avatar")?.getAttribute("data-shape")).toBe("galet");
+});
+
 it("exposes OpenBot's working, asleep, motion, and reduced-motion states", () => {
   const { container, rerender } = render(<BotIcon variant="flat" avatar={{ ...base, motion: "playful" }} working label="Working bot" />);
   const avatar = () => container.querySelector(".bot-avatar")!;
