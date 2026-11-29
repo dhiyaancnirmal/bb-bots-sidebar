@@ -42,6 +42,7 @@ describe("bot view", () => {
       bindings: [{ threadId: "root", botId: "a" }],
     });
     expect(view.rows[0]!.threads.map((t) => t.id)).toEqual(["root"]);
+    expect(view.rows[0]!.childrenByParent.get("root")?.map((t) => t.id)).toEqual(["child"]);
   });
 
   it("hides completed threads except the one in view", () => {
