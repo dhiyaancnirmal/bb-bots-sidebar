@@ -100,14 +100,23 @@ it("renders Plush behind bb's insertBefore crash-isolation wrapper", async () =>
   }
 });
 
-it("exposes OpenBot's working, asleep, motion, and reduced-motion states", () => {
+it("exposes OpenBot's working, mood, motion, and reduced-motion states", () => {
   const { container, rerender } = render(<BotIcon variant="flat" avatar={{ ...base, motion: "playful" }} working label="Working bot" />);
   const avatar = () => container.querySelector(".bot-avatar")!;
   expect(avatar().getAttribute("data-state")).toBe("working");
+  expect(avatar().getAttribute("data-mood")).toBe("working");
   expect(avatar().hasAttribute("data-breathe")).toBe(true);
-  rerender(<BotIcon variant="flat" avatar={{ ...base, expression: "somnolent" }} label="Sleeping bot" />);
-  expect(avatar().getAttribute("data-state")).toBe("asleep");
+  rerender(<BotIcon variant="flat" avatar={{ ...base, expression: "somnolent" }} label="Sleepy-faced bot" />);
+  expect(avatar().getAttribute("data-state")).toBe("idle");
+  expect(avatar().getAttribute("data-mood")).toBe("idle");
+  expect(avatar().getAttribute("data-expression")).toBe("somnolent");
   expect(avatar().hasAttribute("data-breathe")).toBe(false);
+  rerender(<BotIcon variant="flat" avatar={base} mood="asleep" label="Hidden bot" />);
+  expect(avatar().getAttribute("data-state")).toBe("asleep");
+  expect(avatar().getAttribute("data-mood")).toBe("asleep");
+  rerender(<BotIcon variant="flat" avatar={base} mood="waiting" label="Waiting bot" />);
+  expect(avatar().getAttribute("data-state")).toBe("idle");
+  expect(avatar().getAttribute("data-mood")).toBe("waiting");
   rerender(<BotIcon variant="flat" avatar={{ ...base, motion: "still" }} label="Still bot" />);
   expect(avatar().getAttribute("data-motion")).toBe("still");
 });

@@ -38,7 +38,6 @@
     drop-shadow(0 var(--agent-avatar-ring-width) 0 var(--agent-avatar-ring-color))
     drop-shadow(0 calc(-1 * var(--agent-avatar-ring-width)) 0 var(--agent-avatar-ring-color));
 }
-.bot-avatar[data-state="asleep"] { opacity: 0.6; }
 .bot-avatar[data-breathe] {
   animation: agent-avatar-breathe 2.6s ease-in-out infinite;
 }

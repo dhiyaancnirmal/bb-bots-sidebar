@@ -139,6 +139,19 @@ it.each([
   expect(container.querySelector(".bot-avatar")?.getAttribute("data-expression")).toBe(bot.avatar.expression);
 });
 
+it("maps sidebar activity to OpenBot waiting, failed, and working avatar moods", () => {
+  const props = { botId: "bot", avatar: bot.avatar, idleVariant: 0, selected: false };
+  const { container, rerender } = render(<SidebarBotIcon {...props} threads={[thread("main", NOW, { indicator: "runtime" })]} />);
+  const avatar = () => container.querySelector(".bot-avatar")!;
+  expect(avatar().getAttribute("data-mood")).toBe("working");
+  rerender(<SidebarBotIcon {...props} threads={[thread("main", NOW, { hasPendingInteraction: true })]} />);
+  expect(avatar().getAttribute("data-mood")).toBe("waiting");
+  rerender(<SidebarBotIcon {...props} threads={[thread("main", NOW, { indicator: "unread-error", isUnread: true })]} />);
+  expect(avatar().getAttribute("data-mood")).toBe("failed");
+  rerender(<SidebarBotIcon {...props} threads={[thread("main", NOW)]} />);
+  expect(avatar().getAttribute("data-mood")).toBe("idle");
+});
+
 it("changes only the sidebar expression, leaving saved metadata and editor/picker previews untouched", () => {
   const avatar = Object.freeze({ ...bot.avatar, motion: "calm" as const });
   const { container } = render(<><SidebarBotIcon botId="bot" avatar={avatar} threads={[thread("main", NOW - SLEEPY_AFTER_MS)]} idleVariant={0} selected={false} /><BotIcon avatar={avatar} label="Saved preview" /></>);

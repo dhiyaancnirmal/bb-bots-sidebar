@@ -10,15 +10,45 @@ import "./bot-icon.css";
 
 export const PLUSH_ASSET_BASE = "/api/v1/plugins/bots-sidebar/http/plush/";
 
+export type BotAvatarMood = "idle" | "working" | "waiting" | "failed" | "responded" | "connecting" | "asleep";
+
 type BotAvatarProps = {
   avatar: StoredBotAvatar;
   size?: number;
   label?: string;
+  /** Back-compatible busy flag; prefer the explicit OpenBot mood when a caller knows it. */
   working?: boolean;
+  mood?: BotAvatarMood;
   idleVariant?: number;
   selected?: boolean;
   /** Plush is OpenBot's default; flat is kept as an explicit fallback/test rendering. */
   variant?: "plush" | "flat";
+};
+
+type MoodPresentation = {
+  state: string;
+  expression: StoredBotAvatar["expression"] | null;
+  busy: boolean;
+};
+
+const PLUSH_MOODS: Readonly<Record<BotAvatarMood, MoodPresentation>> = {
+  idle: { state: "idle", expression: null, busy: false },
+  working: { state: "thinking", expression: "attentif", busy: true },
+  waiting: { state: "notify", expression: "curieux", busy: false },
+  failed: { state: "failed", expression: null, busy: false },
+  responded: { state: "idle", expression: "heureux", busy: false },
+  connecting: { state: "thinking", expression: "attentif", busy: true },
+  asleep: { state: "asleep", expression: null, busy: false },
+};
+
+const FLAT_MOODS: Readonly<Record<BotAvatarMood, MoodPresentation>> = {
+  idle: { state: "idle", expression: null, busy: false },
+  working: { state: "idle", expression: "attentif", busy: true },
+  waiting: { state: "idle", expression: "curieux", busy: false },
+  failed: { state: "idle", expression: "triste", busy: false },
+  responded: { state: "idle", expression: "heureux", busy: false },
+  connecting: { state: "swirl", expression: "attentif", busy: true },
+  asleep: { state: "idle", expression: "somnolent", busy: false },
 };
 
 type SolidDispose = () => void;
@@ -48,6 +78,11 @@ function ensureSolidDomCompat() {
   Node.prototype.insertBefore = patched;
 }
 
+function frozenPose(state: string) {
+  const key = state === "wink" || state === "wide" || state === "notify" || state === "swirl" ? state : "idle";
+  return (POSES as Record<string, number>)[key] ?? 0;
+}
+
 function hashPhase(text: string) {
   let hash = 0;
   for (let index = 0; index < text.length; index++) hash = (hash * 31 + text.charCodeAt(index)) >>> 0;
@@ -62,6 +97,7 @@ export function BotAvatar({
   working = false,
   idleVariant = 0,
   selected = false,
+  mood,
   variant = "plush",
 }: BotAvatarProps) {
   const host = useRef<HTMLSpanElement>(null);
@@ -69,7 +105,9 @@ export function BotAvatar({
   const [failed, setFailed] = useState(false);
   const avatar = normalizeAvatar(storedAvatar);
   const paused = reducedMotion || avatar.motion === "still";
-  const asleep = !working && avatar.expression === "somnolent";
+  const resolvedMood = mood ?? (working ? "working" : "idle");
+  const presentation = (variant === "flat" ? FLAT_MOODS : PLUSH_MOODS)[resolvedMood];
+  const busy = presentation.busy;
   const phase = hashPhase(`${avatar.shape}:${avatar.color}:${avatar.expression}:${idleVariant}`);
 
   useEffect(() => {
@@ -80,8 +118,8 @@ export function BotAvatar({
     try {
       ensureSolidDomCompat();
       host.current.replaceChildren();
-      const state = working ? "thinking" : asleep ? "asleep" : "idle";
-      const expression = working ? "attentif" : avatar.expression;
+      const state = presentation.state;
+      const expression = presentation.expression ?? avatar.expression;
       const common = {
         size: 100,
         shape: avatar.shape,
@@ -92,11 +130,11 @@ export function BotAvatar({
         initialPhase: phase,
         ariaLabel: "",
         class: "bloub-avatar-svg",
-        ...(reducedMotion ? { frozenAt: POSES[state === "thinking" || state === "asleep" ? "idle" : state] ?? 0 } : { paused }),
+        ...(reducedMotion ? { frozenAt: frozenPose(state) } : { paused }),
         fps: avatar.motion === "playful" ? 80 : 30,
       };
       dispose = render(() => variant === "flat"
-        ? createComponent(BloubBot, { ...common, state: working ? "idle" : asleep ? "idle" : "idle" } as never)
+        ? createComponent(BloubBot, { ...common, state } as never)
         : createComponent(PlushBot, {
             ...common,
             state,
@@ -112,12 +150,12 @@ export function BotAvatar({
       dispose?.();
       host.current?.replaceChildren();
     };
-  }, [avatar.shape, avatar.color, avatar.expression, avatar.motion, working, asleep, paused, phase, variant, reducedMotion]);
+  }, [avatar.shape, avatar.color, avatar.expression, avatar.motion, resolvedMood, presentation, paused, phase, variant, reducedMotion]);
 
   return (
     <span
-      className={`bot-avatar bot-avatar-openbot bot-motion-${avatar.motion} ${working ? "bot-state-working" : `bot-state-idle bot-idle-${idleVariant % 3}`}`}
-      style={{ width: size, height: size, "--bot-avatar-color": avatar.color, "--agent-avatar-breathe": working ? "0.03" : undefined } as React.CSSProperties}
+      className={`bot-avatar bot-avatar-openbot bot-motion-${avatar.motion} ${busy ? "bot-state-working" : `bot-state-idle bot-idle-${idleVariant % 3}`}`}
+      style={{ width: size, height: size, "--bot-avatar-color": avatar.color, "--agent-avatar-breathe": busy ? "0.03" : undefined } as React.CSSProperties}
       role={label ? "img" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
@@ -125,9 +163,10 @@ export function BotAvatar({
       data-shape={avatar.shape}
       data-expression={avatar.expression}
       data-motion={avatar.motion}
-      data-state={working ? "working" : asleep ? "asleep" : "idle"}
+      data-state={busy ? "working" : resolvedMood === "asleep" ? "asleep" : "idle"}
+      data-mood={resolvedMood}
       data-selected={selected || undefined}
-      data-breathe={working && !reducedMotion ? "" : undefined}
+      data-breathe={busy && !reducedMotion ? "" : undefined}
     >
       <span ref={host} className="bot-avatar-solid" aria-hidden="true" />
       {failed ? <span className="bot-avatar-fallback" style={{ background: avatar.color }} aria-hidden="true" /> : null}
