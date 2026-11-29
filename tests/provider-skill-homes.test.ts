@@ -122,12 +122,13 @@ it("inherits the ancestor bot's isolated home in child and grandchild threads", 
   host.threads.set(child.id, child);
   host.threads.set(grandchild.id, grandchild);
 
-  // Resolving the grandchild first proves the owner walk crosses both parents;
-  // it also records the inherited binding for the child it traverses.
+  // Resolving the grandchild first proves the owner walk crosses both parents
+  // without persisting inherited bindings during configuration lookup.
   expect(await resolve("claude-code", grandchild.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
-  expect(host.store.owner(child.id)).toBe(bot.id);
-  expect(host.store.owner(grandchild.id)).toBe(bot.id);
+  expect(host.store.owner(child.id)).toBeNull();
+  expect(host.store.owner(grandchild.id)).toBeNull();
   expect(await resolve("claude-code", child.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
+  expect(host.store.owner(child.id)).toBeNull();
   expect(host.store.skillHomePin(child.id)?.homePath).toBe(parentEnv!.value);
   expect(host.store.skillHomePin(grandchild.id)?.homePath).toBe(parentEnv!.value);
 });

@@ -191,13 +191,15 @@ function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillH
   // Claude Code: CLAUDE_CONFIG_DIR. Keep the provider-owned session stores
   // local to this directory while sharing settings, rules, hooks, and MCP config.
   mkdir(path.join(claude, "skills"));
+  mkdir(path.join(codex, "skills"));
   const linkedSkills: string[] = [];
   const homeSkills = path.join(home, ".agents", "skills");
   mkdir(homeSkills);
   for (const [name, target] of selected) {
     const inClaude = link(target, path.join(claude, "skills", name));
+    const inCodex = link(target, path.join(codex, "skills", name));
     const inHome = link(target, path.join(homeSkills, name));
-    if (inClaude || inHome) linkedSkills.push(name);
+    if (inClaude || inCodex || inHome) linkedSkills.push(name);
   }
   for (const name of ["settings.json", "CLAUDE.md", "rules", "plugins"]) {
     const source = path.join(realHome, ".claude", name);
@@ -206,8 +208,9 @@ function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillH
   const claudeJson = path.join(realHome, ".claude.json");
   if (existsSync(claudeJson)) link(claudeJson, path.join(claude, ".claude.json"));
 
-  // Codex: CODEX_HOME. CODEX_HOME alone does not move ~/.agents/skills, so the
-  // generated config disables every discoverable user skill this bot does not own.
+  // Codex: CODEX_HOME. Selected skills are mirrored into CODEX_HOME/skills;
+  // because CODEX_HOME alone does not move ~/.agents/skills, the generated
+  // config still disables every discoverable user skill this bot does not own.
   const codexHiddenCount = writeCodexConfig(realHome, codex, selectedNames);
   const agentsMd = path.join(realHome, ".codex", "AGENTS.md");
   if (existsSync(agentsMd)) link(agentsMd, path.join(codex, "AGENTS.md"));

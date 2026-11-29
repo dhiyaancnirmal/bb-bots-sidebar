@@ -19,9 +19,18 @@ function excerpt(text: string, budget: number) {
 }
 export function botInstructions(bot: BotMetadata, project?: BotProjectContext) {
   const scopedSkills = bot.skillIds?.length ? "\n\n## Skills\nYour skill set is scoped to the skills selected for this bot. If a selected skill is unavailable in this harness, use bot_read_skill as a backup and treat its contents as skill guidance." : "";
-  const header = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}${project ? `\n\n## Project relationship\n${excerpt(projectContextInstructions(project), 550)}` : ""}${scopedSkills}\n\n## Identity (SOUL.md)\n`;
+  const identity = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}`;
+  const identityHeading = "\n\n## Identity (SOUL.md)\n";
+  const memoryHeading = "\n\n## Memory (MEMORY.md)\n";
   // Existing oversized memory remains readable through the tool; never trim storage.
-  const memory = `\n\n## Memory (MEMORY.md)\n${excerpt(bot.memory, MEMORY_MAX_CHARS)}`;
-  const soulBudget = Math.min(1300, DYNAMIC_MAX_CHARS - header.length - memory.length);
-  return header + excerpt(bot.soul, soulBudget) + memory;
+  const memory = `${memoryHeading}${excerpt(bot.memory, MEMORY_MAX_CHARS)}`;
+  // Reserve complete compliant memory first, then give the project relationship a
+  // bounded share and SOUL the remaining provider budget.
+  const reserved = identity.length + scopedSkills.length + identityHeading.length + memory.length;
+  const projectHeading = "\n\n## Project relationship\n";
+  const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, Math.min(projectHeading.length + 550, Math.max(0, DYNAMIC_MAX_CHARS - reserved))) : "";
+  const header = `${identity}${projectBlock}${scopedSkills}${identityHeading}`;
+  const soulBudget = Math.min(1300, Math.max(0, DYNAMIC_MAX_CHARS - header.length - memory.length));
+  const instructions = header + excerpt(bot.soul, soulBudget) + memory;
+  return instructions.length <= DYNAMIC_MAX_CHARS ? instructions : excerpt(instructions, DYNAMIC_MAX_CHARS);
 }

@@ -57,7 +57,7 @@ it("builds a Claude config home with only selected skills and shared non-credent
 
 it("writes a private Codex config that disables unselected skills and regenerates as skills appear", async () => {
   const w = world();
-  w.skill(".agents", "alpha");
+  const alpha = w.skill(".agents", "alpha");
   w.skill(".agents", "gamma");
   w.skill(".codex", "delta");
   w.write(path.join(w.realHome, ".codex", "config.toml"), 'model = "test"\n');
@@ -72,6 +72,9 @@ it("writes a private Codex config that disables unselected skills and regenerate
   expect(config).not.toContain(path.join(w.realHome, ".agents", "skills", "alpha", "SKILL.md"));
   expect(result.codexHiddenCount).toBe(2);
   expect(statSync(path.join(result.codex, "config.toml")).mode & 0o777).toBe(0o600);
+  expect(readlinkSync(path.join(result.codex, "skills", "alpha"))).toBe(alpha);
+  expect(existsSync(path.join(result.codex, "skills", "gamma"))).toBe(false);
+  expect(existsSync(path.join(result.codex, "skills", "delta"))).toBe(false);
   expect(existsSync(path.join(result.codex, "auth.json"))).toBe(false);
 
   w.skill(".agents", "epsilon");
@@ -135,6 +138,8 @@ it("updates skills in place while preserving provider sessions and user files", 
 
   expect(existsSync(path.join(second.claude, "skills", "alpha"))).toBe(false);
   expect(lstatSync(path.join(second.claude, "skills", "beta")).isSymbolicLink()).toBe(true);
+  expect(existsSync(path.join(second.codex, "skills", "alpha"))).toBe(false);
+  expect(lstatSync(path.join(second.codex, "skills", "beta")).isSymbolicLink()).toBe(true);
   expect(existsSync(path.join(second.home, ".agents", "skills", "alpha"))).toBe(false);
   expect(lstatSync(path.join(second.home, ".agents", "skills", "beta")).isSymbolicLink()).toBe(true);
   for (const file of preserved) expect(readFileSync(file, "utf8"), file).toBe("keep");
