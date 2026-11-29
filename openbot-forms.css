@@ -19,7 +19,9 @@
   --obf-field-bg: transparent;
   --obf-hover: var(--ob-hover, color-mix(in srgb, var(--foreground) 5.5%, transparent));
   --obf-border: var(--ob-border, color-mix(in srgb, var(--foreground) 7%, transparent));
-  --obf-border-strong: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --obf-border-strong: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 8%, var(--background));
+  --obf-tabs-pill-bg: var(--background);
   --obf-border-focus: var(--obf-text-muted);
   --obf-dialog-ring: color-mix(in srgb, var(--foreground) 10%, transparent);
   --obf-accent: var(--ob-accent, #007cf7);
@@ -40,7 +42,7 @@
   --obf-control-lg: 36px;
   --obf-control-field: 38px;
   --obf-duration-fast: 120ms;
-  --obf-duration-hover: 120ms;
+  --obf-duration-hover: 0ms;
   --obf-duration-dialog: 100ms;
   --obf-duration-normal: 160ms;
   --obf-duration-slow: 200ms;
@@ -51,10 +53,25 @@
   -webkit-font-smoothing: antialiased;
 }
 
-.obf-overlay {
-  background: color-mix(in srgb, black 28%, transparent) !important;
-  backdrop-filter: blur(3px);
+.dark .obf-dialog,
+.dark .obf-menu,
+.dark .obf-drawer-panel {
+  --obf-bg-surface: var(--background);
+  --obf-bg-control: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --obf-bg-control-hover: color-mix(in srgb, var(--foreground) 5.5%, var(--background));
+  --obf-bg-control-active: color-mix(in srgb, var(--foreground) 10%, var(--background));
+  --obf-field-bg: rgb(0 0 0 / 0.1);
+  --obf-border: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --obf-border-strong: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+  --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --obf-tabs-pill-bg: color-mix(in srgb, var(--foreground) 10%, var(--background));
 }
+
+.obf-overlay {
+  background: rgb(20 20 20 / 0.12) !important;
+  backdrop-filter: blur(4px);
+}
+.dark .obf-overlay { background: rgb(0 0 0 / 0.1) !important; }
 
 .obf-dialog {
   border: 1px solid var(--obf-dialog-ring) !important;
@@ -128,20 +145,21 @@
 .obf-close:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus) !important; }
 
 .obf-header {
-  gap: 5px;
+  gap: 6px;
   padding-inline-end: 32px;
 }
+.obf-header > * + * { margin-top: 0; }
 .obf-title {
   color: var(--obf-text-primary);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.1px;
   line-height: 22px;
 }
 .obf-description {
   color: var(--obf-text-muted);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 15px;
+  line-height: 22px;
 }
 .obf-footer {
   align-items: center;
@@ -167,15 +185,21 @@
 .obf-button[data-size="lg"] { height: 40px; padding: 0 20px; }
 .obf-button[data-size="icon"] { width: 36px; height: 36px; padding: 0; }
 .obf-button[data-variant="default"] { background: var(--obf-primary) !important; color: var(--obf-primary-text) !important; }
-.obf-button[data-variant="default"]:hover:not(:disabled) { background: color-mix(in srgb, var(--obf-primary) 90%, transparent) !important; }
-.obf-button[data-variant="ghost"] { background: transparent; color: var(--obf-text-secondary) !important; }
-.obf-button[data-variant="ghost"]:hover:not(:disabled) { background: var(--obf-hover) !important; color: var(--obf-text-primary) !important; }
-.obf-button[data-variant="outline"], .obf-button[data-variant="secondary"] {
-  border-color: var(--obf-border-strong) !important;
-  background: transparent !important;
+.obf-button[data-variant="default"]:hover:not(:disabled) { background: color-mix(in srgb, var(--obf-primary) 82%, transparent) !important; }
+.obf-button[data-variant="ghost"] { background: transparent; color: var(--obf-text-muted) !important; }
+.obf-button[data-variant="ghost"]:hover:not(:disabled) { background: var(--obf-bg-control-hover) !important; color: var(--obf-text-primary) !important; }
+.obf-button[data-variant="outline"] {
+  border-color: var(--obf-border) !important;
+  background: var(--obf-bg-control) !important;
+  color: var(--obf-text-secondary) !important;
+}
+.obf-button[data-variant="secondary"] {
+  border-color: transparent !important;
+  background: var(--obf-bg-control-hover) !important;
   color: var(--obf-text-primary) !important;
 }
-.obf-button[data-variant="outline"]:hover:not(:disabled), .obf-button[data-variant="secondary"]:hover:not(:disabled) { background: var(--obf-hover) !important; }
+.obf-button[data-variant="outline"]:hover:not(:disabled) { background: var(--obf-bg-control-hover) !important; color: var(--obf-text-primary) !important; }
+.obf-button[data-variant="secondary"]:hover:not(:disabled) { background: var(--obf-bg-control-active) !important; }
 .obf-button[data-variant="destructive"] { background: var(--obf-danger-soft) !important; color: var(--obf-danger-text) !important; }
 .obf-button[data-variant="destructive"]:hover:not(:disabled) { background: color-mix(in srgb, var(--obf-danger) 24%, transparent) !important; }
 .obf-button:disabled { opacity: 0.42; }
@@ -218,7 +242,7 @@
   border: 1px solid var(--obf-border-strong) !important;
   border-radius: var(--obf-radius-md) !important;
   outline: 0 !important;
-  background: var(--obf-bg-control) !important;
+  background: var(--obf-field-bg) !important;
   color: var(--obf-text-primary) !important;
   caret-color: var(--obf-text-primary);
   font-family: inherit;
@@ -228,7 +252,7 @@
 }
 .obf-input, .obf-dialog select:not([hidden]) {
   height: var(--obf-control-field) !important;
-  padding: 0 11px !important;
+  padding: 10px 11px !important;
 }
 .obf-select-trigger {
   min-height: var(--obf-control-field);
@@ -248,9 +272,7 @@
   border-color: var(--obf-border-focus) !important;
   box-shadow: none !important;
 }
-.obf-input:hover:not(:disabled), .obf-select-trigger:hover:not(:disabled), .obf-dialog textarea:hover:not(:disabled), .obf-dialog select:not([hidden]):hover:not(:disabled) {
-  background: var(--obf-bg-control-hover) !important;
-}
+
 .obf-input:disabled, .obf-select-trigger:disabled, .obf-dialog textarea:disabled, .obf-dialog select:disabled { cursor: not-allowed; opacity: 0.42; }
 .obf-input[aria-invalid="true"], .obf-select-trigger[aria-invalid="true"], .obf-dialog textarea[aria-invalid="true"], .obf-dialog select[aria-invalid="true"] {
   border-color: var(--obf-danger) !important;
@@ -270,29 +292,35 @@
 .obf-dialog select option { background: var(--obf-bg-control); color: var(--obf-text-primary); }
 
 .obf-dialog input[type="checkbox"] {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  appearance: none;
+  border: 0;
+  border-radius: var(--obf-radius-pill);
+  background: var(--obf-bg-control);
+  box-shadow: inset 0 0 0 1px var(--obf-border-strong), 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
+  cursor: pointer;
+  transition: background-color var(--obf-duration-fast) var(--obf-ease-out), box-shadow var(--obf-duration-hover) ease, opacity var(--obf-duration-hover) ease;
+}
+.obf-dialog input[type="checkbox"]::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
   width: 16px;
   height: 16px;
-  flex: none;
-  margin: 1px 0 0;
-  appearance: none;
-  border: 1px solid var(--obf-border-strong);
-  border-radius: var(--obf-radius-xs);
-  background: var(--obf-bg-control);
-  color: var(--obf-primary-text);
-  cursor: pointer;
-  transition: background-color var(--obf-duration-hover) ease, border-color var(--obf-duration-hover) ease, box-shadow var(--obf-duration-hover) ease;
-}
-.obf-dialog input[type="checkbox"]:hover:not(:disabled) { background: var(--obf-bg-control-hover); }
-.obf-dialog input[type="checkbox"]:checked { border-color: var(--obf-primary); background: var(--obf-primary); }
-.obf-dialog input[type="checkbox"]:checked::before {
-  display: block;
-  width: 10px;
-  height: 6px;
-  margin: 3px auto 0;
-  border-bottom: 2px solid currentColor;
-  border-left: 2px solid currentColor;
+  border-radius: var(--obf-radius-pill);
+  background: var(--obf-text-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
   content: "";
-  transform: rotate(-45deg);
+  transition: transform var(--obf-duration-fast) var(--obf-ease-out), background-color var(--obf-duration-fast) var(--obf-ease-out);
+}
+.obf-dialog input[type="checkbox"]:checked { background: var(--obf-primary); }
+.obf-dialog input[type="checkbox"]:checked::before {
+  background: var(--obf-primary-text);
+  transform: translateX(16px);
 }
 .obf-dialog input[type="checkbox"]:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus); }
 .obf-dialog input[type="checkbox"]:disabled { cursor: not-allowed; opacity: 0.42; }
@@ -321,13 +349,23 @@
 
 /* Bot editor structure: OpenBot settings spacing inside BB's dialog shell. */
 .obf-editor {
-  width: min(480px, calc(100vw - 32px)) !important;
+  width: min(460px, calc(100vw - 32px)) !important;
   padding: 0 !important;
 }
 .obf-editor-form { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .obf-editor-header { flex: none; padding: 22px 24px 14px; }
-.obf-editor-scroll { min-height: 0; flex: 1; overflow-y: auto; padding: 0 24px 20px; scrollbar-width: none; }
-.obf-editor-scroll::-webkit-scrollbar, .obf-dialog-mobile::-webkit-scrollbar, .obf-folder-list::-webkit-scrollbar { display: none; }
+.obf-editor-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 24px 24px;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+  scrollbar-width: thin;
+}
+.obf-editor-scroll::-webkit-scrollbar { width: 6px; }
+.obf-editor-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: color-mix(in srgb, var(--foreground) 18%, transparent); }
+.obf-editor-scroll::-webkit-scrollbar-track { background: transparent; }
+.obf-dialog-mobile::-webkit-scrollbar, .obf-folder-list::-webkit-scrollbar { display: none; }
 .obf-dialog-mobile, .obf-folder-list { scrollbar-width: none; }
 .obf-editor-identity { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 22px; }
 .obf-editor-avatar { position: relative; display: flex; align-items: center; }
@@ -369,7 +407,7 @@
   align-items: center;
   gap: 3px;
   border-radius: var(--obf-radius-md);
-  background: var(--obf-bg-control);
+  background: var(--obf-tabs-bar-bg);
   box-shadow: inset 0 0 0 1px var(--obf-border);
   padding: 3px;
 }
@@ -392,7 +430,7 @@
   transition: color var(--obf-duration-normal) var(--obf-ease-out), background-color var(--obf-duration-normal) var(--obf-ease-out);
 }
 .obf-tab:hover { color: var(--obf-text-primary); }
-.obf-tab[aria-selected="true"] { background: var(--obf-bg-control-active); color: var(--obf-text-primary); }
+.obf-tab[aria-selected="true"] { background: var(--obf-tabs-pill-bg); color: var(--obf-text-primary); }
 .obf-tab:focus-visible { box-shadow: 0 0 0 1px var(--obf-border-focus); }
 .obf-editor-tabbar { display: flex; justify-content: center; margin-bottom: 20px; }
 .obf-editor-panel { min-height: 236px; outline: 0; }
@@ -403,19 +441,17 @@
   display: grid;
   min-width: 0;
   gap: 12px;
-  margin-top: 17px;
-  border-top: 1px solid var(--obf-border);
-  border-right: 0;
-  border-bottom: 0;
-  border-left: 0;
-  padding: 17px 0 0;
+  margin-top: 24px;
+  border: 0;
+  padding: 0;
 }
 .obf-section-title {
-  margin: 0 0 0 8px;
-  color: var(--obf-text-primary);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 22px;
+  margin: 0 0 0 4px;
+  padding: 0;
+  color: var(--obf-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
 }
 .obf-inline-row { display: flex; align-items: center; gap: 8px; }
 .obf-two-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

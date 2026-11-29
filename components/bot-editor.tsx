@@ -110,7 +110,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { saving.current = false; setPending(false); }
   }
   return <Dialog open onOpenChange={(open) => { if (!open) closeEditor(); }}>
-    <DialogContent className="bot-editor-dialog obf-editor flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0">
+    <DialogContent className="bot-editor-dialog obf-editor flex max-h-[calc(100dvh-48px)] flex-col gap-0 overflow-hidden p-0">
       <form className="obf-editor-form" onSubmit={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); } }}>
         <DialogHeader className="obf-editor-header">
           <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
