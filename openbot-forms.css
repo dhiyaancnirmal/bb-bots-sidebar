@@ -372,6 +372,7 @@
     height: 100dvh !important;
     max-height: 100dvh !important;
     transform: none !important;
+    translate: 0 0 !important;
     display: flex !important;
     flex-direction: column !important;
     border-width: 0 0 0 1px !important;
