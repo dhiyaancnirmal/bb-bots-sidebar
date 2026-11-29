@@ -17,7 +17,7 @@ export function sdkThreadBusy(thread: SdkThread): boolean {
   const queued = thread.queuedWork ?? "none";
   return TURN_IN_FLIGHT.has(thread.status) || thread.hasPendingInteraction === true || queued !== "none"
     || (activity.activeWorkflowCount ?? 0) > 0 || (activity.activeBackgroundAgentCount ?? 0) > 0 || (activity.activeBackgroundCommandCount ?? 0) > 0
-    || (activity.activePlanModeCount ?? 0) > 0 || (activity.activeGoalCount ?? 0) > 0;
+    || (activity.activePlanModeCount ?? 0) > 0;
 }
 
 export function toCompletionThread(thread: SdkThread): CompletionThread {

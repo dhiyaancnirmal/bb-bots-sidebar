@@ -64,7 +64,7 @@ describe("conversation folding", () => {
   it.each([
     { isUnread: true }, { isPinned: true }, { hasPendingInteraction: true },
     { indicator: "runtime" as const }, { indicator: "waiting-for-input" as const },
-    { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1, planMode: 0, goals: 0 } },
+    { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1, planMode: 0 } },
   ])("never hides a conversation needing attention: %j", (overrides) => {
     const result = conversationTree([...rows(), thread("important", 1, overrides)], null, null);
     expect(ids(result.recent)).toContain("important");

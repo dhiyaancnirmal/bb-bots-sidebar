@@ -24,6 +24,10 @@ async function mount({ update, prepareFailures = 0, expectFailure = false }: { u
         if (!current.stateReady) current = { ...current, stateReady: true, soul: "Fresh private identity", agents: "Private instructions", memory: "- A private fact.\n", settings: { style: "concise" }, updatedAt: 10, stateHashes: hashes };
         return current;
       },
+      bot_skill_catalog: () => [
+        { id: "skill-review", name: "Review", description: "Review changes carefully", provider: "user" },
+        { id: "skill-plan", name: "Plan", description: null, provider: null },
+      ],
       bot_update: async (raw) => {
         const input = rpcContract.bot_update.input.parse(raw);
         if (update) return await update(input);
@@ -45,7 +49,7 @@ function file(dialog: HTMLElement, name: "SOUL.md" | "MEMORY.md" | "settings.jso
 
 it("puts the three active logical files in Edit bot with one Save and no separate state action", async () => {
   const { slot, dialog, onNavigate } = await mount();
-  expect(within(dialog).getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Bot", "Context", "Projects · 1"]);
+  expect(within(dialog).getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Bot", "Skills", "Context", "Projects · 1"]);
   expect(file(dialog, "SOUL.md").value).toBe("Fresh private identity");
   expect(file(dialog, "MEMORY.md").value).toBe("- A private fact.\n");
   expect(JSON.parse(file(dialog, "settings.json").value)).toEqual({ style: "concise" });
@@ -72,6 +76,57 @@ it("retains every draft across tabs and atomically submits all files with origin
   expect(slot.inspection.rpcCalls.filter(call => call.method === "bot_update")).toEqual([{ method: "bot_update", input: expect.objectContaining({ botId: "remote-bot", soul: "New soul\nSecond line", memory: "- New memory.\n", settings: { style: "detailed", nested: { enabled: true } }, expectedUpdatedAt: 10, expectedStateHashes: hashes }) }]);
   expect(slot.inspection.rpcCalls.some(call => call.method === "state_update")).toBe(false);
 });
+
+it("edits per-bot skills in the Skills tab and saves them atomically", async () => {
+  const { slot, dialog } = await mount();
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Skills" }));
+  const review = await within(dialog).findByRole("checkbox", { name: "Use Review" });
+  expect(within(dialog).getByText("0/50")).toBeTruthy();
+  expect(within(dialog).getByText("Review changes carefully")).toBeTruthy();
+  fireEvent.click(review);
+  expect(within(dialog).getByText("1/50")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Context" }));
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Skills" }));
+  expect(within(dialog).getByRole("checkbox", { name: "Use Review" })).toHaveProperty("checked", true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
+  await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+  expect(slot.inspection.rpcCalls.find(call => call.method === "bot_update")?.input).toMatchObject({ skillIds: ["skill-review"] });
+});
+
+it("validates and saves a fallback harness with the same atomic bot update", async () => {
+  const { slot, dialog } = await mount();
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Use a fallback harness" }));
+  expect(within(dialog).getByText("Choose a fallback model in a different harness.")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
+  expect((await within(dialog).findByRole("alert")).textContent).toContain("Choose a fallback model");
+  expect(slot.inspection.rpcCalls.some(call => call.method === "bot_update")).toBe(false);
+  fireEvent.change(within(dialog).getByLabelText("Provider ID"), { target: { value: "fallback-harness" } });
+  fireEvent.change(within(dialog).getByLabelText("Model"), { target: { value: "fallback-model" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply execution selection" }));
+  expect(dialog.querySelector(".obf-row-note")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
+  await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+  expect(slot.inspection.rpcCalls.find(call => call.method === "bot_update")?.input).toMatchObject({ fallback: { providerId: "fallback-harness", model: "fallback-model", reasoningLevel: "medium" } });
+});
+
+
+it("asks before discarding identity, skills, or fallback drafts", async () => {
+  const { dialog } = await mount();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Bot name" }), { target: { value: "Renamed draft" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Bot name" }), { target: { value: "Remote bot" } });
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Skills" }));
+  fireEvent.click(await within(dialog).findByRole("checkbox", { name: "Use Review" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Bot" }));
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Use a fallback harness" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(confirm).toHaveBeenCalledTimes(3);
+});
+
 
 it("keeps state drafts and their original revisions on conflicts and realtime refresh", async () => {
   const { slot, dialog, changeCurrent } = await mount({ update: () => { throw new Error("MEMORY.md changed while editing"); } });

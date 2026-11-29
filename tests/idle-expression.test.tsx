@@ -129,7 +129,7 @@ it("honors a newly saved expression instead of leaving a stale idle face", () =>
 
 it.each([
   { indicator: "runtime" as const },
-  { activity: { workflows: 0, backgroundAgents: 1, backgroundCommands: 0, planMode: 0, goals: 0 } },
+  { activity: { workflows: 0, backgroundAgents: 1, backgroundCommands: 0, planMode: 0 } },
   { hasPendingInteraction: true },
   { indicator: "waiting-for-input" as const },
   { indicator: "unread-error" as const, isUnread: true },

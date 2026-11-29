@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { backend, hash, PERSONAL_ID, project, request } from "./backend-fixture";
 import { memoryFacts, mutateStateDocument } from "../lib/state-actions";
 import { applyState, stateContent } from "../lib/private-state";
@@ -32,17 +33,28 @@ async function scope() {
   const ctx = { threadId, projectId: "project" };
   const read = async (target: string) => JSON.parse(await host.harness.behavior.callAgentTool("bot_read_state", { target }, ctx) as string);
   const update = async (change: unknown) => JSON.parse(await host.harness.behavior.callAgentTool("bot_update_state", change, ctx) as string);
-  return { host, bot, read, update };
+  return { host, bot, threadId, read, update };
 }
 
 it("exposes object-root native schemas with target/action required", async () => {
   const { host } = await scope();
   const tools = host.harness.inspection.registrations.agentTools;
-  expect(tools.map((tool) => tool.name)).toEqual(["bot_read_state", "bot_update_state"]);
+  expect(tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
   for (const tool of tools) expect((tool.inputSchema as { type: string }).type).toBe("object");
-  expect((tools[1]!.inputSchema as { required: string[] }).required).toEqual(expect.arrayContaining(["target", "action"]));
-  expect((tools[0]!.inputSchema as { properties: object }).properties).not.toHaveProperty("file");
+  expect((tools[2]!.inputSchema as { required: string[] }).required).toEqual(expect.arrayContaining(["target", "action"]));
+  expect((tools[1]!.inputSchema as { properties: object }).properties).not.toHaveProperty("file");
 });
+
+it("only exposes bot_read_skill in agent configuration when the bot has selected skills", async () => {
+  const { host, bot, threadId } = await scope();
+  const context = makePluginAgentConfigurationContext({ thread: { id: threadId }, project: { id: "project" } });
+  const withoutSkills = await host.harness.behavior.resolveAgentConfiguration(context);
+  expect(withoutSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_state", "bot_update_state"]);
+  host.store.mutate(bot.id, (current) => ({ ...current, skillIds: ["user:review"] }));
+  const withSkills = await host.harness.behavior.resolveAgentConfiguration(context);
+  expect(withSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+});
+
 
 it("accepts provider-supplied nulls for unused fields without treating them as edits", async () => {
   const { update, read } = await scope();

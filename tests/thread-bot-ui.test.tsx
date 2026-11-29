@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
-import { bot } from "./fixtures";
+import { bot, thread } from "./fixtures";
 import { selectOption } from "./select-helper";
+import { threadActionTarget } from "../lib/thread-action-target";
 import type { ThreadBot } from "../contract";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -18,27 +19,45 @@ function mount(component: React.ComponentType<never>, props: object, initial: Th
   const slot = renderSlot({ component: component as React.ComponentType<object> }, props, {
     rpc: {
       thread_bot: () => current,
+      harness_context: () => null,
       conversation_set_bot: ({ botId }: { botId: string | null }) => { current = { ...current, botId, explicit: Boolean(botId), detached: !botId }; return { ok: true, threadIds: ["thread"] }; },
     } as never,
   });
   return slot;
 }
 
-it("registers the picker in every thread header and Info tab, independent of the thread list", () => {
-  expect(app.threadHeaderActions.map((entry) => entry.id)).toEqual(["thread-bot"]);
+it("registers replacement thread actions and the Info tab surfaces, independent of the thread list", () => {
+  expect(app.threadHeaderActions).toEqual([]);
+  expect(app.threadActions.map((entry) => [entry.id, entry.placement ?? "menu"])).toEqual([["thread-bot", "menu"], ["thread-bot-header", "header"]]);
   expect(app.threadInfoRows.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot", "1_thread"]]);
   expect(app.threadInfoSections.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot-prompt", "0_bot"]]);
 });
 
-it("moves the thread between bots and to No bot from the header", async () => {
-  const Header = app.threadHeaderActions[0]!.component;
-  const slot = mount(Header as never, { threadId: "thread", projectId: "project", isCompactViewport: false }, { botId: bot.id, explicit: true, detached: false, bots: [atlas, nova] });
-  const trigger = await slot.findByRole("combobox", { name: `Bot: ${bot.name}. Change bot` });
-  selectOption(trigger, "Nova,Research"); // jsdom drops the sr-only separator space
-  await waitFor(() => expect(slot.inspection.rpcCalls.filter((entry) => entry.method === "conversation_set_bot").map((entry) => entry.input)).toEqual([{ threadId: "thread", botId: "nova" }]));
-  selectOption(await slot.findByRole("combobox", { name: "Bot: Nova. Change bot" }), "No bot");
-  await slot.findByRole("combobox", { name: "No bot. Assign to a bot" });
-  expect(slot.inspection.rpcCalls.at(-2)?.input).toEqual({ threadId: "thread", botId: null });
+it("moves a thread through the replacement menu action's bot choices", async () => {
+  const registration = app.threadActions.find((entry) => entry.id === "thread-bot")!;
+  const initial: ThreadBot = { botId: bot.id, explicit: true, detached: false, bots: [atlas, nova] };
+  const data = { entries: { thread: initial }, pending: new Set<string>(), choose: vi.fn(async () => {}) };
+  const action = registration.item({ thread: threadActionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, experimental_panel: {} as never });
+  expect(action?.label).toBe("Bot");
+  expect(action?.detail).toBe(bot.name);
+  expect(action?.choices?.items.map((item) => [item.id, item.selected])).toEqual([["__no_bot__", false], [bot.id, true], ["nova", false]]);
+  await action?.run({ value: "nova", requestRename: () => {} });
+  expect(data.choose).toHaveBeenCalledWith("thread", "nova");
+  await action?.run({ value: "__no_bot__", requestRename: () => {} });
+  expect(data.choose).toHaveBeenLastCalledWith("thread", null);
+});
+
+it("shows the current bot in the replacement header action and opens Info to change it", async () => {
+  const registration = app.threadActions.find((entry) => entry.id === "thread-bot-header")!;
+  const initial: ThreadBot = { botId: bot.id, explicit: false, detached: false, bots: [atlas, nova] };
+  const data = { entries: { thread: initial }, pending: new Set<string>(), choose: vi.fn(async () => {}) };
+  const panel = { getTabs: () => ({ tabs: [{ key: "info-tab", detail: { kind: "info" } }] }), selectTab: vi.fn(() => true) };
+  const action = registration.item({ thread: threadActionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, experimental_panel: panel as never });
+  expect(action?.label).toBe(`Bot: ${bot.name}`);
+  expect(action?.detail).toBe("Open Info to change");
+  expect(action?.choices).toBeUndefined();
+  await action?.run({ requestRename: () => {} });
+  expect(panel.selectTab).toHaveBeenCalledWith("info-tab");
 });
 
 it("shows the bot in the Info tab and refreshes when bots change", async () => {
@@ -50,6 +69,17 @@ it("shows the bot in the Info tab and refreshes when bots change", async () => {
   const before = reads();
   await slot.emitRealtime("project-bots-changed", { updatedAt: 2 });
   await waitFor(() => expect(reads()).toBe(before + 1));
+});
+
+it("moves the thread between bots and to No bot from the Info tab", async () => {
+  const Row = app.threadInfoRows[0]!.component;
+  const slot = mount(Row as never, { threadId: "thread", projectId: "project", environment: null }, { botId: bot.id, explicit: true, detached: false, bots: [atlas, nova] });
+  const trigger = await slot.findByRole("combobox", { name: `Bot: ${bot.name}. Change bot` });
+  selectOption(trigger, "Nova,Research"); // jsdom drops the sr-only separator space
+  await waitFor(() => expect(slot.inspection.rpcCalls.filter((entry) => entry.method === "conversation_set_bot").map((entry) => entry.input)).toEqual([{ threadId: "thread", botId: "nova" }]));
+  selectOption(await slot.findByRole("combobox", { name: "Bot: Nova. Change bot" }), "No bot");
+  await slot.findByRole("combobox", { name: "No bot. Assign to a bot" });
+  expect(slot.inspection.rpcCalls.at(-2)?.input).toEqual({ threadId: "thread", botId: null });
 });
 
 it("lists the bot's prompt additions below the details, each block folded until opened", async () => {

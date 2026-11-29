@@ -7,7 +7,7 @@ function thread(id: string, patch: Partial<PluginSidebarThread> = {}): PluginSid
   return {
     id, projectId: "p", title: id, titleFallback: null, displayTitle: id, parentThreadId: null, createdAt: 1, updatedAt: 1,
     latestAttentionAt: 0, isArchived: false, isHidden: false, isUnread: false, isPinned: false, hasPendingInteraction: false,
-    indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
+    indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
     ...patch,
   } as PluginSidebarThread;
 }
