@@ -6,6 +6,7 @@ import { createComponent } from "solid-js";
 import type { BotAvatar as StoredBotAvatar } from "../lib/appearance";
 import { normalizeAvatar } from "../lib/appearance";
 import { usePrefersReducedMotion } from "./ui/hooks/use-media-query";
+import "./bot-icon.css";
 
 export const PLUSH_ASSET_BASE = "/api/v1/plugins/bots-sidebar/http/plush/";
 
