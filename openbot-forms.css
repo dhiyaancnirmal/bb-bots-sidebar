@@ -761,7 +761,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .obf-dialog[data-state="open"], .obf-dialog[data-state="closed"] { animation: none !important; }
+  .obf-dialog[data-state="open"], .obf-dialog[data-state="closed"], .obf-editor.obf-dialog[data-state="open"], .obf-editor.obf-dialog[data-state="closed"] { animation: none !important; }
   .obf-dialog, .obf-close, .obf-button, .obf-tab, .obf-tab-pill, .obf-editor-panel, .obf-avatar-trigger, .obf-input, .obf-select-trigger, .obf-dialog textarea, .obf-dialog select, .obf-dialog input[type="checkbox"] {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
