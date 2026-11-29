@@ -588,6 +588,13 @@
 .obf-picker-field svg { flex: none; }
 .obf-context-editor { display: grid; gap: 12px; }
 .obf-project-form { display: grid; gap: 14px; }
+@media (min-width: 768px) {
+  .obf-dialog > .obf-project-form > .obf-project-actions {
+    margin: 4px -24px -24px;
+    border-top: 1px solid var(--obf-dialog-ring);
+    padding: 16px 24px;
+  }
+}
 
 /* The projects panel is rendered by a shared component; these rules only apply inside polished dialogs. */
 .obf-dialog .bot-projects-panel {

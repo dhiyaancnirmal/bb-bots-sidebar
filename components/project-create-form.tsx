@@ -70,7 +70,7 @@ export function ProjectCreateForm({ hosts, defaultHostId, defaultName = "", onCr
       </div>
       <p className="obf-hint">Missing folders are created; existing files stay untouched.{forBot ? " Creates the project now; save the bot to make it owner. The project remains if you cancel the bot." : ""}</p>
       {!online ? <p role="status" className="obf-hint">Connect a machine to create a project.</p> : null}
-      <div className="obf-inline-row justify-end"><Button type="button" size="sm" variant="ghost" disabled={creating} onClick={onCancel}>{forBot ? "Cancel project" : "Cancel"}</Button><Button type="button" size="sm" disabled={creating || !online || !name.trim() || !path.trim()} onClick={() => void create()}>{creating ? "Creating…" : "Create project"}</Button></div>
+      <div className="obf-inline-row obf-project-actions justify-end"><Button type="button" variant="ghost" disabled={creating} onClick={onCancel}>{forBot ? "Cancel project" : "Cancel"}</Button><Button type="button" disabled={creating || !online || !name.trim() || !path.trim()} onClick={() => void create()}>{creating ? "Creating…" : "Create project"}</Button></div>
     </>}
     {error ? <p role="alert" className="obf-error">{error}</p> : null}
   </div>;
