@@ -8,6 +8,7 @@ import { AvatarAppearance } from "../components/avatar-appearance";
 import { BotIcon } from "../components/bot-icon";
 import {
   AVATAR_COLORS,
+  AVATAR_COLOR_LABELS,
   AVATAR_EXPRESSIONS,
   AVATAR_MOTIONS,
   AVATAR_SHAPES,
@@ -124,7 +125,7 @@ it("offers compact category choosers instead of a 16-row expression list", () =>
   expect(shapes.querySelectorAll("button")).toHaveLength(14);
   for (const avatar of Array.from(shapes.querySelectorAll(".bot-avatar"))) expect(avatar.getAttribute("data-motion")).toBe("still");
   fireEvent.click(getByRole("button", { name: "Color" }));
-  for (const color of AVATAR_COLORS) expect(getByRole("button", { name: color })).toBeTruthy();
+  for (const color of AVATAR_COLORS) expect(getByRole("button", { name: AVATAR_COLOR_LABELS[color] })).toBeTruthy();
   expect(getByLabelText("Custom color")).toBeTruthy();
   fireEvent.click(getByRole("button", { name: "Motion" }));
   for (const motion of AVATAR_MOTIONS) expect(getByRole("button", { name: motion.label })).toBeTruthy();

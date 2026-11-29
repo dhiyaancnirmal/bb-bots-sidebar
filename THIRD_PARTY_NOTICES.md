@@ -2,9 +2,10 @@
 
 ## bloub
 
-Avatar shapes, chromatic colors, and rest-expression concepts in this plugin are
-compact 2D SVG adaptations of [bloub](https://github.com/jeremy-prt/bloub) by
-Jérémy Perret. The original particle/simulation engine is not included.
+Avatar rendering, shapes, colors, expressions, motion, and the plush WebP texture
+assets in this plugin come from [bloub](https://github.com/NorbertBodziony/bloub)
+by Jérémy Perret. The textures are copied into the plugin so they can be served
+from plugin-owned assets.
 
 MIT License
 

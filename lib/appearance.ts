@@ -27,15 +27,15 @@ export const AVATAR_COLORS = [
 ] as const;
 
 export const AVATAR_COLOR_LABELS: Record<(typeof AVATAR_COLORS)[number], string> = {
-  "#8b5e3c": "Brun",
-  "#e8483f": "Rouge",
+  "#8b5e3c": "Brown",
+  "#e8483f": "Red",
   "#f08a24": "Orange",
-  "#f0b429": "Ambre",
-  "#3ecf8e": "Vert",
+  "#f0b429": "Amber",
+  "#3ecf8e": "Green",
   "#2fbfa0": "Turquoise",
-  "#3b93f0": "Bleu",
-  "#8b5cf6": "Violet",
-  "#e152b0": "Rose",
+  "#3b93f0": "Sky",
+  "#8b5cf6": "Purple",
+  "#e152b0": "Pink",
 };
 
 export const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string }> = [

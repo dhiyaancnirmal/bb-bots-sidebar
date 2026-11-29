@@ -48,7 +48,7 @@ export function AvatarAppearance({ avatar, onChange, showRandomize = true }: { a
                     type="button"
                     className="size-6 rounded-full border-2 border-background ring-offset-2 aria-pressed:ring-2 aria-pressed:ring-foreground"
                     style={{ background: color }}
-                    aria-label={color}
+                    aria-label={AVATAR_COLOR_LABELS[color]}
                     aria-pressed={avatar.color === color}
                     onClick={() => onChange({ ...avatar, color })}
                   />

@@ -112,7 +112,7 @@ export function BotAvatar({
       dispose?.();
       host.current?.replaceChildren();
     };
-  }, [avatar.shape, avatar.color, avatar.expression, avatar.motion, working, asleep, paused, phase, variant]);
+  }, [avatar.shape, avatar.color, avatar.expression, avatar.motion, working, asleep, paused, phase, variant, reducedMotion]);
 
   return (
     <span
