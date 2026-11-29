@@ -72,7 +72,7 @@
 .ob-section-head { display: flex; align-items: center; }
 .ob-collapse + .ob-section-head, .ob-bot-section + .ob-bot-section { margin-top: 6px; }
 .ob-section-toggle {
-  display: flex; width: 100%; min-width: 0; height: 32px; flex: 1; align-items: center; gap: 8px;
+  display: flex; width: 100%; min-width: 0; height: 32px; flex: 1; align-items: center; justify-content: space-between; gap: 8px;
   border-radius: var(--ob-radius-md); padding: 0 7px; color: var(--ob-text-readable);
   transition: color var(--ob-duration-hover) ease-out, scale var(--ob-duration-normal) var(--ob-ease-out);
 }

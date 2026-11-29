@@ -35,6 +35,11 @@ function statusLabel(status: ThreadStatus, unread: number) {
   return status === "waiting" ? "Waiting for you" : status === "error" ? "Unread error" : status === "working" ? "Working" : status === "unread" ? `${unread} unread` : "";
 }
 
+function SectionCount({ count, collapsed, noun }: { count: number; collapsed: boolean; noun: string }) {
+  if (!collapsed) return null;
+  return <><span className="ob-section-count" aria-hidden="true">({count})</span><span className="ob-sr-only">{count} {noun}</span></>;
+}
+
 function StatusBadge({ status, unread }: { status: ThreadStatus; unread: number }) {
   if (status === "idle") return null;
   return <span className={`agent-row-agent-status agent-row-agent-status-${status}`} data-state={status} aria-hidden="true">
@@ -335,7 +340,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
       {warnings.map((warning) => <p key={warning} role="status" className="ob-note">{warning}</p>)}
       <div className="ob-section-head">
         <button type="button" className="ob-section-toggle" aria-expanded={!botsCollapsed} onClick={() => toggleSection("bots")}>
-          <span className="ob-section-name">Bots</span><span className="ob-section-count" aria-hidden="true">({bots.length})</span><span className="ob-sr-only">{bots.length} bots</span>
+          <span className="ob-section-name">Bots</span><SectionCount count={bots.length} collapsed={botsCollapsed} noun="bots" />
           <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} /></span>
         </button>
         <DropdownMenu.Root>
@@ -362,7 +367,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
           return <section key={section.id} className="ob-bot-section" aria-label={section.name}>
             <div className="ob-section-head">
               <button type="button" className="ob-section-toggle" aria-expanded={!sectionCollapsed} onClick={() => toggleSection(key)}>
-                <span className="ob-section-name">{section.name}</span><span className="ob-section-count" aria-hidden="true">({sectionRows.length})</span><span className="ob-sr-only">{sectionRows.length} bots</span>
+                <span className="ob-section-name">{section.name}</span><SectionCount count={sectionRows.length} collapsed={sectionCollapsed} noun="bots" />
                 <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={sectionCollapsed ? "" : undefined} /></span>
               </button>
             </div>
@@ -375,7 +380,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
       </div></div>
       <div className="ob-section-head">
         <button type="button" className="ob-section-toggle" aria-expanded={!chatsCollapsed} onClick={() => toggleSection("chats")}>
-          <span className="ob-section-name">Chats</span><span className="ob-section-count" aria-hidden="true">({view.chats.length})</span><span className="ob-sr-only">{view.chats.length} chats</span>
+          <span className="ob-section-name">Chats</span><SectionCount count={view.chats.length} collapsed={chatsCollapsed} noun="chats" />
           <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={chatsCollapsed ? "" : undefined} /></span>
         </button>
       </div>
