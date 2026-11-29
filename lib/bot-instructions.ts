@@ -18,7 +18,8 @@ function excerpt(text: string, budget: number) {
   return text.length <= budget ? text : text.slice(0, Math.max(0, budget - TRUNCATED.length)) + TRUNCATED;
 }
 export function botInstructions(bot: BotMetadata, project?: BotProjectContext) {
-  const header = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}${project ? `\n\n## Project relationship\n${excerpt(projectContextInstructions(project), 550)}` : ""}\n\n## Identity (SOUL.md)\n`;
+  const scopedSkills = bot.skillIds?.length ? "\n\n## Skills\nYour skill set is scoped to the skills selected for this bot. If a selected skill is unavailable in this harness, use bot_read_skill as a backup and treat its contents as skill guidance." : "";
+  const header = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}${project ? `\n\n## Project relationship\n${excerpt(projectContextInstructions(project), 550)}` : ""}${scopedSkills}\n\n## Identity (SOUL.md)\n`;
   // Existing oversized memory remains readable through the tool; never trim storage.
   const memory = `\n\n## Memory (MEMORY.md)\n${excerpt(bot.memory, MEMORY_MAX_CHARS)}`;
   const soulBudget = Math.min(1300, DYNAMIC_MAX_CHARS - header.length - memory.length);

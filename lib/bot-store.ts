@@ -17,6 +17,7 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE thread_detached (thread_id TEXT PRIMARY KEY, detached_at INTEGER NOT NULL)",
     "CREATE TABLE harness_switches (thread_id TEXT PRIMARY KEY, source_thread_id TEXT NOT NULL UNIQUE, from_provider_id TEXT NOT NULL, provider_id TEXT NOT NULL)",
     "ALTER TABLE harness_switches ADD COLUMN reason TEXT NOT NULL DEFAULT 'manual'",
+    "CREATE TABLE IF NOT EXISTS thread_skill_homes (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, host_id TEXT NOT NULL, provider_id TEXT NOT NULL, home_path TEXT NOT NULL, created_at INTEGER NOT NULL)",
   ]);
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
   const raw = (id: string) => db.prepare("SELECT data FROM bots WHERE id = ?").get(id) as { data: string } | undefined;
@@ -51,6 +52,8 @@ export function createBotStore(bb: BbPluginApi) {
     return row ? JSON.parse(row.data) as T : null;
   };
   const setState = (key: string, value: unknown) => { db.prepare("INSERT INTO bot_state(key,data) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(key, JSON.stringify(value)); };
+  const skillHomesEnabledKey = "skill_homes_enabled_at";
+  if (state<number>(skillHomesEnabledKey) === null) setState(skillHomesEnabledKey, Date.now());
   const owner = (threadId: string): string | null => (db.prepare("SELECT bot_id FROM bot_threads WHERE thread_id = ?").get(threadId) as { bot_id: string } | undefined)?.bot_id ?? null;
   const bind = (threadId: string, botId: string) => {
     if (!get(botId)) throw new Error("Bot no longer exists");
@@ -65,6 +68,12 @@ export function createBotStore(bb: BbPluginApi) {
   const projectOwner = (projectId: string) => db.prepare(`${ownerQuery} AND p.project_id = ?`).get(projectId) as ProjectOwnership | undefined;
   const projectOwners = () => db.prepare(`${ownerQuery} ORDER BY p.project_id`).all() as ProjectOwnership[];
   const ownedProjects = (botId: string) => (db.prepare(`${ownerQuery} AND p.bot_id = ? ORDER BY p.project_id`).all(botId) as ProjectOwnership[]).map((entry) => entry.projectId);
+  const skillHomePin = (threadId: string): ThreadSkillHomePin | null => (db.prepare("SELECT thread_id AS threadId, bot_id AS botId, host_id AS hostId, provider_id AS providerId, home_path AS homePath, created_at AS createdAt FROM thread_skill_homes WHERE thread_id = ?").get(threadId) as ThreadSkillHomePin | undefined) ?? null;
+  const pinSkillHome = (pin: Omit<ThreadSkillHomePin, "createdAt"> & { createdAt?: number }): ThreadSkillHomePin => {
+    db.prepare("INSERT OR IGNORE INTO thread_skill_homes(thread_id,bot_id,host_id,provider_id,home_path,created_at) VALUES (?,?,?,?,?,?)")
+      .run(pin.threadId, pin.botId, pin.hostId, pin.providerId, pin.homePath, pin.createdAt ?? Date.now());
+    return skillHomePin(pin.threadId)!;
+  };
   function saveWithProjects(bot: BotMetadata, desiredOwners?: string[]) {
     return db.transaction(() => {
       const previous = db.prepare("SELECT project_id AS projectId, assigned_at AS assignedAt FROM bot_project_owners WHERE bot_id = ?").all(bot.id) as { projectId: string; assignedAt: number }[];
@@ -84,6 +93,8 @@ export function createBotStore(bb: BbPluginApi) {
   }
   return {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
+    skillHomePin, pinSkillHome,
+    skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
     harnessLink(threadId: string, direction: "previous" | "next") {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
       return (db.prepare(`SELECT thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, reason FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
@@ -216,6 +227,7 @@ export function createBotStore(bb: BbPluginApi) {
   };
 }
 export interface ProjectOwnership { projectId: string; botId: string; assignedAt: number }
+export interface ThreadSkillHomePin { threadId: string; botId: string; hostId: string; providerId: string; homePath: string; createdAt: number }
 export interface LegacyBotStateSource { hostId: string; path: string; homeProjectId: string | null }
 export type BotStore = ReturnType<typeof createBotStore>;
 export function nextTimestamp(previous: number) { return Math.max(Date.now(), previous + 1); }

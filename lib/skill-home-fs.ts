@@ -1,0 +1,255 @@
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import type { Dirent } from "node:fs";
+import path from "node:path";
+
+const NEVER_LINK = new Set([".credentials.json", "auth.json", ".env", "credentials.json"]);
+const HARNESS_SKILL_DIRS = new Set([".claude", ".codex", ".cursor", ".windsurf", ".gemini", ".opencode"]);
+const MANAGED_REAL_DIRS = new Set(["skills", ".agents", ...HARNESS_SKILL_DIRS]);
+
+export interface PrepareSkillHomeFsInput {
+  baseDir: string;
+  realHome: string;
+  botId: string;
+  skillNames: readonly string[];
+}
+
+export interface PrepareSkillHomeFsResult {
+  root: string;
+  claude: string;
+  codex: string;
+  home: string;
+  linkedSkills: string[];
+  codexHiddenCount: number;
+}
+
+function code(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
+}
+
+function assertSegment(value: string, label: string) {
+  if (!value.trim() || value.includes("/") || value.includes("\\") || value.includes("\0") || value === "." || value === "..") {
+    throw new Error(`${label} must be a single path segment`);
+  }
+}
+
+function mkdir(dir: string) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
+function removeSymlink(file: string) {
+  try {
+    unlinkSync(file);
+  } catch (error) {
+    if (code(error) !== "ENOENT") throw error;
+  }
+}
+
+// Re-running updates in place: remove only symlinks inside the mirror layout and
+// Codex's generated config.toml. Real files and directories — including provider
+// session stores and anything a thread wrote into its shadow home — survive.
+function clearManagedSymlinks(dir: string) {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return;
+    throw error;
+  }
+  for (const entry of entries) {
+    const file = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) removeSymlink(file);
+    else if (entry.isDirectory() && MANAGED_REAL_DIRS.has(entry.name)) clearManagedSymlinks(file);
+  }
+}
+
+function link(target: string, file: string) {
+  if (NEVER_LINK.has(path.basename(target))) return false;
+  try {
+    mkdir(path.dirname(file));
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat) {
+      if (!stat.isSymbolicLink()) return false;
+      removeSymlink(file);
+    }
+    symlinkSync(target, file);
+    return true;
+  } catch (error) {
+    // The real home can change while it is mirrored. A missing source or a
+    // competing creation simply leaves that entry out of this refresh.
+    if (code(error) === "ENOENT" || code(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
+function readEntries(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return [];
+    throw error;
+  }
+}
+
+function readNames(dir: string) {
+  try {
+    return readdirSync(dir);
+  } catch (error) {
+    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return [];
+    throw error;
+  }
+}
+
+function skillRoots(realHome: string) {
+  return [path.join(realHome, ".agents", "skills"), path.join(realHome, ".claude", "skills"), path.join(realHome, ".codex", "skills")];
+}
+
+function discoverSkills(realHome: string, skillNames: readonly string[]) {
+  const found = new Map<string, string>();
+  for (const name of new Set(skillNames)) {
+    assertSegment(name, "Skill name");
+    for (const root of skillRoots(realHome)) {
+      const candidate = path.join(root, name);
+      if (existsSync(path.join(candidate, "SKILL.md"))) {
+        found.set(name, candidate);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+function skillEntries(root: string) {
+  return readEntries(root)
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => entry.name)
+    .filter((name) => existsSync(path.join(root, name, "SKILL.md")));
+}
+
+function hiddenCodexSkills(realHome: string, selected: ReadonlySet<string>) {
+  const paths: string[] = [];
+  for (const root of [path.join(realHome, ".agents", "skills"), path.join(realHome, ".codex", "skills")]) {
+    for (const name of skillEntries(root)) {
+      if (selected.has(name)) continue;
+      const file = path.join(root, name, "SKILL.md");
+      if (!paths.includes(file)) paths.push(file);
+    }
+  }
+  return paths;
+}
+
+function writeCodexConfig(realHome: string, codex: string, selected: ReadonlySet<string>) {
+  const source = path.join(realHome, ".codex", "config.toml");
+  let toml = "";
+  try {
+    toml = readFileSync(source, "utf8");
+  } catch (error) {
+    if (code(error) !== "ENOENT" && code(error) !== "ENOTDIR") throw error;
+  }
+  const hidden = hiddenCodexSkills(realHome, selected);
+  if (hidden.length) {
+    if (toml && !toml.endsWith("\n")) toml += "\n";
+    if (toml) toml += "\n";
+    toml += hidden.map((file) => `[[skills.config]]\npath = ${JSON.stringify(file)}\nenabled = false\n`).join("\n");
+  }
+  const destination = path.join(codex, "config.toml");
+  try {
+    const stat = lstatSync(destination, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) unlinkSync(destination);
+  } catch (error) {
+    if (code(error) !== "ENOENT") throw error;
+  }
+  writeFileSync(destination, toml, { mode: 0o600 });
+  return hidden.length;
+}
+
+function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillHomeFsResult {
+  assertSegment(input.botId, "Bot ID");
+  const baseDir = path.resolve(input.baseDir);
+  const realHome = path.resolve(input.realHome);
+  const root = path.join(baseDir, input.botId);
+  const claude = path.join(root, "claude");
+  const codex = path.join(root, "codex");
+  const home = path.join(root, "home");
+  mkdir(root);
+  for (const dir of [claude, codex, home]) {
+    mkdir(dir);
+    clearManagedSymlinks(dir);
+  }
+
+  const selected = discoverSkills(realHome, input.skillNames);
+  const selectedNames = new Set(input.skillNames);
+
+  // Claude Code: CLAUDE_CONFIG_DIR. Keep the provider-owned session stores
+  // local to this directory while sharing settings, rules, hooks, and MCP config.
+  mkdir(path.join(claude, "skills"));
+  const linkedSkills: string[] = [];
+  const homeSkills = path.join(home, ".agents", "skills");
+  mkdir(homeSkills);
+  for (const [name, target] of selected) {
+    const inClaude = link(target, path.join(claude, "skills", name));
+    const inHome = link(target, path.join(homeSkills, name));
+    if (inClaude || inHome) linkedSkills.push(name);
+  }
+  for (const name of ["settings.json", "CLAUDE.md", "rules", "plugins"]) {
+    const source = path.join(realHome, ".claude", name);
+    if (existsSync(source)) link(source, path.join(claude, name));
+  }
+  const claudeJson = path.join(realHome, ".claude.json");
+  if (existsSync(claudeJson)) link(claudeJson, path.join(claude, ".claude.json"));
+
+  // Codex: CODEX_HOME. CODEX_HOME alone does not move ~/.agents/skills, so the
+  // generated config disables every discoverable user skill this bot does not own.
+  const codexHiddenCount = writeCodexConfig(realHome, codex, selectedNames);
+  const agentsMd = path.join(realHome, ".codex", "AGENTS.md");
+  if (existsSync(agentsMd)) link(agentsMd, path.join(codex, "AGENTS.md"));
+
+  // Devin: a shadow HOME. ~/.agents/skills holds only selected skills, while
+  // other harness directories keep their non-skill children and the rest of the
+  // top-level home remains shared by symlink.
+  for (const entry of readNames(realHome)) {
+    if (entry === ".agents" || NEVER_LINK.has(entry)) continue;
+    const source = path.join(realHome, entry);
+    if (path.resolve(source) === baseDir) continue;
+    try {
+      if (HARNESS_SKILL_DIRS.has(entry)) {
+        const mirror = path.join(home, entry);
+        mkdir(mirror);
+        for (const child of readNames(source)) {
+          if (child !== "skills") link(path.join(source, child), path.join(mirror, child));
+        }
+      } else {
+        link(source, path.join(home, entry));
+      }
+    } catch (error) {
+      if (code(error) !== "ENOENT" && code(error) !== "ENOTDIR") throw error;
+    }
+  }
+  const agentsHome = path.join(realHome, ".agents");
+  for (const entry of readNames(agentsHome)) {
+    if (entry !== "skills") link(path.join(agentsHome, entry), path.join(home, ".agents", entry));
+  }
+
+  return { root, claude, codex, home, linkedSkills, codexHiddenCount };
+}
+
+const queues = new Map<string, Promise<unknown>>();
+
+/** Prepare a bot home, serializing same-bot writes inside this host worker. */
+export async function prepareSkillHomeFs(input: PrepareSkillHomeFsInput): Promise<PrepareSkillHomeFsResult> {
+  const key = input.botId;
+  const run = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(() => prepareSkillHomeFsUnsafe(input));
+  queues.set(key, run);
+  void run.finally(() => {
+    if (queues.get(key) === run) queues.delete(key);
+  }).catch(() => {});
+  return run;
+}

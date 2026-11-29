@@ -22,6 +22,7 @@ import { botProjectContext } from "./lib/project-context";
 import { BOT_GUIDANCE, botInstructions } from "./lib/bot-instructions";
 import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
 import { createCompletion } from "./lib/completion-server";
+import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
@@ -110,6 +111,8 @@ export default async function plugin(bb: BbPluginApi) {
     if (botId && persist) for (const id of chain) store.bind(id, botId);
     return botId;
   }
+  const skillHomes = createProviderSkillHomes({ bb, store, resolveOwner });
+  skillHomes.register();
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
     const projects = await bb.sdk.projects.list();
@@ -155,6 +158,7 @@ export default async function plugin(bb: BbPluginApi) {
           updatedAt: nextTimestamp(current.updatedAt),
         };
       }, ownedProjectIds);
+      if (fields.skillIds !== undefined) skillHomes.invalidateBot(botId);
       await state.mirror(next); publish(); return next;
     }));
   }

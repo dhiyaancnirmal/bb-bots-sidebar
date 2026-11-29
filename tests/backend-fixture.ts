@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { BbPluginApi, NewThreadRequest } from "@get-bb/plugin-sdk";
-import { createFakePluginHost, makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { createFakePluginHost, makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse, type CreateFakePluginHostOptions } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server";
 import { createBotStore } from "../lib/bot-store";
 import type { BotMetadata } from "../contract";
@@ -17,7 +17,7 @@ export function request(projectId = "project"): NewThreadRequest {
   return { projectId, providerId: "pi", model: "test", reasoningLevel: "high", permissionMode: "accept-edits", executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit", permissionMode: "explicit" }, environment: projectId === PERSONAL_ID ? { type: "host", hostId: "host-home", workspace: { type: "personal" } } : { type: "project-default" }, input: [{ type: "text", text: "Review @Main", mentions: [{ start: 7, end: 12, resource: { kind: "thread", label: "Main", threadId: "main" } }] }, { type: "localFile", path: "attachments/spec.md", name: "spec.md" }] };
 }
 
-export async function backend(initialProjects: Project[] = [project()]) {
+export async function backend(initialProjects: Project[] = [project()], fakeOptions: Omit<CreateFakePluginHostOptions, "pluginId" | "agentSkillIds" | "sdk"> = {}) {
   const projects = [...initialProjects];
   const personal = { ...project(PERSONAL_ID), kind: "personal" as const, sources: [] };
   const threads = new Map<string, ReturnType<typeof makeThreadResponse>>();
@@ -29,7 +29,7 @@ export async function backend(initialProjects: Project[] = [project()]) {
   const get = (hostId: string, path: string) => files.get(key(hostId, path));
   let sequence = 0;
   let failSpawn = false;
-  let host = createFakePluginHost({ pluginId: "bots-sidebar", agentSkillIds: ["bots-sidebar"], sdk: {
+  let host = createFakePluginHost({ ...fakeOptions, pluginId: "bots-sidebar", agentSkillIds: ["bots-sidebar"], sdk: {
     projects: {
       list: async (args) => args?.includePersonal ? [...projects, personal] : projects,
       get: async ({ projectId }) => { const found = [...projects, personal].find((p) => p.id === projectId); if (!found) throw new Error("Project missing"); return found; },
