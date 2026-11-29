@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { BloubBot, POSES } from "@norbert_bodziony/bloub";
+import { PlushBot } from "@norbert_bodziony/bloub/plush";
+import { render } from "@solidjs/web";
 import type { BotAvatar as StoredBotAvatar } from "../lib/appearance";
 import { normalizeAvatar } from "../lib/appearance";
 import { usePrefersReducedMotion } from "./ui/hooks/use-media-query";
@@ -16,22 +19,7 @@ type BotAvatarProps = {
   variant?: "plush" | "flat";
 };
 
-type SolidRender = typeof import("@solidjs/web")["render"];
-type FlatBot = typeof import("@norbert_bodziony/bloub")["BloubBot"];
-type Poses = typeof import("@norbert_bodziony/bloub")["POSES"];
-type PlushBot = typeof import("@norbert_bodziony/bloub/plush")["PlushBot"];
-
-type SolidRuntime = { render: SolidRender; BloubBot: FlatBot; PlushBot: PlushBot; POSES: Poses };
-let runtimePromise: Promise<SolidRuntime> | null = null;
-
-function loadSolidRuntime(): Promise<SolidRuntime> {
-  runtimePromise ??= Promise.all([
-    import("@solidjs/web"),
-    import("@norbert_bodziony/bloub"),
-    import("@norbert_bodziony/bloub/plush"),
-  ]).then(([web, flat, plush]) => ({ render: web.render, BloubBot: flat.BloubBot, PlushBot: plush.PlushBot, POSES: flat.POSES }));
-  return runtimePromise;
-}
+type SolidDispose = () => void;
 
 function hashPhase(text: string) {
   let hash = 0;
@@ -59,11 +47,10 @@ export function BotAvatar({
 
   useEffect(() => {
     if (!host.current) return;
-    let dispose: (() => void) | undefined;
+    let dispose: SolidDispose | undefined;
     let cancelled = false;
     setFailed(false);
-    void loadSolidRuntime().then(({ render, BloubBot, PlushBot, POSES }) => {
-      if (cancelled || !host.current) return;
+    try {
       host.current.replaceChildren();
       const state = working ? "thinking" : asleep ? "asleep" : "idle";
       const expression = working ? "attentif" : avatar.expression;
@@ -89,7 +76,9 @@ export function BotAvatar({
             eyeScale: 1.08,
             style: { transform: "scale(1.15)" },
           } as never), host.current);
-    }).catch(() => { if (!cancelled) setFailed(true); });
+    } catch {
+      if (!cancelled) setFailed(true);
+    }
     return () => {
       cancelled = true;
       dispose?.();
