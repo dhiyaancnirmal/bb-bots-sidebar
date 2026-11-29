@@ -705,7 +705,7 @@
 /* Project creation and browser. */
 .obf-browser-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .obf-browser-nav { display: flex; align-items: center; gap: 6px; }
-.obf-browser-path { min-width: 0; flex: 1; overflow: hidden; color: var(--obf-text-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.obf-browser-path { min-width: 0; flex: 1; overflow-wrap: anywhere; color: var(--obf-text-muted); font-size: 13px; line-height: 18px; }
 .obf-folder-list {
   max-height: 180px;
   min-height: 96px;
@@ -718,7 +718,7 @@
 .obf-folder-row {
   display: block;
   width: 100%;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   border: 0;
   border-radius: var(--obf-radius-sm);
   background: transparent;
@@ -727,8 +727,6 @@
   font-size: 14px;
   line-height: 18px;
   text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .obf-folder-row:hover, .obf-folder-row:focus-visible { background: var(--obf-hover); color: var(--obf-text-primary); outline: 0; }
 .obf-path-row { display: flex; gap: 8px; align-items: end; }
