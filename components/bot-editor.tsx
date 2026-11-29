@@ -134,7 +134,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { saving.current = false; setPending(false); }
   }
   return <Dialog open onOpenChange={(open) => { if (!open) closeEditor(); }}>
-    <DialogContent className="bot-editor-dialog obf-editor flex max-h-[calc(100dvh-48px)] flex-col gap-0 overflow-hidden p-0">
+    <DialogContent placement="end" className="bot-editor-dialog obf-editor flex max-h-[calc(100dvh-48px)] flex-col gap-0 overflow-hidden p-0">
       <form className="obf-editor-form" onSubmit={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); } }}>
         <DialogHeader className="obf-editor-header">
           <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
@@ -150,7 +150,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
                 </Popover.Content></Popover.Portal>
               </Popover.Root>
               <Tooltip><TooltipTrigger asChild><Button type="button" size="icon" variant="ghost" className="obf-avatar-random" disabled={pending} aria-label="Randomize appearance" onClick={() => setAvatar(randomAvatar())}>
-                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="3" width="18" height="18" rx="4" /><g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="1.5" /><circle cx="16" cy="8" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="8" cy="16" r="1.5" /><circle cx="16" cy="16" r="1.5" /></g></svg>
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="3" width="18" height="18" rx="4" /><g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="1.5" /><circle cx="16" cy="8" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="8" cy="16" r="1.5" /><circle cx="16" cy="16" r="1.5" /></g></svg>
               </Button></TooltipTrigger><TooltipContent>Randomize appearance</TooltipContent></Tooltip>
             </div>
             <div className="obf-editor-identity-fields obf-two-column">
