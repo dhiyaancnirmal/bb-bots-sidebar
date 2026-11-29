@@ -16,6 +16,36 @@ export function failoverReason(event: PluginTurnFailedEvent): FailoverReason | n
   return null;
 }
 
+/** Fallback classifier for providers (such as ACP) that emit unstructured error strings without errorInfo. */
+export function failoverReasonFromMessage(message: string): FailoverReason | null {
+  const text = message.trim();
+  if (!text) return null;
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[_ ]api[_ ]key|authentication|spend[- ]control|spend limit|budget exceeded/i.test(text)) return null;
+  if (/\b429\b|rate[-_ ]?limit|too many requests|usage[-_ ]?limit|quota[-_ ]?exceeded|insufficient_quota|resource_exhausted/i.test(text)) return "usage-limit";
+  if (/model_not_found|model_removed|model\s+\S+\s+(?:not found|does not exist|has been deprecated|removed|unavailable)/i.test(text)) return "model-removed";
+  if (/\b(500|502|503|504)\b|overloaded|service unavailable|bad gateway|gateway timeout|internal server error|connection (?:failed|reset|refused|closed)|stream disconnected|econnreset|etimedout/i.test(text)) return "provider-error";
+  return null;
+}
+
+async function resolveFailoverReason(bb: BbPluginApi, event: PluginTurnFailedEvent): Promise<FailoverReason | null> {
+  if (event.rateLimits?.kind === "spend-control") return null;
+  const structured = failoverReason(event);
+  if (structured || event.errorInfo !== null) return structured;
+  try {
+    const errors = await bb.sdk.threads.events.list({
+      threadId: event.threadId, types: ["provider/error", "system/error"], order: "desc", limit: "5",
+    });
+    for (const row of errors) {
+      if (row.type !== "provider/error" && row.type !== "system/error") continue;
+      const data = row.data as { message?: unknown; error?: unknown };
+      const raw = typeof data.message === "string" ? data.message : typeof data.error === "string" ? data.error : "";
+      const inferred = failoverReasonFromMessage(raw);
+      if (inferred) return inferred;
+    }
+  } catch { /* fall through to null */ }
+  return null;
+}
+
 /** A thread is switchable once no turn or queued start can still change it. */
 export function canSwitchHarness(thread: Pick<RoutingThread, "archivedAt" | "deletedAt" | "environmentId" | "status">) {
   return thread.deletedAt === null && thread.archivedAt === null
@@ -127,8 +157,10 @@ function fallbackProblem(fallback: HarnessSelection | null | undefined, provider
 
 /** Orchestrate one automatic failover. Expected skips and errors are contained; events can fire concurrently. */
 export async function handleTurnFailed(bb: BbPluginApi, event: PluginTurnFailedEvent, deps: HarnessFailoverDeps): Promise<HarnessFailoverOutcome> {
-  const reason = failoverReason(event);
-  if (!reason) return { status: "skipped", reason: "not-failover-eligible" };
+  const initialReason = failoverReason(event);
+  if (!initialReason && (event.errorInfo !== null || event.rateLimits?.kind === "spend-control")) {
+    return { status: "skipped", reason: "not-failover-eligible" };
+  }
   if (deps.inFlight.has(event.threadId)) return { status: "skipped", reason: "already-in-flight" };
   if (deps.store.harnessLink(event.threadId, "next")) return { status: "skipped", reason: "already-continued" };
   deps.inFlight.add(event.threadId);
@@ -137,6 +169,8 @@ export async function handleTurnFailed(bb: BbPluginApi, event: PluginTurnFailedE
     if (!botId) return { status: "skipped", reason: "no-bot" };
     const configured = deps.store.get(botId)?.fallback;
     if (!configured) return { status: "skipped", reason: "no-fallback" };
+    const reason = initialReason ?? await resolveFailoverReason(bb, event);
+    if (!reason) return { status: "skipped", reason: "not-failover-eligible" };
     const source = await bb.sdk.threads.get({ threadId: event.threadId });
     if (source.visibility === "hidden" || !canSwitchHarness(source)) return { status: "skipped", reason: "source-not-switchable" };
     const initialProblem = fallbackProblem(configured, source.providerId);

@@ -30,7 +30,7 @@ export function BotSkillsEditor({ selected, onChange, disabled }: {
   const showSearch = Boolean(skills && skills.length > SEARCH_THRESHOLD);
   return <fieldset disabled={disabled} className="obf-skills-editor">
     <div className="obf-skills-heading">
-      <p className="obf-hint">Choose the skills this bot and its child conversations can read with the bot skills tool.</p>
+      <p className="obf-hint">Choose the skills available to this bot and its child conversations. Leave empty to keep all installed skills.</p>
       <span className="obf-count" aria-label={`${selected.length} of ${MAX_SELECTED_SKILLS} skills selected`}>{selected.length}/{MAX_SELECTED_SKILLS}</span>
     </div>
     {showSearch ? <Input aria-label="Search installed skills" placeholder="Search installed skills" value={query} onChange={(event) => setQuery(event.target.value)} /> : null}
@@ -43,7 +43,7 @@ export function BotSkillsEditor({ selected, onChange, disabled }: {
         return <label key={skill.id} className="obf-check-row obf-skill-row">
           <div>
             <span className="obf-skill-title"><span className="obf-skill-name">{skill.name}</span>{skill.provider ? <span className="obf-skill-provider">{skill.provider}</span> : null}</span>
-            {skill.description ? <span className="obf-check-description">{skill.description}</span> : null}
+            {skill.description ? <span className="obf-check-description" title={skill.description}>{skill.description}</span> : null}
           </div>
           <input type="checkbox" aria-label={`Use ${skill.name}`} checked={active} disabled={!active && selected.length >= MAX_SELECTED_SKILLS}
             onChange={() => onChange(active ? selected.filter((id) => id !== skill.id) : [...selected, skill.id])} />

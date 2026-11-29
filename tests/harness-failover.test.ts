@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadResponse, makeTurnFailedEvent } from "@get-bb/plugin-sdk/testing";
 import { backend, PERSONAL_ID } from "./backend-fixture";
-import { canFailOver, failoverReason } from "../lib/harness-failover";
+import { canFailOver, failoverReason, failoverReasonFromMessage } from "../lib/harness-failover";
 
 const instances: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { await Promise.all(instances.splice(0).map((host) => host.harness.lifecycle.dispose())); });
@@ -22,6 +22,16 @@ describe("failover classification", () => {
     expect(failoverReason(failed({ rateLimits: { kind: "spend-control" } as never }))).toBeNull();
     expect(failoverReason(failed({ errorInfo: null }))).toBeNull();
     expect(failoverReason(failed({ errorInfo: { category: "unauthorized", httpStatusCode: 401, providerCode: null } }))).toBeNull();
+  });
+
+  it("classifies unstructured provider/ACP error messages without errorInfo", () => {
+    expect(failoverReasonFromMessage("HTTP 429 Too Many Requests: rate limit exceeded")).toBe("usage-limit");
+    expect(failoverReasonFromMessage("You have hit your usage limit for this window")).toBe("usage-limit");
+    expect(failoverReasonFromMessage("model_not_found: gpt-x")).toBe("model-removed");
+    expect(failoverReasonFromMessage("503 Service Unavailable: upstream overloaded")).toBe("provider-error");
+    expect(failoverReasonFromMessage("HTTP 401 Unauthorized: invalid API key")).toBeNull();
+    expect(failoverReasonFromMessage("Spend limit reached for workspace")).toBeNull();
+    expect(failoverReasonFromMessage("Syntax error in prompt")).toBeNull();
   });
 });
 
@@ -108,5 +118,32 @@ describe("automatic harness failover", () => {
       await host.harness.lifecycle.dispose();
       instances.splice(instances.indexOf(host), 1);
     }
+  });
+
+  it("falls back to provider/error messages for ACP threads that omit errorInfo", async () => {
+    const { host, source, fallback } = await failoverSetup("acp-devin");
+    const existing = host.turnEvents.get(source.id) ?? [];
+    host.turnEvents.set(source.id, [
+      ...existing,
+      { seq: 11, type: "provider/error", data: { message: "HTTP 429 rate limit exceeded" } } as never,
+    ]);
+    const emitted = await host.harness.behavior.emitThreadEvent("turn.failed", failed({ errorInfo: null }));
+    expect(emitted.errors).toEqual([]);
+    const link = host.store.harnessLink(source.id, "next");
+    expect(link).toMatchObject({ sourceThreadId: source.id, fromProviderId: "acp-devin", providerId: fallback.providerId, reason: "usage-limit" });
+    expect(host.spawnInputs).toHaveLength(1);
+  });
+
+  it("does not fail over ACP threads on auth errors when errorInfo is null", async () => {
+    const { host, source } = await failoverSetup("acp-devin");
+    const existing = host.turnEvents.get(source.id) ?? [];
+    host.turnEvents.set(source.id, [
+      ...existing,
+      { seq: 11, type: "provider/error", data: { message: "HTTP 401 Unauthorized" } } as never,
+    ]);
+    const emitted = await host.harness.behavior.emitThreadEvent("turn.failed", failed({ errorInfo: null }));
+    expect(emitted.errors).toEqual([]);
+    expect(host.spawnInputs).toEqual([]);
+    expect(host.store.harnessLink(source.id, "next")).toBeNull();
   });
 });

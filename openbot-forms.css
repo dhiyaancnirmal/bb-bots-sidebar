@@ -626,7 +626,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.obf-skill-row .obf-check-description { overflow-wrap: anywhere; }
+.obf-skill-row .obf-check-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
 .obf-skill-missing {
   display: flex;
   min-height: 42px;
@@ -842,7 +848,7 @@
   .obf-input, .obf-dialog textarea, .obf-dialog select:not([hidden]) { font-size: 16px; }
   .obf-two-column { grid-template-columns: minmax(0, 1fr); }
   .obf-tabs { width: 100%; }
-  .obf-tab { flex: 1; padding-inline: 8px; }
+  .obf-tab { flex: 1 1 auto; padding-inline: 6px; font-size: 12.5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
