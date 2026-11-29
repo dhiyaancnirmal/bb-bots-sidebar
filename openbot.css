@@ -13,6 +13,7 @@
   --ob-bg-control-hover: light-dark(#f0f0f2, #242424);
   --ob-bg-control-active: light-dark(#e8e8eb, #2a2a2a);
   --ob-bg-agent-active: light-dark(color-mix(in srgb, #141414 10%, var(--ob-bg-sidebar)), #212121);
+  --ob-bg-row-selected: light-dark(color-mix(in srgb, #141414 4%, var(--ob-bg-sidebar)), #212121);
   --ob-hover: light-dark(rgba(20, 20, 20, 0.05), rgba(255, 255, 255, 0.06));
   --ob-border: light-dark(rgba(20, 20, 20, 0.07), rgba(255, 255, 255, 0.035));
   --ob-border-strong: light-dark(rgba(20, 20, 20, 0.1), rgba(255, 255, 255, 0.045));
@@ -204,7 +205,7 @@
   transition: background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease, transform var(--ob-duration-normal) ease;
 }
 .ob-thread-row:hover { background: var(--ob-hover); color: var(--ob-text-primary); }
-.ob-thread-row[aria-current="page"] { background: var(--ob-bg-surface); color: var(--ob-text-primary); }
+.ob-thread-row[aria-current="page"] { background: var(--ob-bg-row-selected); color: var(--ob-text-primary); }
 .ob-thread-row:active { transform: scale(0.99); }
 .ob-thread-icon { display: inline-flex; width: 16px; flex: none; justify-content: center; color: var(--ob-text-muted); }
 .ob-thread-icon svg { width: 14px; height: 14px; }
@@ -241,7 +242,7 @@
   transition: background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease, transform var(--ob-duration-normal) ease;
 }
 .ob-chat-row:hover { background: var(--ob-hover); color: var(--ob-text-primary); }
-.ob-chat-row[aria-current="page"] { background: var(--ob-bg-surface); color: var(--ob-text-primary); }
+.ob-chat-row[aria-current="page"] { background: var(--ob-bg-row-selected); color: var(--ob-text-primary); }
 .ob-chat-row:active { transform: scale(0.99); }
 
 /* ---- Hover conversation card ---- */
