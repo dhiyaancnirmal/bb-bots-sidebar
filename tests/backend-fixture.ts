@@ -21,9 +21,16 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const projects = [...initialProjects];
   const personal = { ...project(PERSONAL_ID), kind: "personal" as const, sources: [] };
   const threads = new Map<string, ReturnType<typeof makeThreadResponse>>();
+  const timelines = new Map<string, unknown[]>();
+  const turnEvents = new Map<string, unknown[]>();
+  const queuedMessages = new Map<string, unknown[]>();
+  const executionOptions = new Map<string, unknown>();
+  const installedPlugins: unknown[] = [];
+  const pluginRpcHandlers = new Map<string, (input: unknown) => unknown>();
   const files = new Map<string, string>();
   const offline = new Set<string>();
   const initialConfigurations: { threadId: string; instructions: string | null; tools: string[] }[] = [];
+  const spawnInputs: { threadId: string; input: unknown[]; permissionMode?: string; providerId?: string; model?: string; reasoningLevel?: string; serviceTier?: string }[] = [];
   const key = (hostId: string | undefined, path: string) => `${hostId}:${path}`;
   const put = (hostId: string, path: string, content: string) => files.set(key(hostId, path), content);
   const get = (hostId: string, path: string) => files.get(key(hostId, path));
@@ -49,17 +56,40 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       },
       write: async () => { throw new Error("Never write bot state to project/execution-host files"); },
     },
+    plugins: {
+      list: async () => ({ plugins: installedPlugins }),
+      callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input?: unknown }) => {
+        const handler = pluginRpcHandlers.get(`${pluginId}/${method}`);
+        if (!handler) throw new Error(`No plugin RPC ${pluginId}/${method}`);
+        return handler(input);
+      },
+    },
     threads: {
       list: async ({ projectId, parentThreadId, archived = false, offset = 0, limit = 100 } = {}) => [...threads.values()].filter((t) => (!projectId || t.projectId === projectId) && (!parentThreadId || t.parentThreadId === parentThreadId) && Boolean(t.archivedAt) === archived).slice(offset, offset + limit),
+      timeline: async ({ threadId }: { threadId: string }) => ({ rows: timelines.get(threadId) ?? [] }),
+      defaultExecutionOptions: async ({ threadId }: { threadId: string }) => executionOptions.get(threadId) ?? { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" },
+      events: {
+        list: async ({ threadId, types, order = "asc", limit = "100" }: { threadId: string; types?: readonly string[]; order?: "asc" | "desc"; limit?: string }) => {
+          const rows = (turnEvents.get(threadId) ?? []) as { type: string; seq: number }[];
+          return rows.filter((row) => !types || types.includes(row.type)).sort((a, b) => order === "desc" ? b.seq - a.seq : a.seq - b.seq).slice(0, Number(limit));
+        },
+      },
+      queuedMessages: {
+        list: async ({ threadId }: { threadId: string }) => queuedMessages.get(threadId) ?? [],
+      },
       get: async ({ threadId }) => { const found = threads.get(threadId); if (!found) throw new Error("Thread missing"); return found; },
       spawn: async (args) => {
         if (failSpawn) throw new Error("Spawn failed");
-        const value = makeThreadResponse({ id: `thread-${++sequence}`, projectId: args.projectId, originPluginId: host.bb.pluginId, parentThreadId: args.parentThreadId ?? null, createdAt: Date.now() });
+        const value = makeThreadResponse({
+          id: `thread-${++sequence}`, projectId: args.projectId, providerId: args.providerId, title: args.title ?? "",
+          originPluginId: host.bb.pluginId, parentThreadId: args.parentThreadId ?? null, createdAt: Date.now(),
+        });
         threads.set(value.id, value);
         const created = await host.harness.behavior.emitThreadEvent("thread.created", { thread: value });
         if (created.errors.length) throw created.errors[0];
         if (!args.sendAt) {
           const blocks = "input" in args ? args.input! : [];
+          spawnInputs.push({ threadId: value.id, input: [...blocks], permissionMode: args.permissionMode, providerId: args.providerId, model: args.model, reasoningLevel: args.reasoningLevel, serviceTier: args.serviceTier });
           await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread: value, project: { id: args.projectId }, input: { blocks, text: "" }, originPluginId: host.bb.pluginId, origin: "plugin" }));
           const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: value.id }, project: { id: args.projectId, kind: args.projectId === PERSONAL_ID ? "personal" : "standard" } }));
           initialConfigurations.push({ threadId: value.id, instructions: config.instructions, tools: config.tools.map((tool) => tool.name) });
@@ -71,7 +101,8 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   await plugin(host.bb);
   let store = createBotStore(host.bb);
   return {
-    projects, threads, files, offline, put, get, initialConfigurations,
+    projects, threads, files, offline, put, get, initialConfigurations, spawnInputs,
+    timelines, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers,
     get bb() { return host.bb; }, get harness() { return host.harness; }, get store() { return store; },
     stateDirectory(botId: string) { return join(dirname(store.databasePath), "state", botId); },
     seedLegacy(value: unknown) { const parsed = value as { id: string }; host.bb.storage.database().prepare("INSERT OR REPLACE INTO bots(id,data) VALUES (?,?)").run(parsed.id, JSON.stringify(value)); },

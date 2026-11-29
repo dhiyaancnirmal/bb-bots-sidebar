@@ -28,7 +28,7 @@ function mount(component: React.ComponentType<never>, props: object, initial: Th
 
 it("registers replacement thread actions and the Info tab surfaces, independent of the thread list", () => {
   expect(app.threadHeaderActions).toEqual([]);
-  expect(app.threadActions.map((entry) => [entry.id, entry.placement ?? "menu"])).toEqual([["thread-bot", "menu"], ["thread-bot-header", "header"]]);
+  expect(app.threadActions.map((entry) => [entry.id, entry.placement ?? "menu"])).toEqual([["thread-bot", "menu"], ["thread-bot-header", "header"], ["harness-switch", "menu"]]);
   expect(app.threadInfoRows.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot", "1_thread"]]);
   expect(app.threadInfoSections.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot-prompt", "0_bot"]]);
 });

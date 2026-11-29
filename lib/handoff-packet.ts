@@ -12,6 +12,58 @@ export const HANDOFF_START = "Continue this conversation in a new harness.";
 export const HANDOFF_END = "--- end previous transcript ---";
 export const CURRENT_MESSAGE_SEPARATOR = "\n\n--- current message ---\n";
 
+const REDACTED = "[REDACTED]";
+const PEM_PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const AUTHORIZATION_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s"'`),;]+/gi;
+const AUTHENTICATION_TOKEN = /\b((?:Bearer|Basic)\s+)(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{12,}(?![A-Za-z0-9._~+/=-])/gi;
+const TOKEN_PATTERN = new RegExp([
+  String.raw`\b(?:sk_live|rk_live|pk_live)_[A-Za-z0-9]{8,}(?![A-Za-z0-9])`,
+  String.raw`\bwhsec_[A-Za-z0-9]{10,}(?![A-Za-z0-9])`,
+  String.raw`\bsk-proj-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])`,
+  String.raw`\bsk-ant-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])`,
+  String.raw`\bsk-(?!proj-|ant-|live_)[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])`,
+  String.raw`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}(?![A-Za-z0-9])`,
+  String.raw`\bgithub_pat_[A-Za-z0-9_]{8,}(?![A-Za-z0-9_])`,
+  String.raw`\bglpat-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])`,
+  String.raw`\bxox[baprs]-[A-Za-z0-9-]{8,}(?![A-Za-z0-9-])`,
+  String.raw`\bAKIA[0-9A-Z]{16}\b`,
+  String.raw`\bAIza[0-9A-Za-z_-]{35}\b`,
+  String.raw`\bnpm_[A-Za-z0-9]{36}\b`,
+].join("|"), "g");
+const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const ENV_KEY = String.raw`[A-Z][A-Z0-9_]*(?:API_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY)[A-Z0-9_]*`;
+const ENV_ASSIGNMENT = new RegExp(String.raw`(^|\n)([ \t]*(?:export[ \t]+)?${ENV_KEY}[ \t]*=[ \t]*)([^\r\n#]+)`, "g");
+
+function placeholderValue(value: string): boolean {
+  const normalized = value.trim().replace(/^['"]|['"]$/g, "").toLowerCase();
+  return normalized.length < 4
+    || /^(?:test|dummy|example|sample|placeholder|password|changeme|change-me|redacted|xxx+)/.test(normalized)
+    || /^your[-_. ]/.test(normalized)
+    || normalized.includes("process.env")
+    || normalized.includes("os.environ")
+    || normalized.startsWith("$")
+    || normalized.startsWith("<")
+    || normalized.startsWith("*");
+}
+
+/** Remove credentials before one harness's transcript is pasted into another harness. */
+export function redactSecrets(text: string): string {
+  let redacted = text.replace(PEM_PRIVATE_KEY, REDACTED);
+  redacted = redacted.replace(AUTHORIZATION_HEADER, `$1${REDACTED}`);
+  redacted = redacted.replace(AUTHENTICATION_TOKEN, `$1${REDACTED}`);
+  redacted = redacted.replace(ENV_ASSIGNMENT, (whole, lineStart: string, prefix: string, rawValue: string) => {
+    const trailing = rawValue.match(/[ \t]*$/)?.[0] ?? "";
+    const value = rawValue.trimEnd();
+    if (!value || placeholderValue(value)) return whole;
+    const quote = value.startsWith('"') && value.endsWith('"') && value.length >= 2 ? '"' : value.startsWith("'") && value.endsWith("'") && value.length >= 2 ? "'" : "";
+    const secret = quote ? value.slice(1, -1) : value;
+    if (!secret || placeholderValue(secret)) return whole;
+    return `${lineStart}${prefix}${quote}${REDACTED}${quote}${trailing}`;
+  });
+  redacted = redacted.replace(TOKEN_PATTERN, REDACTED);
+  return redacted.replace(JWT_PATTERN, REDACTED);
+}
+
 export interface HandoffMessage {
   /** The BB thread the message lives in; a chain of switches spans several. */
   threadId: string;
@@ -55,8 +107,8 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   const key = (m: HandoffMessage) => `${m.threadId}#${m.ref}`;
   const pointer = (m: HandoffMessage) => `bb thread log ${m.threadId} --message ${m.ref}`;
   const render = (m: HandoffMessage) =>
-    `[@thread:${m.threadId}#msg=${m.ref}]\n[${m.createdAt}] ${m.author}:\n${m.text}`;
-  const switchLine = [options.from && `from ${options.from}`, options.to && `to ${options.to}`, options.reason && `(${options.reason})`]
+    `[@thread:${m.threadId}#msg=${m.ref}]\n[${m.createdAt}] ${m.author}:\n${redactSecrets(m.text)}`;
+  const switchLine = [options.from && `from ${redactSecrets(options.from)}`, options.to && `to ${redactSecrets(options.to)}`, options.reason && `(${redactSecrets(options.reason)})`]
     .filter(Boolean).join(" ");
   const header = [
     HANDOFF_START,
@@ -87,7 +139,7 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   let stepSize = 0;
   for (const m of newest) {
     if (!m.steps) continue;
-    const line = excerpt(`[@thread:${m.threadId}#msg=${m.ref}]\n${m.steps}`, Math.min(STEP_EXCERPT, STEPS_CHARACTERS - stepSize), pointer(m));
+    const line = excerpt(`[@thread:${m.threadId}#msg=${m.ref}]\n${redactSecrets(m.steps)}`, Math.min(STEP_EXCERPT, STEPS_CHARACTERS - stepSize), pointer(m));
     if (stepSize + line.length + 2 > STEPS_CHARACTERS) break;
     stepLines.push(line);
     stepSize += line.length + 2;
