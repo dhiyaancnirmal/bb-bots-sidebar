@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePortalScopeProps } from "../lib/portal-scope";
@@ -66,7 +66,33 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<EditorTab>(editing ? target.tab ?? "setup" : "setup");
   const tabsId = useId();
+  const sectionLabelId = useId();
+  const contextDocumentLabelId = useId();
   const tabs = [{ id: "setup", label: "Bot" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }] as const;
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const [tabPill, setTabPill] = useState({ left: 0, width: 0 });
+  useLayoutEffect(() => {
+    const list = tabListRef.current;
+    if (!list) return;
+    const update = () => {
+      const active = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (!active) return;
+      const next = { left: active.offsetLeft, width: active.offsetWidth };
+      setTabPill((current) => current.left === next.left && current.width === next.width ? current : next);
+    };
+    update();
+    const buttons = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    if (observer) {
+      observer.observe(list);
+      buttons.forEach((button) => observer.observe(button));
+    }
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [tab, linkedProjectIds.length]);
   function setProjectRole(projectId: string, next: ProjectRole) {
     const otherOwner = owners.find((owner) => owner.projectId === projectId && owner.botId !== botId);
     if (next === "owner" && otherOwner) return;
@@ -108,72 +134,81 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { saving.current = false; setPending(false); }
   }
   return <Dialog open onOpenChange={(open) => { if (!open) closeEditor(); }}>
-    <DialogContent className="bot-editor-dialog flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
-      <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); } }}>
-        <DialogHeader className="shrink-0 px-4 pt-4 pr-10 pb-3">
+    <DialogContent placement="end" className="bot-editor-dialog obf-editor flex max-h-[calc(100dvh-48px)] flex-col gap-0 overflow-hidden p-0">
+      <form className="obf-editor-form" onSubmit={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); } }}>
+        <DialogHeader className="obf-editor-header">
           <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
           <DialogDescription>An identity, private state, and optional linked projects.</DialogDescription>
         </DialogHeader>
-        <div className="flex shrink-0 items-end gap-3 px-4 pb-3">
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Popover.Root>
-              <Popover.Trigger asChild><button type="button" disabled={pending} className="flex size-14 shrink-0 items-center justify-center rounded-lg hover:bg-state-hover" aria-label="Customize avatar" title="Customize appearance"><BotIcon avatar={avatar} size={48} label="Bot preview" /></button></Popover.Trigger>
-              <Popover.Portal><Popover.Content {...portalScope} aria-label="Bot appearance" align="start" sideOffset={6} className="z-50 max-h-[60vh] w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md">
-                <fieldset disabled={pending}><AvatarAppearance avatar={avatar} onChange={setAvatar} showRandomize={false} /></fieldset>
-              </Popover.Content></Popover.Portal>
-            </Popover.Root>
-            <Tooltip><TooltipTrigger asChild><Button type="button" size="icon" variant="ghost" className="h-6 w-6 shrink-0 text-muted-foreground" disabled={pending} aria-label="Randomize appearance" onClick={() => setAvatar(randomAvatar())}>
-              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="3" width="18" height="18" rx="4" /><g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="1.5" /><circle cx="16" cy="8" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="8" cy="16" r="1.5" /><circle cx="16" cy="16" r="1.5" /></g></svg>
-            </Button></TooltipTrigger><TooltipContent>Randomize appearance</TooltipContent></Tooltip>
+        <div className="obf-editor-scroll">
+          <div className="obf-editor-identity obf-editor-identity-compact">
+            <div className="obf-editor-avatar">
+              <Popover.Root>
+                <Popover.Trigger asChild><button type="button" disabled={pending} className="obf-avatar-trigger" aria-label="Customize avatar" title="Customize appearance"><BotIcon avatar={avatar} size={44} label="Bot preview" /></button></Popover.Trigger>
+                <Popover.Portal><Popover.Content {...portalScope} aria-label="Bot appearance" align="start" sideOffset={6} className="obf-menu z-50 max-h-[60vh] w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md">
+                  <fieldset disabled={pending}><AvatarAppearance avatar={avatar} onChange={setAvatar} showRandomize={false} /></fieldset>
+                </Popover.Content></Popover.Portal>
+              </Popover.Root>
+              <Tooltip><TooltipTrigger asChild><Button type="button" size="icon" variant="ghost" className="obf-avatar-random" disabled={pending} aria-label="Randomize appearance" onClick={() => setAvatar(randomAvatar())}>
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="3" width="18" height="18" rx="4" /><g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="1.5" /><circle cx="16" cy="8" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="8" cy="16" r="1.5" /><circle cx="16" cy="16" r="1.5" /></g></svg>
+              </Button></TooltipTrigger><TooltipContent>Randomize appearance</TooltipContent></Tooltip>
+            </div>
+            <div className="obf-editor-identity-fields obf-two-column">
+              <label className="obf-field"><span className="obf-label">Bot name</span><Input autoFocus value={name} maxLength={120} onChange={(event) => setName(event.target.value)} placeholder="Research bot" /></label>
+              <label className="obf-field"><span className="obf-label">Role</span><Input value={role} maxLength={80} onChange={(event) => setRole(event.target.value)} placeholder="Assistant" /></label>
+            </div>
           </div>
-          <div className="grid min-w-0 flex-1 grid-cols-2 gap-3">
-            <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">Bot name<Input autoFocus className="h-8" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} placeholder="Research bot" /></label>
-            <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">Role<Input className="h-8" value={role} maxLength={80} onChange={(event) => setRole(event.target.value)} placeholder="Assistant" /></label>
+          <div className="obf-editor-tabbar">
+            <div ref={tabListRef} role="tablist" aria-label="Bot settings" className="obf-tabs" onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault(); event.stopPropagation();
+              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+              const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+              const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+              setTab(tabs[next]!.id); buttons[next]?.focus();
+            }}>
+              <span aria-hidden="true" className="obf-tab-pill" style={{ width: tabPill.width, transform: `translateX(${tabPill.left}px)` }} />
+              {tabs.map((entry) => <button key={entry.id} id={`${tabsId}-${entry.id}`} type="button" role="tab" aria-selected={tab === entry.id} aria-controls={`${tabsId}-panel`} tabIndex={tab === entry.id ? 0 : -1} className="obf-tab truncate" onClick={() => setTab(entry.id)}>{entry.label}</button>)}
+            </div>
           </div>
-        </div>
-        <div role="tablist" aria-label="Bot settings" className="flex shrink-0 gap-1 border-b border-border px-4" onKeyDown={(event) => {
-          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-          event.preventDefault(); event.stopPropagation();
-          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-          const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-          setTab(tabs[next]!.id); buttons[next]?.focus();
-        }}>
-          {tabs.map((entry) => <button key={entry.id} id={`${tabsId}-${entry.id}`} type="button" role="tab" aria-selected={tab === entry.id} aria-controls={`${tabsId}-panel`} tabIndex={tab === entry.id ? 0 : -1} className="min-w-0 flex-1 truncate rounded-t px-1.5 py-2 text-[11px] font-medium text-muted-foreground hover:bg-state-hover aria-selected:bg-state-active aria-selected:text-foreground" onClick={() => setTab(entry.id)}>{entry.label}</button>)}
-        </div>
-        <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="bot-editor-panel h-60 min-h-0 overflow-y-auto px-4 py-3">
-          {tab === "setup" ? <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="block space-y-1 text-xs font-medium text-muted-foreground">Section<select className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground" value={sectionDraft !== null ? "__create_section__" : sectionId ?? ""} onChange={(event) => {
-                  if (event.target.value === "__create_section__") setSectionDraft("");
-                  else { setSectionId(event.target.value || null); setSectionDraft(null); }
-                }}><option value="">Main</option>{sectionOptions.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}<option value="__create_section__">Create New…</option></select></label>
-                {sectionDraft !== null ? <div className="space-y-1">
-                  <Input autoFocus className="h-8" aria-label="New section name" value={sectionDraft} maxLength={80} onChange={(event) => setSectionDraft(event.target.value)} />
-                  <div className="flex items-center gap-2"><Button type="button" size="sm" disabled={pending || !sectionDraft.trim()} onClick={() => void createSection()}>Add section</Button><button type="button" aria-label="Cancel section creation" className="text-[11px] text-muted-foreground hover:text-foreground" disabled={pending} onClick={() => setSectionDraft(null)}>Cancel</button></div>
-                </div> : null}
+          <div key={tab} id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="obf-editor-panel" data-motion="">
+            {tab === "setup" ? <div>
+              <div className="obf-two-column">
+                <div className="obf-field">
+                  <span id={sectionLabelId} className="obf-label">Section</span>
+                  <select aria-labelledby={sectionLabelId} value={sectionDraft !== null ? "__create_section__" : sectionId ?? ""} onChange={(event) => {
+                    if (event.target.value === "__create_section__") setSectionDraft("");
+                    else { setSectionId(event.target.value || null); setSectionDraft(null); }
+                  }}><option value="">Main</option>{sectionOptions.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}<option value="__create_section__">Create New…</option></select>
+                  {sectionDraft !== null ? <div className="obf-section-draft">
+                    <Input autoFocus aria-label="New section name" value={sectionDraft} maxLength={80} onChange={(event) => setSectionDraft(event.target.value)} />
+                    <div className="obf-inline-row"><Button type="button" size="sm" disabled={pending || !sectionDraft.trim()} onClick={() => void createSection()}>Add section</Button><Button type="button" size="sm" variant="ghost" aria-label="Cancel section creation" disabled={pending} onClick={() => setSectionDraft(null)}>Cancel</Button></div>
+                  </div> : null}
+                </div>
+                <MachineSelect hosts={hosts} value={hostId} onValueChange={setHostId} disabled={pending} />
               </div>
-              <MachineSelect hosts={hosts} value={hostId} onValueChange={setHostId} disabled={pending} />
-            </div>
-            <p className="text-[11px] text-muted-foreground">State is stored privately in BB. Machine is the default for new conversations.</p>
-            <LaunchPresetEditor value={launchPreset} onChange={setLaunchPreset} hostId={hostId} disabled={pending} />
-          </div> : null}
-          {tab === "context" ? <div className="flex h-full min-h-0 flex-col gap-2">
-            <div className="flex shrink-0 items-center justify-between gap-2">
-              <select aria-label="Context document" className="h-7 min-w-0 rounded border border-input bg-background px-2 text-xs text-foreground" value={stateFile} onChange={(event) => setStateFile(event.target.value as typeof stateFile)}>
-                <option value="SOUL.md">Instructions · SOUL.md</option><option value="MEMORY.md">Memory · MEMORY.md</option><option value="settings.json">Settings · settings.json</option>
-              </select>
-              <span className="text-[10px] text-muted-foreground">{(stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText).length}/{stateFile === "SOUL.md" ? 4096 : stateFile === "MEMORY.md" ? MEMORY_MAX_CHARS : 16384}</span>
-            </div>
-            <textarea aria-label={stateFile} className="min-h-24 w-full flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground" value={stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText} maxLength={stateFile === "SOUL.md" ? 4096 : stateFile === "MEMORY.md" ? undefined : 16384} disabled={pending} spellCheck={stateFile === "SOUL.md"} onKeyDown={(event) => event.stopPropagation()} onKeyUp={(event) => event.stopPropagation()} onChange={(event) => stateFile === "SOUL.md" ? setSoul(event.target.value) : stateFile === "MEMORY.md" ? setMemory(event.target.value) : setSettingsText(event.target.value)} placeholder={stateFile === "SOUL.md" ? "Personality, perspective, and communication style." : undefined} />
-            {stateFile === "MEMORY.md" && memory.length > MEMORY_MAX_CHARS ? <p role="status" className="text-xs text-destructive">Memory exceeds 3000 characters. Shorten it before saving a memory change. Existing text is kept.</p> : null}
-            <p className="shrink-0 text-[10px] text-muted-foreground">Private to this bot. Saved together with the bot; don’t store credentials here.</p>
-          </div> : null}
-          <div hidden={tab !== "projects"}><BotProjectsPanel projects={projects} owners={owners} botNames={botNames} botId={botId} botName={name} hostId={hostId} hosts={hosts} linkedProjectIds={linkedProjectIds} ownedProjectIds={ownedProjectIds} onRoleChange={setProjectRole} onBusyChange={setProjectPending} onDraftChange={setProjectDraft} onCreateProject={onCreateProject} onBrowseProjects={onBrowseProjects} /></div>
+              <p className="obf-hint">State is stored privately in BB. Machine is the default for new conversations.</p>
+              <LaunchPresetEditor value={launchPreset} onChange={setLaunchPreset} hostId={hostId} disabled={pending} />
+            </div> : null}
+            {tab === "context" ? <div className="obf-context-editor">
+              <div className="obf-context-toolbar">
+                <div className="obf-field">
+                  <span id={contextDocumentLabelId} className="obf-label">Context document</span>
+                  <select aria-labelledby={contextDocumentLabelId} value={stateFile} onChange={(event) => setStateFile(event.target.value as typeof stateFile)}>
+                    <option value="SOUL.md">Instructions · SOUL.md</option><option value="MEMORY.md">Memory · MEMORY.md</option><option value="settings.json">Settings · settings.json</option>
+                  </select>
+                </div>
+                <span className="obf-count">{(stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText).length}/{stateFile === "SOUL.md" ? 4096 : stateFile === "MEMORY.md" ? MEMORY_MAX_CHARS : 16384}</span>
+              </div>
+              <textarea aria-label={stateFile} className="obf-context-textarea" value={stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText} maxLength={stateFile === "SOUL.md" ? 4096 : stateFile === "MEMORY.md" ? undefined : 16384} disabled={pending} spellCheck={stateFile === "SOUL.md"} onKeyDown={(event) => event.stopPropagation()} onKeyUp={(event) => event.stopPropagation()} onChange={(event) => stateFile === "SOUL.md" ? setSoul(event.target.value) : stateFile === "MEMORY.md" ? setMemory(event.target.value) : setSettingsText(event.target.value)} placeholder={stateFile === "SOUL.md" ? "Personality, perspective, and communication style." : undefined} />
+              {stateFile === "MEMORY.md" && memory.length > MEMORY_MAX_CHARS ? <p role="status" className="obf-error">Memory exceeds 3000 characters. Shorten it before saving a memory change. Existing text is kept.</p> : null}
+              <p className="obf-hint">Private to this bot. Saved together with the bot; don’t store credentials here.</p>
+            </div> : null}
+            <div hidden={tab !== "projects"}><BotProjectsPanel projects={projects} owners={owners} botNames={botNames} botId={botId} botName={name} hostId={hostId} hosts={hosts} linkedProjectIds={linkedProjectIds} ownedProjectIds={ownedProjectIds} onRoleChange={setProjectRole} onBusyChange={setProjectPending} onDraftChange={setProjectDraft} onCreateProject={onCreateProject} onBrowseProjects={onBrowseProjects} /></div>
+          </div>
         </div>
-        {error ? <p role="alert" className="max-h-20 shrink-0 overflow-y-auto px-4 pb-2 text-xs text-destructive">{error}</p> : null}
-        <DialogFooter className="shrink-0 border-t border-border px-4 py-3"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={pending || projectPending || projectDraft || sectionDraft !== null || !name.trim() || (!editing && !hostId)}>{pending ? "Saving..." : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>
+        {error ? <p role="alert" className="obf-editor-error obf-error">{error}</p> : null}
+        <DialogFooter className="obf-editor-footer"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={pending || projectPending || projectDraft || sectionDraft !== null || !name.trim() || (!editing && !hostId)}>{pending ? "Saving..." : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;

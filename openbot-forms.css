@@ -1,0 +1,769 @@
+/*
+ * OpenBot dialog and form polish for BB's responsive Radix overlays.
+ * The sidebar tokens in openbot.css are reused when a dialog renders inside an
+ * .ob subtree. Portaled dialogs are outside that subtree, so the missing
+ * dialog/control tokens are defined here with BB-scheme fallbacks.
+ */
+.obf-dialog,
+.obf-menu,
+.obf-drawer-panel {
+  --obf-text-primary: var(--ob-text-primary, var(--foreground));
+  --obf-text-secondary: var(--ob-text-secondary, color-mix(in srgb, var(--foreground) 86%, transparent));
+  --obf-text-muted: var(--ob-text-muted, color-mix(in srgb, var(--foreground) 72%, transparent));
+  --obf-text-dim: var(--ob-text-dim, color-mix(in srgb, var(--foreground) 42%, transparent));
+  --obf-text-placeholder: var(--obf-text-muted);
+  --obf-bg-surface: var(--ob-bg-surface, color-mix(in srgb, var(--foreground) 4%, var(--background)));
+  --obf-bg-control: var(--ob-bg-control, var(--background));
+  --obf-bg-control-hover: var(--ob-bg-control-hover, color-mix(in srgb, var(--foreground) 5%, var(--background)));
+  --obf-bg-control-active: var(--ob-bg-control-active, color-mix(in srgb, var(--foreground) 9%, var(--background)));
+  --obf-field-bg: transparent;
+  --obf-hover: var(--ob-hover, color-mix(in srgb, var(--foreground) 5.5%, transparent));
+  --obf-border: var(--ob-border, color-mix(in srgb, var(--foreground) 7%, transparent));
+  --obf-border-strong: color-mix(in srgb, var(--foreground) 55%, transparent);
+  --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 8%, var(--background));
+  --obf-tabs-pill-bg: var(--background);
+  --obf-border-focus: var(--obf-text-muted);
+  --obf-dialog-ring: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --obf-accent: var(--ob-accent, #007cf7);
+  --obf-danger: var(--ob-danger, var(--destructive));
+  --obf-danger-soft: color-mix(in srgb, var(--obf-danger) 16%, transparent);
+  --obf-danger-text: color-mix(in srgb, var(--obf-danger) 72%, var(--obf-text-primary));
+  --obf-primary: var(--foreground);
+  --obf-primary-text: var(--background);
+  --obf-radius-xs: var(--ob-radius-xs, 4px);
+  --obf-radius-sm: var(--ob-radius-sm, 6px);
+  --obf-radius-md: var(--ob-radius-md, 8px);
+  --obf-radius-card: var(--ob-radius-card, 14px);
+  --obf-radius-lg: 12px;
+  --obf-radius-xl: 20px;
+  --obf-radius-pill: 999px;
+  --obf-control-sm: 28px;
+  --obf-control-md: 32px;
+  --obf-control-lg: 36px;
+  --obf-control-field: 38px;
+  --obf-duration-fast: 120ms;
+  --obf-duration-hover: 0ms;
+  --obf-duration-dialog: 100ms;
+  --obf-duration-normal: 160ms;
+  --obf-duration-slow: 200ms;
+  --obf-duration-overlay: 240ms;
+  --obf-ease-out: var(--ob-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "Noto Sans Arabic", sans-serif;
+  color: var(--obf-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.dark .obf-dialog,
+.dark .obf-menu,
+.dark .obf-drawer-panel {
+  --obf-bg-surface: var(--background);
+  --obf-bg-control: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --obf-bg-control-hover: color-mix(in srgb, var(--foreground) 5.5%, var(--background));
+  --obf-bg-control-active: color-mix(in srgb, var(--foreground) 10%, var(--background));
+  --obf-field-bg: rgb(0 0 0 / 0.1);
+  --obf-border: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --obf-border-strong: color-mix(in srgb, var(--foreground) 45%, transparent);
+  --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --obf-tabs-pill-bg: color-mix(in srgb, var(--foreground) 10%, var(--background));
+}
+
+.obf-overlay {
+  background: rgb(20 20 20 / 0.12) !important;
+  backdrop-filter: blur(4px);
+}
+.dark .obf-overlay { background: rgb(0 0 0 / 0.1) !important; }
+
+.obf-dialog {
+  border: 1px solid var(--obf-dialog-ring) !important;
+  border-radius: var(--obf-radius-xl) !important;
+  outline: 0 !important;
+  background: var(--obf-bg-surface) !important;
+  box-shadow: none !important;
+  color: var(--obf-text-primary);
+  gap: 0;
+  padding: 24px;
+}
+
+@media (min-width: 768px) {
+  .obf-dialog[data-state="open"] {
+    animation: obf-dialog-in var(--obf-duration-slow) var(--obf-ease-out) both !important;
+  }
+  .obf-dialog[data-state="closed"] {
+    animation: obf-dialog-out 120ms ease-in both !important;
+  }
+}
+
+@keyframes obf-dialog-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes obf-dialog-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(2px) scale(0.985); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obf-dialog[data-state="open"], .obf-dialog[data-state="closed"] { animation: none !important; }
+}
+
+.obf-drawer-panel {
+  border-color: var(--obf-dialog-ring) !important;
+  border-radius: var(--obf-radius-xl) var(--obf-radius-xl) 0 0 !important;
+  background: var(--obf-bg-surface) !important;
+  box-shadow: 0 -1px 0 var(--obf-dialog-ring);
+}
+
+[data-persistent-drawer-backdrop] {
+  background: color-mix(in srgb, black 30%, transparent) !important;
+  backdrop-filter: blur(2px);
+}
+
+.obf-dialog-mobile {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0 16px max(16px, env(safe-area-inset-bottom));
+}
+
+.obf-close {
+  position: absolute;
+  top: 14px;
+  inset-inline-end: 14px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--obf-radius-sm);
+  background: transparent;
+  color: var(--obf-text-secondary) !important;
+  opacity: 1 !important;
+  cursor: pointer;
+  transition: background-color var(--obf-duration-hover) ease, color var(--obf-duration-hover) ease, transform var(--obf-duration-fast) ease;
+}
+.obf-close:hover { background: var(--obf-hover); color: var(--obf-text-primary) !important; opacity: 1 !important; }
+.obf-close:active { transform: scale(0.94); }
+.obf-close:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus) !important; }
+
+.obf-header {
+  gap: 6px;
+  padding-inline-end: 32px;
+}
+.obf-header > * + * { margin-top: 0; }
+.obf-title {
+  color: var(--obf-text-primary);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  line-height: 22px;
+}
+.obf-description {
+  color: var(--obf-text-muted);
+  font-size: 15px;
+  line-height: 22px;
+}
+.obf-footer {
+  align-items: center;
+  gap: 8px;
+}
+.obf-footer > * + * { margin-inline-start: 0; }
+@media (min-width: 768px) {
+  .obf-dialog > .obf-footer {
+    margin: 18px -24px -24px;
+    border-top: 1px solid var(--obf-dialog-ring);
+    padding: 16px 24px;
+  }
+}
+
+/* OpenBot buttons: 8px radius, dense but quiet, and a brief physical press. */
+.obf-button {
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--obf-radius-md) !important;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 22px;
+  transition: background-color var(--obf-duration-hover) ease, border-color var(--obf-duration-hover) ease, color var(--obf-duration-hover) ease, transform var(--obf-duration-fast) ease !important;
+}
+.obf-button:active:not(:disabled) { transform: scale(0.97); }
+.obf-button:focus-visible { outline: 0 !important; box-shadow: 0 0 0 1px var(--obf-border-focus) !important; }
+.obf-button[data-size="default"] { height: 36px; padding: 0 16px; }
+.obf-button[data-size="sm"] { height: 32px; padding: 0 12px; font-size: 13px; line-height: 18px; }
+.obf-button[data-size="lg"] { height: 40px; padding: 0 20px; }
+.obf-button[data-size="icon"] { width: 36px; height: 36px; padding: 0; }
+.obf-button[data-variant="default"] { background: var(--obf-primary) !important; color: var(--obf-primary-text) !important; }
+.obf-button[data-variant="default"]:hover:not(:disabled) { background: color-mix(in srgb, var(--obf-primary) 82%, transparent) !important; }
+.obf-button[data-variant="ghost"] { background: transparent; color: var(--obf-text-muted) !important; }
+.obf-button[data-variant="ghost"]:hover:not(:disabled) { background: var(--obf-bg-control-hover) !important; color: var(--obf-text-primary) !important; }
+.obf-button[data-variant="outline"] {
+  border-color: var(--obf-border) !important;
+  background: var(--obf-bg-control) !important;
+  color: var(--obf-text-secondary) !important;
+}
+.obf-button[data-variant="secondary"] {
+  border-color: transparent !important;
+  background: var(--obf-bg-control-hover) !important;
+  color: var(--obf-text-primary) !important;
+}
+.obf-button[data-variant="outline"]:hover:not(:disabled) { background: var(--obf-bg-control-hover) !important; color: var(--obf-text-primary) !important; }
+.obf-button[data-variant="secondary"]:hover:not(:disabled) { background: var(--obf-bg-control-active) !important; }
+.obf-button[data-variant="destructive"] { background: var(--obf-danger-soft) !important; color: var(--obf-danger-text) !important; }
+.obf-button[data-variant="destructive"]:hover:not(:disabled) { background: color-mix(in srgb, var(--obf-danger) 24%, transparent) !important; }
+.obf-button:disabled { opacity: 0.42; }
+
+/* OpenBot settings-field anatomy. */
+.obf-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.obf-field + .obf-field, .obf-field + .obf-section, .obf-section + .obf-field { margin-top: 17px; }
+.obf-label {
+  display: block;
+  margin-inline-start: 8px;
+  color: var(--obf-text-secondary);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.obf-hint {
+  margin: 6px 0 0 8px;
+  color: var(--obf-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.obf-error {
+  color: var(--obf-danger-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.obf-input,
+.obf-select-trigger,
+.obf-dialog textarea,
+.obf-dialog select:not([hidden]) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--obf-border-strong) !important;
+  border-radius: var(--obf-radius-md) !important;
+  outline: 0 !important;
+  background: var(--obf-field-bg) !important;
+  color: var(--obf-text-primary) !important;
+  caret-color: var(--obf-text-primary);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 19px;
+  transition: background-color var(--obf-duration-hover) ease, border-color var(--obf-duration-hover) ease, box-shadow var(--obf-duration-hover) ease !important;
+}
+.obf-input, .obf-dialog select:not([hidden]) {
+  height: var(--obf-control-field) !important;
+  padding: 10px 11px !important;
+}
+.obf-select-trigger {
+  min-height: var(--obf-control-field);
+  height: auto !important;
+  padding: 8px 10px !important;
+  box-shadow: none !important;
+}
+.obf-dialog textarea {
+  min-height: 88px;
+  padding: 10px 11px;
+}
+.obf-input::placeholder, .obf-dialog textarea::placeholder { color: var(--obf-text-placeholder) !important; opacity: 1; }
+.obf-input:focus-visible,
+.obf-select-trigger:focus-visible,
+.obf-dialog textarea:focus-visible,
+.obf-dialog select:not([hidden]):focus-visible {
+  border-color: var(--obf-border-focus) !important;
+  box-shadow: none !important;
+}
+
+.obf-input:disabled, .obf-select-trigger:disabled, .obf-dialog textarea:disabled, .obf-dialog select:disabled { cursor: not-allowed; opacity: 0.42; }
+.obf-input[aria-invalid="true"], .obf-select-trigger[aria-invalid="true"], .obf-dialog textarea[aria-invalid="true"], .obf-dialog select[aria-invalid="true"] {
+  border-color: var(--obf-danger) !important;
+}
+
+.obf-dialog select:not([hidden]) {
+  appearance: none;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--obf-text-secondary) 50%),
+    linear-gradient(135deg, var(--obf-text-secondary) 50%, transparent 50%) !important;
+  background-position: calc(100% - 16px) 16px, calc(100% - 11px) 16px !important;
+  background-repeat: no-repeat !important;
+  background-size: 5px 5px, 5px 5px !important;
+  padding-right: 32px !important;
+}
+.obf-dialog select option { background: var(--obf-bg-control); color: var(--obf-text-primary); }
+
+.obf-dialog input[type="checkbox"] {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  appearance: none;
+  border: 0;
+  border-radius: var(--obf-radius-pill);
+  background: var(--obf-bg-control);
+  box-shadow: inset 0 0 0 1px var(--obf-border-strong), 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
+  cursor: pointer;
+  transition: background-color var(--obf-duration-fast) var(--obf-ease-out), box-shadow var(--obf-duration-hover) ease, opacity var(--obf-duration-hover) ease;
+}
+.obf-dialog input[type="checkbox"]::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--obf-radius-pill);
+  background: var(--obf-text-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
+  content: "";
+  transition: transform var(--obf-duration-fast) var(--obf-ease-out), background-color var(--obf-duration-fast) var(--obf-ease-out);
+}
+.obf-dialog input[type="checkbox"]:checked { background: var(--obf-primary); }
+.obf-dialog input[type="checkbox"]:checked::before {
+  background: var(--obf-primary-text);
+  transform: translateX(16px);
+}
+.obf-dialog input[type="checkbox"]:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus); }
+.obf-dialog input[type="checkbox"]:disabled { cursor: not-allowed; opacity: 0.42; }
+
+/* Radix select menu, shaped like OpenBot's frosted menu surfaces. */
+.obf-select-content {
+  border: 1px solid var(--obf-dialog-ring) !important;
+  border-radius: var(--obf-radius-card) !important;
+  background: color-mix(in srgb, var(--popover, var(--background)) 88%, transparent) !important;
+  box-shadow: 0 12px 32px color-mix(in srgb, black 18%, transparent), 0 2px 8px color-mix(in srgb, black 8%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(1.2);
+  color: var(--obf-text-primary) !important;
+  padding: 0 !important;
+}
+.obf-select-viewport { padding: 6px !important; }
+.obf-select-item {
+  min-height: 32px;
+  border-radius: var(--obf-radius-sm) !important;
+  padding: 5px 32px 5px 8px !important;
+  color: var(--obf-text-secondary) !important;
+  font-size: 14px;
+  line-height: 20px;
+}
+.obf-select-item[data-highlighted] { background: var(--obf-hover) !important; color: var(--obf-text-primary) !important; }
+.obf-select-item[data-state="checked"] { color: var(--obf-text-primary) !important; }
+
+/* Bot editor structure: OpenBot settings spacing inside BB's dialog shell. */
+.obf-editor {
+  width: min(460px, calc(100vw - 32px)) !important;
+  padding: 0 !important;
+}
+
+@media (min-width: 768px) {
+  .obf-editor.obf-dialog {
+    position: fixed !important;
+    inset: 0 0 0 auto !important;
+    left: auto !important;
+    top: 0 !important;
+    width: min(360px, 100vw) !important;
+    max-width: 360px !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    transform: none !important;
+    translate: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    border-width: 0 0 0 1px !important;
+    border-radius: 0 !important;
+  }
+  .obf-editor.obf-dialog[data-state="open"] {
+    animation: obf-editor-in var(--obf-duration-slow) var(--obf-ease-out) both !important;
+  }
+  .obf-editor.obf-dialog[data-state="closed"] {
+    animation: obf-editor-out 120ms ease-in both !important;
+  }
+  .obf-editor .obf-two-column {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .obf-editor .obf-two-column > .obf-field + .obf-field { margin-top: 0; }
+}
+
+@keyframes obf-editor-in {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes obf-editor-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(10px); }
+}
+.obf-editor-form { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.obf-editor-header { flex: none; padding: 22px 24px 14px; }
+.obf-editor-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px 24px;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+  scrollbar-width: thin;
+}
+.obf-editor-scroll::-webkit-scrollbar { width: 6px; }
+.obf-editor-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: color-mix(in srgb, var(--foreground) 18%, transparent); }
+.obf-editor-scroll::-webkit-scrollbar-track { background: transparent; }
+.obf-dialog-mobile, .obf-folder-list, .obf-select-viewport { overscroll-behavior: contain; }
+.obf-dialog-mobile::-webkit-scrollbar, .obf-folder-list::-webkit-scrollbar { display: none; }
+.obf-dialog-mobile, .obf-folder-list { scrollbar-width: none; }
+.obf-editor-identity { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 22px; }
+.obf-editor-avatar { position: relative; display: flex; align-items: center; }
+.obf-avatar-trigger {
+  position: relative;
+  display: grid;
+  width: 72px;
+  height: 72px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--obf-radius-pill);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--obf-duration-hover) ease, transform var(--obf-duration-fast) ease;
+}
+.obf-avatar-trigger:hover { background: var(--obf-hover); }
+.obf-avatar-trigger:active { transform: scale(0.96); }
+.obf-avatar-trigger:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus); }
+.obf-avatar-random {
+  position: absolute !important;
+  inset-inline-end: -7px;
+  bottom: -2px;
+  width: 24px !important;
+  height: 24px !important;
+  border: 1px solid var(--obf-dialog-ring) !important;
+  border-radius: var(--obf-radius-pill) !important;
+  background: var(--obf-bg-surface) !important;
+  color: var(--obf-text-muted) !important;
+  box-shadow: 0 1px 4px color-mix(in srgb, black 10%, transparent);
+}
+.obf-avatar-random:hover:not(:disabled) { color: var(--obf-text-primary) !important; background: var(--obf-bg-control-hover) !important; }
+.obf-editor-identity-fields { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+
+.obf-tabs {
+  position: relative;
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 3px;
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-tabs-bar-bg);
+  box-shadow: inset 0 0 0 1px var(--obf-border);
+  padding: 3px;
+}
+.obf-tab-pill {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  z-index: 0;
+  height: var(--obf-control-sm);
+  border-radius: var(--obf-radius-sm);
+  background: var(--obf-tabs-pill-bg);
+  pointer-events: none;
+  transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1), width 250ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, width;
+}
+.obf-tab {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  height: var(--obf-control-sm);
+  border: 0;
+  border-radius: var(--obf-radius-sm);
+  outline: 0;
+  background: transparent;
+  padding: 4px 12px;
+  color: var(--obf-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--obf-duration-normal) var(--obf-ease-out), background-color var(--obf-duration-normal) var(--obf-ease-out);
+}
+.obf-tab:hover { color: var(--obf-text-primary); }
+.obf-tab[aria-selected="true"] { color: var(--obf-text-primary); }
+.obf-tab:focus-visible { box-shadow: 0 0 0 1px var(--obf-border-focus); }
+.obf-editor-tabbar { display: flex; justify-content: center; margin-bottom: 20px; }
+.obf-editor-panel { min-height: 236px; outline: 0; }
+.obf-editor-panel[data-motion] { animation: obf-tab-in 150ms ease-in-out both; }
+@keyframes obf-tab-in { from { opacity: 0; filter: blur(2px); transform: translateY(4px); } to { opacity: 1; filter: blur(0); transform: none; } }
+
+.obf-section {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin-top: 24px;
+  border: 0;
+  padding: 0;
+}
+.obf-section-title {
+  margin: 0 0 0 4px;
+  padding: 0;
+  color: var(--obf-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.obf-inline-row { display: flex; align-items: center; gap: 8px; }
+.obf-two-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.obf-check-row { display: flex; min-height: 28px; align-items: center; justify-content: space-between; gap: 12px; color: var(--obf-text-primary); font-size: 14px; line-height: 20px; }
+.obf-check-row > div { min-width: 0; flex: 1; }
+.obf-check-label { display: block; color: var(--obf-text-primary); font-size: 14px; font-weight: 500; line-height: 20px; }
+.obf-check-description { display: block; margin-top: 1px; color: var(--obf-text-muted); font-size: 13px; line-height: 18px; }
+.obf-row-group {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--obf-border);
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+}
+.obf-row-group > * + * { border-top: 1px solid var(--obf-border); }
+.obf-settings-row {
+  min-height: 42px;
+  margin: 0;
+  padding: 6px 12px;
+}
+.obf-check-row.obf-settings-row { min-height: 48px; }
+.obf-settings-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.obf-settings-row-label {
+  flex: none;
+  color: var(--obf-text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.obf-settings-row-value {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-end;
+}
+.obf-settings-row .obf-picker-field button,
+.obf-settings-row .obf-picker-control {
+  min-height: 32px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  padding-block: 4px !important;
+  padding-inline: 8px 0 !important;
+  color: var(--obf-text-secondary) !important;
+  font-size: 13px !important;
+}
+.obf-settings-row .obf-picker-field button:hover:not(:disabled),
+.obf-settings-row .obf-picker-control:hover:not(:disabled) {
+  color: var(--obf-text-primary) !important;
+}
+
+.obf-editor-error {
+  flex: none;
+  max-height: 72px;
+  overflow-y: auto;
+  margin: 0;
+  border-top: 1px solid var(--obf-border);
+  padding: 10px 24px 0;
+}
+.obf-editor-footer {
+  flex: none;
+  justify-content: flex-end;
+  border-top: 1px solid var(--obf-dialog-ring);
+  padding: 16px 24px;
+}
+.obf-editor-footer .obf-button[data-variant="ghost"] { color: var(--obf-text-secondary) !important; }
+
+
+/* Dialog content rhythm and compact editor identity. */
+.obf-dialog > * + *:not(.obf-close) { margin-top: 18px; }
+.obf-editor-dialog > * + * { margin-top: 0; }
+.obf-editor-identity-compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+.obf-editor-identity-compact .obf-editor-avatar { flex: none; }
+.obf-editor-identity-compact .obf-avatar-trigger {
+  width: 56px;
+  height: 56px;
+}
+.obf-editor-identity-compact .obf-editor-identity-fields { flex: 1; }
+.obf-two-column > .obf-field + .obf-field { margin-top: 0; }
+.obf-section-draft { display: grid; gap: 8px; margin-top: 8px; }
+.obf-choice-detail { display: grid; gap: 12px; }
+.obf-picker-field button,
+.obf-picker-control {
+  width: 100% !important;
+  min-height: var(--obf-control-field) !important;
+  height: auto !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  border: 1px solid var(--obf-border-strong) !important;
+  border-radius: var(--obf-radius-md) !important;
+  background: var(--obf-field-bg) !important;
+  box-shadow: none !important;
+  padding: 8px 11px !important;
+  color: var(--obf-text-primary) !important;
+  font-size: 15px !important;
+  font-weight: 400 !important;
+  line-height: 19px !important;
+  text-align: start !important;
+}
+.obf-picker-field button:focus-visible,
+.obf-picker-control:focus-visible {
+  border-color: var(--obf-border-focus) !important;
+  box-shadow: none !important;
+}
+.obf-picker-field button:disabled { opacity: 0.42; }
+.obf-picker-field svg { flex: none; }
+.obf-context-editor { display: grid; gap: 12px; }
+.obf-project-form { display: grid; gap: 14px; }
+@media (min-width: 768px) {
+  .obf-dialog > .obf-project-form > .obf-project-actions {
+    margin: 4px -24px -24px;
+    border-top: 1px solid var(--obf-dialog-ring);
+    padding: 16px 24px;
+  }
+}
+
+/* The projects panel is rendered by a shared component; these rules only apply inside polished dialogs. */
+.obf-dialog .bot-projects-panel {
+  display: grid;
+  gap: 14px;
+  color: var(--obf-text-primary);
+  font-size: 14px;
+}
+.obf-dialog .bot-projects-panel > .flex:first-child { gap: 8px; }
+.obf-dialog .bot-projects-panel .divide-y {
+  overflow: hidden;
+  border: 1px solid var(--obf-border) !important;
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+}
+.obf-dialog .bot-projects-panel .divide-y > * {
+  min-height: 38px;
+  border-color: var(--obf-border) !important;
+  padding: 5px 8px;
+}
+.obf-dialog .bot-projects-panel .divide-y span,
+.obf-dialog .bot-projects-panel > p,
+.obf-dialog .bot-projects-panel > div.border-dashed {
+  font-size: 13px;
+  line-height: 18px;
+}
+.obf-dialog .bot-projects-panel > div.border-dashed {
+  border-color: var(--obf-border-strong) !important;
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+  padding: 12px;
+}
+.obf-dialog .bot-projects-panel select {
+  width: auto;
+  min-width: 92px;
+  max-width: 128px;
+  flex: none;
+  height: var(--obf-control-md) !important;
+  padding: 4px 27px 4px 9px !important;
+  background-position: calc(100% - 14px) 12px, calc(100% - 9px) 12px !important;
+  font-size: 13px;
+}
+.obf-dialog .bot-projects-panel .divide-y button {
+  border-radius: var(--obf-radius-sm);
+  color: var(--obf-text-muted);
+}
+.obf-dialog .bot-projects-panel .divide-y button:hover,
+.obf-dialog .bot-projects-panel .divide-y button:focus-visible {
+  outline: 0;
+  background: var(--obf-hover);
+  color: var(--obf-text-primary);
+}
+
+/* Context document editor. */
+.obf-context-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 12px; }
+.obf-context-toolbar .obf-field { flex: 1; }
+.obf-count { flex: none; padding-bottom: 9px; color: var(--obf-text-muted); font-size: 13px; font-variant-numeric: tabular-nums; line-height: 18px; }
+.obf-context-textarea {
+  min-height: 220px !important;
+  resize: vertical !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  font-size: 13px !important;
+  line-height: 18px !important;
+}
+
+/* Project creation and browser. */
+.obf-browser-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.obf-browser-nav { display: flex; align-items: center; gap: 6px; }
+.obf-browser-path { min-width: 0; flex: 1; overflow-wrap: anywhere; color: var(--obf-text-muted); font-size: 13px; line-height: 18px; }
+.obf-folder-list {
+  max-height: 180px;
+  min-height: 96px;
+  overflow-y: auto;
+  border: 1px solid var(--obf-border);
+  border-radius: var(--obf-radius-md);
+  background: var(--obf-bg-control);
+  padding: 4px;
+}
+.obf-folder-row {
+  display: block;
+  width: 100%;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: var(--obf-radius-sm);
+  background: transparent;
+  padding: 7px 8px;
+  color: var(--obf-text-secondary);
+  font-size: 14px;
+  line-height: 18px;
+  text-align: start;
+}
+.obf-folder-row:hover, .obf-folder-row:focus-visible { background: var(--obf-hover); color: var(--obf-text-primary); outline: 0; }
+.obf-path-row { display: flex; gap: 8px; align-items: end; }
+.obf-path-row .obf-input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px !important; }
+.obf-path-row .obf-button { flex: none; height: var(--obf-control-field) !important; }
+
+/* Menus and popovers spawned by the editor. */
+.obf-menu {
+  border: 1px solid var(--obf-dialog-ring) !important;
+  border-radius: var(--obf-radius-card) !important;
+  background: color-mix(in srgb, var(--popover, var(--background)) 90%, transparent) !important;
+  color: var(--obf-text-primary) !important;
+  box-shadow: 0 12px 32px color-mix(in srgb, black 18%, transparent), 0 2px 8px color-mix(in srgb, black 8%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+
+@media (max-width: 767px) {
+  .obf-editor.obf-dialog-mobile { padding: 0 16px max(16px, env(safe-area-inset-bottom)) !important; }
+  .obf-editor { width: 100% !important; }
+  .obf-editor-header { padding: 4px 0 12px; }
+  .obf-editor-scroll { padding: 0 0 18px; }
+  .obf-dialog-mobile .obf-footer, .obf-editor-footer { flex-direction: row; justify-content: flex-end; }
+  .obf-dialog-mobile .obf-footer, .obf-dialog-mobile .obf-project-actions { border-top: 1px solid var(--obf-dialog-ring); padding-top: 14px; }
+  .obf-editor-footer { padding: 14px 0 0; }
+  .obf-editor-error { padding-inline: 0; }
+  .obf-input, .obf-dialog textarea, .obf-dialog select:not([hidden]) { font-size: 16px; }
+  .obf-two-column { grid-template-columns: minmax(0, 1fr); }
+  .obf-tabs { width: 100%; }
+  .obf-tab { flex: 1; padding-inline: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obf-dialog[data-state="open"], .obf-dialog[data-state="closed"], .obf-editor.obf-dialog[data-state="open"], .obf-editor.obf-dialog[data-state="closed"] { animation: none !important; }
+  .obf-dialog, .obf-close, .obf-button, .obf-tab, .obf-tab-pill, .obf-editor-panel, .obf-avatar-trigger, .obf-input, .obf-select-trigger, .obf-dialog textarea, .obf-dialog select, .obf-dialog input[type="checkbox"] {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+  .obf-editor-panel[data-motion] { animation: none !important; }
+  .obf-button:active:not(:disabled), .obf-close:active, .obf-avatar-trigger:active { transform: none; }
+}

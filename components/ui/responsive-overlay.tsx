@@ -10,6 +10,7 @@ import {
   preventOverlayTriggerSelection,
 } from "./overlay-trigger.js";
 import { useIsCompactViewport } from "./hooks/use-compact-viewport.js";
+import { usePrefersReducedMotion } from "./hooks/use-media-query.js";
 import { usePortalScopeProps } from "../../lib/portal-scope.js";
 import { cn } from "../../lib/utils.js";
 
@@ -522,8 +523,10 @@ export function PersistentResponsiveDrawerShell({
   const settledStateRef = React.useRef<boolean | null>(null);
   const labelId = React.useId();
   const portalScopeProps = usePortalScopeProps();
-  const transition = `transform ${motionDurationMs}ms ${PERSISTENT_DRAWER_EASING}`;
-  const backdropTransition = `opacity ${motionDurationMs}ms ${PERSISTENT_DRAWER_EASING}`;
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const effectiveMotionDurationMs = prefersReducedMotion ? 0 : motionDurationMs;
+  const transition = `transform ${effectiveMotionDurationMs}ms ${PERSISTENT_DRAWER_EASING}`;
+  const backdropTransition = `opacity ${effectiveMotionDurationMs}ms ${PERSISTENT_DRAWER_EASING}`;
   const onOpenChangeRef = React.useRef(onOpenChange);
   React.useLayoutEffect(() => {
     onOpenChangeRef.current = onOpenChange;
@@ -561,10 +564,10 @@ export function PersistentResponsiveDrawerShell({
     settledStateRef.current = null;
     const timeout = window.setTimeout(
       () => reportSettled(open),
-      motionDurationMs + 50,
+      effectiveMotionDurationMs + 50,
     );
     return () => window.clearTimeout(timeout);
-  }, [motionDurationMs, open, reportSettled]);
+  }, [effectiveMotionDurationMs, open, reportSettled]);
 
   const setDragPosition = React.useCallback(
     (offsetY: number, height: number, animate: boolean) => {
