@@ -8,7 +8,7 @@ import { bot, personalProjectId, thread } from "./fixtures";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 
 const app = await loadPluginApp(() => import("../app"));
-afterEach(async () => { cleanup(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+afterEach(async () => { cleanup(); window.localStorage.clear(); await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 const orion: BotMetadata = { ...bot, id: "orion", name: "Orion", role: "Frontend designer", mainThreadId: null };
 const lyra: BotMetadata = { ...bot, id: "lyra", name: "Lyra", role: "Release manager", mainThreadId: null };
@@ -68,6 +68,63 @@ it("puts a labeled New bot action first in the scroll area and opens the create 
   expect(await slot.findByRole("dialog", { name: "Create bot" })).toBeTruthy();
 });
 
+it("jumps to Inbox, Swarm Board, and Tasks nav panels from compact quick links", async () => {
+  const { slot, onNavigate } = await mount();
+  for (const [name, path] of [["Inbox", "inbox"], ["Swarm", "swarm"], ["Tasks", "tasks"]] as const) {
+    fireEvent.click(slot.getByRole("button", { name }));
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path });
+  }
+  expect(onNavigate).toHaveBeenCalledTimes(3);
+});
+
+it("exposes keyboard-accessible Yoji filter, sort, and group controls backed by the W2A model", async () => {
+  const waiting = rows.map((item) => item.id === "l1" ? { ...item, hasPendingInteraction: true } : item);
+  const { slot } = await mount({ threads: waiting });
+  expect(slot.getByRole("button", { name: "Filter: All" })).toBeTruthy();
+  expect(slot.getByRole("button", { name: "Sort: Manual" })).toBeTruthy();
+  expect(slot.getByRole("button", { name: "Group: Bots" })).toBeTruthy();
+  fireEvent.keyDown(slot.getByRole("button", { name: "Filter: All" }), { key: "ArrowDown" });
+  fireEvent.click(await slot.findByRole("menuitemradio", { name: /Needs you/ }));
+  expect(await slot.findByRole("button", { name: "Filter: Needs you" })).toBeTruthy();
+  expect(slot.queryByRole("button", { name: /^Orion, Frontend designer/ })).toBeNull();
+  expect(slot.getByRole("button", { name: /^Lyra, Release manager/ })).toBeTruthy();
+  expect(window.localStorage.getItem("bots:sidebar-view")).toContain("needs-you");
+});
+
+it("groups items by project through the compact control bar", async () => {
+  const { slot } = await mount();
+  fireEvent.keyDown(slot.getByRole("button", { name: "Group: Bots" }), { key: "ArrowDown" });
+  fireEvent.click(await slot.findByRole("menuitemradio", { name: "Project" }));
+  expect(await slot.findByRole("button", { name: "Group: Project" })).toBeTruthy();
+  expect(slot.getByRole("region", { name: "Synthetic" })).toBeTruthy();
+});
+
+it("shows the project badge, calm Needs you pill, and live crew pulse on bot rows", async () => {
+  const busy = rows.map((item) => {
+    if (item.id === "l1") return { ...item, hasPendingInteraction: true };
+    if (item.id === "l1-child") return { ...item, status: "active" as const, indicator: "runtime" as const };
+    return item;
+  });
+  const { slot } = await mount({ threads: busy, projectOwners: [{ projectId: "project", botId: "lyra" }] });
+  const row = slot.getByRole("button", { name: /^Lyra, Release manager/ });
+  expect(row.querySelector(".ob-project-badge")?.textContent).toBe("Synthetic");
+  expect(row.querySelector(".ob-needs-you")?.textContent).toContain("Needs you");
+  expect(row.querySelector(".ob-crew-pulse")).toBeTruthy();
+  expect(row.querySelector(".agent-row-avatar .bot-avatar")).toBeTruthy();
+});
+
+it("draws nested bot workers on an indented rail with status dot and provider/host hover hint", async () => {
+  const { slot } = await mount();
+  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
+  const disclosure = slot.getByRole("button", { name: "Show 1 child conversation for Plan the empty state" });
+  fireEvent.click(disclosure);
+  const worker = slot.getByRole("button", { name: /^Fork the plan/ });
+  expect(worker.closest(".ob-rail-shell")?.getAttribute("data-depth")).toBe("1");
+  expect(worker.querySelector(".ob-rail-status")).toBeTruthy();
+  expect(worker.getAttribute("title")).toContain("pi");
+  expect(worker.getAttribute("title")).toContain("Local");
+});
+
 it("opens the first-message composer for a bot with no conversation instead of an empty inline list", async () => {
   const empty: BotMetadata = { ...lyra, id: "empty", name: "Empty", role: "Researcher" };
   const { slot } = await mount({ bots: [empty] });
@@ -79,11 +136,12 @@ it("opens the first-message composer for a bot with no conversation instead of a
   expect(slot.queryByRole("button", { name: /Empty’s conversations/ })).toBeNull();
 });
 
-it("keeps bots collapsed by default, shows a chevron only for secondary roots, and never shows child rows", async () => {
+it("keeps bot rails collapsed by default until their explicit chevron", async () => {
   const { slot } = await mount();
   const toggle = slot.getByRole("button", { name: "Show Orion’s conversations" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(slot.queryByRole("button", { name: /Lyra’s conversations/ })).toBeNull();
+  expect(slot.getByRole("button", { name: "Show Lyra’s conversations" }).getAttribute("aria-expanded")).toBe("false");
+  expect(slot.queryByText("Plan the empty state")).toBeNull();
   expect(slot.queryByText("Tidy the settings page")).toBeNull();
   expect(slot.queryByText("Fork the plan")).toBeNull();
   expect(slot.queryByText("Release worker")).toBeNull();
@@ -94,16 +152,15 @@ it("keeps bots collapsed by default, shows a chevron only for secondary roots, a
   expect(toggle.classList.contains("agent-row-new")).toBe(false);
 });
 
-it("expands only secondary bot conversations from the explicit chevron", async () => {
+it("expands the complete bot rail from the explicit chevron without navigating", async () => {
   const { slot } = await mount();
   const before = slot.inspection.navigateCalls.length;
   fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
   expect(slot.inspection.navigateCalls).toHaveLength(before);
   expect(slot.getByRole("button", { name: "Hide Orion’s conversations" }).getAttribute("aria-expanded")).toBe("true");
+  expect(slot.getByRole("button", { name: /^Plan the empty state/ })).toBeTruthy();
   expect(slot.getByRole("button", { name: /^Tidy the settings page/ })).toBeTruthy();
-  expect(slot.queryByText("Plan the empty state")).toBeNull();
   expect(slot.queryByText("Fork the plan")).toBeNull();
-  expect(slot.queryByText("No conversations yet.")).toBeNull();
   expect(slot.queryByRole("button", { name: "New conversation" })).toBeNull();
   fireEvent.click(slot.getByRole("button", { name: /^Tidy the settings page/ }));
   expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
@@ -131,7 +188,7 @@ it("keeps generated thread titles out of bot subtitles and uses owned project na
   const { slot } = await mount({ projectOwners: [{ projectId: "project", botId: "lyra" }] });
   const orionPreview = slot.getByRole("button", { name: /^Orion, Frontend designer/ }).querySelector(".agent-row-preview");
   const lyraPreview = slot.getByRole("button", { name: /^Lyra, Release manager/ }).querySelector(".agent-row-preview");
-  expect(orionPreview?.textContent).toBe("");
+  expect(orionPreview?.textContent).toBe("Personal");
   expect(lyraPreview?.textContent).toBe("Synthetic");
   expect(orionPreview?.textContent).not.toBe("Plan the empty state");
   expect(lyraPreview?.textContent).not.toBe("Draft release notes");
