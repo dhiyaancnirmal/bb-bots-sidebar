@@ -71,19 +71,20 @@ describe("avatar appearance", () => {
     expect(parsed).toEqual({ color: "#8b5cf6", shape: "cercle", expression: "curieux", motion: "calm" });
   });
 
-  it("normalizes invalid persisted values to a valid avatar", () => {
+  it("normalizes missing or invalid persisted values to a valid calm avatar", () => {
+    expect(normalizeAvatar({}).motion).toBe("calm");
     expect(normalizeAvatar({ color: 4, shape: "triangle-up", expression: "meh", motion: "fast" })).toEqual({
       color: AVATAR_AUTOMATIC_COLORS[0], shape: "cercle", expression: "curieux", motion: "calm",
     });
   });
 
-  it("rolls complete valid avatars", () => {
+  it("rolls complete valid avatars with calm motion", () => {
     const values = [0, 0.2, 0.4, 0.6, 0.8, 0.999];
     for (const value of values) {
       const avatar = randomAvatar(() => value);
       expect(AVATAR_SHAPES.map((shape) => shape.id)).toContain(avatar.shape);
       expect(AVATAR_EXPRESSION_IDS).toContain(avatar.expression);
-      expect(AVATAR_MOTION_IDS).toContain(avatar.motion);
+      expect(avatar.motion).toBe("calm");
       expect(AVATAR_AUTOMATIC_COLORS).toContain(avatar.color as never);
       expect(isNeutralPresetColor(avatar.color)).toBe(false);
     }

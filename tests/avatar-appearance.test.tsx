@@ -349,7 +349,7 @@ it("randomizes a full appearance without touching category chrome", () => {
   expect(AVATAR_COLORS).toContain(next.color);
   expect(AVATAR_SHAPES.map((shape) => shape.id)).toContain(next.shape);
   expect(AVATAR_EXPRESSIONS.map((expression) => expression.id)).toContain(next.expression);
-  expect(AVATAR_MOTIONS.map((motion) => motion.id)).toContain(next.motion);
+  expect(next.motion).toBe("calm");
 });
 
 it("does not reroll an existing bot when opening edit or switching tabs", async () => {
@@ -387,7 +387,7 @@ it("rolls a draft once and keeps it while switching editor tabs", async () => {
   };
   expect(AVATAR_SHAPES.map((shape) => shape.id)).toContain(first.shape);
   expect(AVATAR_EXPRESSIONS.map((expression) => expression.id)).toContain(first.expression);
-  expect(AVATAR_MOTIONS.map((motion) => motion.id)).toContain(first.motion);
+  expect(first.motion).toBe("calm");
   expect(AVATAR_COLORS).toContain(first.fill);
   fireEvent.click(within(dialog).getByRole("tab", { name: /Projects/ }));
   fireEvent.click(within(dialog).getByRole("tab", { name: "Bot" }));

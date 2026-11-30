@@ -162,12 +162,12 @@ function pick<T>(items: readonly T[], random: () => number): T {
   return items[index]!;
 }
 
-/** One full roll of color/shape/expression/motion. Caller must lazy-init so drafts stay put. */
+/** One full roll of color/shape/expression. Motion defaults to calm; callers must lazy-init so drafts stay put. */
 export function randomAvatar(random: () => number = Math.random): BotAvatar {
   return {
     color: pick(AVATAR_AUTOMATIC_COLORS, random),
     shape: pick(AVATAR_SHAPES, random).id,
     expression: pick(AVATAR_EXPRESSION_IDS, random),
-    motion: pick(AVATAR_MOTION_IDS, random),
+    motion: "calm",
   };
 }
