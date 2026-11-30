@@ -65,6 +65,18 @@ describe("private bot identities", () => {
     });
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({ sessionOptions });
   });
+
+  it("preserves composer attachment provenance through validation and spawn", async () => {
+    const host = await setup(); const bot = await host.create();
+    const input = [
+      { type: "localImage", path: "attachments/pasted.png", sourceProjectId: "project", hostId: "host-project" },
+      { type: "localFile", path: "attachments/spec.pdf", sourceProjectId: "project", hostId: "host-project" },
+    ];
+    await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: { ...request("project"), input } });
+    const submitted = host.harness.inspection.sdk.callsTo("threads.spawn")[0]![0] as { input: unknown[] };
+    expect(submitted.input.slice(0, input.length)).toEqual(input);
+  });
+
   it.each([
     { type: "existing", hostId: "host-gb300" },
     { type: "new", machineProviderId: "test-machines", inputs: { size: "gpu", options: [true, null, 2] } },

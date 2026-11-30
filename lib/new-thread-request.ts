@@ -9,15 +9,17 @@ const resource = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("project"), label: z.string(), projectId: id }).strict(),
   z.object({ kind: z.literal("section"), label: z.string(), sectionId: id }).strict(),
   z.object({ kind: z.literal("path"), label: z.string(), path: z.string(), entryKind: z.enum(["file", "directory"]), source: z.enum(["workspace", "thread-storage"]) }).strict(),
-  z.object({ kind: z.literal("command"), label: z.string(), name: z.string(), argumentHint: z.string().nullable(), origin: z.enum(["builtin", "project", "user"]), source: z.enum(["command", "skill"]), trigger: z.literal("/") }).strict(),
+  z.object({ kind: z.literal("command"), label: z.string(), name: z.string(), argumentHint: z.string().nullable(), origin: z.enum(["builtin", "project", "user"]), source: z.enum(["command", "skill"]), trigger: z.enum(["/", "$"]) }).strict(),
   z.object({ kind: z.literal("plugin"), label: z.string(), pluginId: id, itemId: id, icon: z.string().nullable().optional() }).strict(),
+  z.object({ kind: z.literal("attachment"), label: z.string(), path: z.string() }).strict(),
 ]);
 const visibility = z.literal("agent-only").optional();
+const mention = z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative(), resource }).strict();
 const input = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("text"), text: z.string(), mentions: z.array(z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative(), resource }).strict()), visibility }).strict(),
-  z.object({ type: z.literal("image"), url: z.string(), visibility }).strict(),
-  z.object({ type: z.literal("localImage"), path: z.string(), visibility }).strict(),
-  z.object({ type: z.literal("localFile"), path: z.string(), mimeType: z.string().optional(), name: z.string().optional(), sizeBytes: z.number().nonnegative().optional(), visibility }).strict(),
+  z.looseObject({ type: z.literal("text"), text: z.string(), mentions: z.array(mention).default([]), visibility }),
+  z.looseObject({ type: z.literal("image"), url: z.string(), visibility }),
+  z.looseObject({ type: z.literal("localImage"), hostId: id.optional(), path: z.string(), sourceProjectId: id.optional(), visibility }),
+  z.looseObject({ type: z.literal("localFile"), hostId: id.optional(), path: z.string(), mimeType: z.string().optional(), name: z.string().optional(), sizeBytes: z.number().nonnegative().optional(), sourceProjectId: id.optional(), visibility }),
 ]);
 const environment = z.discriminatedUnion("type", [
   // Native composers also use environment providers for existing remote
@@ -48,7 +50,7 @@ const environment = z.discriminatedUnion("type", [
   }).strict(),
 ]);
 const source = z.enum(["explicit", "client-preference"]).optional();
-export const newThreadRequestSchema: z.ZodType<NewThreadRequest> = z.object({
+export const newThreadRequestSchema: z.ZodType<NewThreadRequest> = z.looseObject({
   projectId: id, providerId: id, model: z.string(),
   reasoningLevel: z.string().min(1),
   permissionMode: z.enum(["accept-edits", "auto", "full"]),
@@ -56,4 +58,5 @@ export const newThreadRequestSchema: z.ZodType<NewThreadRequest> = z.object({
   sessionOptions: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   executionInputSources: z.object({ providerId: source, model: source, reasoningLevel: source, permissionMode: source, serviceTier: source }).strict(),
   environment, input: z.array(input).min(1), sendAt: z.number().int().nonnegative().optional(),
-}).strict();
+  pluginSubmission: z.object({ pluginId: id, data: z.json() }).strict().optional(),
+});
