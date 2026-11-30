@@ -9,6 +9,8 @@ The runtime plugin ID is `bots-sidebar`; its CLI is `bb bots`.
 
 - Read public bot metadata with `bb bots list --json --limit 50 --offset 0`.
   Listing and @ mentions never send messages or expose private state.
+- Search read-only public community bot listings with
+  `bb bots directory [query] [--category <category>] [--limit 1-50] [--json]`.
 - When the user requests a message, use
   `bb bots message '<bot ID or exact name>' '<message>'`.
   It targets the bot's first ordered conversation and queues while busy.

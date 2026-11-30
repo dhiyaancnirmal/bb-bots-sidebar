@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAvatarColor, normalizeAvatarExpression, normalizeAvatarMotion, normalizeAvatarShape } from "./lib/appearance";
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
+import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
 
 import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR } from "./lib/memory-limit";
 
@@ -18,6 +19,15 @@ const skillIdsSchema = z.array(id.max(512)).max(50).refine((ids) => new Set(ids)
 const botOptions = { fallback: fallbackSchema, skillIds: skillIdsSchema };
 const skillCatalogItem = z.object({ id, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
 export type BotSkill = z.infer<typeof skillCatalogItem>;
+const botDirectoryEntry = z.object({
+  slug: z.string().min(1).max(200), name: z.string().min(1).max(200), author: z.string().min(1).max(160),
+  category: z.string().min(1).max(80), description: z.string().max(1000), url: z.string().min(1).max(500),
+  adds: z.number().int().nonnegative(),
+}).strict();
+const botDirectorySearchInput = z.object({
+  query: z.string().trim().max(200).optional(), category: z.string().trim().max(80).optional(),
+  limit: z.number().int().min(1).max(BOT_DIRECTORY_MAX_LIMIT).optional(),
+}).strict();
 export const avatarSchema = z.object({
   color: z.preprocess(normalizeAvatarColor, z.string().regex(/^#[0-9a-fA-F]{6}$/)),
   shape: z.preprocess(normalizeAvatarShape, z.enum(AVATAR_SHAPE_IDS)),
@@ -131,6 +141,7 @@ export const workflowRunSchema = z.object({
 
 export const rpcContract = defineRpcContract({
   bot_skill_catalog: { input: z.null(), output: z.array(skillCatalogItem) },
+  bot_directory_search: { input: botDirectorySearchInput, output: z.array(botDirectoryEntry) },
   harness_context: {
     input: z.object({ threadId: id }).strict(),
     output: z.object({

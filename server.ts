@@ -24,6 +24,7 @@ import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
 import { createCompletion } from "./lib/completion-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
+import { createBotDirectorySearcher } from "./lib/bot-directory";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -70,6 +71,7 @@ export default async function plugin(bb: BbPluginApi) {
   // Late-bound: workflow events reopen completions; completion asks for live runs.
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners);
+  const botDirectory = createBotDirectorySearcher();
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -442,11 +444,12 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
     bot_skill_catalog: async () => botSkillCatalog(bb.sdk.skills, await personalProjectId()),
+    bot_directory_search: async (input) => (await botDirectory.search(input)).entries,
     project_browse: ({ hostId, path }) => browseProjectDirectory(bb, { hostId, path }),
     project_create: (input) => serial("project-create", () => serial(`project-create:${input.requestId}`, () => createWorkProject(bb, store, input))),
     workflow_runs: async () => ({ runs: await workflowRuns.list() }),

@@ -4,9 +4,11 @@ import type { BotStore } from "./bot-store";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
+import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
 bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]
+bb bots directory [query] [--category <category>] [--limit 1-50] [--json]
 
 Messages go to the bot's first conversation by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
@@ -16,13 +18,17 @@ List output contains public bot metadata, never private state.`;
 const MESSAGE_MAX_CHARS = 12000;
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const printable = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+const excerpt = (value: string, length = 140) => {
+  const clean = printable(value);
+  return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
+};
 
-type Options = { command: "list" | "message"; json: boolean; limit: number; offset: number; threadId?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message") throw new Error(`Unknown command: ${command}\n${USAGE}`);
-  const options: Options = { command, json: false, limit: 50, offset: 0, positional: [] };
+  if (command !== "list" && command !== "message" && command !== "directory") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -32,19 +38,22 @@ function parse(argv: string[]): Options | null {
     if (seen.has(arg)) throw new Error(`Repeated option: ${arg}`);
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
-    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread"))) throw new Error(`Unknown option: ${arg}`);
+    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
     if (arg === "--thread") options.threadId = value;
+    else if (arg === "--category") options.category = value;
     else {
       if (!/^\d+$/.test(value)) throw new Error(`${arg} must be an integer`);
       const number = Number(value);
-      if (!Number.isSafeInteger(number) || (arg === "--limit" && (number < 1 || number > 100))) throw new Error(`${arg} is outside the allowed range`);
+      const limitMaximum = command === "directory" ? BOT_DIRECTORY_MAX_LIMIT : 100;
+      if (!Number.isSafeInteger(number) || (arg === "--limit" && (number < 1 || number > limitMaximum))) throw new Error(`${arg} is outside the allowed range`);
       if (arg === "--limit") options.limit = number; else options.offset = number;
     }
   }
   if (command === "list" && options.positional.length) throw new Error(`Unexpected list arguments\n${USAGE}`);
   if (command === "message" && options.positional.length !== 2) throw new Error(`Supply one bot and one quoted message\n${USAGE}`);
+  if (command === "directory" && options.positional.length > 1) throw new Error(`Supply at most one directory query; quote queries containing spaces\n${USAGE}`);
   return options;
 }
 
@@ -81,12 +90,13 @@ export function frameBotMessage(sender: Sender, message: string): string {
 }
 
 // The default recipient is the sidebar's first conversation that is not completed.
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord> = () => new Map()) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher) {
   bb.cli.register({
-    name: "bots", summary: "List bots and send attributed asynchronous messages to their conversations",
+    name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
       { name: "list", summary: "List bot IDs, activity, visibility, and owned/joined project names without private state", usage: "bb bots list [--json] [--limit 1-100] [--offset N]" },
       { name: "message", summary: "Message a bot's first conversation, or reply to one of its conversations; queues while busy", usage: "bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]" },
+      { name: "directory", summary: "Search read-only public community bot listings from grok-bot.directory", usage: "bb bots directory [query] [--category <category>] [--limit 1-50] [--json]" },
     ],
     async run(argv, ctx) {
       try {
@@ -115,6 +125,23 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             ...(nextOffset !== null ? [`More bots: bb bots list --offset ${nextOffset} --limit ${options.limit}`] : []),
             `${bots.length} shown; ${all.length} total.`,
             'Message: bb bots message <bot-id> "Your message"',
+          ].join("\n") };
+        }
+        if (options.command === "directory") {
+          ctx.signal?.throwIfAborted();
+          const query = options.positional[0];
+          const result = await directory.search({
+            ...(query ? { query } : {}),
+            ...(options.category ? { category: options.category } : {}),
+            limit: options.limit,
+          });
+          ctx.signal?.throwIfAborted();
+          const value = { entries: result.entries, total: result.total, query: query ?? null, category: options.category ?? null, source: BOT_DIRECTORY_URL, readOnly: true, cacheTtlMs: BOT_DIRECTORY_CACHE_TTL_MS };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
+            "SLUG\tNAME\tAUTHOR\tCATEGORY\tADDS\tURL\tDESCRIPTION",
+            ...result.entries.map((entry) => [entry.slug, printable(entry.name), printable(entry.author), entry.category, String(entry.adds), entry.url, excerpt(entry.description)].join("\t")),
+            `${result.entries.length} shown; ${result.total} matching public listings.`,
+            `Source: ${BOT_DIRECTORY_URL} (read-only; cached up to ${Math.round(BOT_DIRECTORY_CACHE_TTL_MS / 60000)} minutes)`,
           ].join("\n") };
         }
         const [selector, raw] = options.positional as [string, string];
