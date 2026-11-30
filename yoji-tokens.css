@@ -1,0 +1,631 @@
+/*
+ * Yoji operational-surface adaptation layer.
+ *
+ * These variables are deliberately scoped to .yoji/.yoji-scope. They borrow
+ * Yoji's relationships (small surface steps, 8/12/16% borders, dense rows,
+ * utilitarian bezier motion) while resolving through BB and the OpenBot port's
+ * semantic variables wherever those exist. They never replace BB/OpenBot's
+ * global accent, surfaces, spacing, or bot identity tokens.
+ */
+.yoji,
+.yoji-scope {
+  /* Surfaces: BB/shadcn first, OpenBot fallbacks second, quiet neutrals last. */
+  --yoji-bg: var(--background, light-dark(#f5f5f4, #1a1a1a));
+  --yoji-panel: var(--sidebar-background, var(--card, light-dark(#fcfcfb, #212121)));
+  --yoji-card: var(--card, var(--popover, light-dark(#ffffff, #242424)));
+  --yoji-card-hover: var(--ob-bg-control-hover, light-dark(#f0f0f2, #2a2a2a));
+  --yoji-popover: var(--popover, light-dark(#ffffff, #242424));
+  --yoji-well: color-mix(in srgb, var(--yoji-text) 3.5%, var(--yoji-bg));
+
+  /* Text and icons. */
+  --yoji-text: var(--foreground, light-dark(#141414, #ffffff));
+  --yoji-text-2: var(--ob-text-secondary, var(--muted-foreground, light-dark(#3a3a3c, #dcdcdc)));
+  --yoji-text-3: var(--ob-text-readable, light-dark(#606065, rgb(255 255 255 / 52%)));
+  --yoji-text-dim: var(--ob-text-dim, light-dark(#8e8e93, #6a6a6a));
+  --yoji-icon: var(--muted-foreground, light-dark(#6b6b70, #979797));
+
+  /* Yoji's border and selection relationships, resolved against theme ink. */
+  --yoji-b1: color-mix(in srgb, var(--yoji-text) 8%, transparent);
+  --yoji-b2: color-mix(in srgb, var(--yoji-text) 12%, transparent);
+  --yoji-b3: color-mix(in srgb, var(--yoji-text) 16%, transparent);
+  --yoji-section: color-mix(in srgb, var(--yoji-text) 3.5%, transparent);
+  --yoji-section-hover: color-mix(in srgb, var(--yoji-text) 8%, transparent);
+  --yoji-section-active: color-mix(in srgb, var(--yoji-text) 11%, transparent);
+  --yoji-row-hover: color-mix(in srgb, var(--yoji-text) 2.5%, transparent);
+  --yoji-selected: color-mix(in srgb, var(--yoji-text) 6%, transparent);
+  --yoji-focus: color-mix(in srgb, var(--yoji-text) 20%, transparent);
+
+  /* OpenBot/BB product accent remains authoritative for ordinary actions. */
+  --yoji-accent: var(--primary, var(--ob-accent, light-dark(#0064c8, #42a0ff)));
+  --yoji-accent-text: var(--ob-accent-text, var(--primary, light-dark(#0064c8, #42a0ff)));
+  --yoji-on-accent: var(--primary-foreground, #ffffff);
+  --yoji-accent-soft: color-mix(in oklab, var(--yoji-accent) 16%, transparent);
+
+  /* Scoped Captain/decision urgency accent. It is intentionally not --accent. */
+  --yoji-decision-accent: light-dark(#b32fb4, #ff6fff);
+  --yoji-decision-accent-fill: #e44de4;
+  --yoji-decision-on-accent: #ffffff;
+  --yoji-decision-accent-soft: color-mix(in oklab, var(--yoji-decision-accent) 16%, transparent);
+  --yoji-needs-you: color-mix(in oklab, var(--yoji-decision-accent) 9%, var(--yoji-section));
+
+  /* Status hues map to host theme status tokens before the design fallbacks. */
+  --yoji-success: var(--success, var(--ob-success, light-dark(#1fa85a, #31cf76)));
+  --yoji-warning: var(--warning, var(--ob-warning, light-dark(#f08a00, #ff9412)));
+  --yoji-danger: var(--destructive, var(--ob-danger, light-dark(#e8222d, #fd2f3b)));
+  --yoji-info: var(--info, var(--yoji-accent-text));
+  --yoji-purple: light-dark(#8b5cf6, #a78bfa);
+  --yoji-status-neutral: var(--yoji-text-dim);
+
+  /* Dense Yoji geometry. There is intentionally no spacing scale here. */
+  --yoji-row-h: 30px;
+  --yoji-row-gap: 1px;
+  --yoji-row-padding-x: 8px;
+  --yoji-row-icon: 16px;
+  --yoji-task-row-h: 40px;
+  --yoji-task-row-compact-h: 33px;
+  --yoji-document-row-h: 52px;
+  --yoji-pill-h: 22px;
+  --yoji-badge-min: 16px;
+  --yoji-status-dot: 6px;
+  --yoji-empty-icon: 36px;
+
+  /* Component-specific radii, not a flattened global radius. */
+  --yoji-radius-control: 7px;
+  --yoji-radius-row: 7px;
+  --yoji-radius-input: 8px;
+  --yoji-radius-card: 12px;
+  --yoji-radius-popover: 11px;
+  --yoji-radius-settled: 14px;
+  --yoji-radius-empty-icon: 10px;
+  --yoji-radius-thumb: 9px;
+  --yoji-radius-pill: 999px;
+  --yoji-radius-meta-pill: 11px;
+
+  /* Typography follows the host stacks; only operational sizes are tokenized. */
+  --yoji-font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "Noto Sans Arabic", sans-serif;
+  --yoji-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --yoji-text-kind: 11.5px;
+  --yoji-text-meta: 11.5px;
+  --yoji-text-caption: 12px;
+  --yoji-text-summary: 12.5px;
+  --yoji-text-body: 13px;
+  --yoji-text-detail: 14px;
+  --yoji-weight-body: 450;
+  --yoji-weight-label: 500;
+  --yoji-weight-title: 550;
+  --yoji-weight-kind: 600;
+  --yoji-weight-badge: 650;
+
+  /* Small layered elevation and inset highlights. */
+  --yoji-highlight: inset 0 1px color-mix(in srgb, var(--yoji-text) 5%, transparent);
+  --yoji-shadow-card: 0 1px 2px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 18%));
+  --yoji-shadow-lift: 0 6px 18px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 35%));
+  --yoji-shadow-popover:
+    0 16px 40px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 38%)),
+    0 3px 8px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 18%)),
+    0 1px 1px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 13%));
+
+  /* Keyboard focus variants: inset hairline, round ring, and ring past a gap. */
+  --yoji-focus-ring-inset: inset 0 0 0 1px var(--yoji-focus);
+  --yoji-focus-ring-round: 0 0 0 2px var(--yoji-focus);
+  --yoji-focus-ring-gap:
+    0 0 0 2px var(--yoji-popover),
+    0 0 0 4px var(--yoji-focus);
+
+  /* Utility motion scale copied as relationships, not as a global replacement. */
+  --yoji-duration-instant: 100ms;
+  --yoji-duration-fast: 150ms;
+  --yoji-duration-base: 200ms;
+  --yoji-duration-slow: 250ms;
+  --yoji-duration-long: 600ms;
+  --yoji-duration-highlight: 1200ms;
+  --yoji-ease-standard: cubic-bezier(0.35, 0.67, 0.04, 0.98);
+  --yoji-ease-enter: cubic-bezier(0.23, 1, 0.32, 1);
+  --yoji-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --yoji-reduced-fade-duration: 150ms;
+
+  /* Card-to-settled-pill spring: mass 1, stiffness 500, damping 38 over 400ms. */
+  --yoji-decision-morph-duration: 400ms;
+  --yoji-decision-morph-ease: linear(0, 0.022, 0.0776, 0.1538, 0.241, 0.332, 0.422, 0.5074, 0.5863, 0.6573, 0.7201, 0.7746, 0.8213, 0.8606, 0.8932, 0.92, 0.9416, 0.9588, 0.9722, 0.9826, 0.9904, 0.9961, 1.0002, 1.003, 1.0048, 1.0058, 1.0063, 1.0063, 1.0061, 1.0057, 1.0052, 1.0046, 1.004, 1.0035, 1.0029, 1.0025, 1.002, 1.0016, 1.0013, 1.001, 1);
+
+  /* Loading/empty state materials. */
+  --yoji-skeleton-base: var(--yoji-section);
+  --yoji-skeleton-shine: color-mix(in srgb, var(--yoji-text) 11%, transparent);
+  --yoji-skeleton-duration: 1400ms;
+
+  font-family: var(--yoji-font-sans);
+  color: var(--yoji-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+:where(.yoji, .yoji-scope) button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+:where(.yoji, .yoji-scope) input { font: inherit; }
+
+/* Keyboard/modal focus hooks. Browsers gate these with :focus-visible. */
+.yoji [data-yoji-focus-ring="inset"]:focus-visible,
+.yoji-scope [data-yoji-focus-ring="inset"]:focus-visible,
+[data-yoji-focus-ring="inset"].yoji:focus-visible {
+  outline: none;
+  box-shadow: var(--yoji-focus-ring-inset);
+}
+.yoji [data-yoji-focus-ring="round"]:focus-visible,
+.yoji-scope [data-yoji-focus-ring="round"]:focus-visible,
+[data-yoji-focus-ring="round"].yoji:focus-visible {
+  outline: none;
+  box-shadow: var(--yoji-focus-ring-round);
+}
+.yoji [data-yoji-focus-ring="gap"]:focus-visible,
+.yoji-scope [data-yoji-focus-ring="gap"]:focus-visible,
+[data-yoji-focus-ring="gap"].yoji:focus-visible {
+  outline: none;
+  box-shadow: var(--yoji-focus-ring-gap);
+}
+
+/* Dense operational row. */
+.yoji-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--yoji-row-h);
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--yoji-radius-row);
+  padding: 0 var(--yoji-row-padding-x);
+  color: var(--yoji-text-2);
+  font-size: var(--yoji-text-body);
+  font-weight: var(--yoji-weight-label);
+  line-height: 18px;
+  text-align: start;
+  text-decoration: none;
+  transition:
+    background-color var(--yoji-duration-instant) var(--yoji-ease-standard),
+    color var(--yoji-duration-instant) var(--yoji-ease-standard),
+    box-shadow var(--yoji-duration-fast) var(--yoji-ease-enter);
+}
+.yoji-row[data-density="compact"] { min-height: var(--yoji-task-row-compact-h); }
+.yoji-row[data-density="task"] { min-height: var(--yoji-task-row-h); padding-inline: 24px; }
+.yoji-row[data-density="document"] { min-height: var(--yoji-document-row-h); }
+.yoji-row[data-disabled="true"] { color: var(--yoji-text-dim); opacity: 0.62; }
+.yoji-row[data-selected="true"] {
+  background: var(--yoji-selected);
+  color: var(--yoji-text);
+  box-shadow: inset 2px 0 0 var(--yoji-accent-text);
+}
+.yoji-row[data-active="true"] { background: var(--yoji-section-active); color: var(--yoji-text); }
+.yoji .yoji-row[data-selected="true"][data-yoji-focus-ring="inset"]:focus-visible,
+.yoji-scope .yoji-row[data-selected="true"][data-yoji-focus-ring="inset"]:focus-visible {
+  box-shadow: var(--yoji-focus-ring-inset), inset 2px 0 0 var(--yoji-accent-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .yoji-row:not([data-disabled="true"]):hover { background: var(--yoji-row-hover); color: var(--yoji-text); }
+  .yoji-row[data-selected="true"]:hover { background: var(--yoji-selected); }
+}
+.yoji-row-leading,
+.yoji-row-trailing { display: inline-flex; flex: none; align-items: center; color: var(--yoji-icon); }
+.yoji-row-leading { width: var(--yoji-row-icon); justify-content: center; }
+.yoji-row-content { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yoji-row-secondary { color: var(--yoji-text-dim); font-size: var(--yoji-text-caption); font-weight: 400; }
+
+/* Status dots, pills, badges, and project/machine metadata. */
+.yoji-status-dot {
+  display: inline-block;
+  width: var(--yoji-status-dot);
+  height: var(--yoji-status-dot);
+  flex: none;
+  border-radius: var(--yoji-radius-pill);
+  background: var(--yoji-status-neutral);
+}
+.yoji-status-dot[data-size="large"], .yoji-status-dot[data-status="unread"] { width: 8px; height: 8px; }
+.yoji-status-dot[data-status="working"] { background: var(--yoji-info); }
+.yoji-status-dot[data-status="waiting"] { background: var(--yoji-warning); }
+.yoji-status-dot[data-status="error"], .yoji-status-dot[data-status="failed"] { background: var(--yoji-danger); }
+.yoji-status-dot[data-status="success"], .yoji-status-dot[data-status="done"] { background: var(--yoji-success); }
+.yoji-status-dot[data-status="unread"] { background: var(--yoji-accent-text); }
+.yoji-status-dot[data-status="decision"] { background: var(--yoji-decision-accent); }
+.yoji-status-dot[data-status="idle"] { background: var(--yoji-status-neutral); }
+
+.yoji-pill {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--yoji-pill-h);
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--yoji-b1);
+  border-radius: var(--yoji-radius-meta-pill);
+  padding: 0 8px;
+  background: var(--yoji-section);
+  color: var(--yoji-text-2);
+  font-size: var(--yoji-text-caption);
+  font-weight: var(--yoji-weight-label);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.yoji-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.yoji-pill svg { width: 12px; height: 12px; flex: none; }
+.yoji-status-pill[data-status="working"] { color: var(--yoji-info); }
+.yoji-status-pill[data-status="waiting"] { color: var(--yoji-warning); }
+.yoji-status-pill[data-status="error"], .yoji-status-pill[data-status="failed"] { color: var(--yoji-danger); }
+.yoji-status-pill[data-status="success"], .yoji-status-pill[data-status="done"] { color: var(--yoji-success); }
+.yoji-status-pill[data-status="decision"] { color: var(--yoji-decision-accent); }
+.yoji-project-color {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--yoji-project-color, var(--yoji-accent-text));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--yoji-text) 12%, transparent);
+}
+.yoji-machine-pill svg { width: 12px; height: 12px; }
+.yoji-badge {
+  display: inline-flex;
+  min-width: var(--yoji-badge-min);
+  height: var(--yoji-badge-min);
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  padding: 0 4px;
+  background: var(--yoji-decision-accent-fill);
+  color: var(--yoji-decision-on-accent);
+  font-size: 10px;
+  font-weight: var(--yoji-weight-badge);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quiet section headings. */
+.yoji-section-heading {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  color: var(--yoji-text-3);
+}
+.yoji-section-heading-title {
+  min-width: 0;
+  margin: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--yoji-text-caption);
+  font-weight: var(--yoji-weight-label);
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.yoji-section-heading-count {
+  flex: none;
+  color: var(--yoji-text-dim);
+  font-size: var(--yoji-text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.yoji-section-heading-action { display: inline-flex; flex: none; align-items: center; }
+
+/* Generic operational card shell. */
+.yoji-card {
+  border: 1px solid var(--yoji-b1);
+  border-radius: var(--yoji-radius-card);
+  background: var(--yoji-card);
+  box-shadow: var(--yoji-highlight), var(--yoji-shadow-card);
+  color: var(--yoji-text);
+}
+.yoji-card[data-padding="compact"] { padding: 8px 10px; }
+.yoji-card[data-padding="default"] { padding: 11px 14px 12px; }
+.yoji-card[data-padding="spacious"] { padding: 16px; }
+.yoji-card[data-selected="true"] { border-color: var(--yoji-b3); }
+.yoji-card[data-interactive="true"] {
+  transition:
+    background-color var(--yoji-duration-instant) var(--yoji-ease-standard),
+    border-color var(--yoji-duration-fast) var(--yoji-ease-enter),
+    box-shadow var(--yoji-duration-fast) var(--yoji-ease-enter);
+}
+@media (hover: hover) and (pointer: fine) {
+  .yoji-card[data-interactive="true"]:hover { background: var(--yoji-card-hover); }
+}
+
+/* Empty state: centered muted icon well, title, body, optional action. */
+.yoji-empty-state {
+  display: flex;
+  min-height: 180px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 32px 24px;
+  color: var(--yoji-text-2);
+  text-align: center;
+}
+.yoji-empty-icon {
+  display: inline-flex;
+  width: var(--yoji-empty-icon);
+  height: var(--yoji-empty-icon);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--yoji-radius-empty-icon);
+  background: var(--yoji-section);
+  color: var(--yoji-icon);
+}
+.yoji-empty-icon svg { width: 18px; height: 18px; }
+.yoji-empty-title {
+  margin: 4px 0 0;
+  color: var(--yoji-text);
+  font-size: var(--yoji-text-detail);
+  font-weight: 560;
+  line-height: 20px;
+}
+.yoji-empty-description {
+  max-width: 420px;
+  margin: 0;
+  color: var(--yoji-text-3);
+  font-size: var(--yoji-text-body);
+  line-height: 1.45;
+}
+.yoji-empty-action { margin-top: 7px; }
+
+/* Skeleton rows shimmer base → shine → base over 1.4s. */
+.yoji-skeleton-rows {
+  display: grid;
+  gap: var(--yoji-row-gap);
+  padding: 4px 0;
+}
+.yoji-skeleton-row {
+  display: flex;
+  min-height: var(--yoji-row-h);
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--yoji-radius-row);
+  padding: 0 var(--yoji-row-padding-x);
+}
+.yoji-skeleton-row[data-density="task"] { min-height: var(--yoji-task-row-h); padding-inline: 24px; }
+.yoji-skeleton-row[data-density="compact"] { min-height: var(--yoji-task-row-compact-h); }
+.yoji-skeleton-row[data-density="document"] { min-height: var(--yoji-document-row-h); }
+.yoji-skeleton-piece {
+  display: block;
+  border-radius: var(--yoji-radius-control);
+  background: linear-gradient(90deg, var(--yoji-skeleton-base), var(--yoji-skeleton-shine), var(--yoji-skeleton-base));
+  background-size: 200% 100%;
+  animation: yoji-skeleton-shimmer var(--yoji-skeleton-duration) linear infinite;
+}
+.yoji-skeleton-avatar { width: 20px; height: 20px; flex: none; border-radius: 6px; }
+.yoji-skeleton-lines { display: grid; min-width: 0; flex: 1; gap: 5px; }
+.yoji-skeleton-title { width: var(--yoji-skeleton-title-width, 58%); height: 9px; }
+.yoji-skeleton-subtitle { width: var(--yoji-skeleton-subtitle-width, 34%); height: 7px; opacity: 0.72; }
+@keyframes yoji-skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+/* Decision/ship card anatomy. */
+.yoji-decision-card {
+  display: grid;
+  width: 100%;
+  max-width: 560px;
+  gap: 2px;
+  border: 1px solid var(--yoji-b1);
+  border-radius: var(--yoji-radius-card);
+  padding: 11px 14px 12px;
+  background: var(--yoji-card);
+  box-shadow: var(--yoji-highlight), var(--yoji-shadow-card);
+  color: var(--yoji-text);
+  font-size: var(--yoji-text-body);
+  line-height: 1.45;
+  transition:
+    border-color var(--yoji-duration-fast) var(--yoji-ease-enter),
+    opacity var(--yoji-duration-fast) var(--yoji-ease-enter),
+    box-shadow var(--yoji-duration-fast) var(--yoji-ease-enter);
+}
+.yoji-decision-kind {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--yoji-decision-accent);
+  font-size: var(--yoji-text-kind);
+  font-weight: var(--yoji-weight-kind);
+  line-height: 16px;
+}
+.yoji-decision-kind svg { width: 13px; height: 13px; flex: none; }
+.yoji-decision-title {
+  margin: 0;
+  color: var(--yoji-text);
+  font-size: var(--yoji-text-body);
+  font-weight: var(--yoji-weight-title);
+  line-height: 1.35;
+}
+.yoji-decision-summary {
+  margin: 0;
+  color: var(--yoji-text-3);
+  font-size: var(--yoji-text-summary);
+  line-height: 18px;
+}
+.yoji-decision-metadata {
+  color: var(--yoji-text-dim);
+  font-family: var(--yoji-font-mono);
+  font-size: var(--yoji-text-meta);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.yoji-decision-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.yoji-decision-thumb { margin: 0; }
+.yoji-decision-thumb img {
+  display: block;
+  width: auto;
+  max-width: min(280px, 100%);
+  height: 112px;
+  border-radius: var(--yoji-radius-thumb);
+  object-fit: cover;
+}
+.yoji-decision-thumb figcaption {
+  margin-top: 4px;
+  color: var(--yoji-text-3);
+  font-size: var(--yoji-text-caption);
+  line-height: 16px;
+}
+.yoji-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 11px;
+}
+.yoji-decision-action {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--yoji-radius-control);
+  padding: 0 10px;
+  font-size: var(--yoji-text-summary);
+  font-weight: var(--yoji-weight-label);
+  line-height: 18px;
+  transition:
+    transform var(--yoji-duration-fast) var(--yoji-ease-enter),
+    background-color var(--yoji-duration-instant) var(--yoji-ease-standard),
+    border-color var(--yoji-duration-instant) var(--yoji-ease-standard),
+    color var(--yoji-duration-instant) var(--yoji-ease-standard),
+    filter var(--yoji-duration-fast) var(--yoji-ease-enter);
+}
+.yoji-decision-action:not(:disabled) { cursor: pointer; }
+.yoji-decision-action:not(:disabled):active { transform: scale(0.97); }
+.yoji-decision-action:disabled { opacity: 0.58; }
+.yoji-decision-action[data-emphasis="lead"] {
+  background: var(--yoji-decision-accent-fill);
+  color: var(--yoji-decision-on-accent);
+}
+.yoji-decision-action[data-emphasis="secondary"] {
+  border-color: var(--yoji-b1);
+  background: var(--yoji-section);
+  color: var(--yoji-text-2);
+}
+.yoji-decision-action[data-emphasis="ghost"] {
+  background: transparent;
+  color: var(--yoji-text-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .yoji-decision-action[data-emphasis="lead"]:not(:disabled):hover { filter: brightness(1.06); }
+  .yoji-decision-action[data-emphasis="secondary"]:not(:disabled):hover { background: var(--yoji-section-hover); color: var(--yoji-text); }
+  .yoji-decision-action[data-emphasis="ghost"]:not(:disabled):hover { background: var(--yoji-section); color: var(--yoji-text); }
+}
+.yoji-decision-other {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.yoji-decision-other-input {
+  min-width: 0;
+  flex: 1;
+  height: 28px;
+  border: 1px solid var(--yoji-b1);
+  border-radius: var(--yoji-radius-input);
+  padding: 0 8px;
+  background: var(--yoji-bg);
+  color: var(--yoji-text);
+  font: inherit;
+  font-size: var(--yoji-text-summary);
+}
+.yoji-decision-other-input::placeholder { color: var(--yoji-text-dim); }
+.yoji-decision-other-input:focus-visible {
+  outline: none;
+  border-color: var(--yoji-b2);
+  box-shadow: var(--yoji-focus-ring-round);
+}
+.yoji-decision-other-submit {
+  height: 28px;
+  border-radius: var(--yoji-radius-control);
+  padding: 0 9px;
+  background: var(--yoji-section);
+  color: var(--yoji-text-2);
+  font-size: var(--yoji-text-summary);
+  transition: background-color var(--yoji-duration-instant) var(--yoji-ease-standard), color var(--yoji-duration-instant) var(--yoji-ease-standard);
+}
+.yoji-decision-other-submit:not(:disabled) { cursor: pointer; }
+.yoji-decision-other-submit:not(:disabled):hover { background: var(--yoji-section-hover); color: var(--yoji-text); }
+.yoji-decision-other-submit:disabled { opacity: 0.52; }
+
+/* Settled two-line pill. */
+.yoji-decision-card[data-state="settled"] {
+  max-width: min(560px, 100%);
+  gap: 0;
+  border-radius: var(--yoji-radius-settled);
+  padding: 4px 9px 4px 5px;
+}
+.yoji-decision-settled-button {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  border-radius: 10px;
+  padding: 2px 3px 2px 0;
+  color: var(--yoji-text-2);
+  text-align: start;
+}
+.yoji-decision-settled-button:not(:disabled) { cursor: pointer; }
+.yoji-decision-settled-mark {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--yoji-radius-pill);
+  background: var(--yoji-section);
+  color: var(--yoji-text-3);
+}
+.yoji-decision-settled-mark svg { width: 11px; height: 11px; }
+.yoji-decision-settled-mark[data-outcome="approved"] { background: color-mix(in oklab, var(--yoji-success) 18%, transparent); color: var(--yoji-success); }
+.yoji-decision-settled-mark[data-outcome="rejected"] { background: color-mix(in oklab, var(--yoji-danger) 18%, transparent); color: var(--yoji-danger); }
+.yoji-decision-settled-lines { display: grid; min-width: 0; gap: 0; font-size: var(--yoji-text-summary); line-height: 18px; }
+.yoji-decision-settled-label,
+.yoji-decision-settled-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yoji-decision-settled-label { color: var(--yoji-text-2); }
+.yoji-decision-settled-detail { color: var(--yoji-text-dim); }
+.yoji-decision-settled-details { margin: 5px 0 4px 23px; color: var(--yoji-text-3); font-size: var(--yoji-text-summary); line-height: 18px; }
+.yoji-decision-settled-details .yoji-decision-title { margin-bottom: 2px; }
+.yoji-decision-settled-details .yoji-decision-metadata { margin-top: 3px; }
+
+.yoji-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Reduced motion keeps feedback but removes travel/shimmer/press scaling. */
+@media (prefers-reduced-motion: reduce) {
+  .yoji-row,
+  .yoji-card,
+  .yoji-decision-card,
+  .yoji-decision-action,
+  .yoji-decision-other-submit {
+    transition-duration: var(--yoji-reduced-fade-duration);
+    transition-property: opacity, background-color, border-color, color, filter;
+  }
+  .yoji-decision-action:not(:disabled):active {
+    transform: none;
+    filter: brightness(0.94);
+  }
+  .yoji-skeleton-piece[data-yoji-motion="reduced-safe"] {
+    animation: none;
+    background: var(--yoji-skeleton-base);
+  }
+  .yoji-decision-card[data-yoji-motion="reduced-safe"] {
+    transition-property: opacity;
+  }
+}
