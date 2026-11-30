@@ -8,9 +8,17 @@ export const botSkillInput = z.object({
 
 const userScopes = new Set(["bb-user", "shared-user", "provider-user"]);
 
+function hiddenSkillEntry(entry: { id: string; name: string; filePath: string }) {
+  const parts = entry.filePath.split(/[\\/]+/).filter(Boolean);
+  const leaf = parts.at(-1);
+  const directory = leaf?.toLowerCase() === "skill.md" ? parts.at(-2) : leaf;
+  const idLeaf = entry.id.split(/[:/\\]/).filter(Boolean).at(-1) ?? entry.id;
+  return [directory, idLeaf, entry.name.trim()].some((value) => value?.startsWith("."));
+}
+
 export async function botSkillCatalog(skills: BbPluginApi["sdk"]["skills"], projectId: string) {
   const { skills: entries } = await skills.list({ projectId, environmentId: null });
-  return entries.filter((entry) => userScopes.has(entry.scope))
+  return entries.filter((entry) => userScopes.has(entry.scope) && !hiddenSkillEntry(entry))
     .map(({ id, name, description, provider }) => ({ id, name, description, provider }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
