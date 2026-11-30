@@ -23,6 +23,7 @@
   --obf-tabs-bar-bg: color-mix(in srgb, var(--foreground) 8%, var(--background));
   --obf-tabs-pill-bg: var(--background);
   --obf-border-focus: var(--obf-text-muted);
+  --obf-focus-ring: color-mix(in srgb, var(--obf-accent) 34%, transparent);
   --obf-dialog-ring: color-mix(in srgb, var(--foreground) 10%, transparent);
   --obf-accent: var(--ob-accent, #007cf7);
   --obf-danger: var(--ob-danger, var(--destructive));
@@ -143,7 +144,7 @@
 }
 .obf-close:hover { background: var(--obf-hover); color: var(--obf-text-primary) !important; opacity: 1 !important; }
 .obf-close:active { transform: scale(0.94); }
-.obf-close:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus) !important; }
+.obf-close:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--obf-border-focus), 0 0 0 3px var(--obf-focus-ring) !important; }
 
 .obf-header {
   gap: 6px;
@@ -278,7 +279,7 @@
 .obf-dialog textarea:focus-visible,
 .obf-dialog select:not([hidden]):focus-visible {
   border-color: var(--obf-border-focus) !important;
-  box-shadow: none !important;
+  box-shadow: 0 0 0 3px var(--obf-focus-ring) !important;
 }
 
 .obf-input:disabled, .obf-select-trigger:disabled, .obf-dialog textarea:disabled, .obf-dialog select:disabled { cursor: not-allowed; opacity: 0.42; }
