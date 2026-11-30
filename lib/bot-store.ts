@@ -1,27 +1,31 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
+import { SWARM_BOARD_MIGRATIONS } from "./swarm-board";
+
+export const BOT_STORE_MIGRATIONS = [
+  "CREATE TABLE bots (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
+  "CREATE TABLE bot_threads (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id))",
+  "CREATE TABLE bot_state (key TEXT PRIMARY KEY, data TEXT NOT NULL)",
+  "CREATE TABLE bot_starts (token TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id), created_at INTEGER NOT NULL)",
+  "CREATE TABLE bot_project_owners (project_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, assigned_at INTEGER NOT NULL)",
+  "CREATE INDEX bot_project_owners_by_bot ON bot_project_owners(bot_id)",
+  "ALTER TABLE bot_starts ADD COLUMN project_id TEXT",
+  "CREATE TABLE thread_completion (thread_id TEXT PRIMARY KEY, completed_at INTEGER, reopened_at INTEGER)",
+  // A user's explicit "No bot": stops parent/fork inheritance at this thread.
+  "CREATE TABLE thread_detached (thread_id TEXT PRIMARY KEY, detached_at INTEGER NOT NULL)",
+  "CREATE TABLE harness_switches (thread_id TEXT PRIMARY KEY, source_thread_id TEXT NOT NULL UNIQUE, from_provider_id TEXT NOT NULL, provider_id TEXT NOT NULL)",
+  "ALTER TABLE harness_switches ADD COLUMN reason TEXT NOT NULL DEFAULT 'manual'",
+  "ALTER TABLE harness_switches ADD COLUMN from_model TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE harness_switches ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE harness_switches ADD COLUMN switched_at INTEGER NOT NULL DEFAULT 0",
+  "CREATE TABLE IF NOT EXISTS thread_skill_homes (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, host_id TEXT NOT NULL, provider_id TEXT NOT NULL, home_path TEXT NOT NULL, created_at INTEGER NOT NULL)",
+  ...SWARM_BOARD_MIGRATIONS,
+];
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
-  bb.storage.migrate(db, [
-    "CREATE TABLE bots (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
-    "CREATE TABLE bot_threads (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id))",
-    "CREATE TABLE bot_state (key TEXT PRIMARY KEY, data TEXT NOT NULL)",
-    "CREATE TABLE bot_starts (token TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id), created_at INTEGER NOT NULL)",
-    "CREATE TABLE bot_project_owners (project_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, assigned_at INTEGER NOT NULL)",
-    "CREATE INDEX bot_project_owners_by_bot ON bot_project_owners(bot_id)",
-    "ALTER TABLE bot_starts ADD COLUMN project_id TEXT",
-    "CREATE TABLE thread_completion (thread_id TEXT PRIMARY KEY, completed_at INTEGER, reopened_at INTEGER)",
-    // A user's explicit "No bot": stops parent/fork inheritance at this thread.
-    "CREATE TABLE thread_detached (thread_id TEXT PRIMARY KEY, detached_at INTEGER NOT NULL)",
-    "CREATE TABLE harness_switches (thread_id TEXT PRIMARY KEY, source_thread_id TEXT NOT NULL UNIQUE, from_provider_id TEXT NOT NULL, provider_id TEXT NOT NULL)",
-    "ALTER TABLE harness_switches ADD COLUMN reason TEXT NOT NULL DEFAULT 'manual'",
-    "ALTER TABLE harness_switches ADD COLUMN from_model TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE harness_switches ADD COLUMN model TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE harness_switches ADD COLUMN switched_at INTEGER NOT NULL DEFAULT 0",
-    "CREATE TABLE IF NOT EXISTS thread_skill_homes (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, host_id TEXT NOT NULL, provider_id TEXT NOT NULL, home_path TEXT NOT NULL, created_at INTEGER NOT NULL)",
-  ]);
+  bb.storage.migrate(db, BOT_STORE_MIGRATIONS);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
   const raw = (id: string) => db.prepare("SELECT data FROM bots WHERE id = ?").get(id) as { data: string } | undefined;

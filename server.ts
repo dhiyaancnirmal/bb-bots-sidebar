@@ -25,6 +25,12 @@ import { createCompletion } from "./lib/completion-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
+import { createSwarmBoard, type BoardAuthor, type BoardClaimActor } from "./lib/swarm-board";
+import {
+  boardClaimToolSchema, boardDecisionToolSchema, boardPostToolSchema, boardReadInputSchema,
+  boardReleaseToolSchema, boardResolveDecisionInputSchema, boardTaskCreateInputSchema,
+  boardTaskListInputSchema, boardTaskUpdateInputSchema,
+} from "./lib/swarm-board-schema";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -65,6 +71,7 @@ function registerPlushAssets(bb: BbPluginApi) {
 export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
   const store = createBotStore(bb);
+  const board = createSwarmBoard(bb.storage.database());
   const publish = () => bb.realtime.publish(CHANGED, { updatedAt: Date.now() });
   const state = createPrivateBotState(bb, store, publish);
   const importLegacy = createLegacyImporter(bb, store);
@@ -115,6 +122,35 @@ export default async function plugin(bb: BbPluginApi) {
   }
   const skillHomes = createProviderSkillHomes({ bb, store, resolveOwner: (threadId) => resolveOwner(threadId, false) });
   skillHomes.register();
+  async function boardActorForThread(threadId: string): Promise<BoardClaimActor> {
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    if (!thread) throw new Error("Choose an existing conversation for board ownership");
+    const botId = await resolveOwner(threadId, false);
+    const bot = botId ? store.get(botId) : null;
+    return { botId: bot?.id ?? null, threadId, label: bot?.name ?? `Thread ${threadId.slice(0, 8)}` };
+  }
+  async function boardToolActor(threadId: string): Promise<BoardClaimActor> {
+    const botId = await resolveOwner(threadId);
+    if (!botId) throw new Error("This conversation is not assigned to a bot");
+    return { botId, threadId, label: store.require(botId).name };
+  }
+  async function boardAuthor(authorThreadId: string | undefined): Promise<BoardAuthor> {
+    return authorThreadId ? boardActorForThread(authorThreadId) : { botId: null, threadId: null, label: "User" };
+  }
+  async function validateBoardProject(projectId: string | null | undefined) {
+    if (projectId == null) return;
+    const projects = await bb.sdk.projects.list({ includePersonal: true });
+    if (!projects.some((project) => project.id === projectId)) throw new Error("Choose an existing project");
+  }
+  async function validateBoardThread(threadId: string | null | undefined) {
+    if (threadId == null) return;
+    await bb.sdk.threads.get({ threadId }).catch(() => { throw new Error("Choose an existing conversation"); });
+  }
+  async function validateBoardTaskRefs(input: { projectId?: string | null; botId?: string | null; linkedThreadId?: string | null }) {
+    await validateBoardProject(input.projectId);
+    if (input.botId != null) store.require(input.botId);
+    await validateBoardThread(input.linkedThreadId);
+  }
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
     const projects = await bb.sdk.projects.list();
@@ -386,8 +422,9 @@ export default async function plugin(bb: BbPluginApi) {
   }
   const contextOwner = (ctx: PluginAgentConfigurationContext) => owner(ctx.thread);
   // One source for the agent configuration and the Info tab's prompt preview.
+  const boardAgentTools = ["board_post", "board_read", "board_claim", "board_release", "board_decision", "board_resolve_decision", "board_task_create", "board_task_list", "board_task_update"];
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state"], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
+    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...boardAgentTools], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
   bb.agents.configure((ctx) => {
     const botId = contextOwner(ctx);
     const bot = botId ? store.get(botId) : null;
@@ -422,6 +459,74 @@ export default async function plugin(bb: BbPluginApi) {
       if (!botId) throw new Error("This conversation is not assigned to a bot");
       return JSON.stringify(await applyBotState(botId, stateMutationSchema.parse(normalizeStateMutation(change))));
     },
+  });
+  bb.agents.registerTool({
+    name: "board_post",
+    description: "Post a bounded status, artifact, blocker, handoff, decision, or note message to a swarm board channel. Defaults to #general. Authorship is inferred from the current bot conversation.",
+    parameters: boardPostToolSchema,
+    execute: async (input, ctx) => JSON.stringify(board.post(input, await boardToolActor(ctx.threadId))),
+  });
+  bb.agents.registerTool({
+    name: "board_read",
+    description: "Read recent board messages, active claims, and pending decisions from a channel. Results are newest-first and bounded.",
+    parameters: boardReadInputSchema,
+    execute: async (input, ctx) => { await boardToolActor(ctx.threadId); return JSON.stringify(board.read(input)); },
+  });
+  bb.agents.registerTool({
+    name: "board_claim",
+    description: "Atomically claim exclusive ownership of a file, task, or lane resource key for a TTL. If another active owner holds the key, the result is a conflict with that owner's metadata.",
+    parameters: boardClaimToolSchema,
+    execute: async (input, ctx) => JSON.stringify(board.claim(input, await boardToolActor(ctx.threadId))),
+  });
+  bb.agents.registerTool({
+    name: "board_release",
+    description: "Release one active claim by claimId or resourceKey. Only the owning thread or another thread owned by the same bot may release it.",
+    parameters: boardReleaseToolSchema,
+    execute: async (input, ctx) => JSON.stringify(board.release(input, await boardToolActor(ctx.threadId))),
+  });
+  bb.agents.registerTool({
+    name: "board_decision",
+    description: "Create a pending swarm decision in #decisions (or a chosen channel) and post its decision message atomically.",
+    parameters: boardDecisionToolSchema,
+    execute: async (input, ctx) => JSON.stringify(board.createDecision(input, await boardToolActor(ctx.threadId))),
+  });
+  bb.agents.registerTool({
+    name: "board_resolve_decision",
+    description: "Resolve a pending or snoozed board decision as approved, rejected, snoozed, or converted. Conversion atomically creates a provenance-linked task.",
+    parameters: boardResolveDecisionInputSchema,
+    execute: async (input, ctx) => {
+      const actor = await boardToolActor(ctx.threadId);
+      if (input.task) await validateBoardTaskRefs(input.task);
+      return JSON.stringify(board.resolveDecision(input, actor));
+    },
+  });
+  bb.agents.registerTool({
+    name: "board_task_create",
+    description: "Create a swarm board task. The current bot, thread, and project are linked by default; pass explicit nulls for global or unassigned fields.",
+    parameters: boardTaskCreateInputSchema,
+    execute: async (input, ctx) => {
+      const actor = await boardToolActor(ctx.threadId);
+      const merged = {
+        ...input,
+        projectId: input.projectId !== undefined ? input.projectId : ctx.projectId,
+        botId: input.botId !== undefined ? input.botId : actor.botId,
+        linkedThreadId: input.linkedThreadId !== undefined ? input.linkedThreadId : actor.threadId,
+      };
+      await validateBoardTaskRefs(merged);
+      return JSON.stringify(board.createTask(merged));
+    },
+  });
+  bb.agents.registerTool({
+    name: "board_task_list",
+    description: "List board tasks with bounded status, priority, project, bot, thread, decision, and tag filters.",
+    parameters: boardTaskListInputSchema,
+    execute: async (input, ctx) => { await boardToolActor(ctx.threadId); return JSON.stringify(board.listTasks(input)); },
+  });
+  bb.agents.registerTool({
+    name: "board_task_update",
+    description: "Update mutable board task fields. Null clears project, bot, or linked-thread assignment; source decision provenance is immutable.",
+    parameters: boardTaskUpdateInputSchema,
+    execute: async (input, ctx) => { await boardToolActor(ctx.threadId); await validateBoardTaskRefs(input); return JSON.stringify(board.updateTask(input)); },
   });
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     for (const block of ctx.input.blocks) {
@@ -667,6 +772,35 @@ export default async function plugin(bb: BbPluginApi) {
     state_read: ({ botId, file }) => serial(botId, async () => state.read(await state.prepare(botId), file)),
     state_update: ({ botId, file, content, expectedSha256 }) => serial(botId, async () => { await state.prepare(botId); return state.update(botId, file, content, expectedSha256); }),
     state_apply: ({ botId, change }) => applyBotState(botId, change),
+    board_channel_list: (input) => board.listChannels(input),
+    board_channel_create: async (input) => { await validateBoardProject(input.projectId); return board.createChannel(input); },
+    board_channel_archive: (input) => board.archiveChannel(input),
+    board_post: async (input) => {
+      const { authorThreadId, ...postInput } = input;
+      return board.post(postInput, await boardAuthor(authorThreadId));
+    },
+    board_read: (input) => board.read(input),
+    board_claim: async (input) => {
+      const { ownerThreadId, ...claimInput } = input;
+      return board.claim(claimInput, await boardActorForThread(ownerThreadId));
+    },
+    board_release: async (input) => {
+      const actor = input.force === true
+        ? { botId: null, threadId: null, label: "Manual release" }
+        : await boardActorForThread(input.ownerThreadId!);
+      return board.release({ claimId: input.claimId, resourceKey: input.resourceKey }, actor, { privileged: input.force === true });
+    },
+    board_decision: async (input) => {
+      const { authorThreadId, ...decisionInput } = input;
+      return board.createDecision(decisionInput, await boardAuthor(authorThreadId));
+    },
+    board_resolve_decision: async (input) => {
+      if (input.task) await validateBoardTaskRefs(input.task);
+      return board.resolveDecision(input, null);
+    },
+    board_task_create: async (input) => { await validateBoardTaskRefs(input); return board.createTask(input); },
+    board_task_list: (input) => board.listTasks(input),
+    board_task_update: async (input) => { await validateBoardTaskRefs(input); return board.updateTask(input); },
     sidebar_toggle: () => toggleThreadList(bb.sdk.system.uiPreferences),
   });
 }

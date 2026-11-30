@@ -4,6 +4,15 @@ import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAv
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
+import {
+  boardChannelArchiveInputSchema, boardChannelArchiveOutputSchema, boardChannelCreateInputSchema,
+  boardChannelListInputSchema, boardChannelListOutputSchema, boardChannelOutputSchema,
+  boardClaimInputSchema, boardClaimResultSchema, boardDecisionInputSchema, boardDecisionOutputSchema,
+  boardPostInputSchema, boardPostOutputSchema, boardReadInputSchema, boardReadOutputSchema,
+  boardReleaseInputSchema, boardReleaseOutputSchema, boardResolveDecisionInputSchema,
+  boardResolveDecisionOutputSchema, boardTaskCreateInputSchema, boardTaskListInputSchema,
+  boardTaskListOutputSchema, boardTaskOutputSchema, boardTaskUpdateInputSchema,
+} from "./lib/swarm-board-schema";
 
 import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR } from "./lib/memory-limit";
 
@@ -178,5 +187,17 @@ export const rpcContract = defineRpcContract({
   state_read: { input: z.object({ botId: id, file: stateFileSchema }).strict(), output: stateOutput },
   state_update: { input: stateUpdateSchema.safeExtend({ botId: id }), output: stateOutput },
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
+  board_channel_list: { input: boardChannelListInputSchema, output: boardChannelListOutputSchema },
+  board_channel_create: { input: boardChannelCreateInputSchema, output: boardChannelOutputSchema },
+  board_channel_archive: { input: boardChannelArchiveInputSchema, output: boardChannelArchiveOutputSchema },
+  board_post: { input: boardPostInputSchema, output: boardPostOutputSchema },
+  board_read: { input: boardReadInputSchema, output: boardReadOutputSchema },
+  board_claim: { input: boardClaimInputSchema, output: boardClaimResultSchema },
+  board_release: { input: boardReleaseInputSchema, output: boardReleaseOutputSchema },
+  board_decision: { input: boardDecisionInputSchema, output: boardDecisionOutputSchema },
+  board_resolve_decision: { input: boardResolveDecisionInputSchema, output: boardResolveDecisionOutputSchema },
+  board_task_create: { input: boardTaskCreateInputSchema, output: boardTaskOutputSchema },
+  board_task_list: { input: boardTaskListInputSchema, output: boardTaskListOutputSchema },
+  board_task_update: { input: boardTaskUpdateInputSchema, output: boardTaskOutputSchema },
   sidebar_toggle: { input: z.null(), output: z.object({ threadList: z.string() }).strict() },
 });

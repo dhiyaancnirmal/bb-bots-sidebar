@@ -39,7 +39,7 @@ async function scope() {
 it("exposes object-root native schemas with target/action required", async () => {
   const { host } = await scope();
   const tools = host.harness.inspection.registrations.agentTools;
-  expect(tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+  expect(tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "board_post", "board_read", "board_claim", "board_release", "board_decision", "board_resolve_decision", "board_task_create", "board_task_list", "board_task_update"]);
   for (const tool of tools) expect((tool.inputSchema as { type: string }).type).toBe("object");
   expect((tools[2]!.inputSchema as { required: string[] }).required).toEqual(expect.arrayContaining(["target", "action"]));
   expect((tools[1]!.inputSchema as { properties: object }).properties).not.toHaveProperty("file");
@@ -49,10 +49,10 @@ it("always exposes bot_read_skill in agent configuration, including an all-skill
   const { host, bot, threadId } = await scope();
   const context = makePluginAgentConfigurationContext({ thread: { id: threadId }, project: { id: "project" } });
   const withoutSkills = await host.harness.behavior.resolveAgentConfiguration(context);
-  expect(withoutSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+  expect(withoutSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "board_post", "board_read", "board_claim", "board_release", "board_decision", "board_resolve_decision", "board_task_create", "board_task_list", "board_task_update"]);
   host.store.mutate(bot.id, (current) => ({ ...current, skillIds: ["user:review"] }));
   const withSkills = await host.harness.behavior.resolveAgentConfiguration(context);
-  expect(withSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+  expect(withSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "board_post", "board_read", "board_claim", "board_release", "board_decision", "board_resolve_decision", "board_task_create", "board_task_list", "board_task_update"]);
 });
 
 
