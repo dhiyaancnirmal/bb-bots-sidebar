@@ -26,6 +26,7 @@ import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createSwarmBoard, type BoardAuthor, type BoardClaimActor } from "./lib/swarm-board";
+import { computeCrewView } from "./lib/crew-view";
 import {
   boardClaimToolSchema, boardDecisionToolSchema, boardPostToolSchema, boardReadInputSchema,
   boardReleaseToolSchema, boardResolveDecisionInputSchema, boardTaskCreateInputSchema,
@@ -549,7 +550,13 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, {
+    board,
+    actorForThread: boardActorForThread,
+    author: boardAuthor,
+    validateProject: validateBoardProject,
+    validateTaskRefs: validateBoardTaskRefs,
+  });
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
@@ -558,6 +565,7 @@ export default async function plugin(bb: BbPluginApi) {
     project_browse: ({ hostId, path }) => browseProjectDirectory(bb, { hostId, path }),
     project_create: (input) => serial("project-create", () => serial(`project-create:${input.requestId}`, () => createWorkProject(bb, store, input))),
     workflow_runs: async () => ({ runs: await workflowRuns.list() }),
+    crew_view: async () => computeCrewView({ sdk: bb.sdk, store, resolveOwner: (threadId) => resolveOwner(threadId, false) }),
     harness_context: async ({ threadId }) => {
       const botId = await resolveOwner(threadId, false);
       if (!botId) return null;
