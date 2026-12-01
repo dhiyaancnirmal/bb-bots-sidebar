@@ -1,5 +1,8 @@
 # BOT-4 · S2: per-bot skill lists inherited by child threads
 
+> **Superseded for Claude Code and Codex (2026-12-01).** The per-bot `CLAUDE_CONFIG_DIR` and `CODEX_HOME` homes below hide skills, but the threads start signed out wherever the login is a credentials file (live: "Not logged in · Please run /login" on Doji). The plugin now isolates skills on Devin only. See `.bb/AGENTS.md` and `docs/spikes/BOT-4-credentials.md`.
+
+
 **Question.** Can each bot's threads, and their child threads, see only that bot's skills, for Claude Code, Codex and Devin?
 
 **Answer: yes for all three, through a per-thread provider home, not through the cheap route.** Caveat on the evidence: on the real providers the home came from **project-scoped env on a scratch project**, set by the coordinator, not from a `contributeEnv` plugin (nothing was installed on the live server). `contributeEnv` itself, per thread and inherited by children and grandchildren, was proven separately on a throwaway server with a scripted agent. What is shown is the effect of the three variables on real threads, and the plugin hook that would set them per thread.
