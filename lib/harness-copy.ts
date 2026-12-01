@@ -4,7 +4,7 @@ const NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Co
 export function harnessName(providerId: string): string {
   const known = NAMES[providerId];
   if (known) return known;
-  return providerId.split(/[-_]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || providerId;
+  return providerId.replace(/^acp-/, "").split(/[-_]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || providerId;
 }
 
 export type SwitchBlock = "running" | "continued" | "archived" | "no-workspace";
