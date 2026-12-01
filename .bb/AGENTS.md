@@ -16,7 +16,7 @@ The root AGENTS.md is Tobi's development guide. Its data and state contract stil
 - Keep Tobi's data and logic layers: contract.ts, lib/bot-store.ts, the routing in server.ts, lib/private-state.ts, launch presets, the pure libs and hooks, and the tests. Rewrite app.tsx and components/.
 - A harness switch starts a new thread with a handoff of about 32,000 characters of recent history and work log. It is linked the way BB's composer handoff links threads and shown as one conversation.
 - A switch marker shows for every switch, manual and automatic.
-- Each bot has its own skill list. Its threads and their child threads see only those skills.
+- Each bot has its own skill list. On Devin, its threads and their child threads see only those skills (a shadow HOME). On Claude Code and Codex the list does not hide anything: the plugin never sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, because a per-bot directory has no sign-in. Claude and Codex keep it in that directory (a credentials file; on macOS the Keychain, keyed by config dir), and linking or copying credentials would fork Claude's rotating OAuth token. No env-only route hides skills (checked on the real CLIs: `--settings` with `skillOverrides` works but the plugin cannot pass flags; `CLAUDE_CODE_MANAGED_SETTINGS_PATH` and `CLAUDE_CODE_HOST_SKILL_CATALOG` do nothing; Codex's `skills/configure` only adds roots). Never reintroduce a per-bot `CLAUDE_CONFIG_DIR` or `CODEX_HOME` without a credential-free way to sign in. `npm run smoke:harnesses` guards this.
 - Give the plugin its own id before it is installed anywhere next to Tobi's.
 
 ## References
