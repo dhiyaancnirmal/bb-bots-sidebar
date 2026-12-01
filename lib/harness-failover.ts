@@ -46,10 +46,18 @@ async function resolveFailoverReason(bb: BbPluginApi, event: PluginTurnFailedEve
   return null;
 }
 
+export type HarnessSwitchBlock = "running" | "continued" | "archived" | "no-workspace";
+
+/** Why a thread cannot switch harness right now, or null when it can. */
+export function harnessSwitchBlock(thread: Pick<RoutingThread, "archivedAt" | "deletedAt" | "environmentId" | "status">): HarnessSwitchBlock | null {
+  if (thread.deletedAt !== null || thread.archivedAt !== null) return "archived";
+  if (!thread.environmentId) return "no-workspace";
+  return ["active", "pending", "starting", "stopping", "waiting", "queued"].includes(thread.status) ? "running" : null;
+}
+
 /** A thread is switchable once no turn or queued start can still change it. */
 export function canSwitchHarness(thread: Pick<RoutingThread, "archivedAt" | "deletedAt" | "environmentId" | "status">) {
-  return thread.deletedAt === null && thread.archivedAt === null
-    && Boolean(thread.environmentId) && !["active", "pending", "starting", "stopping", "waiting", "queued"].includes(thread.status);
+  return harnessSwitchBlock(thread) === null;
 }
 
 const retryDecisionSchema = z.object({

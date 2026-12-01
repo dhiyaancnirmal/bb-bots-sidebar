@@ -1,16 +1,23 @@
 import type { ExperimentalThreadHeaderRowProps } from "@get-bb/plugin-sdk/app";
 import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import type { HarnessLink } from "../contract";
+import { harnessName } from "../lib/harness-copy";
 import { sidebarTime } from "../lib/bot-view";
 import { useHarnessContext } from "./harness-switch";
 import "../openbot.css";
 
 export function harnessSwitchCopy(link: HarnessLink): string {
+  const route = `${harnessName(link.fromProviderId)} to ${harnessName(link.providerId)}`;
+  if (link.reason === "usage-limit") return `Usage limit reached. ${route}.`;
+  if (link.reason === "model-removed") return `Model unavailable. ${route}.`;
+  if (link.reason === "provider-error") return `Provider error. ${route}.`;
+  return route;
+}
+
+/** The model stays out of the marker and shows on hover. */
+export function harnessSwitchTitle(link: HarnessLink): string {
   const model = link.model || link.providerId;
-  if (link.reason === "usage-limit") return `Usage limit reached. Switched to ${model}.`;
-  if (link.reason === "model-removed") return `Model unavailable. Switched to ${model}.`;
-  if (link.reason === "provider-error") return `Provider error. Switched to ${model}.`;
-  return `Switched to ${model}.`;
+  return `${harnessSwitchCopy(link).replace(/\.$/, "")}. Now using ${model}.`;
 }
 
 /** OpenBot's quiet timeline marker for a manual or automatic harness switch. */
@@ -27,7 +34,7 @@ export function HarnessSwitchMarker({ threadId }: ExperimentalThreadHeaderRowPro
           aria-label="Open the previous harness thread" onClick={() => navigate.toThread(context.previous!.sourceThreadId)}>← Previous</button> : null}
       </span>
       <span className="ob-switch-marker-center">
-        <span className="ob-switch-marker-label" title={harnessSwitchCopy(link)}>{harnessSwitchCopy(link)}</span>
+        <span className="ob-switch-marker-label" title={harnessSwitchTitle(link)}>{harnessSwitchCopy(link)}</span>
         {timestamp ? <time className="ob-switch-marker-time" dateTime={new Date(link.switchedAt).toISOString()}>{timestamp}</time> : null}
       </span>
       <span className="ob-switch-marker-side ob-switch-marker-side-end">

@@ -146,6 +146,8 @@ export const rpcContract = defineRpcContract({
     input: z.object({ threadId: id }).strict(),
     output: z.object({
       execution: harnessSelectionSchema, environmentId: id.nullable(), canSwitch: z.boolean(),
+      /** Why the switch is unavailable, so the UI can say the real reason. Null when it is available. */
+      switchBlock: z.enum(["running", "continued", "archived", "no-workspace"]).nullable().optional(),
       previous: harnessLinkSchema.nullable(), next: harnessLinkSchema.nullable(),
     }).strict().nullable(),
   },
@@ -167,6 +169,7 @@ export const rpcContract = defineRpcContract({
   section_create: { input: z.object({ name: z.string().trim().min(1).max(80) }).strict(), output: sectionSchema },
   section_update: { input: z.object({ sectionId: id, name: z.string().trim().min(1).max(80) }).strict(), output: sectionSchema },
   section_delete: { input: z.object({ sectionId: id }).strict(), output: z.object({ ok: z.literal(true) }).strict() },
+  bot_delete: { input: z.object({ botId: id }).strict(), output: z.object({ unassignedConversations: z.number().int().nonnegative() }).strict() },
   visibility_set: { input: z.object({ botId: id, hiddenUntilActivity: z.boolean() }).strict(), output: metadataSchema },
   main_set: { input: z.object({ botId: id, threadId: id }).strict(), output: metadataSchema },
   conversation_create: { input: z.object({ botId: id, request: newThreadRequestSchema, makeMain: z.boolean().optional() }).strict(), output: z.object({ threadId: id }).strict() },

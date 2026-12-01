@@ -20,6 +20,7 @@ import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
 import { AssignConversationDialog } from "../assign-conversation-dialog";
+import { DeleteBotDialog } from "../delete-bot-dialog";
 import { worktreeLaunchEnvironment, projectLaunchEnvironment } from "../../lib/worktree-launch";
 import { ProjectCreateDialog } from "../project-create-dialog";
 import { ChevronDown, MessageCirclePlus, MessageCircleQuestionMark, Plus, Split, XMark } from "./icons";
@@ -81,10 +82,17 @@ function CardThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThrea
   </li>;
 }
 
+/** Why "in project" and "in worktree" have nothing to start from. */
+export function noOwnedProjectCopy(bot: Pick<BotMetadata, "name" | "linkedProjectIds">) {
+  return bot.linkedProjectIds.length
+    ? `${bot.name} is only a member of its projects. Make it the owner of a project (Edit bot → Projects), or start a personal conversation.`
+    : `${bot.name} has no project yet. Link a work project and make it the owner (Edit bot → Projects), or start a personal conversation.`;
+}
+
 type NewKind = "default" | "project" | "worktree";
-function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onToggle, onOpenBot, onOpenThread, onNew, onEdit, onComplete }: {
+function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onToggle, onOpenBot, onOpenThread, onNew, onEdit, onDelete, onComplete }: {
   row: BotViewRow; subtitle: string; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean;
-  onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onNew: (bot: BotMetadata, kind?: NewKind) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void;
+  onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onNew: (bot: BotMetadata, kind?: NewKind) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
   onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
 }) {
   const portalScope = usePortalScopeProps();
@@ -157,6 +165,7 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onTog
         <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${bot.name} actions`}>
           {([["New conversation…", () => onNew(bot)], ["New conversation in project…", () => onNew(bot, "project")], ["New conversation in worktree…", () => onNew(bot, "worktree")], ["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
             <ContextMenu.Item key={label} className="ob-menu-item" onSelect={run}>{label}</ContextMenu.Item>)}
+          <ContextMenu.Item className="ob-menu-item" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
         </ContextMenu.Content></ContextMenu.Portal>
         </ContextMenu.Root>
         {hasSecondary ? <button type="button" className="agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} title={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} onClick={onToggle}>
@@ -254,7 +263,10 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
   const [creatingProject, setCreatingProject] = useState(false);
   const [sectionDraft, setSectionDraft] = useState<string | null>(null);
   const [sectionPending, setSectionPending] = useState(false);
+  const sectionInput = useRef<HTMLInputElement | null>(null);
+  const focusSectionInput = useRef(false);
   const [assigning, setAssigning] = useState<PluginSidebarThread | null>(null);
+  const [deleting, setDeleting] = useState<BotMetadata | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [openBots, setOpenBots] = useState<Set<string>>(() => new Set());
   const [chatChildOverrides, setChatChildOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -264,15 +276,17 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
     [bots, sidebar.threads, threadBindings, detachedThreadIds, completions, harnessLinks, activeThreadId]);
   const primaryOf = useCallback((bot: BotMetadata) => view.rows.find((row) => row.bot.id === bot.id)?.primary ?? undefined, [view]);
   const start = useStartConversation(data, primaryOf);
-  const newConversation = (bot: BotMetadata, kind: NewKind = "default") => {
+  const newConversation = async (bot: BotMetadata, kind: NewKind = "default") => {
     setActionError(null);
-    return start.prepare(bot).then((target) => {
-      // A bot with no work project has only its personal home: nothing to branch from.
-      if (kind === "default" || target.kind === "bot") { if (kind !== "default") throw new Error("Link a work project to this bot first (Edit bot → Projects)."); setConversation(target); return; }
+    try {
+      const target = await start.prepare(bot);
+      if (kind === "default") { setConversation(target); return; }
+      // A bot with no owned project has only its personal home: nothing to branch from.
+      if (target.kind === "bot") throw new Error(noOwnedProjectCopy(target.bot));
       setConversation(kind === "worktree"
         ? { ...target, kind, environment: worktreeLaunchEnvironment(target.bot.hostId) }
         : { ...target, kind, environment: projectLaunchEnvironment(target.bot.hostId) });
-    }, reportError);
+    } catch (cause) { reportError(cause); }
   };
   const editor = useBotEditor(data, { onError: reportError, onCreated: (created) => { void newConversation(created); } });
 
@@ -335,7 +349,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
     return <BotItem key={row.bot.id} row={row} subtitle={subtitle} compact={compact}
       open={openBots.has(row.bot.id)} selected={activeOwner === row.bot.id}
       activeThreadId={activeThreadId} onToggle={() => toggle(row.bot.id)} onOpenBot={openBot}
-      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} onComplete={completeConversation} />;
+      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} />;
   };
 
   const botsCollapsed = collapsed.has("bots");
@@ -353,15 +367,16 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
         </button>
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
-          <DropdownMenu.Portal><DropdownMenu.Content {...portalScope} align="end" sideOffset={4} aria-label="Create" className="ob-menu">
+          <DropdownMenu.Portal><DropdownMenu.Content {...portalScope} align="end" sideOffset={4} aria-label="Create" className="ob-menu"
+            onCloseAutoFocus={(event) => { if (!focusSectionInput.current) return; focusSectionInput.current = false; event.preventDefault(); sectionInput.current?.focus(); }}>
             <DropdownMenu.Item className="ob-menu-item" onSelect={editor.create}>Bot</DropdownMenu.Item>
-            <DropdownMenu.Item className="ob-menu-item" onSelect={() => setSectionDraft("")}>Section</DropdownMenu.Item>
+            <DropdownMenu.Item className="ob-menu-item" onSelect={() => { focusSectionInput.current = true; setSectionDraft(""); }}>Section</DropdownMenu.Item>
             <DropdownMenu.Item className="ob-menu-item" onSelect={() => setCreatingProject(true)}>Project</DropdownMenu.Item>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
       </div>
       {sectionDraft !== null ? <div className="ob-section-create">
-        <input className="ob-input" aria-label="New section name" placeholder="Section name" value={sectionDraft} maxLength={80} autoFocus disabled={sectionPending}
+        <input ref={sectionInput} className="ob-input" aria-label="New section name" placeholder="Section name" value={sectionDraft} maxLength={80} autoFocus disabled={sectionPending}
           onChange={(event) => setSectionDraft(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Escape") setSectionDraft(null); if (event.key === "Enter") void createSection(); }} />
         <button type="button" className="ob-small-button" disabled={sectionPending || !sectionDraft.trim()} onClick={() => void createSection()}>Add</button>
@@ -406,6 +421,10 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
     {assigning ? <AssignConversationDialog bots={bots} title={assigning.displayTitle} onClose={() => setAssigning(null)} onAssign={async (botId) => {
       if (view.owners.has(assigning.id)) throw new Error("This conversation has already been assigned. Refresh and try again.");
       await data.rpc.call("conversation_assign", { botId, threadId: assigning.id });
+      await data.refresh();
+    }} /> : null}
+    {deleting ? <DeleteBotDialog bot={deleting} onClose={() => setDeleting(null)} onDelete={async (botId) => {
+      await data.rpc.call("bot_delete", { botId });
       await data.refresh();
     }} /> : null}
     {editor.element}

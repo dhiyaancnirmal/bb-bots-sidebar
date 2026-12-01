@@ -9,6 +9,7 @@ import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
 import { HarnessSwitchOverlay, requestHarnessSwitch, useHarnessSwitchActionData } from "./components/harness-switch";
+import { switchBlockCopy } from "./lib/harness-copy";
 import { useCompactViewport } from "./hooks/use-compact";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
@@ -72,7 +73,7 @@ export default definePluginApp((app) => {
       if (!context) return null;
       return {
         label: "Switch harness…",
-        detail: context.canSwitch ? undefined : "Unavailable while this conversation is running",
+        detail: context.canSwitch ? undefined : switchBlockCopy(context.switchBlock),
         icon: "ArrowLeftRight",
         disabled: !context.canSwitch,
         run: () => { requestHarnessSwitch(thread.id); },

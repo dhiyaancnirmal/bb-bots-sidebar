@@ -24,7 +24,7 @@ it("matches names, roles and IDs without requiring project membership", async ()
   for (const query of ["atl", " ATLAS ", "compiler", bot.id]) {
     const items = await p.search({ ...context(query), projectId: "unlinked-work-project", threadId: "unassigned" });
     expect(items.map(item => item.id)).toEqual([bot.id]); expect(items[0]?.title).toBe("Atlas");
-    expect(items[0]?.subtitle).toContain("Compiler specialist"); expect(items[0]?.subtitle).toContain(bot.id);
+    expect(items[0]?.subtitle).toBe("Compiler specialist"); expect(items[0]?.subtitle).not.toContain(bot.id);
   }
 });
 
@@ -34,6 +34,7 @@ it("supports @bots discovery, includes hidden bots and disambiguates duplicate n
   const items = await provider(host).search(context("bots"));
   expect(items.map(item => item.id)).toEqual([a.id, b.id]);
   expect(items[0]?.subtitle).not.toEqual(items[1]?.subtitle);
+  for (const item of items) expect(item.subtitle).not.toContain("bot_");
   expect((await provider(host).search(context("Atlas"))).map(item => item.id)).toEqual([a.id, b.id]);
 });
 
