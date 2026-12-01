@@ -28,9 +28,11 @@ The root AGENTS.md is Tobi's development guide. Its data and state contract stil
 
 ## Safety
 
-- Never install a build of this plugin, or any plugin that takes an exclusive slot (thread list, sidebar navigation, composer), on the live BB server. It would replace Dhiyaan's daily sidebar. Use a dev instance (BOT-2).
-- A purely additive page (a nav panel) may go on the live server only when the task says so. Remove it when the task ends.
-- Don't touch Dhiyaan's installed bots-sidebar or any other plugin's data.
+- This plugin is Dhiyaan's live sidebar (`sidebar.threadListProvider` = `bots-sidebar/bot-projects` on the Doji server), installed from `main` of github.com/dhiyaancnirmal/bb-bots-sidebar. Its data holds his real bots.
+- Workers never install, reload or update the plugin on the live server. Build and verify on a dev instance (BOT-2) and open a PR. The coordinator merges and runs `bb plugin update bots-sidebar` on Doji after checking the PR on the dev instance.
+- Back up the live `data.db` before deploying a schema or migration change.
+- Don't touch any other plugin's data.
+- "Done" for a user-facing flow means it was exercised on the dev instance with a real harness reply (Claude, Codex and Devin where relevant), not only unit tests.
 
 ## Run and verify
 
