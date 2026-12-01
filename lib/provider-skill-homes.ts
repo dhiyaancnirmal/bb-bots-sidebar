@@ -116,7 +116,7 @@ export function createProviderSkillHomes({
   async function adoptLegacySessions(providerId: string, ctx: ExperimentalPluginProviderEnvContext) {
     const pin = store.skillHomePin(ctx.threadId!);
     if (!pin?.homePath || pin.providerId !== providerId || pin.hostId !== ctx.hostId) return;
-    const key = `${pin.hostId}\0${providerId}\0${pin.homePath}`;
+    const key = `${ctx.threadId}\0${pin.hostId}\0${providerId}\0${pin.homePath}`;
     if (adopted.has(key)) return;
     try {
       await host.call("adoptSessions", { providerId: providerId as AdoptSessionsInput["providerId"], homePath: pin.homePath }, { hostId: pin.hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });

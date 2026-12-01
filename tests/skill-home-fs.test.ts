@@ -104,18 +104,34 @@ it("copies a retired per-bot Claude home's transcripts into the real store witho
   w.write(path.join(claude, "projects", "-work", ".credentials.json"), "secret");
   w.write(path.join(claude, ".credentials.json"), "secret");
   w.write(path.join(claude, "settings.json"), "{}");
-  w.write(path.join(w.realHome, ".claude", "projects", "-work", "s1.jsonl"), "real-wins");
+  w.write(path.join(w.realHome, ".claude", "projects", "-work", "s1.jsonl"), "real-wins-longer-than-the-copy");
 
   const result = adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: claude });
 
   expect(result).toEqual({ copied: 2, skipped: 1 });
-  expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s1.jsonl"), "utf8")).toBe("real-wins");
+  expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s1.jsonl"), "utf8")).toBe("real-wins-longer-than-the-copy");
   expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s2.jsonl"), "utf8")).toBe("new");
   expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s1", "subagents", "a.jsonl"), "utf8")).toBe("sub");
   expect(existsSync(path.join(w.realHome, ".claude", ".credentials.json"))).toBe(false);
   expect(existsSync(path.join(w.realHome, ".claude", "projects", "-work", ".credentials.json"))).toBe(false);
   expect(existsSync(path.join(w.realHome, ".claude", "settings.json"))).toBe(false);
   expect(adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: claude })).toEqual({ copied: 0, skipped: 3 });
+});
+
+it("refreshes a copy taken mid-turn once its source has grown, and never shortens a transcript", () => {
+  const w = world();
+  const claude = path.join(w.baseDir, "bot_test", "claude");
+  const source = path.join(claude, "projects", "-work", "s.jsonl");
+  const copy = path.join(w.realHome, ".claude", "projects", "-work", "s.jsonl");
+  const input = { baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code" as const, homePath: claude };
+  w.write(source, "line1\n");
+  adoptProviderSessionsFs(input);
+  w.write(source, "line1\nline2\n");
+  expect(adoptProviderSessionsFs(input)).toEqual({ copied: 1, skipped: 0 });
+  expect(readFileSync(copy, "utf8")).toBe("line1\nline2\n");
+  w.write(source, "short\n");
+  expect(adoptProviderSessionsFs(input)).toEqual({ copied: 0, skipped: 1 });
+  expect(readFileSync(copy, "utf8")).toBe("line1\nline2\n");
 });
 
 it("copies Codex rollout files but not auth or config", () => {

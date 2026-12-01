@@ -217,8 +217,15 @@ function copyTreeNoOverwrite(source: string, destination: string, tally: AdoptPr
         copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
         tally.copied += 1;
       } catch (error) {
-        if (code(error) === "EEXIST") tally.skipped += 1;
-        else if (code(error) !== "ENOENT") throw error;
+        if (code(error) === "EEXIST") {
+          // A transcript only grows. A copy taken while a sibling thread was
+          // mid-turn is shorter than its source, so refresh it; never replace a
+          // file that is as long or longer.
+          if (lstatSync(from).size > lstatSync(to).size) {
+            copyFileSync(from, to);
+            tally.copied += 1;
+          } else tally.skipped += 1;
+        } else if (code(error) !== "ENOENT") throw error;
       }
     }
   }

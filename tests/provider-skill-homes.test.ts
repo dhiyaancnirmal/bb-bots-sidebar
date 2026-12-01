@@ -110,7 +110,7 @@ it("never moves CLAUDE_CONFIG_DIR or CODEX_HOME for Claude Code and Codex bot th
   expect(hostCalls).toEqual([]);
 });
 
-it("ignores a stale Claude/Codex pin and carries its sessions into the real store once", async () => {
+it("ignores a stale Claude/Codex pin and carries its sessions into the real store once per thread", async () => {
   const { host, hostCalls, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const claudeThread = await createConversation(bot.id);

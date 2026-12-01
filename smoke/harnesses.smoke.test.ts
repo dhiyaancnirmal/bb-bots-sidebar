@@ -113,28 +113,39 @@ describe("real harness replies under the plugin-computed environment", () => {
     expect(reply.out).toContain("SMOKE-OK");
   });
 
-  it("Claude Code resumes a session a retired per-bot home recorded", async () => {
-    const { host, bot, thread, resolve } = await scope();
-    const home = path.join(work, "resume-home");
-    const legacy = path.join(baseDir, `${bot.id}-resume`, "claude");
-    mkdirSync(home, { recursive: true });
-    const probe = launchEnv([], { HOME: home });
-    if (!/"loggedIn":\s*true/.test(run("claude", ["auth", "status"], probe, 60_000).out)) return skipOrFail("claude-code-resume", "claude's sign-in does not survive a different HOME on this host");
-    const first = run("claude", ["-p", "Remember the code word PINEAPPLE-42. Reply ok.", "--model", claudeModel, "--output-format", "json"], { ...probe, CLAUDE_CONFIG_DIR: legacy });
-    const sessionId = /"session_id":\s*"([0-9a-f-]{36})"/.exec(first.out)?.[1];
-    expect(sessionId, first.out.slice(0, 200)).toBeTruthy();
+  // First turn runs under a retired per-bot CLAUDE_CONFIG_DIR, then the thread is
+  // resumed through the plugin-computed (empty) environment. "signed-out" strips the
+  // env tokens for the first turn, which is what Doji's threads did: Claude still
+  // wrote a session and transcript ("Not logged in") that the next turn must resume.
+  for (const first of ["signed-in", "signed-out"] as const) {
+    it(`Claude Code resumes a ${first} session a retired per-bot home recorded`, async () => {
+      const leg = `claude-code-resume-${first}`;
+      const { host, bot, thread, resolve } = await scope();
+      const home = path.join(work, `resume-home-${first}`);
+      const legacy = path.join(baseDir, `${bot.id}-${first}`, "claude");
+      mkdirSync(home, { recursive: true });
+      const probe = launchEnv([], { HOME: home });
+      if (!/"loggedIn":\s*true/.test(run("claude", ["auth", "status"], probe, 60_000).out)) return skipOrFail(leg, "claude's sign-in does not survive a different HOME on this host");
+      const firstEnv: NodeJS.ProcessEnv = { ...probe, CLAUDE_CONFIG_DIR: legacy };
+      if (first === "signed-out") for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"]) delete firstEnv[name];
+      const turn = run("claude", ["-p", "Remember the code word PINEAPPLE-42. Reply ok.", "--model", claudeModel, "--output-format", "json"], firstEnv);
+      const sessionId = /"session_id":\s*"([0-9a-f-]{36})"/.exec(turn.out)?.[1];
+      expect(sessionId, turn.out.slice(0, 200)).toBeTruthy();
 
-    const threadId = await thread();
-    host.store.pinSkillHome({ threadId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: legacy });
-    adoptHome = home;
-    const entries = await resolve("claude-code", threadId);
-    adoptHome = fakeHome;
-    const copied = readdirSync(path.join(home, ".claude", "projects")).length;
-    expect(copied).toBeGreaterThan(0);
-    const resumed = run("claude", ["-p", "What was the code word?", "--resume", sessionId!, "--model", claudeModel], launchEnv(entries, { HOME: home }));
-    report("claude-code-resume", `${resumed.out.includes("PINEAPPLE-42") ? "PASS" : "FAIL"} projectDirs=${copied}`);
-    expect(resumed.out).toContain("PINEAPPLE-42");
-  });
+      const threadId = await thread();
+      host.store.pinSkillHome({ threadId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: legacy });
+      adoptHome = home;
+      const entries = await resolve("claude-code", threadId);
+      adoptHome = fakeHome;
+      expect(entries).toEqual([]);
+      expect(readdirSync(path.join(home, ".claude", "projects")).length).toBeGreaterThan(0);
+      const question = first === "signed-in" ? "What was the code word?" : "Reply with exactly: SMOKE-OK";
+      const resumed = run("claude", ["-p", question, "--resume", sessionId!, "--model", claudeModel], launchEnv(entries, { HOME: home }));
+      const expected = first === "signed-in" ? "PINEAPPLE-42" : "SMOKE-OK";
+      report(leg, `${resumed.out.includes(expected) ? "PASS" : "FAIL"} resumed=${sessionId}`);
+      expect(resumed.out).toContain(expected);
+    });
+  }
 
   it("Codex replies", async () => {
     const { thread, resolve } = await scope();
