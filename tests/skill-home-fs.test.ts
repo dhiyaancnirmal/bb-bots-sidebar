@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { prepareSkillHomeFs } from "../lib/skill-home-fs";
+import { adoptProviderSessionsFs, prepareSkillHomeFs } from "../lib/skill-home-fs";
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -30,59 +30,6 @@ function world() {
 
 const prepare = (baseDir: string, realHome: string, skillNames: string[], botId = "bot_test") =>
   prepareSkillHomeFs({ baseDir, realHome, botId, skillNames });
-
-it("builds a Claude config home with only selected skills and shared non-credential configuration", async () => {
-  const w = world();
-  const alpha = w.skill(".agents", "alpha");
-  const beta = w.skill(".claude", "beta");
-  w.skill(".agents", "gamma");
-  w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
-  w.write(path.join(w.realHome, ".claude", "CLAUDE.md"), "rules");
-  w.write(path.join(w.realHome, ".claude", "rules", "host.md"), "host");
-  w.write(path.join(w.realHome, ".claude", "plugins", "plugin.json"), "{}");
-  w.write(path.join(w.realHome, ".claude", ".credentials.json"), "secret");
-  w.write(path.join(w.realHome, ".claude.json"), "{}");
-
-  const result = await prepare(w.baseDir, w.realHome, ["alpha", "beta", "missing"]);
-
-  expect(result.linkedSkills).toEqual(["alpha", "beta"]);
-  expect(readlinkSync(path.join(result.claude, "skills", "alpha"))).toBe(alpha);
-  expect(readlinkSync(path.join(result.claude, "skills", "beta"))).toBe(beta);
-  expect(existsSync(path.join(result.claude, "skills", "gamma"))).toBe(false);
-  for (const name of ["settings.json", "CLAUDE.md", "rules", "plugins", ".claude.json"]) {
-    expect(lstatSync(path.join(result.claude, name)).isSymbolicLink(), name).toBe(true);
-  }
-  expect(existsSync(path.join(result.claude, ".credentials.json"))).toBe(false);
-});
-
-it("writes a private Codex config that disables unselected skills and regenerates as skills appear", async () => {
-  const w = world();
-  const alpha = w.skill(".agents", "alpha");
-  w.skill(".agents", "gamma");
-  w.skill(".codex", "delta");
-  w.write(path.join(w.realHome, ".codex", "config.toml"), 'model = "test"\n');
-  w.write(path.join(w.realHome, ".codex", "auth.json"), "secret");
-
-  const result = await prepare(w.baseDir, w.realHome, ["alpha"]);
-  const config = readFileSync(path.join(result.codex, "config.toml"), "utf8");
-
-  expect(config.startsWith('model = "test"\n')).toBe(true);
-  expect(config).toContain(`path = ${JSON.stringify(path.join(w.realHome, ".agents", "skills", "gamma", "SKILL.md"))}`);
-  expect(config).toContain(`path = ${JSON.stringify(path.join(w.realHome, ".codex", "skills", "delta", "SKILL.md"))}`);
-  expect(config).not.toContain(path.join(w.realHome, ".agents", "skills", "alpha", "SKILL.md"));
-  expect(result.codexHiddenCount).toBe(2);
-  expect(statSync(path.join(result.codex, "config.toml")).mode & 0o777).toBe(0o600);
-  expect(readlinkSync(path.join(result.codex, "skills", "alpha"))).toBe(alpha);
-  expect(existsSync(path.join(result.codex, "skills", "gamma"))).toBe(false);
-  expect(existsSync(path.join(result.codex, "skills", "delta"))).toBe(false);
-  expect(existsSync(path.join(result.codex, "auth.json"))).toBe(false);
-
-  w.skill(".agents", "epsilon");
-  const refreshed = await prepare(w.baseDir, w.realHome, ["alpha"]);
-  const regenerated = readFileSync(path.join(refreshed.codex, "config.toml"), "utf8");
-  expect(regenerated).toContain(path.join(w.realHome, ".agents", "skills", "epsilon", "SKILL.md"));
-  expect(refreshed.codexHiddenCount).toBe(3);
-});
 
 it("builds a shadow HOME that isolates skill roots without linking credential files", async () => {
   const w = world();
@@ -120,29 +67,79 @@ it("builds a shadow HOME that isolates skill roots without linking credential fi
   expect(existsSync(path.join(result.home, "credentials.json"))).toBe(false);
 });
 
-it("updates skills in place while preserving provider sessions and user files", async () => {
+it("builds only the Devin home: no Claude or Codex directories that could be mistaken for a login", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, ".claude", ".credentials.json"), "secret");
+  w.write(path.join(w.realHome, ".codex", "auth.json"), "secret");
+
+  const result = await prepare(w.baseDir, w.realHome, ["alpha"]);
+
+  expect(Object.keys(result).sort()).toEqual(["home", "linkedSkills", "root"]);
+  expect(existsSync(path.join(result.root, "claude"))).toBe(false);
+  expect(existsSync(path.join(result.root, "codex"))).toBe(false);
+});
+
+it("updates skills in place while preserving user files", async () => {
   const w = world();
   w.skill(".agents", "alpha");
   w.skill(".agents", "beta");
   const first = await prepare(w.baseDir, w.realHome, ["alpha"]);
-  const preserved = [
-    path.join(first.claude, "projects", "project", "session.json"),
-    path.join(first.claude, "sessions", "session.json"),
-    path.join(first.codex, "sessions", "rollout.jsonl"),
-    path.join(first.home, "custom.txt"),
-    path.join(first.home, ".claude", "user-created.json"),
-  ];
+  const preserved = [path.join(first.home, "custom.txt"), path.join(first.home, ".claude", "user-created.json")];
   for (const file of preserved) w.write(file, "keep");
 
   const second = await prepare(w.baseDir, w.realHome, ["beta"]);
 
-  expect(existsSync(path.join(second.claude, "skills", "alpha"))).toBe(false);
-  expect(lstatSync(path.join(second.claude, "skills", "beta")).isSymbolicLink()).toBe(true);
-  expect(existsSync(path.join(second.codex, "skills", "alpha"))).toBe(false);
-  expect(lstatSync(path.join(second.codex, "skills", "beta")).isSymbolicLink()).toBe(true);
   expect(existsSync(path.join(second.home, ".agents", "skills", "alpha"))).toBe(false);
   expect(lstatSync(path.join(second.home, ".agents", "skills", "beta")).isSymbolicLink()).toBe(true);
   for (const file of preserved) expect(readFileSync(file, "utf8"), file).toBe("keep");
+});
+
+it("copies a retired per-bot Claude home's transcripts into the real store without overwriting or touching credentials", () => {
+  const w = world();
+  const claude = path.join(w.baseDir, "bot_test", "claude");
+  w.write(path.join(claude, "projects", "-work", "s1.jsonl"), "from-bot-home");
+  w.write(path.join(claude, "projects", "-work", "s1", "subagents", "a.jsonl"), "sub");
+  w.write(path.join(claude, "projects", "-work", "s2.jsonl"), "new");
+  w.write(path.join(claude, "projects", "-work", ".credentials.json"), "secret");
+  w.write(path.join(claude, ".credentials.json"), "secret");
+  w.write(path.join(claude, "settings.json"), "{}");
+  w.write(path.join(w.realHome, ".claude", "projects", "-work", "s1.jsonl"), "real-wins");
+
+  const result = adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: claude });
+
+  expect(result).toEqual({ copied: 2, skipped: 1 });
+  expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s1.jsonl"), "utf8")).toBe("real-wins");
+  expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s2.jsonl"), "utf8")).toBe("new");
+  expect(readFileSync(path.join(w.realHome, ".claude", "projects", "-work", "s1", "subagents", "a.jsonl"), "utf8")).toBe("sub");
+  expect(existsSync(path.join(w.realHome, ".claude", ".credentials.json"))).toBe(false);
+  expect(existsSync(path.join(w.realHome, ".claude", "projects", "-work", ".credentials.json"))).toBe(false);
+  expect(existsSync(path.join(w.realHome, ".claude", "settings.json"))).toBe(false);
+  expect(adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: claude })).toEqual({ copied: 0, skipped: 3 });
+});
+
+it("copies Codex rollout files but not auth or config", () => {
+  const w = world();
+  const codex = path.join(w.baseDir, "bot_test", "codex");
+  w.write(path.join(codex, "sessions", "2026", "12", "01", "rollout-1.jsonl"), "r");
+  w.write(path.join(codex, "archived_sessions", "rollout-0.jsonl"), "a");
+  w.write(path.join(codex, "auth.json"), "secret");
+  w.write(path.join(codex, "config.toml"), "model='x'");
+
+  expect(adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "codex", homePath: codex })).toEqual({ copied: 2, skipped: 0 });
+  expect(existsSync(path.join(w.realHome, ".codex", "sessions", "2026", "12", "01", "rollout-1.jsonl"))).toBe(true);
+  expect(existsSync(path.join(w.realHome, ".codex", "archived_sessions", "rollout-0.jsonl"))).toBe(true);
+  expect(existsSync(path.join(w.realHome, ".codex", "auth.json"))).toBe(false);
+  expect(existsSync(path.join(w.realHome, ".codex", "config.toml"))).toBe(false);
+});
+
+it("refuses to read sessions from outside the plugin's skill homes", () => {
+  const w = world();
+  w.write(path.join(w.temp, "elsewhere", "claude", "projects", "p", "s.jsonl"), "x");
+  const input = { baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code" as const };
+  expect(() => adoptProviderSessionsFs({ ...input, homePath: path.join(w.temp, "elsewhere", "claude") })).toThrow(/not a Bots Sidebar skill home/);
+  expect(() => adoptProviderSessionsFs({ ...input, homePath: path.join(w.baseDir, "..", "real-home", ".claude") })).toThrow(/not a Bots Sidebar skill home/);
+  expect(() => adoptProviderSessionsFs({ ...input, homePath: path.join(w.baseDir, "bot_test", "codex") })).toThrow(/not a Bots Sidebar skill home/);
 });
 
 it("serializes concurrent same-bot preparation without symlink races", async () => {

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "build": "bb plugin build",
     "test:library": "npm --prefix library test",
-    "typecheck:library": "npm --prefix library run typecheck"
+    "typecheck:library": "npm --prefix library run typecheck",
+    "smoke:harnesses": "vitest run --config vitest.smoke.config.ts"
   },
   "engines": {
     "bb": ">=0.47.1",

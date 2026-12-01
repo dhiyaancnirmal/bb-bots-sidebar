@@ -3,26 +3,41 @@ import type {
   ExperimentalPluginProviderEnvContext,
   ExperimentalPluginProviderEnvEntry,
 } from "@get-bb/plugin-sdk";
-import { hostContract, type PrepareSkillHomeInput, type PrepareSkillHomeOutput } from "../host-contract";
+import {
+  hostContract,
+  type AdoptSessionsInput,
+  type AdoptSessionsOutput,
+  type PrepareSkillHomeInput,
+  type PrepareSkillHomeOutput,
+} from "../host-contract";
 import type { BotStore } from "./bot-store";
 import type { BotMetadata } from "../contract";
 
-type HomeKey = "claude" | "codex" | "home";
-type ProviderSpec = { envName: string; homeKey: HomeKey };
+type ProviderSpec = { envName: string };
 type HostClient = {
   call(method: "prepareSkillHome", input: PrepareSkillHomeInput, options: { hostId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<PrepareSkillHomeOutput>;
+  call(method: "adoptSessions", input: AdoptSessionsInput, options: { hostId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<AdoptSessionsOutput>;
 };
 
+// Per-bot skill isolation applies to Devin only: a shadow HOME. Claude Code and
+// Codex keep their default CLAUDE_CONFIG_DIR / CODEX_HOME, because their sign-in
+// lives there and a per-bot directory cannot carry it without linking or copying
+// credentials (a link forks Claude's rotating OAuth token; on macOS the login is
+// in the Keychain, keyed by config dir). No env-only way to hide their skills
+// exists: the plugin can contribute env, not CLI flags or settings.
 const PROVIDERS: Record<string, ProviderSpec> = {
-  "claude-code": { envName: "CLAUDE_CONFIG_DIR", homeKey: "claude" },
-  codex: { envName: "CODEX_HOME", homeKey: "codex" },
-  "acp-devin": { envName: "HOME", homeKey: "home" },
+  "acp-devin": { envName: "HOME" },
 };
+// Earlier versions pinned these providers to per-bot homes. The pins stay in the
+// database but are ignored; the resolver contributes nothing for them and copies
+// the pinned home's session transcripts into the real store once, so a thread
+// that already ran under a per-bot home can still resume.
+const LEGACY_SESSION_PROVIDERS = new Set(["claude-code", "codex"]);
 const REFRESH_MS = 10_000;
 const HOST_CALL_TIMEOUT_MS = 4_000;
 
 function providerSpec(providerId: string): ProviderSpec | null {
-  if (providerId === process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) return { envName: "BB_BOT_SKILL_HOME", homeKey: "home" };
+  if (providerId === process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) return { envName: "BB_BOT_SKILL_HOME" };
   return PROVIDERS[providerId] ?? null;
 }
 
@@ -66,6 +81,7 @@ export function createProviderSkillHomes({
   const refreshed = new Map<string, { at: number; result: PrepareSkillHomeOutput }>();
   const inflight = new Map<string, Promise<PrepareSkillHomeOutput>>();
   const generations = new Map<string, number>();
+  const adopted = new Set<string>();
 
   function invalidateBot(botId: string) {
     generations.set(botId, (generations.get(botId) ?? 0) + 1);
@@ -97,6 +113,20 @@ export function createProviderSkillHomes({
     }
   }
 
+  async function adoptLegacySessions(providerId: string, ctx: ExperimentalPluginProviderEnvContext) {
+    const pin = store.skillHomePin(ctx.threadId!);
+    if (!pin?.homePath || pin.providerId !== providerId || pin.hostId !== ctx.hostId) return;
+    const key = `${pin.hostId}\0${providerId}\0${pin.homePath}`;
+    if (adopted.has(key)) return;
+    try {
+      await host.call("adoptSessions", { providerId: providerId as AdoptSessionsInput["providerId"], homePath: pin.homePath }, { hostId: pin.hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
+      adopted.add(key);
+    } catch (error) {
+      // Not fatal: the thread starts in the default home either way. Retry next turn.
+      bb.log.warn(`Could not carry ${providerId} sessions from ${pin.homePath} for thread ${ctx.threadId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   function entry(spec: ProviderSpec, homePath: string, botId: string): ExperimentalPluginProviderEnvEntry {
     return { name: spec.envName, value: homePath, reason: `Bots Sidebar: isolated skill home for bot ${botId}` };
   }
@@ -107,7 +137,8 @@ export function createProviderSkillHomes({
     for (let current = pending.shift(); current; current = pending.shift()) {
       if (seen.has(current)) continue;
       seen.add(current);
-      if (store.skillHomePin(current)?.homePath) return true;
+      const pin = store.skillHomePin(current);
+      if (pin?.homePath && providerSpec(pin.providerId)) return true;
       const ancestor = await bb.sdk.threads.get({ threadId: current }).catch(() => null);
       if (ancestor?.parentThreadId && !seen.has(ancestor.parentThreadId)) pending.push(ancestor.parentThreadId);
       if (ancestor?.sourceThreadId && !seen.has(ancestor.sourceThreadId)) pending.push(ancestor.sourceThreadId);
@@ -117,6 +148,10 @@ export function createProviderSkillHomes({
 
   async function resolveUnsafe(providerId: string, ctx: ExperimentalPluginProviderEnvContext): Promise<readonly ExperimentalPluginProviderEnvEntry[]> {
     if (!ctx.threadId) return [];
+    if (LEGACY_SESSION_PROVIDERS.has(providerId)) {
+      await adoptLegacySessions(providerId, ctx);
+      return [];
+    }
     const spec = providerSpec(providerId);
     if (!spec) return [];
     const threadId = ctx.threadId;
@@ -150,7 +185,7 @@ export function createProviderSkillHomes({
     const projectId = ctx.projectId ?? thread.projectId;
     const skillNames = await selectedSkillNames(bb, bot, projectId);
     const prepared = await prepare(ctx.hostId, botId, skillNames);
-    const pinned = store.pinSkillHome({ threadId, botId, hostId: ctx.hostId, providerId, homePath: prepared[spec.homeKey] });
+    const pinned = store.pinSkillHome({ threadId, botId, hostId: ctx.hostId, providerId, homePath: prepared.home });
     if (pinned.hostId !== ctx.hostId || pinned.providerId !== providerId || !pinned.homePath) return [];
     return [entry(spec, pinned.homePath, botId)];
   }
@@ -165,7 +200,7 @@ export function createProviderSkillHomes({
   }
 
   function register() {
-    const providerIds = new Set(Object.keys(PROVIDERS));
+    const providerIds = new Set([...Object.keys(PROVIDERS), ...LEGACY_SESSION_PROVIDERS]);
     if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) providerIds.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
     for (const providerId of providerIds) {
       bb.providers.experimental_contributeEnv(providerId, (ctx) => resolve(providerId, ctx));
