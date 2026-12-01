@@ -29,6 +29,8 @@
     "lib",
     "hooks",
     "tests",
+    "smoke",
+    "vitest.smoke.config.ts",
     "vitest.config.ts"
   ]
 }
