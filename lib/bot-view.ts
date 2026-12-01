@@ -26,8 +26,18 @@ export interface BotViewRow {
   bot: BotMetadata;
   /** The bot's one sidebar conversation: the newest live segment of the first ordered root or harness chain. */
   primary: PluginSidebarThread | null;
-  /** Other visible top-level bot conversations. Children and harness predecessors never appear here. */
-  secondary: PluginSidebarThread[];
+  /** Every visible top-level conversation, primary first. Harness predecessors never appear. */
+  roots: PluginSidebarThread[];
+  /** Visible children by parent id. */
+  children: ReadonlyMap<string, readonly PluginSidebarThread[]>;
+  /** Top-most completed conversations, behind the "N completed" toggle. */
+  completedRoots: PluginSidebarThread[];
+  /** Children by parent id including completed ones, for the completed reveal. */
+  completedChildren: ReadonlyMap<string, readonly PluginSidebarThread[]>;
+  /** The viewed conversation and its ancestors in this bot's tree. */
+  activePath: ReadonlySet<string>;
+  /** Rows the expanded list can show: visible conversations plus the completed ones behind the toggle. */
+  rowCount: number;
   /** Every live thread owned by the bot, including descendants, for status and avatar activity. */
   all: PluginSidebarThread[];
   /** Count of live top-level conversation chains, hidden or not. */
@@ -86,17 +96,96 @@ function conversationChains(threads: readonly PluginSidebarThread[], previous: R
   return chains;
 }
 
-function botConversationChains(all: readonly PluginSidebarThread[], threads: readonly PluginSidebarThread[], links: readonly HarnessLink[] | undefined, owners: ReadonlyMap<string, string>, botId: string) {
-  const { next, previous } = harnessAdjacency(botId, owners, links);
+interface BotTree {
+  /** Visible top-level conversations, in the bot's order. The first is the primary. */
+  roots: PluginSidebarThread[];
+  /** Visible children by parent, ordered like roots. */
+  children: Map<string, PluginSidebarThread[]>;
+  /** Top-most completed conversations, reachable behind "N completed". */
+  completedRoots: PluginSidebarThread[];
+  /** Every child by parent, completed ones included, for the completed reveal. */
+  completedChildren: Map<string, PluginSidebarThread[]>;
+  /** The viewed conversation and its ancestors. */
+  activePath: Set<string>;
+  /** Top-level chains, completed or not. */
+  topLevel: number;
+}
+
+/**
+ * One node per harness chain (its newest live segment). A chain whose parent is
+ * not one of the bot's own live conversations is a root, so nothing is orphaned.
+ */
+function botConversationTree(
+  all: readonly PluginSidebarThread[], links: readonly HarnessLink[] | undefined, owners: ReadonlyMap<string, string>,
+  bot: Pick<BotMetadata, "id" | "threadOrder">, completions: ReadonlyMap<string, number>, activeThreadId: string | null,
+): BotTree {
+  const { next, previous } = harnessAdjacency(bot.id, owners, links);
   const byId = new Map(all.map((thread) => [thread.id, thread]));
-  const parentById = new Map(threads.map((thread) => [thread.id, thread.parentThreadId]));
-  const representatives: PluginSidebarThread[] = [];
-  for (const chain of conversationChains(all, previous, next)) {
-    if (chain.some((id) => parentById.get(id))) continue;
-    const representative = chain.map((id) => byId.get(id)).filter((thread): thread is PluginSidebarThread => Boolean(thread)).at(-1);
-    if (representative) representatives.push(representative);
+  const repOf = new Map<string, PluginSidebarThread>();
+  const chains: { rep: PluginSidebarThread; members: PluginSidebarThread[] }[] = [];
+  for (const ids of conversationChains(all, previous, next)) {
+    const members = ids.map((id) => byId.get(id)).filter((thread): thread is PluginSidebarThread => Boolean(thread));
+    const rep = members.at(-1);
+    if (!rep) continue;
+    chains.push({ rep, members });
+    for (const member of members) repOf.set(member.id, rep);
   }
-  return representatives;
+  const parentOf = new Map<string, string>();
+  for (const { rep, members } of chains) {
+    for (const member of members) {
+      const parent = member.parentThreadId ? repOf.get(member.parentThreadId) : undefined;
+      if (parent && parent.id !== rep.id) { parentOf.set(rep.id, parent.id); break; }
+    }
+  }
+  for (const { rep } of chains) {
+    const seen = new Set([rep.id]);
+    for (let id = parentOf.get(rep.id); id; id = parentOf.get(id)) {
+      if (id === rep.id) { parentOf.delete(rep.id); break; }
+      if (seen.has(id)) break;
+      seen.add(id);
+    }
+  }
+  const reps = chains.map(({ rep }) => rep);
+  // The completion split sees the chain representatives, wired through their resolved parents.
+  const nodes = reps.map((rep) => ({ ...rep, parentThreadId: parentOf.get(rep.id) ?? null }));
+  const activeRep = activeThreadId ? repOf.get(activeThreadId)?.id ?? activeThreadId : null;
+  const { hidden } = splitCompletedConversations(nodes, completions, activeRep);
+  const order = (list: PluginSidebarThread[]) => orderConversations(list, bot.threadOrder);
+  const childrenOf = (include: (thread: PluginSidebarThread) => boolean) => {
+    const map = new Map<string, PluginSidebarThread[]>();
+    for (const rep of reps) {
+      const parent = parentOf.get(rep.id);
+      if (!parent || !include(rep)) continue;
+      map.set(parent, [...(map.get(parent) ?? []), rep]);
+    }
+    for (const [id, list] of map) map.set(id, order(list));
+    return map;
+  };
+  const isShown = (thread: PluginSidebarThread) => !hidden.has(thread.id);
+  const activePath = new Set<string>();
+  for (let id = activeRep ?? undefined; id && !activePath.has(id); id = parentOf.get(id)) activePath.add(id);
+  return {
+    roots: order(reps.filter((rep) => !parentOf.has(rep.id) && isShown(rep))),
+    children: childrenOf(isShown),
+    completedRoots: order(reps.filter((rep) => hidden.has(rep.id) && !(parentOf.has(rep.id) && hidden.has(parentOf.get(rep.id)!)))),
+    completedChildren: childrenOf(() => true),
+    activePath,
+    topLevel: reps.filter((rep) => !parentOf.has(rep.id)).length,
+  };
+}
+
+function treeRows(tree: BotTree): PluginSidebarThread[] {
+  const out: PluginSidebarThread[] = [];
+  const seen = new Set<string>();
+  const walk = (thread: PluginSidebarThread, children: ReadonlyMap<string, PluginSidebarThread[]>) => {
+    if (seen.has(thread.id)) return;
+    seen.add(thread.id);
+    out.push(thread);
+    for (const child of children.get(thread.id) ?? []) walk(child, children);
+  };
+  for (const root of tree.roots) walk(root, tree.children);
+  for (const root of tree.completedRoots) walk(root, tree.completedChildren);
+  return out;
 }
 
 function chatTree(chatRows: readonly PluginSidebarThread[], activeThreadId: string | null) {
@@ -151,19 +240,22 @@ export function buildBotView(input: {
   }
   const rows = input.bots.map((bot): BotViewRow => {
     const all = byBot.get(bot.id) ?? [];
-    const { shown } = splitCompletedConversations(all, input.completions ?? new Map(), input.activeThreadId ?? null);
-    const shownIds = new Set(shown.map((thread) => thread.id));
-    const representatives = orderConversations(botConversationChains(all, input.threads, input.harnessLinks, owners, bot.id), bot.threadOrder);
-    const visible = representatives.filter((thread) => shownIds.has(thread.id));
-    const [primary = null, ...secondary] = visible;
+    const tree = botConversationTree(all, input.harnessLinks, owners, bot, input.completions ?? new Map(), input.activeThreadId ?? null);
+    const rowThreads = treeRows(tree);
+    const [primary = null] = tree.roots;
     return {
       bot,
       primary,
-      secondary,
+      roots: tree.roots,
+      children: tree.children,
+      completedRoots: tree.completedRoots,
+      completedChildren: tree.completedChildren,
+      activePath: tree.activePath,
+      rowCount: rowThreads.length,
       all,
-      total: representatives.length,
+      total: tree.topLevel,
       status: strongestStatus(all.map(threadStatus)),
-      unread: all.filter((thread) => thread.isUnread).length,
+      unread: rowThreads.filter((thread) => thread.isUnread).length,
       lastActivityAt: all.reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0),
     };
   });

@@ -15,7 +15,7 @@ import type { BotMetadata } from "../../contract";
 import { useBotData } from "../../hooks/use-bot-data";
 import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
-import { botSubtitle, buildBotView, ownedProjectNames, sidebarTime, threadStatus, type BotViewRow, type ThreadStatus } from "../../lib/bot-view";
+import { botSubtitle, buildBotView, isBusy, ownedProjectNames, sidebarTime, threadStatus, type BotViewRow, type ThreadStatus } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
@@ -27,7 +27,6 @@ import { ThreadMenu } from "./thread-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "../../openbot.css";
 
-const EARLIER_LIMIT = 3;
 const CARD_OPEN_DELAY = 700;
 const CARD_CLOSE_DELAY = 220;
 
@@ -50,19 +49,6 @@ function StatusBadge({ status, unread }: { status: ThreadStatus; unread: number 
   </span>;
 }
 
-function needsLook(thread: PluginSidebarThread) { return threadStatus(thread) !== "idle"; }
-
-/** OpenBot shows what needs a look, then the three latest others, with the open one always visible. */
-export function shownThreads(threads: readonly PluginSidebarThread[], openId: string | null, showAll: boolean) {
-  const active = threads.filter(needsLook);
-  const earlier = threads.filter((thread) => !needsLook(thread));
-  let shownEarlier = showAll ? earlier : earlier.slice(0, EARLIER_LIMIT);
-  const open = earlier.find((thread) => thread.id === openId);
-  if (open && !shownEarlier.includes(open)) shownEarlier = [...shownEarlier.slice(0, Math.max(0, EARLIER_LIMIT - 1)), open];
-  const shown = [...active, ...shownEarlier];
-  return { shown, hidden: earlier.length - shownEarlier.length, canCollapse: earlier.length > EARLIER_LIMIT };
-}
-
 function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread }) {
   const { hasUnsubmittedDraft } = useSidebarThreadDraft(thread.id);
   const rowStatus = useSidebarThreadRowStatus(thread.id);
@@ -83,18 +69,6 @@ function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread }) {
   </span>;
 }
 
-function ThreadRow({ thread, current, onOpen }: {
-  thread: PluginSidebarThread; current: boolean; onOpen: (thread: PluginSidebarThread) => void;
-}) {
-  return <ThreadMenu thread={thread}>
-    <button type="button" className="ob-thread-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
-      <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
-      <span className="ob-thread-title">{thread.displayTitle}</span>
-      <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
-    </button>
-  </ThreadMenu>;
-}
-
 function CardThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThread; current: boolean; onOpen: (thread: PluginSidebarThread) => void }) {
   return <li>
     <ThreadMenu thread={thread}>
@@ -108,20 +82,36 @@ function CardThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThrea
 }
 
 type NewKind = "default" | "project" | "worktree";
-function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onToggle, onOpenBot, onOpenThread, onNew, onEdit }: {
+function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onToggle, onOpenBot, onOpenThread, onNew, onEdit, onComplete }: {
   row: BotViewRow; subtitle: string; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean;
   onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onNew: (bot: BotMetadata, kind?: NewKind) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void;
+  onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
 }) {
   const portalScope = usePortalScopeProps();
   const { bot } = row;
-  const [all, setAll] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [childOverrides, setChildOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [cardOpen, setCardOpen] = useState(false);
   const openTimer = useRef<number | null>(null);
   const closeTimer = useRef<number | null>(null);
-  const { shown, hidden, canCollapse } = shownThreads(row.secondary, activeThreadId, all);
+  const activePathKey = [...row.activePath].sort().join("\u001f");
+  const revealedPath = useRef<string | null>(null);
+  useEffect(() => {
+    const revealKey = `${activeThreadId}:${activePathKey}`;
+    if (revealedPath.current === revealKey) return;
+    revealedPath.current = revealKey;
+    if (!row.activePath.size) return;
+    setChildOverrides((current) => { const next = new Map(current); for (const id of row.activePath) next.delete(id); return next; });
+  }, [activeThreadId, activePathKey, row.activePath]);
+  const childOpen = useCallback((thread: PluginSidebarThread) => childOverrides.get(thread.id) ?? row.activePath.has(thread.id), [childOverrides, row.activePath]);
+  const toggleChildren = useCallback((thread: PluginSidebarThread, isOpen: boolean) => setChildOverrides((current) => new Map([...current, [thread.id, !isOpen]])), []);
+  const completeItems = useCallback((thread: PluginSidebarThread, completed: boolean) => {
+    if (completed) return [{ label: "Reopen", run: () => onComplete(thread, false) }];
+    return isBusy(thread) ? [] : [{ label: "Complete", run: () => onComplete(thread, true) }];
+  }, [onComplete]);
   const statusText = statusLabel(row.status, row.unread);
   const stateText = row.status === "waiting" && subtitle === "Waiting for input" ? "" : statusText;
-  const hasSecondary = row.secondary.length > 0;
+  const hasSecondary = row.rowCount > 0;
   const clearCardTimers = useCallback(() => {
     if (openTimer.current !== null) window.clearTimeout(openTimer.current);
     if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
@@ -176,15 +166,14 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onTog
       {hasSecondary ? <div className="ob-threads" data-open={open ? "" : undefined} inert={!open}>
         <div className="ob-threads-clip">
           {open ? <ul className="ob-threads-list" aria-label={`${bot.name}’s conversations`}>
-            {shown.map((thread, index) => <li key={thread.id} className="ob-thread-item" style={{ "--sidebar-thread-index": index } as CSSProperties}>
-              <ThreadRow thread={thread} current={activeThreadId === thread.id} onOpen={onOpenThread} />
-            </li>)}
-            {canCollapse ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": shown.length } as CSSProperties}>
-              <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={all} onClick={() => setAll(!all)}>
+            {row.roots.map((thread, index) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.children} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={(item) => completeItems(item, false)} itemClass="ob-thread-item" itemIndex={index} />)}
+            {row.completedRoots.length ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": row.roots.length } as CSSProperties}>
+              <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showCompleted} onClick={() => setShowCompleted(!showCompleted)}>
                 <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
-                <span className="ob-thread-title">{all ? "Show less" : `${hidden} more`}</span>
+                <span className="ob-thread-title">{row.completedRoots.length} completed</span>
               </button>
             </li> : null}
+            {showCompleted ? row.completedRoots.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.completedChildren} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={(item) => completeItems(item, true)} itemClass="ob-thread-item ob-thread-completed" />) : null}
           </ul> : null}
         </div>
       </div> : null}
@@ -196,24 +185,26 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onTog
         <span className="ob-thread-card-icon"><MessageCirclePlus /></span><span className="ob-thread-card-title">New conversation</span>
       </button>
       <ul className="ob-thread-card-list">
-        {row.secondary.map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
+        {row.roots.map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
       </ul>
     </Popover.Content></Popover.Portal> : null}
   </Popover.Root>;
 }
 
-function ChatRow({ thread, current, depth, expanded, childCount, onToggleChildren, onOpen, onAssign }: {
+type RowItem = { label: string; run: () => void };
+
+function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, onToggleChildren, onOpen, items }: {
   thread: PluginSidebarThread; current: boolean; depth: number; expanded: boolean; childCount: number;
   onToggleChildren: (thread: PluginSidebarThread, open: boolean) => void;
   onOpen: (thread: PluginSidebarThread) => void;
-  onAssign: (thread: PluginSidebarThread) => void;
+  items: RowItem[];
 }) {
   const noun = childCount === 1 ? "child conversation" : "child conversations";
   return <div className="ob-thread-row-shell" style={{ "--ob-thread-depth": depth } as CSSProperties}>
     {childCount ? <button type="button" className="ob-thread-disclosure ob-chat-disclosure" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} ${childCount} ${noun} for ${thread.displayTitle}`} title={`${expanded ? "Hide" : "Show"} ${childCount} ${noun}`} onClick={() => onToggleChildren(thread, expanded)}>
       <ChevronDown />
     </button> : <span className="ob-thread-disclosure-slot" aria-hidden="true" />}
-    <ThreadMenu thread={thread} items={[{ label: "Assign to bot…", run: () => onAssign(thread) }]}>
+    <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-chat-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
         <span className="ob-thread-title">{thread.displayTitle}</span>
@@ -223,7 +214,8 @@ function ChatRow({ thread, current, depth, expanded, childCount, onToggleChildre
   </div>;
 }
 
-function ChatTreeRow({ thread, childrenByParent, activeThreadId, depth, childOpen, onToggleChildren, onOpen, onAssign }: {
+/** One conversation with its children as a tree: leading disclosure, BB's native thread menu, plus the caller's items. */
+function ThreadTreeRow({ thread, childrenByParent, activeThreadId, depth, childOpen, onToggleChildren, onOpen, itemsFor, itemClass, itemIndex }: {
   thread: PluginSidebarThread;
   childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   activeThreadId: string | null;
@@ -231,14 +223,16 @@ function ChatTreeRow({ thread, childrenByParent, activeThreadId, depth, childOpe
   childOpen: (thread: PluginSidebarThread) => boolean;
   onToggleChildren: (thread: PluginSidebarThread, open: boolean) => void;
   onOpen: (thread: PluginSidebarThread) => void;
-  onAssign: (thread: PluginSidebarThread) => void;
+  itemsFor: (thread: PluginSidebarThread) => RowItem[];
+  itemClass?: string;
+  itemIndex?: number;
 }) {
   const children = childrenByParent.get(thread.id) ?? [];
   const expanded = childOpen(thread);
-  return <li>
-    <ChatRow thread={thread} current={activeThreadId === thread.id} depth={depth} expanded={expanded} childCount={children.length} onToggleChildren={onToggleChildren} onOpen={onOpen} onAssign={onAssign} />
+  return <li className={itemClass} style={itemIndex === undefined ? undefined : { "--sidebar-thread-index": itemIndex } as CSSProperties}>
+    <ThreadTreeRowContent thread={thread} current={activeThreadId === thread.id} depth={depth} expanded={expanded} childCount={children.length} onToggleChildren={onToggleChildren} onOpen={onOpen} items={itemsFor(thread)} />
     {children.length && expanded ? <ul className="ob-thread-children">
-      {children.map((child) => <ChatTreeRow key={child.id} thread={child} childrenByParent={childrenByParent} activeThreadId={activeThreadId} depth={depth + 1} childOpen={childOpen} onToggleChildren={onToggleChildren} onOpen={onOpen} onAssign={onAssign} />)}
+      {children.map((child) => <ThreadTreeRow key={child.id} thread={child} childrenByParent={childrenByParent} activeThreadId={activeThreadId} depth={depth + 1} childOpen={childOpen} onToggleChildren={onToggleChildren} onOpen={onOpen} itemsFor={itemsFor} />)}
     </ul> : null}
   </li>;
 }
@@ -303,6 +297,11 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
     setChatChildOverrides((current) => new Map([...current, [thread.id, !open]]));
   }, []);
 
+  const chatItems = useCallback((thread: PluginSidebarThread) => [{ label: "Assign to bot…", run: () => setAssigning(thread) }], []);
+  const completeConversation = (thread: PluginSidebarThread, completed: boolean) => {
+    setActionError(null);
+    data.rpc.call("conversation_complete", { threadId: thread.id, completed }).then(() => data.refresh(), reportError);
+  };
   const toggle = (id: string) => setOpenBots((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const openThread = (thread: PluginSidebarThread) => {
     navigate.toThread(thread.id);
@@ -336,7 +335,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
     return <BotItem key={row.bot.id} row={row} subtitle={subtitle} compact={compact}
       open={openBots.has(row.bot.id)} selected={activeOwner === row.bot.id}
       activeThreadId={activeThreadId} onToggle={() => toggle(row.bot.id)} onOpenBot={openBot}
-      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} />;
+      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} onComplete={completeConversation} />;
   };
 
   const botsCollapsed = collapsed.has("bots");
@@ -395,7 +394,7 @@ export function BotsList({ activeThreadId, compact, onNavigate }: {
       </div>
       <div className="ob-collapse" data-collapsed={chatsCollapsed ? "" : undefined}><div>
         <ul>
-          {view.chats.map((thread) => <ChatTreeRow key={thread.id} thread={thread} childrenByParent={view.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} onAssign={setAssigning} />)}
+          {view.chats.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={view.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} />)}
         </ul>
       </div></div>
     </nav>

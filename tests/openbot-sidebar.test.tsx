@@ -53,6 +53,18 @@ async function mount(options: {
   return { slot, onNavigate };
 }
 
+async function mountWithCompletions(completions: { threadId: string; completedAt: number }[], calls: unknown[]) {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
+    sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: rows },
+    rpc: {
+      bots_list: () => rpcContract.bots_list.output.parse({ bots: [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: bindings, warnings: [], personalProjectId, projectOwners: [], completions }),
+      conversation_complete: (raw: unknown) => { const input = rpcContract.conversation_complete.input.parse(raw); calls.push(input); return { ok: true as const, threadIds: [input.threadId] }; },
+    },
+  });
+  await waitFor(() => expect(slot.queryByText("Loading…")).toBeNull());
+  return slot;
+}
+
 it("registers only BB's Home thread list, with no Bots nav panel", () => {
   expect(app.threadLists.map((registration) => registration.id)).toEqual(["bot-projects"]);
   expect(app.navPanels).toEqual([]);
@@ -79,13 +91,13 @@ it("opens the first-message composer for a bot with no conversation instead of a
   expect(slot.queryByRole("button", { name: /Empty’s conversations/ })).toBeNull();
 });
 
-it("keeps bots collapsed by default, shows a chevron only for secondary roots, and never shows child rows", async () => {
+it("keeps bots collapsed by default and shows a chevron for every bot that has conversations", async () => {
   const { slot } = await mount();
   const toggle = slot.getByRole("button", { name: "Show Orion’s conversations" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(slot.queryByRole("button", { name: /Lyra’s conversations/ })).toBeNull();
+  expect(slot.getByRole("button", { name: "Show Lyra’s conversations" })).toBeTruthy();
   expect(slot.queryByText("Tidy the settings page")).toBeNull();
-  expect(slot.queryByText("Fork the plan")).toBeNull();
+  expect(slot.queryByText("Plan the empty state")).toBeNull();
   expect(slot.queryByText("Release worker")).toBeNull();
   const row = slot.getByRole("button", { name: /^Orion, Frontend designer/ });
   expect(row.parentElement?.classList.contains("agent-row-top")).toBe(true);
@@ -94,21 +106,53 @@ it("keeps bots collapsed by default, shows a chevron only for secondary roots, a
   expect(toggle.classList.contains("agent-row-new")).toBe(false);
 });
 
-it("expands only secondary bot conversations from the explicit chevron", async () => {
+it("expands every conversation of a bot as a tree from the explicit chevron, children closed", async () => {
   const { slot } = await mount();
   const before = slot.inspection.navigateCalls.length;
   fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
   expect(slot.inspection.navigateCalls).toHaveLength(before);
   expect(slot.getByRole("button", { name: "Hide Orion’s conversations" }).getAttribute("aria-expanded")).toBe("true");
-  expect(slot.getByRole("button", { name: /^Tidy the settings page/ })).toBeTruthy();
-  expect(slot.queryByText("Plan the empty state")).toBeNull();
-  expect(slot.queryByText("Fork the plan")).toBeNull();
-  expect(slot.queryByText("No conversations yet.")).toBeNull();
-  expect(slot.queryByRole("button", { name: "New conversation" })).toBeNull();
-  fireEvent.click(slot.getByRole("button", { name: /^Tidy the settings page/ }));
+  const list = slot.getByRole("list", { name: "Orion’s conversations" });
+  expect(within(list).getByRole("button", { name: /^Plan the empty state/ })).toBeTruthy();
+  expect(within(list).getByRole("button", { name: /^Tidy the settings page/ })).toBeTruthy();
+  expect(within(list).queryByText("Fork the plan")).toBeNull();
+  const disclosure = within(list).getByRole("button", { name: /^Show 1 child conversation for Plan the empty state/ });
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(list.querySelectorAll(".ob-thread-disclosure-slot")).toHaveLength(1);
+  fireEvent.click(disclosure);
+  expect(within(list).getByRole("button", { name: /^Fork the plan/ })).toBeTruthy();
+  fireEvent.click(within(list).getByRole("button", { name: /^Tidy the settings page/ }));
   expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
   fireEvent.click(slot.getByRole("button", { name: "Hide Orion’s conversations" }));
   expect(slot.queryByText("Tidy the settings page")).toBeNull();
+});
+
+it("reveals nested conversations of a deep tree and the viewed one's ancestors", async () => {
+  const nested = [...rows, thread("o1-grand", 240, { title: "Fix the retry case", parentThreadId: "o1-child" })];
+  const { slot } = await mount({ threads: nested, activeThreadId: "o1-grand" });
+  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
+  const list = slot.getByRole("list", { name: "Orion’s conversations" });
+  expect(within(list).getByRole("button", { name: /^Fork the plan/ })).toBeTruthy();
+  expect(within(list).getByRole("button", { name: /^Fix the retry case/ }).getAttribute("aria-current")).toBe("page");
+});
+
+it("keeps completed conversations behind an N completed toggle with Complete and Reopen actions", async () => {
+  const completions = [{ threadId: "o2", completedAt: Date.now() + 1000 }];
+  const calls: unknown[] = [];
+  const mounted = await mountWithCompletions(completions, calls);
+  fireEvent.click(mounted.getByRole("button", { name: "Show Orion’s conversations" }));
+  const list = mounted.getByRole("list", { name: "Orion’s conversations" });
+  expect(within(list).queryByText("Tidy the settings page")).toBeNull();
+  const toggle = within(list).getByRole("button", { name: "1 completed" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  const done = within(list).getByRole("button", { name: /^Tidy the settings page/ });
+  fireEvent.contextMenu(done);
+  fireEvent.click(await mounted.findByRole("menuitem", { name: "Reopen" }));
+  await waitFor(() => expect(calls).toEqual([{ threadId: "o2", completed: false }]));
+  fireEvent.contextMenu(within(list).getByRole("button", { name: /^Plan the empty state/ }));
+  fireEvent.click(await mounted.findByRole("menuitem", { name: "Complete" }));
+  await waitFor(() => expect(calls.at(-1)).toEqual({ threadId: "o1", completed: true }));
 });
 
 it("does not auto-expand for an active or working secondary conversation", async () => {
