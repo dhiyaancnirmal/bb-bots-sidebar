@@ -125,6 +125,28 @@ export function createBotStore(bb: BbPluginApi) {
         save({ ...bot, threadOrder: order, updatedAt: nextTimestamp(bot.updatedAt) });
       }).immediate();
     },
+    /**
+     * Deletes a bot and only the plugin's own records about it. Its conversations
+     * lose their binding (they become unassigned chats); BB threads, projects and
+     * histories are never touched. One transaction, so a failure changes nothing.
+     */
+    deleteBot(id: string) {
+      return db.transaction(() => {
+        const bot = get(id); if (!bot) throw new Error("Bot no longer exists");
+        const threadIds = (db.prepare("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ?").all(id) as { threadId: string }[]).map((row) => row.threadId);
+        const clear = db.prepare("DELETE FROM thread_completion WHERE thread_id = ?");
+        for (const threadId of threadIds) clear.run(threadId);
+        db.prepare("DELETE FROM bot_threads WHERE bot_id = ?").run(id);
+        db.prepare("DELETE FROM bot_project_owners WHERE bot_id = ?").run(id);
+        db.prepare("DELETE FROM bot_starts WHERE bot_id = ?").run(id);
+        for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
+        // The legacy importer must not bring back a bot the user deleted.
+        const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
+        if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
+        db.prepare("DELETE FROM bots WHERE id = ?").run(id);
+        return { threadIds };
+      }).immediate();
+    },
     detachedIds: () => (db.prepare("SELECT thread_id AS threadId FROM thread_detached ORDER BY thread_id").all() as { threadId: string }[]).map((row) => row.threadId),
     /**
      * The user's explicit choice of bot for a conversation (and the descendants that

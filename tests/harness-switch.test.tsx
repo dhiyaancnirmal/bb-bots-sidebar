@@ -33,17 +33,17 @@ describe("harness switch registration", () => {
 
 describe("HarnessSwitchMarker", () => {
   it("uses the exact OpenBot copy for manual and automatic reasons", () => {
-    expect(harnessSwitchCopy(link())).toBe("Switched to Claude Sonnet.");
-    expect(harnessSwitchCopy(link({ reason: "usage-limit" }))).toBe("Usage limit reached. Switched to Claude Sonnet.");
-    expect(harnessSwitchCopy(link({ reason: "model-removed" }))).toBe("Model unavailable. Switched to Claude Sonnet.");
-    expect(harnessSwitchCopy(link({ reason: "provider-error" }))).toBe("Provider error. Switched to Claude Sonnet.");
+    expect(harnessSwitchCopy(link())).toBe("Codex to Claude Code");
+    expect(harnessSwitchCopy(link({ reason: "usage-limit" }))).toBe("Usage limit reached. Codex to Claude Code.");
+    expect(harnessSwitchCopy(link({ reason: "model-removed" }))).toBe("Model unavailable. Codex to Claude Code.");
+    expect(harnessSwitchCopy(link({ reason: "provider-error" }))).toBe("Provider error. Codex to Claude Code.");
   });
 
   it.each([
-    ["manual", "Switched to Claude Sonnet."],
-    ["usage-limit", "Usage limit reached. Switched to Claude Sonnet."],
-    ["model-removed", "Model unavailable. Switched to Claude Sonnet."],
-    ["provider-error", "Provider error. Switched to Claude Sonnet."],
+    ["manual", "Codex to Claude Code"],
+    ["usage-limit", "Usage limit reached. Codex to Claude Code."],
+    ["model-removed", "Model unavailable. Codex to Claude Code."],
+    ["provider-error", "Provider error. Codex to Claude Code."],
   ] as const)("renders exact marker copy for %s", async (reason, copy) => {
     const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(context({ previous: link({ reason }) })) });
     expect(await slot.findByText(copy)).toBeTruthy();
@@ -53,7 +53,7 @@ describe("HarnessSwitchMarker", () => {
 
   it("renders a compact centered marker with a tabular timestamp for a switched thread", async () => {
     const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(context({ previous: link() })) });
-    const label = await slot.findByText("Switched to Claude Sonnet.");
+    const label = await slot.findByText("Codex to Claude Code");
     expect(label.className).toBe("ob-switch-marker-label");
     const marker = label.closest(".ob-switch-marker")!;
     expect(marker).toBeTruthy();
@@ -136,6 +136,6 @@ describe("HarnessSwitch dialog", () => {
     const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context({ canSwitch: false })) });
     fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
     expect((await slot.findByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(slot.getByText(/needs an idle workspace/)).toBeTruthy();
+    expect(slot.getByText(/Unavailable while this conversation is running/)).toBeTruthy();
   });
 });

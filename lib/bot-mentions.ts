@@ -14,7 +14,11 @@ export function registerBotMentions(bb: BbPluginApi, store: BotStore) {
       if (trigger !== "@") return [];
       const needle = query.trim().toLocaleLowerCase();
       if (needle.length > 256) return [];
-      return store.list().map((bot, index) => {
+      const bots = store.list();
+      // Equal name and role would read identically; number them instead of showing the raw id.
+      const label = (bot: (typeof bots)[number]) => `${displayText(bot.name)}\u0000${displayText(bot.role)}`;
+      const twins = (bot: (typeof bots)[number]) => bots.filter((other) => label(other) === label(bot));
+      return bots.map((bot, index) => {
         const name = displayText(bot.name).toLocaleLowerCase();
         const role = displayText(bot.role).toLocaleLowerCase();
         const id = bot.id.toLocaleLowerCase();
@@ -23,7 +27,7 @@ export function registerBotMentions(bb: BbPluginApi, store: BotStore) {
       }).filter(entry => entry.rank >= 0).sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, BOT_MENTION_LIMIT).map(({ bot }): PluginMentionItem => ({
         id: bot.id,
         title: displayText(bot.name),
-        subtitle: [displayText(bot.role) || "Bot", bot.id].join(" · "),
+        subtitle: [displayText(bot.role) || "Bot", ...(twins(bot).length > 1 ? [`#${twins(bot).indexOf(bot) + 1}`] : [])].join(" · "),
         icon: "Bot",
       }));
     },

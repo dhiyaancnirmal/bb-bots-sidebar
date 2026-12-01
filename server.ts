@@ -14,7 +14,7 @@ import { registerBotsCli } from "./lib/bots-cli";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
 import { adaptTimeline, redactSecrets, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
-import { canSwitchHarness, pendingFailover, registerHarnessFailover, type FailoverReason } from "./lib/harness-failover";
+import { canSwitchHarness, harnessSwitchBlock, pendingFailover, registerHarnessFailover, type FailoverReason } from "./lib/harness-failover";
 import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
@@ -461,6 +461,7 @@ export default async function plugin(bb: BbPluginApi) {
         visibleHarnessLink(threadId, botId, "previous"), visibleHarnessLink(threadId, botId, "next"),
       ]);
       const executionOptions = await readThreadModel(threadId);
+      const block = harnessSwitchBlock(thread) ?? (store.harnessLink(threadId, "next") ? "continued" as const : null);
       return {
         execution: {
           providerId: thread.providerId, model: executionOptions?.model ?? "", reasoningLevel: executionOptions?.reasoningLevel ?? "medium",
@@ -468,7 +469,8 @@ export default async function plugin(bb: BbPluginApi) {
           ...(executionOptions?.permissionMode ? { permissionMode: executionOptions.permissionMode } : {}),
         },
         environmentId: thread.environmentId,
-        canSwitch: canSwitchHarness(thread) && !store.harnessLink(threadId, "next"),
+        canSwitch: !block,
+        switchBlock: block,
         previous, next,
       };
     },
@@ -516,6 +518,12 @@ export default async function plugin(bb: BbPluginApi) {
       store.saveAll(store.list().filter((bot) => bot.sectionId === sectionId).map((bot) => ({ ...bot, sectionId: null, updatedAt: nextTimestamp(bot.updatedAt) })));
       store.saveSections(store.sections().filter((section) => section.id !== sectionId)); publish(); return { ok: true } as const;
     }),
+    bot_delete: ({ botId }) => serial("registry", () => serial(botId, async () => {
+      const { threadIds } = store.deleteBot(botId);
+      state.remove(botId);
+      publish();
+      return { unassignedConversations: threadIds.length };
+    })),
     visibility_set: ({ botId, hiddenUntilActivity }) => serial(botId, async () => {
       const bot = store.require(botId); const next = store.save({ ...bot, hiddenUntilActivity, hiddenAt: hiddenUntilActivity ? Date.now() : null, updatedAt: nextTimestamp(bot.updatedAt) }); publish(); return next;
     }),

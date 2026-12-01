@@ -9,6 +9,7 @@ import {
 import type { ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
 import type { z } from "zod";
 import type { rpcContract } from "../contract";
+import { switchBlockCopy } from "../lib/harness-copy";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
@@ -98,7 +99,7 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
       </div>
       {unchanged ? <p role="status" className="obf-hint">Choose a model in a different harness.</p> : null}
       {error ? <p role="alert" className="obf-error">{error}</p> : null}
-      {!context.canSwitch ? <p role="status" className="obf-hint">The conversation needs an idle workspace before you can switch.</p> : null}
+      {!context.canSwitch ? <p role="status" className="obf-hint">{switchBlockCopy(context.switchBlock)}</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
         <Button type="button" disabled={pending || !context.canSwitch || !execution.model || unchanged} onClick={() => void submit()}>

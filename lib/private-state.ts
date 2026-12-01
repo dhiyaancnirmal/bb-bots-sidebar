@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse } from "node:path";
 import { z } from "zod";
 import { stateFileSchema, type BotMetadata, type BotStateFile } from "../contract";
@@ -225,6 +225,15 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     publish();
     return document(bot, file);
   }
-  return { prepare, refresh: prepare, read, update, mirror, warnings, directory };
+  /** Removes a deleted bot's private exports. The database row is already gone. */
+  function remove(botId: string) {
+    const path = directory(botId);
+    localWarnings.delete(botId);
+    const info = stat(path);
+    if (!info) return;
+    // A symlink here would point outside the plugin's data directory: unlink the link only.
+    if (info.isSymbolicLink()) unlinkSync(path); else rmSync(path, { recursive: true, force: true });
+  }
+  return { prepare, refresh: prepare, read, update, mirror, warnings, directory, remove };
 }
 export type PrivateBotState = ReturnType<typeof createPrivateBotState>;

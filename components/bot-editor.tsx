@@ -42,7 +42,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const editing = target.kind === "edit";
   const botId = editing ? target.metadata.id : null;
   const [name, setName] = useState(editing ? target.metadata.name : "");
-  const [role, setRole] = useState(editing ? target.metadata.role : "Assistant");
+  const [role, setRole] = useState(editing ? target.metadata.role : "");
   const [hostId, setHostId] = useState(editing ? target.metadata.hostId : hosts.find((host) => host.connected)?.id ?? hosts[0]?.id ?? "");
   const initialSoul = editing ? target.metadata.soul : "";
   const initialMemory = editing ? target.metadata.memory : "";
