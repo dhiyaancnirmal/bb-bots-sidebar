@@ -6,7 +6,7 @@
 html::after {
   content: ""; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .2 0 0 0 0 .15 0 0 0 0 .3 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-  opacity: 0.16; mix-blend-mode: multiply;
+  opacity: 0.28; mix-blend-mode: multiply;
 }
 .dark html::after, html.dark::after { opacity: 0.1; mix-blend-mode: screen; filter: invert(1); }
 
@@ -14,9 +14,9 @@ html::after {
 nav[aria-label="Bots and threads"] {
   background-color: var(--sidebar);
   background-image:
-    linear-gradient(to bottom, transparent 0%, var(--sidebar) 70%),
-    radial-gradient(circle at 50% 50%, color-mix(in oklch, #ff3fa4 55%, transparent) 1.4px, transparent 1.9px),
-    radial-gradient(circle at 50% 50%, color-mix(in oklch, #0078bf 45%, transparent) 1.1px, transparent 1.6px);
+    linear-gradient(to bottom, transparent 0%, var(--sidebar) 55%),
+    radial-gradient(circle at 50% 50%, color-mix(in oklch, #ff3fa4 30%, transparent) 1.3px, transparent 1.8px),
+    radial-gradient(circle at 50% 50%, color-mix(in oklch, #0078bf 24%, transparent) 1px, transparent 1.5px);
   background-size: 100% 100%, 8px 8px, 8px 8px;
   background-position: 0 0, 0 0, 4px 4px;
 }
@@ -24,6 +24,8 @@ nav[aria-label="Bots and threads"] {
 /* Section headings: heavy, small caps feel. */
 .ob-section-toggle { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; font-size: 12px; }
 .agent-row { font-weight: 600; }
+.ob-section-toggle, .agent-row { text-shadow: 1px 1px 0 color-mix(in oklch, #ff3fa4 55%, transparent); }
+.bb-code-highlight, .bb-code-highlight code { background: transparent !important; }
 
 /* Rows: pink ink, misregistered by a hair. */
 .ob-chat-row, .agent-row { border-radius: 10px; }
@@ -45,6 +47,6 @@ button[aria-label^="Submit"]:not(:disabled) { background: var(--primary); color:
 /* Code: pale blue stock with an ink edge. */
 .rounded-md.border.bg-surface-recessed {
   border: 2px solid var(--ink) !important; border-radius: 12px;
-  background: color-mix(in oklch, #0078bf 9%, var(--canvas));
+  background: color-mix(in oklch, #ffffff 60%, var(--canvas));
 }
 [data-clipboard-ignore] span.font-mono.uppercase { background: #0078bf; color: #fff; padding: 1px 7px; border-radius: 6px; }

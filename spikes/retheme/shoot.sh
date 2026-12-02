@@ -28,5 +28,6 @@ await new Promise(r=>setTimeout(r,2500));
 await p.evaluate(()=>{for(const b of document.querySelectorAll('button[aria-label^=Show]')) if(/conversations/.test(b.getAttribute('aria-label'))) b.click()});
 if(a.css) await p.evaluate(c=>{const s=document.createElement('style');s.id='retheme-draft';s.textContent=c;document.head.appendChild(s)},a.css); await new Promise(r=>setTimeout(r,2500)); await p.evaluate(()=>document.fonts.ready); await new Promise(r=>setTimeout(r,1500));
 console.log(await p.evaluate(()=>[...document.fonts].map(f=>f.family+':'+f.status)));
+console.log(await p.evaluate(()=>Object.fromEntries(['JetBrains Mono','Pixelify Sans','Bricolage Grotesque','Geist','Geist Mono'].map(f=>[f,document.fonts.check('13px \"'+f+'\"')]))));
 await p.screenshot({path:a.out,type:'png'});
 " --json
