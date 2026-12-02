@@ -82,18 +82,21 @@ describe("bot view", () => {
     const row = buildBotView({
       bots: [bot("a")],
       threads: [
-        thread("parent", { createdAt: 5, isUnread: true }),
+        thread("parent", { createdAt: 5 }),
         thread("child", { parentThreadId: "parent", createdAt: 4, isUnread: true }),
         thread("grandchild", { parentThreadId: "child", createdAt: 3, isUnread: true }),
-        thread("newest", { createdAt: 9, isUnread: true }),
+        thread("newest", { createdAt: 9 }),
+        thread("old-segment", { createdAt: 2, isUnread: true }),
+        thread("new-segment", { createdAt: 8 }),
       ],
-      bindings: [{ threadId: "parent", botId: "a" }, { threadId: "newest", botId: "a" }],
+      bindings: ["parent", "newest", "old-segment", "new-segment"].map((threadId) => ({ threadId, botId: "a" })),
+      harnessLinks: [{ sourceThreadId: "old-segment", threadId: "new-segment", fromProviderId: "alpha", providerId: "beta", fromModel: "a", model: "b", switchedAt: 1 }],
     }).rows[0]!;
-    expect(row.roots.map((t) => t.id)).toEqual(["newest", "parent"]);
+    expect(row.roots.map((t) => t.id)).toEqual(["newest", "new-segment", "parent"]);
     expect(row.children.get("parent")?.map((t) => t.id)).toEqual(["child"]);
     expect(row.children.get("child")?.map((t) => t.id)).toEqual(["grandchild"]);
-    expect(row.rowCount).toBe(4);
-    expect(row.unread).toBe(row.rowCount);
+    expect(row.rowCount).toBe(5);
+    expect(row.unread).toBe(2);
   });
 
   it("keeps a child reachable when its parent is not one of the bot's conversations", () => {
@@ -122,6 +125,7 @@ describe("bot view", () => {
     expect(viewing.roots.map((t) => t.id)).toEqual(["open", "done"]);
     expect(viewing.children.get("done")?.map((t) => t.id)).toEqual(["done-child"]);
     expect(viewing.completedRoots).toEqual([]);
+    expect([...viewing.completed].sort()).toEqual(["done", "done-child"]);
     expect([...viewing.activePath].sort()).toEqual(["done", "done-child"]);
   });
 
