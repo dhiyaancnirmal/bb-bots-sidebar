@@ -264,12 +264,12 @@ it("keeps explicitly sectioned bots under their custom section", async () => {
   expect(within(release).queryByRole("button", { name: /^Orion, Frontend designer/ })).toBeNull();
 });
 
-it("draws OpenBot's row anatomy: avatar, name, role badge, clean subtitle, unread status", async () => {
+it("draws the row anatomy: avatar, name with no role chip, clean subtitle, unread status", async () => {
   const { slot } = await mount({ projectOwners: [{ projectId: "project", botId: "lyra" }] });
   const row = slot.getByRole("button", { name: /^Lyra, Release manager/ });
   expect(row.querySelector(".agent-row-avatar .bot-avatar")).toBeTruthy();
   expect(row.querySelector(".agent-row-title strong")?.textContent).toBe("Lyra");
-  expect(row.querySelector(".agent-role-badge")?.textContent).toBe("Release manager");
+  expect(row.querySelector(".agent-role-badge")).toBeNull();
   expect(row.querySelector(".agent-row-preview")?.textContent).toBe("Synthetic");
   expect(row.querySelector(".agent-row-agent-status")?.getAttribute("data-state")).toBe("unread");
   expect(slot.getByRole("button", { name: /^Orion, Frontend designer/ }).querySelector(".agent-row-agent-status")).toBeNull();
