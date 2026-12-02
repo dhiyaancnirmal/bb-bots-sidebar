@@ -321,3 +321,16 @@ it("explains an empty bot list", async () => {
   expect(slot.getByText(/No bots yet/)).toBeTruthy();
   expect(slot.getByRole("button", { name: /Loose chat/ })).toBeTruthy();
 });
+
+it("shows an idle bot's last message as its subtitle, and what it is doing while it works", async () => {
+  const working = rows.map((row) => row.id === "l1" ? { ...row, indicator: "runtime" as const } : row);
+  const { slot } = await mount({ threads: working, rpc: { thread_last_messages: () => [{ threadId: "o1", text: "Shipped the empty state." }, { threadId: "l1", text: "Old reply" }] } });
+  const orionRow = slot.getByRole("button", { name: /^Orion, Frontend designer/ });
+  await waitFor(() => expect(orionRow.querySelector(".agent-row-preview")?.textContent).toBe("Shipped the empty state."));
+  expect(orionRow.getAttribute("aria-label")).toBe("Orion, Frontend designer. Shipped the empty state.");
+  expect(slot.getByRole("button", { name: /^Lyra, Release manager/ }).querySelector(".agent-row-preview")?.textContent).toBe("Working…");
+  // Only idle conversations are read; a working one says what it is doing instead.
+  const asked = slot.inspection.rpcCalls.filter((call) => call.method === "thread_last_messages").flatMap((call) => (call.input as { threads: { threadId: string }[] }).threads.map((entry) => entry.threadId));
+  expect(asked).toContain("o1");
+  expect(asked).not.toContain("l1");
+});

@@ -129,7 +129,7 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
         <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
         <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
-          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `. ${stateText}` : ""}`}
+          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
             <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} />
