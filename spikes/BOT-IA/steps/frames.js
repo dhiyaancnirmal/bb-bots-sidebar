@@ -60,7 +60,8 @@ for (const theme of ["__THEME__"]) {
   await fresh();
   if (OPT === 1) {
     // Personal and the hidden group open, Ember's personal conversations shown
-    await click('button[aria-label="Show Ember’s conversations"]');
+    await click('button[aria-label="Show Ember’s conversations"]', 1);
+    await click('button[aria-label="Show Lyra’s conversations"]', 1);
     await p.evaluate(() => { const el = [...document.querySelectorAll(".ob-section-toggle")].find((b) => /More/.test(b.textContent)); el?.click(); });
     await sleep(500);
     await p.evaluate(() => document.querySelector('[aria-label="Personal"]').scrollIntoView({ block: "start" }));
