@@ -334,3 +334,12 @@ it("shows an idle bot's last message as its subtitle, and what it is doing while
   expect(asked).toContain("o1");
   expect(asked).not.toContain("l1");
 });
+
+it("lists a completed thread under the conversation while View shows completed, with Reopen", async () => {
+  const calls: unknown[] = [];
+  const mounted = await mountWithCompletions([{ threadId: "o1-child", completedAt: Date.now() + 1000 }], calls);
+  fireEvent.click(mounted.getByRole("button", { name: "Show Orion’s threads" }));
+  const list = mounted.getByRole("list", { name: "Threads under Orion" });
+  fireEvent.contextMenu(within(list).getByRole("button", { name: /^Fork the plan/ }));
+  expect(await mounted.findByRole("menuitem", { name: "Reopen" })).toBeTruthy();
+});
