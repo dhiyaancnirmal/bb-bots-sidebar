@@ -5,7 +5,7 @@
  * the list sits naturally beside BB chrome in either theme.
  */
 .ob, .ob-menu {
-  --ob-bg-sidebar: var(--sidebar-background, var(--background));
+  --ob-bg-sidebar: var(--sidebar, var(--background));
   --ob-bg-page: var(--background);
   --ob-bg-surface: var(--background);
   --ob-bg-surface: light-dark(#ffffff, #212121);
