@@ -45,6 +45,8 @@ async function tool(sessionId, { title, kind, rawInput, output }) {
 async function prompt(sessionId, text) {
   // BB's manual compaction (supportsManualCompaction in the agent config) arrives as /compact.
   if (text.split("\n").some((line) => line.trim() === "/compact")) {
+    // Take a few seconds, as a real summary does, so the held turn can be seen.
+    await new Promise((r) => setTimeout(r, 6000));
     notify(sessionId, { sessionUpdate: "usage_update", used: 20000, size: 200000 });
     await say(sessionId, "Compacted the conversation to a summary.\n");
     return;
