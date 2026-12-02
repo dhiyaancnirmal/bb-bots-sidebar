@@ -41,15 +41,19 @@ describe("automatic completion", () => {
     expect(await completions()).not.toContain(ids[0]);
   });
 
-  it("honours the settings: disabled auto-complete and immediate auto-archive", async () => {
+  it("honours the settings: disabled auto-complete, and immediate auto-archive that keeps every segment", async () => {
     const { host, main, ids, archived, completions } = await setup();
+    const old = Date.now() - 4 * 24 * 60 * 60 * 1000;
+    host.threads.set("fork", makeThreadResponse({ id: "fork", projectId: PERSONAL_ID, parentThreadId: main, sourceThreadId: main, createdAt: old, updatedAt: old, latestAttentionAt: old }));
+    host.store.bind("fork", host.store.owner(main)!);
     await host.harness.behavior.setSettings({ autoComplete: false });
     await host.harness.behavior.runSchedule("auto-complete");
     expect(await completions()).toEqual([]);
     await host.harness.behavior.setSettings({ autoComplete: true, autoArchive: true, autoArchiveAfterDays: 0 });
     await host.harness.behavior.runSchedule("auto-complete");
-    expect(archived.sort()).toEqual(ids.filter((id) => id !== main).sort());
-    expect(archived).not.toContain(main);
+    // The earlier segments are completed (out of the sidebar) but stay unarchived as history.
+    expect(await completions()).toEqual([...ids.filter((id) => id !== main), "fork"].sort());
+    expect(archived).toEqual(["fork"]);
   });
 
   it("only completes bot conversations, including their children", async () => {
@@ -60,11 +64,11 @@ describe("automatic completion", () => {
     expect(await completions()).toEqual(["child", ids[0]].sort());
   });
 
-  it("skips a completed first conversation when choosing the bot's default recipient", async () => {
+  it("keeps the newest segment as the bot's default recipient, completed or not", async () => {
     const { host, bot, ids, main } = await setup();
     await host.harness.behavior.callRpc("conversation_complete", { threadId: main, completed: true });
     const listed = await host.harness.behavior.runCli(["list", "--json"]);
     const entry = (JSON.parse(listed.stdout) as { bots: { id: string; mainThreadId: string | null }[] }).bots.find((row) => row.id === bot.id);
-    expect(entry?.mainThreadId).toBe(ids[1]);
+    expect(entry?.mainThreadId).toBe(main);
   });
 });

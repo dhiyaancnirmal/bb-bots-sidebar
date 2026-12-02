@@ -25,6 +25,9 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const turnEvents = new Map<string, unknown[]>();
   const queuedMessages = new Map<string, unknown[]>();
   const executionOptions = new Map<string, unknown>();
+  const updates: { threadId: string; model?: string; reasoningLevel?: string }[] = [];
+  const contexts = new Map<string, { usedTokens: number; capturedAt: number }>();
+  const compactions: string[] = [];
   const installedPlugins: unknown[] = [];
   const pluginRpcHandlers = new Map<string, (input: unknown) => unknown>();
   const files = new Map<string, string>();
@@ -65,7 +68,11 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       },
     },
     threads: {
-      list: async ({ projectId, parentThreadId, archived = false, offset = 0, limit = 100 } = {}) => [...threads.values()].filter((t) => (!projectId || t.projectId === projectId) && (!parentThreadId || t.parentThreadId === parentThreadId) && Boolean(t.archivedAt) === archived).slice(offset, offset + limit),
+      list: async ({ projectId, parentThreadId, threadIds, archived = false, offset = 0, limit = 100 } = {}) => [...threads.values()].filter((t) => (!projectId || t.projectId === projectId) && (!parentThreadId || t.parentThreadId === parentThreadId) && (!threadIds || threadIds.includes(t.id)) && Boolean(t.archivedAt) === archived).slice(offset, offset + limit),
+      conversationOutline: async ({ threadId, role }: { threadId: string; role?: string }) => ({ items: ((timelines.get(threadId) ?? []) as { id: string; role?: string; text?: string }[]).filter((row) => !role || row.role === role).map((row) => ({ id: row.id, role: row.role, preview: row.text ?? "" })) }),
+      update: async ({ threadId, model, reasoningLevel }: { threadId: string; model?: string | null; reasoningLevel?: string | null }) => { updates.push({ threadId, model: model ?? undefined, reasoningLevel: reasoningLevel ?? undefined }); executionOptions.set(threadId, { ...(executionOptions.get(threadId) as object ?? {}), model, reasoningLevel }); return threads.get(threadId); },
+      context: async ({ threadId }: { threadId: string }) => { const usage = contexts.get(threadId); return { usage: usage ? { usedTokens: usage.usedTokens, snapshot: { capturedAt: new Date(usage.capturedAt).toISOString() } } : null }; },
+      compact: async ({ threadId }: { threadId: string }) => { compactions.push(threadId); const usage = contexts.get(threadId); if (usage) contexts.set(threadId, { ...usage, usedTokens: 20_000 }); return { ok: true }; },
       timeline: async ({ threadId }: { threadId: string }) => ({ rows: timelines.get(threadId) ?? [] }),
       defaultExecutionOptions: async ({ threadId }: { threadId: string }) => executionOptions.get(threadId) ?? { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" },
       events: {
@@ -100,9 +107,12 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   } });
   await plugin(host.bb);
   let store = createBotStore(host.bb);
+  // Bindings a test makes stand for history from before one-conversation-per-bot: the cutover is in the
+  // future unless a test sets segments_since itself (the post-cutover tests do).
+  store.setState("segments_since", Number.MAX_SAFE_INTEGER);
   return {
     projects, threads, files, offline, put, get, initialConfigurations, spawnInputs,
-    timelines, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers,
+    timelines, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers, updates, contexts, compactions,
     get bb() { return host.bb; }, get harness() { return host.harness; }, get store() { return store; },
     stateDirectory(botId: string) { return join(dirname(store.databasePath), "state", botId); },
     seedLegacy(value: unknown) { const parsed = value as { id: string }; host.bb.storage.database().prepare("INSERT OR REPLACE INTO bots(id,data) VALUES (?,?)").run(parsed.id, JSON.stringify(value)); },

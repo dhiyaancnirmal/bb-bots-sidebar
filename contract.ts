@@ -153,13 +153,44 @@ export const rpcContract = defineRpcContract({
   },
   harness_switch: {
     input: z.object({ sourceThreadId: id, execution: harnessSelectionSchema }).strict(),
-    output: z.object({ threadId: id }).strict(),
+    /** `inPlace`: the harness stayed the same, so the model or reasoning level changed on this thread. */
+    output: z.object({ threadId: id, inPlace: z.boolean().optional() }).strict(),
+  },
+  /**
+   * The bot conversation a thread belongs to, as segments (lib/segments.ts): every
+   * segment before this one, oldest first, each with the divider after it, and the
+   * messages that can anchor its history.
+   */
+  conversation_segments: {
+    input: z.object({ threadId: id }).strict(),
+    output: z.object({
+      botId: id.nullable(),
+      earlier: z.array(z.object({
+        threadId: id, title: z.string(),
+        divider: z.object({ kind: z.enum(["switch", "continued"]), label: z.string(), reason: harnessLinkSchema.shape.reason.unwrap().nullable(), at: z.number().nullable() }).strict(),
+      }).strict()),
+      anchorMessageId: z.string().nullable(),
+      /**
+       * Messages from the first turn and the next user message, in order. The history renders above
+       * the first one BB shows. The next user message still works if the opening turn has no visible reply.
+       */
+      anchorMessageIds: z.array(z.string()).max(50),
+      /** False while the first turn may still add messages; ask again later. */
+      anchorFinal: z.boolean(),
+      /** The conversation's newest segment; equals threadId when this is the live one, null when threadId is not a segment. */
+      newestThreadId: id.nullable(),
+    }).strict(),
+  },
+  /** The last assistant message of each thread, for the bot row's subtitle. `updatedAt` keys the cache. */
+  thread_last_messages: {
+    input: z.object({ threads: z.array(z.object({ threadId: id, updatedAt: z.number() }).strict()).max(200) }).strict(),
+    output: z.array(z.object({ threadId: id, text: z.string() }).strict()),
   },
   thread_bot: { input: z.object({ threadId: id }).strict(), output: threadBotSchema },
   thread_bot_prompt: { input: z.object({ threadId: id }).strict(), output: threadBotPromptSchema },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
-  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional() }).strict() },
+  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional() }).strict() },
   project_browse: { input: projectBrowseInputSchema, output: projectBrowseOutputSchema },
   project_create: { input: projectCreateInputSchema, output: projectSchema },
   bot_create: { input: z.object({ ...editFields, hostId: id, launchPreset: launchPresetSchema.nullable().optional() }).strict(), output: metadataSchema },

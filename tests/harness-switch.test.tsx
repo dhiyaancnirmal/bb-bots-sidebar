@@ -92,9 +92,9 @@ describe("HarnessSwitch dialog", () => {
       },
     }) });
     fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
-    const submit = await slot.findByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement;
+    const submit = await slot.findByRole("button", { name: "Change model" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    expect(slot.getByText("Choose a model in a different harness.")).toBeTruthy();
+    expect(slot.getByText("Choose another model, reasoning level or harness.")).toBeTruthy();
 
     fireEvent.change(slot.getByLabelText("Provider ID"), { target: { value: "claude-code" } });
     fireEvent.change(slot.getByLabelText("Model"), { target: { value: "Claude Sonnet" } });
@@ -116,26 +116,35 @@ describe("HarnessSwitch dialog", () => {
 
 
   it.each([
-    { label: "Model", value: "GPT-5.1" },
-    { label: "Reasoning level", value: "high" },
-    { label: "Service tier", value: "fast" },
-  ])("treats a same-provider $label change as a real switch", async ({ label, value }) => {
-    const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context(), { harness_switch: () => ({ threadId: "next-thread" }) }) });
+    { label: "Model", value: "GPT-5.1", input: { model: "GPT-5.1", reasoningLevel: "medium" } },
+    { label: "Reasoning level", value: "high", input: { model: "GPT-5", reasoningLevel: "high" } },
+  ])("changes the $label in place in the same harness, with no new thread", async ({ label, value, input }) => {
+    const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context(), { harness_switch: () => ({ threadId: "thread", inPlace: true }) }) });
     fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
-    expect((await slot.findByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement).disabled).toBe(true);
-
+    expect((await slot.findByRole("button", { name: "Change model" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(slot.getByLabelText(label), { target: { value } });
     fireEvent.click(slot.getByRole("button", { name: "Apply execution selection" }));
-
-    await waitFor(() => expect((slot.getByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(slot.queryByText("Choose a model in a different harness.")).toBeNull();
+    await waitFor(() => expect((slot.getByRole("button", { name: "Change model" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(slot.getByText("Nothing new is created; the next turn uses the new model.")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Change model" }));
+    await waitFor(() => expect(slot.inspection.rpcCalls.find((entry) => entry.method === "harness_switch")?.input).toMatchObject({ sourceThreadId: "thread", execution: { providerId: "codex", ...input } }));
+    expect(slot.inspection.navigateCalls.some((entry) => entry.method === "toThread" && entry.threadId !== "thread")).toBe(false);
     cleanup();
+  });
+
+  it("leaves a same-harness service tier change to the composer", async () => {
+    const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context()) });
+    fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+    fireEvent.change(await slot.findByLabelText("Service tier"), { target: { value: "fast" } });
+    fireEvent.click(slot.getByRole("button", { name: "Apply execution selection" }));
+    await waitFor(() => expect(slot.getByText(/Change the service tier from the composer/)).toBeTruthy());
+    expect((slot.getByRole("button", { name: "Change model" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("disables submission while the conversation is not switchable", async () => {
     const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context({ canSwitch: false })) });
     fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
-    expect((await slot.findByRole("button", { name: "Continue in new harness" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await slot.findByRole("button", { name: "Change model" }) as HTMLButtonElement).disabled).toBe(true);
     expect(slot.getByText(/Unavailable while this conversation is running/)).toBeTruthy();
   });
 });

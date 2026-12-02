@@ -25,11 +25,15 @@ import { createCompletion } from "./lib/completion-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
+import { createConversationSegments } from "./lib/segments-server";
+import { createColdCompaction, isCompactCommand } from "./lib/cold-compaction";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
 const CHANGED = "project-bots-changed";
 const START_MARKER = /^\[bb-bot-start:([a-f0-9-]{36})\]/;
+/** The opening turn of a manual harness switch: no tools, one line the person reads under the divider. */
+const SWITCH_ACK = "You have taken over this conversation after the switch above. Do not run tools or repeat earlier work in this turn. Reply with one short sentence that you are ready to continue, then wait for the next message.";
 const sha256 = (content: string) => createHash("sha256").update(content).digest("hex");
 
 function plushAssetDirectory() {
@@ -65,13 +69,18 @@ function registerPlushAssets(bb: BbPluginApi) {
 export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
   const store = createBotStore(bb);
-  const publish = () => bb.realtime.publish(CHANGED, { updatedAt: Date.now() });
+  const segments = createConversationSegments(bb, {
+    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentRule: () => store.segmentRule(), resolveOwner: (threadId) => resolveOwner(threadId, false),
+  });
+  // Every published change can move a segment boundary (a binding, a switch, an assignment).
+  const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
   const state = createPrivateBotState(bb, store, publish);
   const importLegacy = createLegacyImporter(bb, store);
   // Late-bound: workflow events reopen completions; completion asks for live runs.
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners);
   const botDirectory = createBotDirectorySearcher();
+  const coldCompaction = createColdCompaction(bb);
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -250,7 +259,18 @@ export default async function plugin(bb: BbPluginApi) {
       && execution.model === (sourceExecution?.model ?? "")
       && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")
       && (execution.serviceTier ?? null) === (sourceExecution?.serviceTier ?? null);
-    if (!execution.model || unchanged) throw new Error("Choose a model in a different harness.");
+    if (!execution.model || unchanged) throw new Error("Choose another model, reasoning level or harness.");
+    // The same harness keeps the conversation on this thread: BB changes the model and
+    // reasoning level in place. Only a harness change needs a new segment.
+    if (execution.providerId === source.providerId) {
+      if (failure) throw new Error("This failed turn is no longer eligible for failover.");
+      if (execution.model === (sourceExecution?.model ?? "") && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")) {
+        throw new Error("BB changes the service tier from the composer. Choose another model or reasoning level here.");
+      }
+      await bb.sdk.threads.update({ threadId: sourceThreadId, model: execution.model, reasoningLevel: execution.reasoningLevel });
+      publish();
+      return { threadId: sourceThreadId, inPlace: true };
+    }
     const history = await readHarnessHistory(sourceThreadId, botId);
     const reason = failure?.reason ?? "manual";
     const packet = renderHandoffPacket(history, { sourceThreadId, from: source.providerId, to: execution.providerId, reason });
@@ -267,19 +287,22 @@ export default async function plugin(bb: BbPluginApi) {
       throw new Error("This failed turn is no longer eligible for failover.");
     }
     const token = randomUUID();
-    const prefix = "Continue from ";
-    const mention = `@thread:${sourceThreadId}`;
     const fallbackTitle = source.titleFallback?.split("[bb-bot-start:", 1)[0]?.trim();
     const title = redactSecrets(source.title || fallbackTitle || "Bot conversation");
-    const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [
-      { type: "text", text: prefix + mention, mentions: [{ start: prefix.length, end: prefix.length + mention.length, resource: { kind: "thread", label: title, threadId: sourceThreadId } }] },
-    ];
+    // The handoff is for the agent only: the person sees the earlier segments above, then the divider.
+    // The packet names the source thread, so nothing visible is needed to link them.
+    const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [];
     if (packet) input.push({ type: "text", text: packet, mentions: [], visibility: "agent-only" });
     if (retry) {
       input.push({
         type: "text", visibility: "agent-only", mentions: [],
         text: "Resume the interrupted request below. Check the handoff work log before repeating any actions.",
       }, ...retry.blocks);
+    } else {
+      // BB starts a turn with every spawn and has no context-only seed for a new thread (agentContextSeed is
+      // fork-only, and forks keep the harness). Keep that turn to one plain reply: its work summary would
+      // otherwise sit above the earlier segments, which mount above the reply.
+      input.push({ type: "text", visibility: "agent-only", mentions: [], text: SWITCH_ACK });
     }
     input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
     const permissionMode = execution.permissionMode ?? retry?.permissionMode;
@@ -449,7 +472,14 @@ export default async function plugin(bb: BbPluginApi) {
       store.finishStart(token, ctx.thread.id); publish(); return { action: "proceed" };
     }
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
-    return { action: "proceed" };
+    // A bot conversation whose cache went cold compacts in place before a large next turn.
+    // Only new turns on a bot's own segment; never subagents, steers or core's own sends.
+    if (ctx.attempt !== "start-turn" || ctx.initiator === "system") return { action: "proceed" };
+    const botId = store.owner(ctx.thread.id);
+    if (!botId || (ctx.thread.parentThreadId && store.owner(ctx.thread.parentThreadId) === botId)) return { action: "proceed" };
+    if (isCompactCommand(ctx.input)) return { action: "proceed" };
+    try { return await coldCompaction.decide(ctx.thread); }
+    catch { return { action: "proceed" }; }
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
   registerHarnessFailover(bb, {
@@ -458,7 +488,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread));
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
@@ -489,6 +519,8 @@ export default async function plugin(bb: BbPluginApi) {
       };
     },
     harness_switch: ({ sourceThreadId, execution }) => serial("registry", () => switchHarness(sourceThreadId, execution)),
+    conversation_segments: ({ threadId }) => segments.forThread(threadId),
+    thread_last_messages: ({ threads }) => segments.lastMessages(threads),
     bots_list: async () => {
       const warnings = await importLegacy();
       await Promise.all(store.list().map((bot) => serial(bot.id, () => state.prepare(bot.id))));
@@ -498,7 +530,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);

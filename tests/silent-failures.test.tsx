@@ -27,17 +27,6 @@ async function mount(bots: BotMetadata[] = [mira], extraRpc: Record<string, unkn
   return slot;
 }
 
-it.each(["New conversation in project…", "New conversation in worktree…"])("%s shows why nothing opened for a bot that is only a member", async (label) => {
-  const slot = await mount();
-  fireEvent.contextMenu(slot.getByText("Mira"));
-  fireEvent.click(await slot.findByRole("menuitem", { name: label }));
-  const alert = await slot.findByRole("alert");
-  expect(alert.textContent).toContain("only a member");
-  expect(alert.textContent).toContain("Make it the owner of a project");
-  expect(alert.textContent).toContain("personal conversation");
-  expect(slot.queryByRole("dialog")).toBeNull();
-});
-
 it("keeps focus in the section name input after the menu closes, and saves what is typed", async () => {
   const slot = await mount();
   fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });

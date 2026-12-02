@@ -232,7 +232,8 @@ export function continuedThread(text: string | undefined): string | null {
  * nest this packet inside its own and grow without bound.
  */
 export function stripHandoff(text: string): string {
-  if (!HANDOFF_LEAD.test(text)) return text;
+  // Switches now send the packet alone (agent-only), so it can also open the message.
+  if (!HANDOFF_LEAD.test(text) && !text.startsWith(HANDOFF_START)) return text;
   const at = text.lastIndexOf(CURRENT_MESSAGE_SEPARATOR);
   if (at >= 0) return text.slice(at + CURRENT_MESSAGE_SEPARATOR.length).trim();
   return text.includes(HANDOFF_END) ? "" : text.replace(HANDOFF_LEAD, "").trim();

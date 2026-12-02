@@ -25,13 +25,13 @@ function build(groupBy: ViewGroupBy, input: Partial<GroupedViewInput> & Pick<Gro
 const keys = (view: GroupedView) => view.groups.map((group) => group.key);
 const ids = (group: { items: { key: string }[] }) => group.items.map((item) => item.key);
 
-// Orion works in storefront and docs; Lyra only in docs. "loose" and "doc-chat" are unassigned chats.
+// Orion has two segments: o-store, then its conversation o-docs (in docs). Lyra works only in docs. "loose" and "doc-chat" are unassigned chats.
 const orion = bot("orion", { linkedProjectIds: ["storefront", "docs"] });
 const lyra = bot("lyra", { linkedProjectIds: ["docs"] });
 const threads = [
   thread("o-store", { updatedAt: 50 }),
   thread("o-store-child", { updatedAt: 60, parentThreadId: "o-store" }),
-  thread("o-docs", { projectId: "docs", updatedAt: 40, ...waiting }),
+  thread("o-docs", { projectId: "docs", createdAt: 2, updatedAt: 40, ...waiting }),
   thread("l-docs", { projectId: "docs", updatedAt: 30 }),
   thread("loose", { updatedAt: 70 }),
   thread("doc-chat", { projectId: "docs", updatedAt: 10, ...failed }),
@@ -66,24 +66,24 @@ describe("Group by Project", () => {
     expect(view.groups[2]!.items.map((item) => item.type === "chat" && item.thread.id)).toEqual(["diary"]);
   });
 
-  it("shows a bot under every project where it works, each time with only that project's conversations and status", () => {
+  it("shows a bot once, under its conversation's project, with every segment and subagent there", () => {
     const view = build("project", { ...seat, threads });
-    const rowIn = (group: number) => view.groups[group]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
-    expect(rowIn(0).all.map((t) => t.id)).toEqual(["o-store"]);
-    expect(rowIn(0).background.map((t) => t.id)).toEqual(["o-store-child"]);
-    expect(rowIn(0).status).toBe("idle");
-    expect(rowIn(1).all.map((t) => t.id)).toEqual(["o-docs"]);
-    expect(rowIn(1).status).toBe("waiting");
-    expect(rowIn(1).primary?.id).toBe("o-docs");
+    const orionIn = (group: number) => view.groups[group]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0];
+    expect(orionIn(0)).toBeUndefined();
+    const docs = orionIn(1)!;
+    expect(docs.primary?.id).toBe("o-docs");
+    expect(docs.roots.map((t) => t.id)).toEqual(["o-docs"]);
+    expect(docs.all.map((t) => t.id).sort()).toEqual(["o-docs", "o-store"]);
+    expect(docs.background.map((t) => t.id)).toEqual(["o-store-child"]);
+    expect(docs.status).toBe("waiting");
   });
 
   it("seats a subagent with the conversation it runs under, never in its own project", () => {
-    const view = build("project", { ...seat, threads: [...threads, thread("o-docs-child", { projectId: "docs", parentThreadId: "o-store", updatedAt: 90 })] });
-    const orionIn = (group: number) => view.groups[group]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
-    expect(orionIn(0).background.map((t) => t.id).sort()).toEqual(["o-docs-child", "o-store-child"]);
-    expect(orionIn(1).all.map((t) => t.id)).toEqual(["o-docs"]);
-    expect(orionIn(1).background).toEqual([]);
-    expect(view.groups[1]!.items.some((item) => item.type === "chat" && item.thread.id === "o-docs-child")).toBe(false);
+    const view = build("project", { ...seat, threads: [...threads, thread("o-docs-child", { projectId: "scratch", parentThreadId: "o-store", updatedAt: 90 })] });
+    expect(keys(view)).not.toContain("project:scratch");
+    const docs = view.groups[1]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
+    expect(docs.background.map((t) => t.id).sort()).toEqual(["o-docs-child", "o-store-child"]);
+    expect(view.groups.flatMap((group) => group.items).some((item) => item.type === "chat" && item.thread.id === "o-docs-child")).toBe(false);
   });
 
   it("a subagent alone never puts its bot in the subagent's project or machine", () => {
@@ -98,12 +98,12 @@ describe("Group by Project", () => {
   });
 
   it("a shown subagent stays in its parent's tree and group, as a plain thread in flat lists", () => {
-    const shown = thread("shown", { projectId: "scratch", parentThreadId: "o-store", updatedAt: 99 });
+    const shown = thread("shown", { projectId: "scratch", parentThreadId: "o-docs", updatedAt: 99 });
     const visibleSubagents = new Set(["shown"]);
     const byProject = build("project", { ...seat, threads: [...threads, shown], visibleSubagents });
     expect(keys(byProject)).not.toContain("project:scratch");
-    const storeOrion = byProject.groups[0]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
-    expect(storeOrion.children.get("o-store")?.map((t) => t.id)).toEqual(["shown"]);
+    const docsOrion = byProject.groups[1]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
+    expect(docsOrion.children.get("o-docs")?.map((t) => t.id)).toEqual(["shown"]);
     const flat = build("none", { ...seat, threads: [...threads, shown], visibleSubagents });
     const rows = flat.groups[0]!.items.flatMap((item) => item.type === "thread" ? [[item.thread.id, item.bot?.id ?? null]] : []);
     expect(rows[0]).toEqual(["shown", null]);
@@ -168,7 +168,7 @@ describe("Group by Status", () => {
     expect(view.groups.map((group) => [group.label, group.items.map((item) => item.type === "thread" && item.thread.id)])).toEqual([
       ["Needs you", ["o-docs", "doc-chat"]],
       ["Working", ["busy"]],
-      ["Idle", ["loose", "o-store", "l-docs", "diary", "done"]],
+      ["Idle", ["loose", "l-docs", "diary", "done"]],
     ]);
   });
 
@@ -187,8 +187,8 @@ describe("Group by None", () => {
   it("is one flat list, newest activity first, with the bot on bot rows", () => {
     const view = build("none", { ...seat, threads });
     const rows = view.groups[0]!.items.flatMap((item) => item.type === "thread" ? [[item.thread.id, item.bot?.id ?? null]] : []);
-    // o-store-child is Orion's hidden subagent: it lists nowhere.
-    expect(rows).toEqual([["loose", null], ["o-store", "orion"], ["o-docs", "orion"], ["l-docs", "lyra"], ["doc-chat", null], ["diary", null]]);
+    // o-store is an earlier segment of o-docs and o-store-child is a hidden subagent: neither lists.
+    expect(rows).toEqual([["loose", null], ["o-docs", "orion"], ["l-docs", "lyra"], ["doc-chat", null], ["diary", null]]);
   });
 
   it("leaves completed conversations to the completed reveal", () => {
@@ -265,13 +265,20 @@ describe("ordering", () => {
     expect(ids(settle(grown, "recent", first.snapshot).view.groups[0]!)[0]).toBe("thread:fresh");
   });
 
-  it("lets a bot's conversations rise by activity while its click target stays on the stored first root", () => {
+  it("opens a bot on its newest segment, whatever order was stored", () => {
     const own = bot("a", { threadOrder: ["old", "new"] });
-    const view = build("agent", { bots: [own], bindings: [{ threadId: "old", botId: "a" }, { threadId: "new", botId: "a" }], threads: [thread("old", { updatedAt: 1 }), thread("new", { updatedAt: 9 })] });
-    const row = settle(view).view.agent.rows[0]!;
-    expect(row.roots.map((t) => t.id)).toEqual(["new", "old"]);
-    expect(row.primary?.id).toBe("old");
-    expect(settle(view, "manual").view.agent.rows[0]!.roots.map((t) => t.id)).toEqual(["old", "new"]);
+    const view = build("agent", { bots: [own], bindings: [{ threadId: "old", botId: "a" }, { threadId: "new", botId: "a" }], threads: [thread("old", { updatedAt: 9 }), thread("new", { createdAt: 5, updatedAt: 1 })] });
+    for (const sort of ["recent", "manual"] as const) {
+      const row = settle(view, sort).view.agent.rows[0]!;
+      expect(row.roots.map((t) => t.id)).toEqual(["new"]);
+      expect(row.primary?.id).toBe("new");
+    }
+  });
+
+  it("lists an earlier segment's question in Needs you, under its bot", () => {
+    const view = build("none", { ...seat, threads: threads.map((t) => t.id === "o-store" ? { ...t, ...waiting } : t) });
+    expect(view.needsYou.map((item) => [item.thread.id, item.bot?.id ?? null])).toContainEqual(["o-store", "orion"]);
+    expect(ids(view.groups[0]!)).not.toContain("thread:o-store");
   });
 
   it("raises a bot when one of its conversations settles, and not before", () => {

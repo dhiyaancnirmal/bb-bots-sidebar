@@ -83,6 +83,8 @@ describe("handoff packet", () => {
     const prompt = buildHandoffPrompt(first, "thr_source", "current user words");
     expect(stripHandoff(prompt)).toBe("current user words");
     expect(stripHandoff(buildHandoffPrompt(first, "thr_source"))).toBe("");
+    // A switch now sends the packet alone, agent-only: the next switch must not nest it either.
+    expect(stripHandoff(first)).toBe("");
     const rows = [{ id: "row", kind: "conversation", role: "user" as const, text: prompt, createdAt: 1, messageSeq: 7 }];
     expect(adaptTimeline("thr_next", rows)).toEqual([expect.objectContaining({ threadId: "thr_next", ref: "7", text: "current user words" })]);
   });

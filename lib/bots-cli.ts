@@ -4,14 +4,16 @@ import type { BotStore } from "./bot-store";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
+import { conversationSegments, formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
 bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]
 bb bots directory [query] [--category <category>] [--limit 1-50] [--json]
 bb bots subagents [--json] [--unbind <thread-id>]
+bb bots segments [--json]
 
-Messages go to the bot's first conversation by default and queue while it is busy.
+Messages go to the bot's conversation (its newest segment) by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
 Sender identity comes from the invoking BB thread; there is no --from override.
 Quote names/messages containing spaces. Use -- before positional values beginning with --.
@@ -24,11 +26,11 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory" | "subagents"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents" | "segments"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments") throw new Error(`Unknown command: ${command}\n${USAGE}`);
   const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
@@ -53,7 +55,7 @@ function parse(argv: string[]): Options | null {
       if (arg === "--limit") options.limit = number; else options.offset = number;
     }
   }
-  if ((command === "list" || command === "subagents") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
+  if ((command === "list" || command === "subagents" || command === "segments") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
   if (command === "message" && options.positional.length !== 2) throw new Error(`Supply one bot and one quoted message\n${USAGE}`);
   if (command === "directory" && options.positional.length > 1) throw new Error(`Supply at most one directory query; quote queries containing spaces\n${USAGE}`);
   return options;
@@ -91,15 +93,17 @@ export function frameBotMessage(sender: Sender, message: string): string {
   ].join("\n");
 }
 
-// The default recipient is the sidebar's first conversation that is not completed.
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}) {
+// The default recipient is the bot's conversation: its newest segment.
+
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
       { name: "list", summary: "List bot IDs, activity, visibility, and owned/joined project names without private state", usage: "bb bots list [--json] [--limit 1-100] [--offset N]" },
-      { name: "message", summary: "Message a bot's first conversation, or reply to one of its conversations; queues while busy", usage: "bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]" },
+      { name: "message", summary: "Message a bot's conversation, or reply in one of its threads; queues while busy", usage: "bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]" },
       { name: "directory", summary: "Search read-only public community bot listings from grok-bot.directory", usage: "bb bots directory [query] [--category <category>] [--limit 1-50] [--json]" },
       { name: "subagents", summary: "List bound child threads that may be bots' subagents bound only by old parent inheritance; --unbind removes one such binding", usage: "bb bots subagents [--json] [--unbind <thread-id>]" },
+      { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
     ],
     async run(argv, ctx) {
       try {
@@ -123,7 +127,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           const nextOffset = options.offset + bots.length < all.length ? options.offset + bots.length : null;
           const value = { bots, total: all.length, nextOffset };
           return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
-            "BOT ID (MESSAGE TARGET)\tNAME\tSTATUS\tVISIBILITY\tOWNED PROJECTS\tJOINED PROJECTS\tROLE\tFIRST CONVERSATION",
+            "BOT ID (MESSAGE TARGET)\tNAME\tSTATUS\tVISIBILITY\tOWNED PROJECTS\tJOINED PROJECTS\tROLE\tCONVERSATION",
             ...bots.map((bot) => [bot.id, printable(bot.name), bot.status, bot.visibility, bot.ownedProjects.map(p => printable(p.name)).join(", ") || "—", bot.joinedProjects.map(p => printable(p.name)).join(", ") || "—", printable(bot.role), bot.mainThreadId ?? "No conversations"].join("\t")),
             ...(nextOffset !== null ? [`More bots: bb bots list --offset ${nextOffset} --limit ${options.limit}`] : []),
             `${bots.length} shown; ${all.length} total.`,
@@ -148,6 +152,16 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             ...(memberships.length ? ["", "Memberships whose only conversations there are candidates:", ...memberships.map((entry) => `${printable(entry.botName)} in ${printable(entry.projectName)} (${entry.projectId})`)] : []),
           ].join("\n") };
         }
+        if (options.command === "segments") {
+          const bots: SegmentListingBot[] = [];
+          for (const bot of store.list()) {
+            ctx.signal?.throwIfAborted();
+            const segments = await segmentsForBot(bot.id);
+            bots.push({ id: bot.id, name: bot.name, conversationThreadId: segments.at(-1)?.threadId ?? null, segments });
+          }
+          const value = { bots, writes: 0 };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : formatSegmentListing(bots) };
+        }
         if (options.command === "directory") {
           ctx.signal?.throwIfAborted();
           const query = options.positional[0];
@@ -169,7 +183,15 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         const message = raw.trim();
         if (!message || message.length > MESSAGE_MAX_CHARS) throw new Error(`Message must contain 1-${MESSAGE_MAX_CHARS} characters`);
         const bot = recipient(store.list(), selector);
-        const threadId = options.threadId ?? mainConversationId((await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread), bot.threadOrder, completionRecords()) ?? undefined;
+        const rule = store.segmentRule();
+        const rows = (await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread);
+        const current = mainConversationId(rows, rule) ?? undefined;
+        // A reply address saved before a harness switch names an earlier segment: deliver it to the
+        // conversation's current segment instead. Any other --thread is delivered where it points.
+        const ids = new Set(rows.map((row) => row.id));
+        const earlier = options.threadId && options.threadId !== current
+          && conversationSegments(rows, (id) => ids.has(id) ? bot.id : null, bot.id, rule).some((row) => row.id === options.threadId);
+        const threadId = earlier ? current : options.threadId ?? current;
         if (!threadId) throw new Error("This bot has no visible conversation. Open one in the sidebar first, or choose a bound conversation with --thread.");
         if (ctx.threadId === threadId) throw new Error("Cannot message the current conversation. Choose another bot or conversation.");
         ctx.signal?.throwIfAborted();
@@ -178,13 +200,20 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         if (await resolveOwner(threadId, false) !== bot.id) throw new Error("The target conversation does not belong to this bot. Choose a bound conversation.");
         const sender = await resolveSender(ctx);
         ctx.signal?.throwIfAborted();
-        const result = await bb.sdk.threads.send({
-          threadId, mode: "queue-if-active", ...(sender ? { senderThreadId: sender.threadId } : {}),
-          input: [{ type: "text", text: frameBotMessage(sender, message), mentions: [] }],
+        const request = {
+          threadId, mode: "queue-if-active" as const, ...(sender ? { senderThreadId: sender.threadId } : {}),
+          input: [{ type: "text" as const, text: frameBotMessage(sender, message), mentions: [] }],
+        };
+        const compact = await compactFirst(thread);
+        const result = await bb.sdk.threads.send(compact ? { ...request, compactFirst: true } : request).catch((error: unknown) => {
+          if (!compact || !(error instanceof Error)
+            || !/^HTTP 409: Provider "[^"]+" does not support manual context compaction$/.test(error.message)) throw error;
+          ctx.signal?.throwIfAborted();
+          return bb.sdk.threads.send(request);
         });
-        const receipt = { botId: bot.id, threadId, delivery: result.delivery,
+        const receipt = { botId: bot.id, threadId, delivery: result.delivery, ...(earlier ? { redirectedFrom: options.threadId } : {}),
           ...(result.delivery === "queued" ? { queuedMessageId: result.queuedMessage.id, waitingOn: result.queuedMessage.waitingOn } : {}) };
-        return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `${result.delivery === "queued" ? "Queued for" : "Sent to"} ${printable(bot.name)} (${bot.id}), conversation ${threadId}. This confirms delivery acceptance, not a reply.` };
+        return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `${result.delivery === "queued" ? "Queued for" : "Sent to"} ${printable(bot.name)} (${bot.id}), conversation ${threadId}${earlier ? ` (${options.threadId} is an earlier segment of it)` : ""}. This confirms delivery acceptance, not a reply.` };
       } catch (error) { return { exitCode: 1, stderr: error instanceof Error ? error.message : String(error) }; }
     },
   });
@@ -228,8 +257,8 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         : runtime === "error" || thread.queuedWork === "failed" ? "error" : "idle";
       if (rank[status] > rank[result.get(owner) ?? "idle"]) result.set(owner, status);
     }
-    const records = completionRecords();
-    const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), bot.threadOrder, records) ?? undefined]));
+    const rule = store.segmentRule();
+    const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), rule) ?? undefined]));
     return { activity: result, firstThreads };
   }
   /**

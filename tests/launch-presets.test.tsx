@@ -26,12 +26,12 @@ const preset: LaunchPreset = {
 };
 function props() { if (!composer.props) throw new Error("Missing composer"); return composer.props; }
 
-async function mount(launchPreset?: LaunchPreset | null, owned = false) {
+async function mount(launchPreset?: LaunchPreset | null, owned = false, bound = true) {
   let current: BotMetadata = { ...bot, ...(launchPreset === undefined ? {} : { launchPreset }) };
   const slot = renderSlot(app.threadLists[0]!, { activeThreadId: "main", activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
     sidebarThreads: { projects: [{ id: "project", name: "Example project", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: [thread("main", 1)] },
     rpc: {
-      bots_list: () => ({ bots: [current], hosts: [{ id: "host", name: "Example machine", connected: true }], sections: [], projects: [{ id: "project", name: "Example project" }], threadBindings: [{ botId: bot.id, threadId: "main" }], warnings: [], personalProjectId, projectOwners: owned ? [{ botId: bot.id, projectId: "project" }] : [] }),
+      bots_list: () => ({ bots: [current], hosts: [{ id: "host", name: "Example machine", connected: true }], sections: [], projects: [{ id: "project", name: "Example project" }], threadBindings: bound ? [{ botId: bot.id, threadId: "main" }] : [], warnings: [], personalProjectId, projectOwners: owned ? [{ botId: bot.id, projectId: "project" }] : [] }),
       bot_prepare: () => current,
       bot_update: raw => { const input = rpcContract.bot_update.input.parse(raw); current = { ...current, ...input }; return current; },
       conversation_create: () => ({ threadId: "created" }),
@@ -46,8 +46,8 @@ async function edit(slot: Awaited<ReturnType<typeof mount>>["slot"]) {
   return await slot.findByRole("dialog", { name: "Edit bot" });
 }
 async function newConversation(slot: Awaited<ReturnType<typeof mount>>["slot"]) {
-  fireEvent.contextMenu(slot.getByText(bot.name));
-  fireEvent.click(await slot.findByRole("menuitem", { name: "New conversation…" }));
+  // Only a bot with no conversation starts one: its row opens the first-message composer.
+  fireEvent.click(slot.getByRole("button", { name: new RegExp(`^${bot.name}`) }));
 }
 
 it("keeps old bots on project defaults and validates an incomplete preferred model before any write", async () => {
@@ -90,7 +90,7 @@ it("lets an existing preset be reset to inherited defaults", async () => {
 });
 
 it("makes permission overrides explicit and passes the selected mode to new conversations", async () => {
-  const { slot } = await mount(preset); const dialog = await edit(slot);
+  const { slot } = await mount(preset, false, false); const dialog = await edit(slot);
   expect(within(dialog).queryByLabelText("Permission mode")).toBeNull();
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "Custom permissions" }));
   const picker = within(dialog).getByLabelText("Permission mode");
@@ -105,7 +105,7 @@ it("makes permission overrides explicit and passes the selected mode to new conv
 });
 
 it.each([false, true])("seeds fresh conversations without overriding ownership or later user choices (owned=%s)", async owned => {
-  const { slot, change } = await mount(preset, owned);
+  const { slot, change } = await mount(preset, owned, false);
   await newConversation(slot);
   await slot.findByRole("dialog", { name: owned ? "New conversation in worktree" : "New conversation" });
   expect(props()).toMatchObject({ defaultProviderId: "test-harness", defaultModel: "review-model", defaultReasoningLevel: "deep", defaultServiceTier: "priority", initialPrompt: preset.initialPrompt, defaultProjectId: owned ? "project" : personalProjectId });
@@ -119,13 +119,4 @@ it.each([false, true])("seeds fresh conversations without overriding ownership o
   const chosen = { ...request, providerId: "different", model: "my-choice", permissionMode: "accept-edits" as const, sessionOptions: { mode: "plan" } };
   await act(() => props().onSubmit(chosen));
   expect(slot.inspection.rpcCalls).toContainEqual({ method: "conversation_create", input: { botId: bot.id, request: chosen, makeMain: false } });
-});
-
-it("keeps an explicit checkout action a checkout even when the bot prefers worktrees", async () => {
-  const { slot } = await mount(preset, true);
-  fireEvent.contextMenu(slot.getByText(bot.name));
-  fireEvent.click(await slot.findByRole("menuitem", { name: "New conversation in project…" }));
-  await slot.findByRole("dialog", { name: "New conversation in project" });
-  expect(props().defaultEnvironment).toMatchObject({ workspace: { type: "unmanaged", path: null } });
-  expect(props().defaultModel).toBe("review-model");
 });
