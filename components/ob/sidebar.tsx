@@ -270,6 +270,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   useFlip(listRef, [...snapshot].map(([scope, keys]) => `${scope}=${keys.join(",")}`).join("|"));
 
   const view = ordered.agent;
+  const botThreads = useMemo(() => new Map(grouped.agent.rows.map((row) => [row.bot.id, row.all])), [grouped]);
   const primaryOf = useCallback((bot: BotMetadata) => grouped.agent.rows.find((row) => row.bot.id === bot.id)?.primary ?? undefined, [grouped]);
   const start = useStartConversation(data, primaryOf);
   const newConversation = async (bot: BotMetadata, kind: NewKind = "default") => {
@@ -360,7 +361,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const renderItem = (item: GroupItem, group: ViewGroup) => {
     if (item.type === "bot") return renderBotRow(item.row, group.key);
     if (item.type === "chat") return <ThreadTreeRow key={item.key} flipKey={item.key} thread={item.thread} childrenByParent={group.view!.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} identity />;
-    return <FlatThreadRow key={item.key} item={item} compact={compact} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />;
+    return <FlatThreadRow key={item.key} item={item} compact={compact} botThreads={botThreads} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />;
   };
   const sectionHead = (key: string, label: string, count: number, noun: string, options: { alwaysCount?: boolean; add?: { label: string; run: () => void }; dot?: ThreadStatus; flipKey?: string } = {}) => {
     const isCollapsed = collapsed.has(key);
@@ -383,7 +384,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       {collapsible(key, <ul>{group.items.map((item) => renderItem(item, group))}</ul>)}
     </section>;
   };
-  const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} compact={compact} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />)}</ul>;
+  const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} compact={compact} botThreads={botThreads} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />)}</ul>;
 
   const createMenu = <DropdownMenu.Root>
     <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
@@ -489,7 +490,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
           <li><button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showFlatCompleted} onClick={() => setShowFlatCompleted(!showFlatCompleted)}>
             <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span><span className="ob-thread-title">{completedFlat.length} completed</span>
           </button></li>
-          {showFlatCompleted ? completedFlat.map((item) => <FlatThreadRow key={`done:${item.key}`} flipKey={`done:${item.key}`} item={item} compact={compact} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />) : null}
+          {showFlatCompleted ? completedFlat.map((item) => <FlatThreadRow key={`done:${item.key}`} flipKey={`done:${item.key}`} item={item} compact={compact} botThreads={botThreads} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />) : null}
         </ul> : null}
         {hiddenShown.length ? <p className="ob-note ob-hidden-note">Hidden in BB</p> : null}
         {hiddenShown.map(renderGroup)}

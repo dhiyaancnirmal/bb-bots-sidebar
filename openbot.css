@@ -468,7 +468,7 @@
 .ob-flat-lead .bot-avatar { width: 22px; height: 22px; }
 .ob-flat-state { margin-inline-start: -2px; }
 .ob-flat-completed { margin-top: 4px; }
-.ob-thread-completed .ob-chat-row { opacity: 0.7; }
+.ob-thread-completed .ob-chat-row, .ob-thread-completed .agent-row { opacity: 0.7; }
 @media (prefers-reduced-motion: no-preference) {
   .ob-needs { animation: ob-needs-in var(--ob-duration-slow) var(--ob-ease-out) both; }
 }
@@ -491,4 +491,6 @@
 .ob-identity-harness img, .ob-identity-harness svg, .ob-identity-harness > span { width: 9px; height: 9px; }
 .ob-chat-row[aria-current="page"] .ob-identity-harness, .ob-chat-row:hover .ob-identity-harness { box-shadow: 0 0 0 1.5px var(--ob-hover); }
 .ob-chat-row[aria-current="page"] .ob-identity-harness { box-shadow: 0 0 0 1.5px var(--ob-bg-row-selected); }
-.ob-flat-bot .agent-row-top { border-radius: var(--ob-radius-md); }
+/* Same width as a bot row that has a list toggle (22px + 2px + 6px), so a name and its role chip fit the same way. */
+.ob-flat-bot .agent-row-top { padding-inline-end: 30px; }
+.ob[data-compact] .ob-flat-bot .agent-row-top { padding-inline-end: 38px; }

@@ -20,6 +20,7 @@ spawn() { $T thread spawn --project "$1" --machine "$HOST" --provider "acp-$2" -
 mkbot() { rpc bot_create "{\"name\":\"$1\",\"role\":\"$2\",\"hostId\":\"$HOST\",\"avatar\":{\"color\":\"$3\",\"shape\":\"$4\",\"expression\":\"$5\",\"motion\":\"calm\"},\"sectionId\":null,\"linkedProjectIds\":$6,\"ownedProjectIds\":[],\"soul\":\"Synthetic demo bot.\",\"memory\":\"- Synthetic data only.\",\"settings\":{}}" | json j.result.id; }
 ORION=$(mkbot Orion "Frontend designer" "#6d5efc" blob curious "[\"$STORE\"]")
 LYRA=$(mkbot Lyra "Release manager" "#e0612b" squircle happy "[\"$API\"]")
+BART=$(mkbot "Bartholomew" "Chief of Staff" "#3b93f0" hexagone attentif "[\"$DOCS\"]")
 assign() { rpc conversation_set_bot "{\"threadId\":\"$1\",\"botId\":\"$2\"}" >/dev/null; }
 ALL=""
 add() { ALL="$ALL $1"; }
@@ -28,6 +29,7 @@ O1=$(spawn "$STORE" claude-code "Redesign the cart drawer" "MARKDOWNDEMO redesig
 O2=$(spawn "$STORE" claude-code "Checkout button states" "HOLDDEMO working."); assign $O2 $ORION
 L1=$(spawn "$API" codex "Cut release 2.14" "MARKDOWNDEMO release."); assign $L1 $LYRA; add $L1
 L2=$(spawn "$API" claude-code "Rollback script review" "FAILDEMO rollback."); assign $L2 $LYRA
+B1=$(spawn "$DOCS" claude-code "Plan the Q1 roadmap" "MARKDOWNDEMO roadmap."); assign $B1 $BART; add $B1
 # non-bot threads: claude-code heavy, three projects
 i=0
 while read -r P A TITLE; do
@@ -68,6 +70,7 @@ for id in $ALL; do
   n=$((n+1)); if [ $((n % 4)) -ne 0 ]; then $T thread read "$id" >/dev/null 2>&1 || true; fi
 done
 $T thread pin "$O1" >/dev/null 2>&1 || true
+$T thread pin "$B1" >/dev/null 2>&1 || true
 PIN2=$(echo $ALL | cut -d' ' -f6); $T thread pin "$PIN2" >/dev/null 2>&1 || true
 printf 'orion=%s\nlyra=%s\no1=%s\no2=%s\nl1=%s\nl2=%s\npin2=%s\n' $ORION $LYRA $O1 $O2 $L1 $L2 $PIN2 > "$S/ids.txt"
 echo seeded

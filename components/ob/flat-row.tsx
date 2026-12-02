@@ -9,11 +9,13 @@ import { StatusBadge, statusLabel, TrailingThreadStatus } from "./thread-status"
 export type RowItem = { label: string; run: () => void };
 
 type FlatRowProps = {
+  /** Every conversation of each bot, so a bot's face reflects the whole bot and not just the one conversation on this row. */
+  botThreads?: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   flipKey?: string; item: FlatItem; activeThreadId: string | null; compact?: boolean; onOpen: (thread: PluginSidebarThread) => void; itemsFor: (thread: PluginSidebarThread) => RowItem[]; index?: number;
 };
 
 /** A bot's conversation in a list of conversations: the bot's own row (46px face, name, role, time, status badge) with the conversation as its line. */
-function FlatBotRow({ item, activeThreadId, compact, onOpen, itemsFor, index, flipKey }: FlatRowProps) {
+function FlatBotRow({ item, activeThreadId, compact, botThreads, onOpen, itemsFor, index, flipKey }: FlatRowProps) {
   const { thread, bot, status } = item;
   if (!bot) return null;
   const active = activeThreadId === thread.id;
@@ -25,7 +27,7 @@ function FlatBotRow({ item, activeThreadId, compact, onOpen, itemsFor, index, fl
           aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}. ${thread.displayTitle}${state ? `. ${state}` : ""}`}
           onClick={() => onOpen(thread)}>
           <span className="agent-row-avatar">
-            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={[thread]} idleVariant={0} selected={false} size={compact ? 48 : 46} />
+            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={botThreads?.get(bot.id) ?? [thread]} idleVariant={0} selected={false} size={compact ? 48 : 46} />
             <StatusBadge status={status} unread={thread.isUnread ? 1 : 0} />
           </span>
           <span className="agent-row-copy">

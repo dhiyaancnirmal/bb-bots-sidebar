@@ -107,6 +107,7 @@ for (const view of ["Project", "Status", "None"] as const) {
     expect(botRow.querySelector(".agent-role-badge")!.textContent).toBe("Frontend designer");
     expect(botRow.querySelector(".agent-row-preview")!.textContent).toBe("Redesign the cart drawer");
     expect(botRow.querySelector(".agent-row-time")).toBeTruthy();
+    expect((botRow.querySelector(".bot-avatar") as HTMLElement).style.width).toBe("46px");
     expect(botRow.querySelector(".agent-row-agent-status-unread")).toBeTruthy();
     expect(within(pinned).getByRole("button", { name: /^Pinned chat about retries/ }).classList.contains("ob-chat-row")).toBe(true);
     expect(botRow.classList.contains("ob-chat-row")).toBe(false);
