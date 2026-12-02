@@ -36,6 +36,8 @@ export interface BotViewRow {
   completedChildren: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   /** The viewed conversation and its ancestors in this bot's tree. */
   activePath: ReadonlySet<string>;
+  /** Completed conversations, including a viewed one that stays in the main list. */
+  completed: ReadonlySet<string>;
   /** Rows the expanded list can show: visible conversations plus the completed ones behind the toggle. */
   rowCount: number;
   /** Every live thread owned by the bot, including descendants, for status and avatar activity. */
@@ -107,6 +109,8 @@ interface BotTree {
   completedChildren: Map<string, PluginSidebarThread[]>;
   /** The viewed conversation and its ancestors. */
   activePath: Set<string>;
+  /** Conversations that are completed, wherever they are listed. */
+  completed: Set<string>;
   /** Top-level chains, completed or not. */
   topLevel: number;
 }
@@ -149,7 +153,7 @@ function botConversationTree(
   // The completion split sees the chain representatives, wired through their resolved parents.
   const nodes = reps.map((rep) => ({ ...rep, parentThreadId: parentOf.get(rep.id) ?? null }));
   const activeRep = activeThreadId ? repOf.get(activeThreadId)?.id ?? activeThreadId : null;
-  const { hidden } = splitCompletedConversations(nodes, completions, activeRep);
+  const { hidden, completed } = splitCompletedConversations(nodes, completions, activeRep);
   const order = (list: PluginSidebarThread[]) => orderConversations(list, bot.threadOrder);
   const childrenOf = (include: (thread: PluginSidebarThread) => boolean) => {
     const map = new Map<string, PluginSidebarThread[]>();
@@ -170,6 +174,7 @@ function botConversationTree(
     completedRoots: order(reps.filter((rep) => hidden.has(rep.id) && !(parentOf.has(rep.id) && hidden.has(parentOf.get(rep.id)!)))),
     completedChildren: childrenOf(() => true),
     activePath,
+    completed,
     topLevel: reps.filter((rep) => !parentOf.has(rep.id)).length,
   };
 }
@@ -251,6 +256,7 @@ export function buildBotView(input: {
       completedRoots: tree.completedRoots,
       completedChildren: tree.completedChildren,
       activePath: tree.activePath,
+      completed: tree.completed,
       rowCount: rowThreads.length,
       all,
       total: tree.topLevel,

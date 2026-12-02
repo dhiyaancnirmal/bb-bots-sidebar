@@ -105,10 +105,10 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onTog
   }, [activeThreadId, activePathKey, row.activePath]);
   const childOpen = useCallback((thread: PluginSidebarThread) => childOverrides.get(thread.id) ?? row.activePath.has(thread.id), [childOverrides, row.activePath]);
   const toggleChildren = useCallback((thread: PluginSidebarThread, isOpen: boolean) => setChildOverrides((current) => new Map([...current, [thread.id, !isOpen]])), []);
-  const completeItems = useCallback((thread: PluginSidebarThread, completed: boolean) => {
-    if (completed) return [{ label: "Reopen", run: () => onComplete(thread, false) }];
+  const completeItems = useCallback((thread: PluginSidebarThread) => {
+    if (row.completed.has(thread.id)) return [{ label: "Reopen", run: () => onComplete(thread, false) }];
     return isBusy(thread) ? [] : [{ label: "Complete", run: () => onComplete(thread, true) }];
-  }, [onComplete]);
+  }, [onComplete, row.completed]);
   const statusText = statusLabel(row.status, row.unread);
   const stateText = row.status === "waiting" && subtitle === "Waiting for input" ? "" : statusText;
   const hasSecondary = row.rowCount > 0;
@@ -166,14 +166,14 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onTog
       {hasSecondary ? <div className="ob-threads" data-open={open ? "" : undefined} inert={!open}>
         <div className="ob-threads-clip">
           {open ? <ul className="ob-threads-list" aria-label={`${bot.name}’s conversations`}>
-            {row.roots.map((thread, index) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.children} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={(item) => completeItems(item, false)} itemClass="ob-thread-item" itemIndex={index} />)}
+            {row.roots.map((thread, index) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.children} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={completeItems} itemClass="ob-thread-item" itemIndex={index} />)}
             {row.completedRoots.length ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": row.roots.length } as CSSProperties}>
               <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showCompleted} onClick={() => setShowCompleted(!showCompleted)}>
                 <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
                 <span className="ob-thread-title">{row.completedRoots.length} completed</span>
               </button>
             </li> : null}
-            {showCompleted ? row.completedRoots.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.completedChildren} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={(item) => completeItems(item, true)} itemClass="ob-thread-item ob-thread-completed" />) : null}
+            {showCompleted ? row.completedRoots.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.completedChildren} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={completeItems} itemClass="ob-thread-item ob-thread-completed" />) : null}
           </ul> : null}
         </div>
       </div> : null}

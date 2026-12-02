@@ -53,8 +53,8 @@ async function mount(options: {
   return { slot, onNavigate };
 }
 
-async function mountWithCompletions(completions: { threadId: string; completedAt: number }[], calls: unknown[]) {
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
+async function mountWithCompletions(completions: { threadId: string; completedAt: number }[], calls: unknown[], activeThreadId: string | null = null) {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: rows },
     rpc: {
       bots_list: () => rpcContract.bots_list.output.parse({ bots: [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: bindings, warnings: [], personalProjectId, projectOwners: [], completions }),
@@ -125,6 +125,17 @@ it("expands every conversation of a bot as a tree from the explicit chevron, chi
   expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
   fireEvent.click(slot.getByRole("button", { name: "Hide Orion’s conversations" }));
   expect(slot.queryByText("Tidy the settings page")).toBeNull();
+});
+
+it("offers Reopen, not Complete, for a completed conversation that stays listed because it is viewed", async () => {
+  const calls: unknown[] = [];
+  const mounted = await mountWithCompletions([{ threadId: "o2", completedAt: Date.now() + 1000 }], calls, "o2");
+  fireEvent.click(mounted.getByRole("button", { name: "Show Orion’s conversations" }));
+  const list = mounted.getByRole("list", { name: "Orion’s conversations" });
+  expect(within(list).queryByRole("button", { name: /completed$/ })).toBeNull();
+  fireEvent.contextMenu(within(list).getByRole("button", { name: /^Tidy the settings page/ }));
+  expect(await mounted.findByRole("menuitem", { name: "Reopen" })).toBeTruthy();
+  expect(mounted.queryByRole("menuitem", { name: "Complete" })).toBeNull();
 });
 
 it("reveals nested conversations of a deep tree and the viewed one's ancestors", async () => {
