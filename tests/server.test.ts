@@ -198,6 +198,26 @@ describe("private bot identities", () => {
     expect(childFork).toMatchObject({ tools: [], skills: [] }); expect(childFork.instructions ?? "").toBe("");
   });
 
+  it("stores Show in sidebar per subagent, refuses it for non-subagents, and keeps a chat nested by hand listed", async () => {
+    const host = await setup(); const bot = await host.create();
+    const created = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) }) as { threadId: string };
+    host.threads.set("sub", makeThreadResponse({ id: "sub", parentThreadId: created.threadId, projectId: PERSONAL_ID }));
+    host.threads.set("chat", makeThreadResponse({ id: "chat", projectId: PERSONAL_ID }));
+    const visible = async () => ((await host.harness.behavior.callRpc("bots_list", null)) as { visibleSubagentIds: string[] }).visibleSubagentIds;
+    await host.harness.behavior.callRpc("subagent_visibility_set", { threadId: "sub", visible: true });
+    expect(await visible()).toEqual(["sub"]);
+    await expect(host.harness.behavior.callRpc("subagent_visibility_set", { threadId: created.threadId, visible: true })).rejects.toThrow(/background threads/);
+    await expect(host.harness.behavior.callRpc("subagent_visibility_set", { threadId: "chat", visible: true })).rejects.toThrow(/background threads/);
+    await host.harness.behavior.callRpc("subagent_visibility_set", { threadId: "sub", visible: false });
+    expect(await visible()).toEqual([]);
+    host.harness.inspection.sdk.stub("threads.update", async ({ threadId, parentThreadId }: { threadId: string; parentThreadId: string }) => {
+      const updated = { ...host.threads.get(threadId)!, parentThreadId }; host.threads.set(threadId, updated); return updated;
+    });
+    await host.harness.behavior.callRpc("conversation_nest", { threadId: "chat", parentThreadId: created.threadId });
+    expect(await visible()).toEqual(["chat"]);
+    expect(host.store.owner("chat")).toBeNull();
+  });
+
   it("an existing thread adopted under a bot conversation later stays itself", async () => {
     const host = await setup(); const bot = await host.create();
     const created = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) }) as { threadId: string };

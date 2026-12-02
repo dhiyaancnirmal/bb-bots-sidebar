@@ -14,7 +14,7 @@ const orion: BotMetadata = { ...bot, id: "orion", name: "Orion", role: "Frontend
 const lyra: BotMetadata = { ...bot, id: "lyra", name: "Lyra", role: "Release manager", mainThreadId: null };
 const rows = [
   thread("o1", 300, { title: "Plan the empty state" }),
-  thread("o1-child", 250, { title: "Fork the plan", parentThreadId: "o1" }),
+  thread("o1-child", 250, { title: "Fork the plan", parentThreadId: "o1", sourceThreadId: "o1" }),
   thread("o2", 200, { title: "Tidy the settings page" }),
   thread("l1", 100, { title: "Draft release notes", isUnread: true }),
   thread("l1-child", 90, { title: "Release worker", parentThreadId: "l1" }),
@@ -30,6 +30,8 @@ async function mount(options: {
   threads?: PluginSidebarThread[];
   bindings?: { botId: string; threadId: string }[];
   projectOwners?: ProjectOwner[];
+  visibleSubagentIds?: string[];
+  rpc?: Record<string, (raw: unknown) => unknown>;
 } = {}) {
   const onNavigate = vi.fn();
   let created: BotMetadata | null = null;
@@ -38,7 +40,8 @@ async function mount(options: {
   const slot = renderSlot(app.threadLists[0]!, { activeThreadId: options.activeThreadId ?? null, activeProjectId: "project", isCompactViewport: options.compact ?? false, onNavigate, searchQuery: "" }, {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: options.threads ?? rows },
     rpc: {
-      bots_list: () => rpcContract.bots_list.output.parse({ bots: currentBots(), hosts: [{ id: "host", name: "Local", connected: true }], sections: options.sections ?? [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: options.bindings ?? bindings, warnings: [], personalProjectId, projectOwners: options.projectOwners ?? [] }),
+      bots_list: () => rpcContract.bots_list.output.parse({ bots: currentBots(), hosts: [{ id: "host", name: "Local", connected: true }], sections: options.sections ?? [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: options.bindings ?? bindings, warnings: [], personalProjectId, projectOwners: options.projectOwners ?? [], visibleSubagentIds: options.visibleSubagentIds ?? [] }),
+      ...options.rpc,
       bot_prepare: (raw: unknown) => currentBots().find((entry) => entry.id === rpcContract.bot_prepare.input.parse(raw).botId) ?? orion,
       bot_create: (raw: unknown) => {
         const input = rpcContract.bot_create.input.parse(raw);
@@ -127,6 +130,41 @@ it("expands every conversation of a bot as a tree from the explicit chevron, chi
   expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
   fireEvent.click(slot.getByRole("button", { name: "Hide Orion’s conversations" }));
   expect(slot.queryByText("Tidy the settings page")).toBeNull();
+});
+
+it("shows a bot's subagents only as background activity on its row, and opens them from the expanded list", async () => {
+  const working = rows.map((row) => row.id === "l1-child" ? { ...row, indicator: "runtime" as const } : row);
+  const calls: unknown[] = [];
+  const { slot } = await mount({ threads: working, rpc: { subagent_visibility_set: (raw) => { calls.push(rpcContract.subagent_visibility_set.input.parse(raw)); return { ok: true }; } } });
+  const lyraRow = slot.getByRole("button", { name: /^Lyra, Release manager/ });
+  expect(lyraRow.textContent).toContain("1 background thread");
+  // Not a chat, and not one of Lyra's conversations.
+  expect(slot.queryByText("Release worker")).toBeNull();
+  fireEvent.click(slot.getByRole("button", { name: "Show Lyra’s conversations" }));
+  const list = slot.getByRole("list", { name: "Lyra’s conversations" });
+  expect(within(list).queryByRole("button", { name: /Release worker/ })).toBeNull();
+  expect(within(list).queryByRole("button", { name: /child conversation/ })).toBeNull();
+  fireEvent.click(within(list).getByRole("button", { name: "1 background thread, 1 running" }));
+  const worker = within(list).getByRole("button", { name: /Release worker/ });
+  fireEvent.contextMenu(worker);
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Show in sidebar" }));
+  await waitFor(() => expect(calls).toEqual([{ threadId: "l1-child", visible: true }]));
+  fireEvent.click(await within(list).findByRole("button", { name: /Release worker/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "l1-child" });
+});
+
+it("nests a subagent shown in the sidebar under its parent as a plain thread that can be hidden again", async () => {
+  const { slot } = await mount({ visibleSubagentIds: ["l1-child"], activeThreadId: "l1-child" });
+  fireEvent.click(slot.getByRole("button", { name: "Show Lyra’s conversations" }));
+  const list = slot.getByRole("list", { name: "Lyra’s conversations" });
+  const worker = within(list).getByRole("button", { name: /^Release worker/ });
+  expect(worker.closest(".ob-thread-children")).toBeTruthy();
+  expect(within(list).queryByRole("button", { name: /background thread/ })).toBeNull();
+  fireEvent.contextMenu(worker);
+  expect(await slot.findByRole("menuitem", { name: "Hide from sidebar" })).toBeTruthy();
+  expect(slot.queryByRole("menuitem", { name: "Complete" })).toBeNull();
+  // Viewing the subagent selects its bot.
+  expect(slot.getByRole("button", { name: /^Lyra, Release manager/ }).getAttribute("aria-pressed")).toBe("true");
 });
 
 it("offers Reopen, not Complete, for a completed conversation that stays listed because it is viewed", async () => {

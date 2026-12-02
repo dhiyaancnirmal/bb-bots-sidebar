@@ -36,12 +36,24 @@ existing conversation histories and track legacy home project IDs for compatibil
   Persist ownership in `bot_project_owners` with a unique project key. Owning
   implies membership; leaving releases ownership; releasing keeps membership.
   Never automatically promote an existing membership to ownership.
-- Existing thread bindings win, then explicit server-issued bot-start tokens,
-  then parent/fork context. Only otherwise default NEW project threads to its
-  owner. Never reassign old history or capture threads created before a claim.
-  Explicit bot starts and new inherited contexts join that bot to the work project
-  without changing its owner. Personal/legacy-home projects cannot be owned.
-  Unassigned conversations still belong in Chats. Preserve all main pointers.
+- Existing thread bindings win, then explicit server-issued bot-start tokens
+  (harness switches use these), then a continuation of the same conversation: a
+  fork (`sourceThreadId`) or a BB handoff. Only otherwise default NEW project
+  threads to its owner. Never reassign old history or capture threads created
+  before a claim. Explicit bot starts and new continuations join that bot to the
+  work project without changing its owner. Personal/legacy-home projects cannot be
+  owned. Unassigned conversations still belong in Chats. Preserve all main pointers.
+- A child (`parentThreadId`) of a bot conversation, spawned by the bot or adopted
+  later, is a subagent and never becomes the bot. It gets nothing from
+  `bb.agents.configure` (no identity, memory, skills, tools or skill home), is never
+  bound, never takes a project-owner default, and never joins the bot to a project.
+  The test is `sourceThreadId`, not the absence of a parent: BB sets both on forks.
+  The sidebar hides subagents and shows them as the bot's background threads (subtitle,
+  avatar status, hover card, expanded list) until "Show in sidebar" (`subagent_visible`),
+  which nests them under their parent as plain threads. They always sit in their parent
+  conversation's project/machine group. Completion and auto-archive still treat them as
+  part of the parent's subtree. `bb bots subagents` lists bindings old parent
+  inheritance wrote; never remove them automatically.
 - Preserve the first-turn dispatch binding before agent configuration; a
   fire-and-forget thread.created event alone is insufficient. Configuration
   lookups are read-only; they must not preempt an inherited binding + join.
@@ -78,7 +90,8 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
 - The thread header and Info tab bot picker is the one place a conversation moves
   between bots (`conversation_set_bot`): its subtree moves with it, the target joins a
   work project as Member, main pointers stay. "No bot" writes `thread_detached`, which
-  stops inheritance until an explicit assignment. Routing never steals.
+  stops fork inheritance and subagent anchoring until an explicit assignment. Routing
+  never steals.
 - The Info tab bot prompt preview uses `thread_bot_prompt`, built by the same
   `botAgentConfiguration` as `bb.agents.configure`. Never fork a second formatter.
 - A new top-level thread whose first message is BB's handoff (`Continue from
@@ -124,7 +137,7 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
 - `bb bots list` exposes paginated public metadata, never private bot documents.
   `bb bots message` uses native `threads.send` with `queue-if-active` and the invoking
   `senderThreadId`. Default to the first visible ordered root; explicit reply threads must resolve
-  to the recipient bot. Resolve sender identity from bindings/inheritance, not project ownership.
+  to the recipient bot. Resolve sender identity from bindings and fork continuations, not project ownership; a subagent sends as itself, never as its bot.
   Never forge a sender, auto-create a conversation, or change permissions/bindings to send.
 - Frame messages as asynchronous agent coordination, not user approval. Include an exact
   sender-conversation reply command and discourage acknowledgement-only loops.

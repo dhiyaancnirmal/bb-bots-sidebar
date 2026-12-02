@@ -15,6 +15,7 @@ import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
 import { botSubtitle, buildGroupedView, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
+import { isWorking } from "../../lib/conversations";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
 import { AssignConversationDialog } from "../assign-conversation-dialog";
@@ -36,14 +37,23 @@ import "../../openbot.css";
 const CARD_OPEN_DELAY = 700;
 const CARD_CLOSE_DELAY = 220;
 
+const EMPTY_CHILDREN: ReadonlyMap<string, readonly PluginSidebarThread[]> = new Map();
+
+/** "2 background threads", or how many of them run right now. */
+function backgroundLabel(threads: readonly PluginSidebarThread[]) {
+  const noun = threads.length === 1 ? "background thread" : "background threads";
+  const running = threads.filter(isWorking).length;
+  return running ? `${threads.length} ${noun}, ${running} running` : `${threads.length} ${noun}`;
+}
+
 function SectionCount({ count, collapsed, noun }: { count: number; collapsed: boolean; noun: string }) {
   if (!collapsed) return null;
   return <><span className="ob-section-count" aria-hidden="true">({count})</span><span className="ob-sr-only">{count} {noun}</span></>;
 }
 
-function CardThreadRow({ thread, current, onOpen }: { thread: PluginSidebarThread; current: boolean; onOpen: (thread: PluginSidebarThread) => void }) {
+function CardThreadRow({ thread, current, onOpen, items }: { thread: PluginSidebarThread; current: boolean; onOpen: (thread: PluginSidebarThread) => void; items?: RowItem[] }) {
   return <li>
-    <ThreadMenu thread={thread}>
+    <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-thread-card-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-card-icon"><OpenBotThreadStatus thread={thread} /></span>
         <span className="ob-thread-card-title">{thread.displayTitle}</span>
@@ -61,14 +71,23 @@ export function noOwnedProjectCopy(bot: Pick<BotMetadata, "name" | "linkedProjec
 }
 
 type NewKind = "default" | "project" | "worktree";
-function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipKey, showCompleted: allowCompleted, onToggle, onOpenBot, onOpenThread, onNew, onEdit, onDelete, onComplete }: {
+function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipKey, showCompleted: allowCompleted, visibleSubagents, onToggle, onOpenBot, onOpenThread, onNew, onEdit, onDelete, onComplete, onSubagentVisibility }: {
   row: BotViewRow; subtitle: string; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string; showCompleted: boolean;
+  visibleSubagents: ReadonlySet<string>;
   onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onNew: (bot: BotMetadata, kind?: NewKind) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
   onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
+  onSubagentVisibility: (thread: PluginSidebarThread, visible: boolean) => void;
 }) {
   const portalScope = usePortalScopeProps();
   const { bot } = row;
   const [showCompleted, setShowCompleted] = useState(false);
+  const hiddenBackground = row.background.filter((thread) => !visibleSubagents.has(thread.id));
+  const viewingBackground = hiddenBackground.some((thread) => thread.id === activeThreadId);
+  const [backgroundOverride, setBackgroundOverride] = useState<boolean | null>(null);
+  const showBackground = backgroundOverride ?? viewingBackground;
+  const subagentItems = useCallback((thread: PluginSidebarThread): RowItem[] => visibleSubagents.has(thread.id)
+    ? [{ label: "Hide from sidebar", run: () => onSubagentVisibility(thread, false) }]
+    : [{ label: "Show in sidebar", run: () => onSubagentVisibility(thread, true) }], [visibleSubagents, onSubagentVisibility]);
   const [childOverrides, setChildOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [cardOpen, setCardOpen] = useState(false);
   const openTimer = useRef<number | null>(null);
@@ -84,10 +103,12 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
   }, [activeThreadId, activePathKey, row.activePath]);
   const childOpen = useCallback((thread: PluginSidebarThread) => childOverrides.get(thread.id) ?? row.activePath.has(thread.id), [childOverrides, row.activePath]);
   const toggleChildren = useCallback((thread: PluginSidebarThread, isOpen: boolean) => setChildOverrides((current) => new Map([...current, [thread.id, !isOpen]])), []);
-  const completeItems = useCallback((thread: PluginSidebarThread) => {
+  const completeItems = useCallback((thread: PluginSidebarThread): RowItem[] => {
+    // A shown subagent is a plain thread, not the bot's conversation: it cannot be completed, only hidden again.
+    if (row.subagentIds.has(thread.id)) return subagentItems(thread);
     if (row.completed.has(thread.id)) return [{ label: "Reopen", run: () => onComplete(thread, false) }];
     return isBusy(thread) ? [] : [{ label: "Complete", run: () => onComplete(thread, true) }];
-  }, [onComplete, row.completed]);
+  }, [onComplete, row.completed, row.subagentIds, subagentItems]);
   const statusText = statusLabel(row.status, row.unread);
   const stateText = row.status === "waiting" && subtitle === "Waiting for input" ? "" : statusText;
   const hasSecondary = row.rowCount > 0;
@@ -121,7 +142,7 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
           aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `. ${stateText}` : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
-            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} />
+            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} />
             <StatusBadge status={row.status} unread={row.unread} />
           </span>
           <span className="agent-row-copy">
@@ -154,6 +175,13 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
               </button>
             </li> : null}
             {allowCompleted && showCompleted ? row.completedRoots.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.completedChildren} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={completeItems} itemClass="ob-thread-item ob-thread-completed" />) : null}
+            {hiddenBackground.length ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": row.roots.length + 1 } as CSSProperties}>
+              <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showBackground} onClick={() => setBackgroundOverride(!showBackground)}>
+                <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
+                <span className="ob-thread-title">{backgroundLabel(hiddenBackground)}</span>
+              </button>
+            </li> : null}
+            {showBackground ? hiddenBackground.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={EMPTY_CHILDREN} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={subagentItems} itemClass="ob-thread-item ob-thread-background" />) : null}
           </ul> : null}
         </div>
       </div> : null}
@@ -167,6 +195,12 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
       <ul className="ob-thread-card-list">
         {row.roots.map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
       </ul>
+      {row.background.length ? <>
+        <p className="ob-thread-card-label" id={`${flipKey}-background`}>Background</p>
+        <ul className="ob-thread-card-list" aria-labelledby={`${flipKey}-background`}>
+          {row.background.map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} items={subagentItems(thread)} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
+        </ul>
+      </> : null}
     </Popover.Content></Popover.Portal> : null}
   </Popover.Root>;
 }
@@ -229,7 +263,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
   const data = useBotData();
-  const { bots, threadBindings, detachedThreadIds, completions, harnessLinks, loaded, error, warnings } = data;
+  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, loaded, error, warnings } = data;
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -250,8 +284,8 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
 
   const grouped = useMemo(() => buildGroupedView({
     bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, activeThreadId,
-    projects: sidebar.projects, hosts: data.hosts, projectOwners: data.projectOwners, personalProjectId: data.personalProjectId, hiddenGroups, prefs,
-  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, completions, harnessLinks, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
+    projects: sidebar.projects, hosts: data.hosts, projectOwners: data.projectOwners, personalProjectId: data.personalProjectId, hiddenGroups, prefs, visibleSubagents: visibleSubagentIds,
+  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
 
   // Recent activity reorders rows as conversations finish, fail or ask. The order is held while the
   // pointer is over the list or a menu is open, so a row never moves under the cursor; status stays live.
@@ -281,7 +315,8 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const editor = useBotEditor(data, { onError: reportError, onCreated: (created) => { void newConversation(created); } });
 
-  const activeOwner = activeThreadId ? grouped.agent.owners.get(activeThreadId) ?? null : null;
+  // Viewing a bot's background thread selects that bot.
+  const activeOwner = activeThreadId ? grouped.agent.owners.get(activeThreadId) ?? grouped.agent.anchors.get(activeThreadId)?.botId ?? null : null;
   const loading = sidebar.status === "loading" || !loaded;
   const chatActivePathKey = [...grouped.agent.chatActivePath].sort().join("\u001f");
   const revealedChatPaths = useRef<string | null>(null);
@@ -307,11 +342,18 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     setActionError(null);
     data.rpc.call("conversation_complete", { threadId: thread.id, completed }).then(() => data.refresh(), reportError);
   };
+  const setSubagentVisibility = useCallback((thread: PluginSidebarThread, visible: boolean) => {
+    setActionError(null);
+    data.rpc.call("subagent_visibility_set", { threadId: thread.id, visible }).then(() => data.refresh(), reportError);
+  }, [data, reportError]);
   const flatItems = useCallback((thread: PluginSidebarThread): RowItem[] => {
+    if (grouped.agent.anchors.has(thread.id)) return visibleSubagentIds.has(thread.id)
+      ? [{ label: "Hide from sidebar", run: () => setSubagentVisibility(thread, false) }]
+      : [{ label: "Show in sidebar", run: () => setSubagentVisibility(thread, true) }];
     const owner = grouped.agent.owners.get(thread.id);
     if (!owner) return chatItems(thread);
     return [];
-  }, [grouped, chatItems]);
+  }, [grouped, chatItems, visibleSubagentIds, setSubagentVisibility]);
   const toggle = (id: string) => setOpenBots((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const openThread = (thread: PluginSidebarThread) => {
     navigate.toThread(thread.id);
@@ -348,9 +390,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners)) : scopedBotSubtitle(row);
     const id = scope === null ? row.bot.id : `${scope}:${row.bot.id}`;
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} compact={compact} showCompleted={prefs.showCompleted}
-      open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : row.all.some((thread) => thread.id === activeThreadId)}
-      activeThreadId={activeThreadId} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
-      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} />;
+      open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
+      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
+      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
     if (item.type === "bot") return renderBotRow(item.row, group.key);
