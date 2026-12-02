@@ -61,3 +61,41 @@ export function earlierSegments<T extends SegmentThread & { title?: string | nul
     divider: segmentDivider(segment, segments[position + 1]!, links),
   }));
 }
+
+export type SegmentListingRow = { threadId: string; title: string; createdAt: number; providerId: string | null; archived: boolean; dividerAfter: string | null };
+export type SegmentListingBot = { id: string; name: string; conversationThreadId: string | null; segments: SegmentListingRow[] };
+
+/** One bot's segments for the migration listing, oldest first. `threads` are the bot's bound threads, archived ones included. */
+export function segmentListing<T extends SegmentThread & { title?: string | null; archivedAt?: number | null }>(
+  threads: readonly T[], botId: string, links: readonly HarnessLink[],
+): SegmentListingRow[] {
+  const owned = new Set(threads.map((thread) => thread.id));
+  const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId);
+  const newest = segments.at(-1);
+  const dividers = newest ? earlierSegments(segments, newest.id, links) : [];
+  return segments.map((segment, index) => ({
+    threadId: segment.id, title: segment.title ?? "", createdAt: segment.createdAt, providerId: segment.providerId ?? null,
+    archived: Boolean(segment.archivedAt), dividerAfter: dividers[index]?.divider.label ?? null,
+  }));
+}
+
+const listingText = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+const listingExcerpt = (value: string, length = 80) => {
+  const clean = listingText(value);
+  return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
+};
+
+/** The text of `bb bots segments` (and of the offline dry run): per bot, its segments with a divider between each. */
+export function formatSegmentListing(bots: readonly SegmentListingBot[]): string {
+  const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
+  return [
+    ...bots.flatMap((bot) => [
+      `${listingText(bot.name)} (${bot.id}): ${bot.segments.length ? `${bot.segments.length} segment${bot.segments.length === 1 ? "" : "s"}, conversation ${bot.conversationThreadId}` : "no conversation"}`,
+      ...bot.segments.flatMap((segment, index) => [
+        `  ${index + 1}. ${segment.threadId}\t${when(segment.createdAt)}\t${segment.providerId ?? "—"}${segment.archived ? "\tarchived" : ""}\t${listingExcerpt(segment.title || "Untitled")}${index === bot.segments.length - 1 ? "\t← conversation" : ""}`,
+        ...(segment.dividerAfter ? [`     ── ${listingText(segment.dividerAfter)} ──`] : []),
+      ]),
+    ]),
+    "Read-only: nothing was moved, archived, rebound or written. The newest segment is each bot's conversation; older ones show above it.",
+  ].join("\n");
+}

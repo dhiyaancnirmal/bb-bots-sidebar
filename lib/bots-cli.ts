@@ -4,6 +4,7 @@ import type { BotStore } from "./bot-store";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
+import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
@@ -93,8 +94,8 @@ export function frameBotMessage(sender: Sender, message: string): string {
 }
 
 // The default recipient is the bot's conversation: its newest segment.
-export type BotSegmentRow = { threadId: string; title: string; createdAt: number; providerId: string | null; archived: boolean; dividerAfter: string | null };
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<BotSegmentRow[]> = async () => []) {
+
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => []) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -152,24 +153,14 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           ].join("\n") };
         }
         if (options.command === "segments") {
-          const bots = [];
+          const bots: SegmentListingBot[] = [];
           for (const bot of store.list()) {
             ctx.signal?.throwIfAborted();
             const segments = await segmentsForBot(bot.id);
             bots.push({ id: bot.id, name: bot.name, conversationThreadId: segments.at(-1)?.threadId ?? null, segments });
           }
           const value = { bots, writes: 0 };
-          const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
-          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
-            ...bots.flatMap((bot) => [
-              `${printable(bot.name)} (${bot.id}): ${bot.segments.length ? `${bot.segments.length} segment${bot.segments.length === 1 ? "" : "s"}, conversation ${bot.conversationThreadId}` : "no conversation"}`,
-              ...bot.segments.flatMap((segment, index) => [
-                `  ${index + 1}. ${segment.threadId}\t${when(segment.createdAt)}\t${segment.providerId ?? "—"}${segment.archived ? "\tarchived" : ""}\t${excerpt(segment.title || "Untitled", 80)}${index === bot.segments.length - 1 ? "\t← conversation" : ""}`,
-                ...(segment.dividerAfter ? [`     ── ${printable(segment.dividerAfter)} ──`] : []),
-              ]),
-            ]),
-            "Read-only: nothing was moved, archived, rebound or written. The newest segment is each bot's conversation; older ones show above it.",
-          ].join("\n") };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : formatSegmentListing(bots) };
         }
         if (options.command === "directory") {
           ctx.signal?.throwIfAborted();

@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { HarnessLink } from "../contract";
-import { conversationSegments, earlierSegments, type EarlierSegment } from "./segments";
+import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment } from "./segments";
 
 type ThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 
@@ -44,17 +44,9 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     return rows.filter((row) => !seen.has(row.id) && Boolean(seen.add(row.id)));
   }
 
-  /** The bot's segments, oldest first, each with the divider before the next one. Read-only. */
+  /** The bot's segments for the migration listing. Read-only. */
   async function forBot(botId: string) {
-    const threads = await botThreads(botId);
-    const owned = new Set(threads.map((thread) => thread.id));
-    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId);
-    const newest = segments.at(-1);
-    const dividers = newest ? earlierSegments(segments, newest.id, deps.harnessLinks()) : [];
-    return segments.map((segment, index) => ({
-      threadId: segment.id, title: segment.title ?? "", createdAt: segment.createdAt, providerId: segment.providerId ?? null,
-      archived: Boolean(segment.archivedAt), dividerAfter: dividers[index]?.divider.label ?? null,
-    }));
+    return segmentListing(await botThreads(botId), botId, deps.harnessLinks());
   }
 
   async function read(threadId: string): Promise<ConversationSegments> {
