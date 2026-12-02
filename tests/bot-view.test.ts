@@ -59,6 +59,15 @@ describe("bot view", () => {
     expect(botSubtitle(row, [])).toBe("1 background thread");
   });
 
+  it("puts running background threads first in the subtitle, then the bot's own work in short", () => {
+    const row = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("root", { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 2, planMode: 0 } }), thread("s1", { parentThreadId: "root", indicator: "runtime" }), thread("s2", { parentThreadId: "root", indicator: "runtime" })],
+      bindings: [{ threadId: "root", botId: "a" }],
+    }).rows[0]!;
+    expect(botSubtitle(row, [])).toBe("2 background threads · 2 commands");
+  });
+
   it("nests a subagent the user showed as a plain child of its nearest shown ancestor", () => {
     const view = buildBotView({
       bots: [bot("a")],
@@ -83,6 +92,22 @@ describe("bot view", () => {
     });
     expect(view.anchors.get("sub")).toEqual({ botId: "a", conversationId: "child" });
     expect([...view.rows[0]!.activePath].sort()).toEqual(["child", "root"]);
+  });
+
+  it("drops completed background threads, and those of a completed conversation, unless busy or open", () => {
+    const later = Date.now() + 1000;
+    const base = {
+      bots: [bot("a")],
+      threads: [
+        thread("open"), thread("done"),
+        thread("done-own", { parentThreadId: "open" }), thread("idle-under-done", { parentThreadId: "done" }),
+        thread("busy-under-done", { parentThreadId: "done", indicator: "runtime" }), thread("live", { parentThreadId: "open" }),
+      ],
+      bindings: [{ threadId: "open", botId: "a" }, { threadId: "done", botId: "a" }],
+      completions: new Map([["done", later], ["done-own", later]]),
+    };
+    expect(buildBotView(base).rows[0]!.background.map((t) => t.id)).toEqual(["busy-under-done", "live"]);
+    expect(buildBotView({ ...base, activeThreadId: "idle-under-done" }).rows[0]!.background.map((t) => t.id)).toEqual(["busy-under-done", "idle-under-done", "live"]);
   });
 
   it("a subagent's question shows on its bot", () => {
@@ -209,7 +234,7 @@ describe("bot view", () => {
     const waiting = makeRow(thread("waiting", { hasPendingInteraction: true, activity: { workflows: 0, backgroundAgents: 2, backgroundCommands: 0, planMode: 0 } }));
     expect(botSubtitle(waiting, ["Project"])).toBe("Waiting for input");
     const working = makeRow(thread("working", { activity: { workflows: 0, backgroundAgents: 2, backgroundCommands: 1, planMode: 0 } }));
-    expect(botSubtitle(working, ["Project"])).toBe("2 background agents · 1 background command");
+    expect(botSubtitle(working, ["Project"])).toBe("2 background agents");
     const oneCommand = makeRow(thread("command", { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1, planMode: 0 } }));
     expect(botSubtitle(oneCommand, [])).toBe("1 background command");
     const running = makeRow(thread("running", { indicator: "runtime" }));

@@ -1,7 +1,8 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata, HarnessLink, ProjectOwner } from "../contract";
-import { conversationOwners, isBusy, isWorking, splitCompletedConversations, subagentAnchors, type SubagentAnchor } from "./conversations";
+import { conversationOwners, isBusy, isWorking, sidebarCompletionThread, splitCompletedConversations, subagentAnchors, type SubagentAnchor } from "./conversations";
 import { orderConversations } from "./conversation-order";
+import { isCompleted } from "./completion";
 
 export type ThreadStatus = "idle" | "working" | "waiting" | "unread" | "error";
 
@@ -267,12 +268,20 @@ export function buildBotView(input: {
     return parent;
   };
   const activeAnchor = input.activeThreadId ? anchors.get(input.activeThreadId) : undefined;
+  const completions = input.completions ?? new Map<string, number>();
+  const completionRecords = new Map([...completions].map(([threadId, completedAt]) => [threadId, { threadId, completedAt, reopenedAt: null }]));
   const rows = input.bots.map((bot): BotViewRow => {
     const all = byBot.get(bot.id) ?? [];
-    const background = (backgroundByBot.get(bot.id) ?? []).sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
-    const shown = background.filter((thread) => visible.has(thread.id)).map((thread) => ({ ...thread, parentThreadId: shownParent(thread) }));
     // Opening a hidden subagent reveals the conversation it runs under.
     const activeId = activeAnchor && activeAnchor.botId === bot.id && !visible.has(input.activeThreadId!) ? activeAnchor.conversationId : input.activeThreadId ?? null;
+    const subagents = backgroundByBot.get(bot.id) ?? [];
+    // Shown subagents join the tree, so completion folds them like any child row.
+    const shown = subagents.filter((thread) => visible.has(thread.id)).map((thread) => ({ ...thread, parentThreadId: shownParent(thread) }));
+    // A completed subagent, or one under a completed conversation, leaves the background list unless it is busy or open.
+    const hiddenOwn = splitCompletedConversations(all, completions, activeId).hidden;
+    const settled = (thread: PluginSidebarThread) => thread.id !== input.activeThreadId && !isBusy(thread)
+      && (isCompleted(completionRecords.get(thread.id), sidebarCompletionThread(thread)) || hiddenOwn.has(anchors.get(thread.id)!.conversationId));
+    const background = subagents.filter((thread) => !settled(thread)).sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
     const tree = botConversationTree([...all, ...shown], input.harnessLinks, owners, bot, input.completions ?? new Map(), activeId);
     const rowThreads = treeRows(tree);
     const [primary = null] = tree.roots.filter((thread) => owners.has(thread.id));
@@ -289,7 +298,7 @@ export function buildBotView(input: {
       rowCount: rowThreads.length + background.filter((thread) => !visible.has(thread.id)).length,
       all,
       background,
-      subagentIds: new Set(background.map((thread) => thread.id)),
+      subagentIds: new Set(subagents.map((thread) => thread.id)),
       total: tree.topLevel,
       // A subagent's work, question or failure shows on its bot; its unread state does not.
       status: strongestStatus([...all.map(threadStatus), ...backgroundStatus]),
@@ -312,14 +321,13 @@ function activitySummary(threads: readonly PluginSidebarThread[], background: re
     backgroundCommands: sum.backgroundCommands + thread.activity.backgroundCommands,
     planMode: sum.planMode + thread.activity.planMode,
   }), { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 });
+  // The bot's own strongest activity, in full alone and short after the background threads.
+  const own = totals.backgroundAgents ? [totals.backgroundAgents, "background agent", "agent"] as const
+    : totals.backgroundCommands ? [totals.backgroundCommands, "background command", "command"] as const
+    : totals.workflows ? [totals.workflows, "workflow", "workflow"] as const : null;
   const runningThreads = background.filter(isWorking).length;
-  const parts = [
-    runningThreads ? plural(runningThreads, "background thread") : "",
-    totals.backgroundAgents ? plural(totals.backgroundAgents, "background agent") : "",
-    totals.backgroundCommands ? plural(totals.backgroundCommands, "background command") : "",
-    totals.workflows ? plural(totals.workflows, "workflow") : "",
-  ].filter(Boolean);
-  if (parts.length) return parts.join(" · ");
+  if (runningThreads) return [plural(runningThreads, "background thread"), ...(own ? [plural(own[0], own[2])] : [])].join(" · ");
+  if (own) return plural(own[0], own[1]);
   if (totals.planMode) return "Planning…";
   return "Working…";
 }
@@ -540,7 +548,9 @@ export function buildGroupedView(input: GroupedViewInput): GroupedView {
   if (prefs.groupBy === "status") {
     const bucket = (status: ThreadStatus): "waiting" | "working" | "idle" => status === "waiting" || status === "error" ? "waiting" : status === "working" ? "working" : "idle";
     result.groups = (["waiting", "working", "idle"] as const).map((name) => {
-      const items = unpinned.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? needsYouRank(a) - needsYouRank(b) || byActivity(a, b) : byActivity(a, b));
+      // Status has no strip: its Needs you group is where a hidden subagent's question surfaces.
+      const pool = name === "waiting" ? [...unpinned, ...hiddenAsking.filter((item) => item.status === "waiting" || item.status === "error")] : unpinned;
+      const items = pool.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? needsYouRank(a) - needsYouRank(b) || byActivity(a, b) : byActivity(a, b));
       return { key: `status:${name}`, kind: "status" as const, label: GROUP_STATUS_LABEL[name], id: null, hidden: false, items, view: null, activity: items[0]?.activity ?? 0, status: name === "waiting" ? "waiting" as const : name === "working" ? "working" as const : "idle" as const, count: items.length };
     });
     result.completed = flat.filter((item) => item.completed);

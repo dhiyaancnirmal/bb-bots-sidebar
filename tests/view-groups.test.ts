@@ -215,6 +215,10 @@ describe("the Needs you strip", () => {
     const view = build("none", { ...seat, threads: [...threads, asking] });
     expect(view.needsYou.map((item) => [item.thread.id, item.bot?.id ?? null])).toEqual([["o-docs", "orion"], ["asking", null], ["doc-chat", null]]);
     expect(ids(view.groups[0]!)).not.toContain("thread:asking");
+    // Status has no strip: the question appears in its Needs you group, and in no other.
+    const byStatus = build("status", { ...seat, threads: [...threads, asking] });
+    expect(ids(byStatus.groups[0]!)).toEqual(["thread:o-docs", "thread:asking", "thread:doc-chat"]);
+    expect(byStatus.groups.slice(1).flatMap(ids)).not.toContain("thread:asking");
   });
 
   it("still lists a conversation that lives in a group BB hides", () => {
