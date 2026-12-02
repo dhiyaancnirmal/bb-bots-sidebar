@@ -23,7 +23,8 @@ import { worktreeLaunchEnvironment, projectLaunchEnvironment } from "../../lib/w
 import { ProjectCreateDialog } from "../project-create-dialog";
 import { ChevronDown, MessageCirclePlus, Plus } from "./icons";
 import { ThreadMenu } from "./thread-menu";
-import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
+import { OpenBotThreadStatus, StatusBadge, statusLabel, TrailingThreadStatus } from "./thread-status";
+import { ThreadIdentityProvider, ThreadIdentityTile } from "./thread-identity";
 import { FlatThreadRow, type RowItem } from "./flat-row";
 import { ViewMenu } from "./view-menu";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
@@ -171,8 +172,10 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
   </Popover.Root>;
 }
 
-function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, onToggleChildren, onOpen, items }: {
+function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, onToggleChildren, onOpen, items, identity }: {
   thread: PluginSidebarThread; current: boolean; depth: number; expanded: boolean; childCount: number;
+  /** A chat leads with its project and harness and ends with its status; a bot's conversation leads with its status. */
+  identity?: boolean;
   onToggleChildren: (thread: PluginSidebarThread, open: boolean) => void;
   onOpen: (thread: PluginSidebarThread) => void;
   items: RowItem[];
@@ -184,8 +187,9 @@ function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, on
     </button> : <span className="ob-thread-disclosure-slot" aria-hidden="true" />}
     <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-chat-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
-        <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
+        {identity ? <span className="ob-flat-lead"><ThreadIdentityTile thread={thread} /></span> : <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>}
         <span className="ob-thread-title">{thread.displayTitle}</span>
+        {identity ? <TrailingThreadStatus thread={thread} /> : null}
         <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>
@@ -193,7 +197,8 @@ function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, on
 }
 
 /** One conversation with its children as a tree: leading disclosure, BB's native thread menu, plus the caller's items. */
-function ThreadTreeRow({ thread, childrenByParent, activeThreadId, depth, childOpen, onToggleChildren, onOpen, itemsFor, itemClass, itemIndex, flipKey }: {
+function ThreadTreeRow({ thread, childrenByParent, activeThreadId, depth, childOpen, onToggleChildren, onOpen, itemsFor, itemClass, itemIndex, flipKey, identity }: {
+  identity?: boolean;
   thread: PluginSidebarThread;
   childrenByParent: ReadonlyMap<string, readonly PluginSidebarThread[]>;
   activeThreadId: string | null;
@@ -209,9 +214,9 @@ function ThreadTreeRow({ thread, childrenByParent, activeThreadId, depth, childO
   const children = childrenByParent.get(thread.id) ?? [];
   const expanded = childOpen(thread);
   return <li className={itemClass} data-flip-key={flipKey} style={itemIndex === undefined ? undefined : { "--sidebar-thread-index": itemIndex } as CSSProperties}>
-    <ThreadTreeRowContent thread={thread} current={activeThreadId === thread.id} depth={depth} expanded={expanded} childCount={children.length} onToggleChildren={onToggleChildren} onOpen={onOpen} items={itemsFor(thread)} />
+    <ThreadTreeRowContent thread={thread} current={activeThreadId === thread.id} depth={depth} expanded={expanded} childCount={children.length} onToggleChildren={onToggleChildren} onOpen={onOpen} items={itemsFor(thread)} identity={identity} />
     {children.length && expanded ? <ul className="ob-thread-children">
-      {children.map((child) => <ThreadTreeRow key={child.id} thread={child} childrenByParent={childrenByParent} activeThreadId={activeThreadId} depth={depth + 1} childOpen={childOpen} onToggleChildren={onToggleChildren} onOpen={onOpen} itemsFor={itemsFor} />)}
+      {children.map((child) => <ThreadTreeRow key={child.id} thread={child} childrenByParent={childrenByParent} activeThreadId={activeThreadId} depth={depth + 1} childOpen={childOpen} onToggleChildren={onToggleChildren} onOpen={onOpen} itemsFor={itemsFor} identity={identity} />)}
     </ul> : null}
   </li>;
 }
@@ -265,6 +270,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   useFlip(listRef, [...snapshot].map(([scope, keys]) => `${scope}=${keys.join(",")}`).join("|"));
 
   const view = ordered.agent;
+  const botThreads = useMemo(() => new Map(grouped.agent.rows.map((row) => [row.bot.id, row.all])), [grouped]);
   const primaryOf = useCallback((bot: BotMetadata) => grouped.agent.rows.find((row) => row.bot.id === bot.id)?.primary ?? undefined, [grouped]);
   const start = useStartConversation(data, primaryOf);
   const newConversation = async (bot: BotMetadata, kind: NewKind = "default") => {
@@ -354,8 +360,8 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
     if (item.type === "bot") return renderBotRow(item.row, group.key);
-    if (item.type === "chat") return <ThreadTreeRow key={item.key} flipKey={item.key} thread={item.thread} childrenByParent={group.view!.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} />;
-    return <FlatThreadRow key={item.key} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />;
+    if (item.type === "chat") return <ThreadTreeRow key={item.key} flipKey={item.key} thread={item.thread} childrenByParent={group.view!.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} identity />;
+    return <FlatThreadRow key={item.key} item={item} compact={compact} botThreads={botThreads} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />;
   };
   const sectionHead = (key: string, label: string, count: number, noun: string, options: { alwaysCount?: boolean; add?: { label: string; run: () => void }; dot?: ThreadStatus; flipKey?: string } = {}) => {
     const isCollapsed = collapsed.has(key);
@@ -378,7 +384,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       {collapsible(key, <ul>{group.items.map((item) => renderItem(item, group))}</ul>)}
     </section>;
   };
-  const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />)}</ul>;
+  const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} compact={compact} botThreads={botThreads} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />)}</ul>;
 
   const createMenu = <DropdownMenu.Root>
     <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
@@ -419,7 +425,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     rows[next]?.focus();
   };
 
-  return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined}
+  return <TooltipProvider><ThreadIdentityProvider projects={sidebar.projects}><div className="ob ob-list" data-compact={compact ? "" : undefined}
     onPointerEnter={(event) => { if (event.pointerType !== "touch") setPointerInside(true); }} onPointerLeave={() => setPointerInside(false)}>
     <div className="ob-view-bar">
       <ViewMenu prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }} />
@@ -475,7 +481,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
         </div>
         <div className="ob-collapse" data-collapsed={chatsCollapsed ? "" : undefined} inert={chatsCollapsed}><div>
           <ul>
-            {view.chats.map((thread) => <ThreadTreeRow key={thread.id} flipKey={`chat:${thread.id}`} thread={thread} childrenByParent={view.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} />)}
+            {view.chats.map((thread) => <ThreadTreeRow key={thread.id} flipKey={`chat:${thread.id}`} thread={thread} childrenByParent={view.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} identity />)}
           </ul>
         </div></div>
       </> : <>
@@ -484,7 +490,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
           <li><button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showFlatCompleted} onClick={() => setShowFlatCompleted(!showFlatCompleted)}>
             <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span><span className="ob-thread-title">{completedFlat.length} completed</span>
           </button></li>
-          {showFlatCompleted ? completedFlat.map((item) => <FlatThreadRow key={`done:${item.key}`} flipKey={`done:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />) : null}
+          {showFlatCompleted ? completedFlat.map((item) => <FlatThreadRow key={`done:${item.key}`} flipKey={`done:${item.key}`} item={item} compact={compact} botThreads={botThreads} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />) : null}
         </ul> : null}
         {hiddenShown.length ? <p className="ob-note ob-hidden-note">Hidden in BB</p> : null}
         {hiddenShown.map(renderGroup)}
@@ -510,5 +516,5 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       await data.refresh();
     }} /> : null}
     {editor.element}
-  </div></TooltipProvider>;
+  </div></ThreadIdentityProvider></TooltipProvider>;
 }

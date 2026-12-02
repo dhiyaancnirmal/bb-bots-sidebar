@@ -21,7 +21,8 @@ export function StatusBadge({ status, unread }: { status: ThreadStatus; unread: 
   </span>;
 }
 
-export function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread }) {
+/** The indicator BB and this plugin show for a conversation; null for an idle one when `idle` is "none". */
+function useThreadStatusNode(thread: PluginSidebarThread, idle: "split" | "none") {
   const { hasUnsubmittedDraft } = useSidebarThreadDraft(thread.id);
   const rowStatus = useSidebarThreadRowStatus(thread.id);
   const indicator = thread.hasPendingInteraction ? "waiting-for-input"
@@ -31,7 +32,7 @@ export function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread })
     return <ThreadStatusGlyph indicator={indicator} rowStatus={rowStatus} size="compact" />;
   }
   const status = threadStatus(thread);
-  if (status === "idle") return <Split />;
+  if (status === "idle") return idle === "none" ? null : <Split />;
   const label = statusLabel(status, thread.isUnread ? 1 : 0);
   return <span className="ob-thread-state" data-kind={status} role="img" aria-label={label}>
     {status === "working" ? <span className="ob-thread-state-working"><span className="agent-row-thinking-dots"><i /><i /><i /></span></span> : null}
@@ -39,4 +40,14 @@ export function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread })
     {status === "error" ? <span className="ob-thread-state-icon"><XMark /></span> : null}
     {status === "unread" ? <span className="ob-thread-unread" /> : null}
   </span>;
+}
+
+export function OpenBotThreadStatus({ thread }: { thread: PluginSidebarThread }) {
+  return useThreadStatusNode(thread, "split");
+}
+
+/** The status at the end of a row: nothing, and no reserved width, while the conversation is idle. */
+export function TrailingThreadStatus({ thread }: { thread: PluginSidebarThread }) {
+  const node = useThreadStatusNode(thread, "none");
+  return node ? <span className="ob-thread-icon ob-flat-state">{node}</span> : null;
 }
