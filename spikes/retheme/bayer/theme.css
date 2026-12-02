@@ -91,7 +91,7 @@ nav[aria-label="Bots and threads"]::after {
 }
 nav[aria-label="Bots and threads"] > * { position: relative; z-index: 1; }
 /* A 25% Bayer rail on the sidebar seam. */
-nav[aria-label="Bots and threads"]::before { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 8px; background: var(--dz-d4); pointer-events: none; z-index: 2; }
+nav[aria-label="Bots and threads"]::before { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 6px; background: var(--dz-d4); pointer-events: none; z-index: 2; }
 
 /* Rows: sparse dither on hover, inverted when selected. */
 .ob-chat-row, .agent-row { border-radius: 0; }
@@ -109,7 +109,8 @@ form[data-promptbox] [role="textbox"]:focus-visible { outline: none !important; 
 form[data-promptbox]:focus-within { border-width: 2px !important; }
 
 /* Code: ink frame, inverted language tag. */
-.rounded-md.border.bg-surface-recessed { border: 1px solid var(--ink) !important; background: color-mix(in oklch, var(--canvas) 92%, var(--ink)); }
+.rounded-md.border.bg-surface-recessed { border: 1px solid var(--ink) !important; background: color-mix(in srgb, var(--canvas) 93%, var(--ink)) !important; }
+.rounded-md.border.bg-surface-recessed pre, .rounded-md.border.bg-surface-recessed pre > code { background: transparent !important; }
 .bb-code-highlight, .bb-code-highlight code { background: transparent !important; }
 [data-clipboard-ignore] span.font-mono.uppercase { background: var(--ink); color: var(--canvas); padding: 1px 6px; letter-spacing: 0.08em; }
 

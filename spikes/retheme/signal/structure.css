@@ -16,16 +16,16 @@ nav[aria-label="Bots and threads"] {
 
 /* Labels: mono caps with tracking. */
 .ob-section-toggle { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
-.ob-chat-row, .agent-row { font-family: var(--font-mono); font-size: 12.5px; letter-spacing: -0.01em; }
+.ob-chat-row, .agent-row { font-family: var(--font-mono); font-size: 12px; letter-spacing: -0.03em; }
 .agent-row { font-weight: 500; }
 
 /* A ruler along the sidebar seam: minor ticks every 8px, major every 64px. */
 nav[aria-label="Bots and threads"] { position: relative; }
 nav[aria-label="Bots and threads"]::before {
-  content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 9px; pointer-events: none; z-index: 2;
+  content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 7px; pointer-events: none; z-index: 2;
   background:
-    repeating-linear-gradient(to bottom, var(--primary) 0 1px, transparent 1px 64px) right top / 9px 100% no-repeat,
-    repeating-linear-gradient(to bottom, color-mix(in oklch, var(--ink) 40%, transparent) 0 1px, transparent 1px 8px) right top / 5px 100% no-repeat;
+    repeating-linear-gradient(to bottom, var(--primary) 0 1px, transparent 1px 64px) right top / 7px 100% no-repeat,
+    repeating-linear-gradient(to bottom, color-mix(in oklch, var(--ink) 40%, transparent) 0 1px, transparent 1px 8px) right top / 4px 100% no-repeat;
 }
 
 /* Rows: vermilion bar, tint. */

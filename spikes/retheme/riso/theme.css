@@ -98,6 +98,8 @@ button[aria-label^="Submit"]:not(:disabled) { background: var(--primary); color:
 /* Code: pale blue stock with an ink edge. */
 .rounded-md.border.bg-surface-recessed {
   border: 2px solid var(--ink) !important; border-radius: 12px;
-  background: color-mix(in oklch, #ffffff 60%, var(--canvas));
+  background: color-mix(in srgb, #ffffff 60%, var(--canvas));
 }
+.dark .rounded-md.border.bg-surface-recessed { background: color-mix(in srgb, #000000 40%, var(--canvas)); }
+.rounded-md.border.bg-surface-recessed pre, .rounded-md.border.bg-surface-recessed pre > code { background: transparent !important; }
 [data-clipboard-ignore] span.font-mono.uppercase { background: #0078bf; color: #fff; padding: 1px 7px; border-radius: 6px; }
