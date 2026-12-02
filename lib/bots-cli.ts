@@ -4,7 +4,7 @@ import type { BotStore } from "./bot-store";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
-import { conversationSegments, formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
+import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
@@ -188,9 +188,13 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         const current = mainConversationId(rows, rule) ?? undefined;
         // A reply address saved before a harness switch names an earlier segment: deliver it to the
         // conversation's current segment instead. Any other --thread is delivered where it points.
-        const ids = new Set(rows.map((row) => row.id));
-        const earlier = options.threadId && options.threadId !== current
-          && conversationSegments(rows, (id) => ids.has(id) ? bot.id : null, bot.id, rule).some((row) => row.id === options.threadId);
+        let earlier = false;
+        if (options.threadId && current && options.threadId !== current) {
+          const segments = await segmentsForBot(bot.id);
+          const requestedIndex = segments.findIndex((segment) => segment.threadId === options.threadId);
+          const currentIndex = segments.findIndex((segment) => segment.threadId === current);
+          earlier = requestedIndex >= 0 && requestedIndex < currentIndex;
+        }
         const threadId = earlier ? current : options.threadId ?? current;
         if (!threadId) throw new Error("This bot has no visible conversation. Open one in the sidebar first, or choose a bound conversation with --thread.");
         if (ctx.threadId === threadId) throw new Error("Cannot message the current conversation. Choose another bot or conversation.");

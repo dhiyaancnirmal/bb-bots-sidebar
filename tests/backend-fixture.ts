@@ -68,7 +68,13 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       },
     },
     threads: {
-      list: async ({ projectId, parentThreadId, threadIds, archived = false, offset = 0, limit = 100 } = {}) => [...threads.values()].filter((t) => (!projectId || t.projectId === projectId) && (!parentThreadId || t.parentThreadId === parentThreadId) && (!threadIds || threadIds.includes(t.id)) && Boolean(t.archivedAt) === archived).slice(offset, offset + limit),
+      list: async ({ projectId, parentThreadId, threadIds, archived = false, includeHidden = false, offset = 0, limit = 100 } = {}) => [...threads.values()].filter((t) =>
+        (!projectId || t.projectId === projectId)
+        && (!parentThreadId || t.parentThreadId === parentThreadId)
+        && (!threadIds || threadIds.includes(t.id))
+        && Boolean(t.archivedAt) === archived
+        && (includeHidden || t.visibility !== "hidden")
+      ).slice(offset, offset + limit),
       conversationOutline: async ({ threadId, role }: { threadId: string; role?: string }) => ({ items: ((timelines.get(threadId) ?? []) as { id: string; role?: string; text?: string }[]).filter((row) => !role || row.role === role).map((row) => ({ id: row.id, role: row.role, preview: row.text ?? "" })) }),
       update: async ({ threadId, model, reasoningLevel }: { threadId: string; model?: string | null; reasoningLevel?: string | null }) => { updates.push({ threadId, model: model ?? undefined, reasoningLevel: reasoningLevel ?? undefined }); executionOptions.set(threadId, { ...(executionOptions.get(threadId) as object ?? {}), model, reasoningLevel }); return threads.get(threadId); },
       context: async ({ threadId }: { threadId: string }) => { const usage = contexts.get(threadId); return { usage: usage ? { usedTokens: usage.usedTokens, snapshot: { capturedAt: new Date(usage.capturedAt).toISOString() } } : null }; },

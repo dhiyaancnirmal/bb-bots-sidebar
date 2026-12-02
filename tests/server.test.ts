@@ -516,6 +516,7 @@ describe("manual harness switching", () => {
     expect(blocks.length).toBeGreaterThan(0);
     expect(blocks.filter((block) => block.visibility !== "agent-only")).toEqual([]);
     host.threads.set(result.threadId, { ...host.threads.get(result.threadId)!, createdAt: host.threads.get(source.id)!.createdAt + 1 });
+    host.threads.set(source.id, { ...host.threads.get(source.id)!, archivedAt: Date.now(), visibility: "hidden" });
     // The opening turn may fold into the work summary. The next user message can anchor its history.
     host.timelines.set(result.threadId, [
       { id: "opening", kind: "conversation", role: "assistant", text: "Reading the handoff.", createdAt: 2, messageSeq: 2 },
