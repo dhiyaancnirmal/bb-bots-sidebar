@@ -473,3 +473,22 @@
   .ob-needs { animation: ob-needs-in var(--ob-duration-slow) var(--ob-ease-out) both; }
 }
 @keyframes ob-needs-in { from { opacity: 0; } }
+
+/* ---- Conversation identity: project tile + harness mark (chats in Status, None, Pinned, Needs you and the Chats list) ---- */
+.ob-identity { position: relative; display: inline-flex; width: 22px; height: 22px; flex: none; align-items: center; justify-content: center; }
+.ob-identity-tile {
+  display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: var(--ob-radius-sm);
+  background: color-mix(in srgb, var(--ob-identity-hue, var(--ob-text-muted)) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ob-identity-hue, var(--ob-text-muted)) 34%, transparent);
+  color: color-mix(in srgb, var(--ob-identity-hue, var(--ob-text-muted)) 62%, var(--ob-text-primary));
+  font-size: 10px; font-weight: 600; letter-spacing: 0.02em; line-height: 1;
+}
+.ob-identity-harness {
+  position: absolute; inset-inline-end: -4px; bottom: -3px; display: inline-flex; width: 12px; height: 12px; align-items: center; justify-content: center; overflow: hidden;
+  border-radius: var(--ob-radius-pill); background: var(--ob-bg-surface, var(--ob-bg-sidebar)); box-shadow: 0 0 0 1.5px var(--ob-bg-sidebar);
+  color: var(--ob-text-secondary); font-size: 8px; font-weight: 700; line-height: 1;
+}
+.ob-identity-harness img, .ob-identity-harness svg, .ob-identity-harness > span { width: 10px; height: 10px; }
+.ob-chat-row[aria-current="page"] .ob-identity-harness, .ob-chat-row:hover .ob-identity-harness { box-shadow: 0 0 0 1.5px var(--ob-hover); }
+.ob-chat-row[aria-current="page"] .ob-identity-harness { box-shadow: 0 0 0 1.5px var(--ob-bg-row-selected); }
+.ob-flat-bot .agent-row-top { border-radius: var(--ob-radius-md); }

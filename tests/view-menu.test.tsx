@@ -81,13 +81,13 @@ it("Group by Status shows Needs you, then Idle, as one-line conversations", asyn
   await chooseView(slot, "Status");
   expect(labels(slot)).toEqual(["Needs you", "Idle"]);
   const needs = slot.getByRole("region", { name: "Needs you" });
-  expect(within(needs).getByRole("button", { name: /^Docs sidebar audit/ })).toBeTruthy();
+  expect(within(needs).getByRole("button", { name: /^Orion, Frontend designer\. Docs sidebar audit/ })).toBeTruthy();
 });
 
 it("Group by None is one flat list, newest first", async () => {
   const { slot } = await mount();
   await chooseView(slot, "None");
-  const titles = Array.from(slot.container.querySelectorAll(".ob-thread-title")).map((node) => node.textContent);
+  const titles = Array.from(slot.container.querySelectorAll(".ob-thread-title, .agent-row-preview")).map((node) => node.textContent);
   // The strip lists the waiting conversation first; the flat list follows in activity order.
   expect(titles).toEqual(["Docs sidebar audit", "Redesign the cart drawer", "Docs sidebar audit", "Cut release 2.14", "Which license?", "Regex for slugs"]);
 });
@@ -95,7 +95,7 @@ it("Group by None is one flat list, newest first", async () => {
 it("shows the Needs you strip above the Agent grouping while something waits, and the Show toggle turns it off", async () => {
   const { slot } = await mount();
   const strip = slot.getByRole("region", { name: "Needs you" });
-  expect(within(strip).getByRole("button", { name: /^Docs sidebar audit/ })).toBeTruthy();
+  expect(within(strip).getByRole("button", { name: /^Orion, Frontend designer\. Docs sidebar audit/ })).toBeTruthy();
   expect(strip.compareDocumentPosition(slot.getByRole("button", { name: "Create…" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await chooseView(slot, "Needs you", "menuitemcheckbox");
   await waitFor(() => expect(slot.queryByRole("region", { name: "Needs you" })).toBeNull());
@@ -157,7 +157,7 @@ it("keeps today's bot order under Manual even when another bot has newer activit
 
 it("walks the rows with the arrow keys", async () => {
   const { slot } = await mount();
-  const first = slot.getByRole("button", { name: /^Orion/ });
+  const first = slot.getAllByRole("button", { name: /^Orion/ }).at(-1)!;
   first.focus();
   fireEvent.keyDown(first, { key: "ArrowDown" });
   expect(document.activeElement).toBe(slot.getByRole("button", { name: /^Lyra/ }));
