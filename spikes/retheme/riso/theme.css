@@ -1,0 +1,101 @@
+/* riso — risograph print on cream stock. Two fluorescent inks, halftone dots, soft chunky corners. */
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=JetBrains+Mono:wght@400;500;700&display=swap");
+
+:root, .light {
+  --canvas: #f7f0df;
+  --ink: #1d1b3d;
+  --primary: #ff3fa4;
+  --primary-foreground: #1d1b3d;
+  --sidebar: #efe6cf;
+  --muted-foreground: color-mix(in oklch, var(--ink) 72%, var(--canvas));
+  --subtle-foreground: color-mix(in oklch, var(--ink) 58%, var(--canvas));
+  --readback-foreground: color-mix(in oklch, var(--ink) 64%, var(--canvas));
+  --border: color-mix(in oklch, var(--ink) 20%, var(--canvas));
+  --border-seam: color-mix(in oklch, var(--ink) 16%, var(--canvas));
+  --destructive: #e8431f;
+  --destructive-foreground: #fff7ea;
+  --destructive-text: #b7300f;
+  --warning: #e0a800;
+  --warning-text: #7a5a00;
+  --attention: #f2b600;
+  --success: #00875a;
+  --diff-added: #00875a;
+  --diff-removed: #c4300f;
+  --pr-merged: #4d3fd6;
+  --file-accent: #2a43d8;
+  --radius: 0.875rem;
+  --shadow-sm: 0 1px 0 color-mix(in oklch, var(--ink) 18%, transparent);
+  --shadow-md: 3px 3px 0 color-mix(in oklch, var(--ink) 85%, transparent);
+  --shadow-lg: 5px 5px 0 color-mix(in oklch, var(--ink) 85%, transparent);
+  --font-sans: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --font-terminal: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+.dark {
+  --canvas: #17142b;
+  --ink: #f6eedb;
+  --primary: #ff5cb4;
+  --primary-foreground: #17142b;
+  --sidebar: #1e1a38;
+  --destructive: #ff6a45;
+  --destructive-foreground: #17142b;
+  --destructive-text: #ff9276;
+  --warning: #ffc933;
+  --warning-text: #ffd966;
+  --attention: #ffc933;
+  --success: #3be0a4;
+  --diff-added: #3be0a4;
+  --diff-removed: #ff8e72;
+  --pr-merged: #a79bff;
+  --file-accent: #6fd0ff;
+}
+
+/* ── riso: structure ────────────────────────────────────────────────── */
+::selection { background: var(--primary); color: var(--primary-foreground); }
+
+/* Paper grain over everything: cheap SVG noise, multiplied in light, screened in dark. */
+html::after {
+  content: ""; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .2 0 0 0 0 .15 0 0 0 0 .3 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.16; mix-blend-mode: multiply;
+}
+.dark html::after, html.dark::after { opacity: 0.1; mix-blend-mode: screen; filter: invert(1); }
+
+/* Sidebar: halftone dots in pink and blue ink, strongest at the top, fading by the foot. */
+nav[aria-label="Bots and threads"] {
+  background-color: var(--sidebar);
+  background-image:
+    linear-gradient(to bottom, transparent 0%, var(--sidebar) 70%),
+    radial-gradient(circle at 50% 50%, color-mix(in oklch, #ff3fa4 55%, transparent) 1.4px, transparent 1.9px),
+    radial-gradient(circle at 50% 50%, color-mix(in oklch, #0078bf 45%, transparent) 1.1px, transparent 1.6px);
+  background-size: 100% 100%, 8px 8px, 8px 8px;
+  background-position: 0 0, 0 0, 4px 4px;
+}
+
+/* Section headings: heavy, small caps feel. */
+.ob-section-toggle { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; font-size: 12px; }
+.agent-row { font-weight: 600; }
+
+/* Rows: pink ink, misregistered by a hair. */
+.ob-chat-row, .agent-row { border-radius: 10px; }
+.ob-chat-row[aria-current="page"] {
+  background: var(--primary) !important; color: var(--primary-foreground) !important;
+  box-shadow: 2px 2px 0 var(--ink); font-weight: 600;
+}
+.ob-chat-row[aria-current="page"] * { color: inherit !important; }
+.ob-chat-row:hover:not([aria-current]), .agent-row:hover:not(.agent-row-active) { background: color-mix(in oklch, #0078bf 12%, transparent); }
+
+/* Composer: ink outline, offset pink plate behind it. */
+form[data-promptbox] {
+  border: 2px solid var(--ink) !important; border-radius: 16px;
+  box-shadow: 5px 5px 0 var(--primary) !important;
+}
+form[data-promptbox]:focus-within { box-shadow: 5px 5px 0 #0078bf !important; }
+button[aria-label^="Submit"]:not(:disabled) { background: var(--primary); color: var(--primary-foreground); }
+
+/* Code: pale blue stock with an ink edge. */
+.rounded-md.border.bg-surface-recessed {
+  border: 2px solid var(--ink) !important; border-radius: 12px;
+  background: color-mix(in oklch, #0078bf 9%, var(--canvas));
+}
+[data-clipboard-ignore] span.font-mono.uppercase { background: #0078bf; color: #fff; padding: 1px 7px; border-radius: 6px; }

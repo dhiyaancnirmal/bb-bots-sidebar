@@ -1,0 +1,48 @@
+
+/* ── signal: structure ──────────────────────────────────────────────── */
+::selection { background: color-mix(in oklch, var(--primary) 35%, transparent); }
+
+/* One vermilion line across the top of the window, like a status lamp. */
+html::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 2px; background: var(--primary); z-index: 2147483000; pointer-events: none; }
+
+/* Sidebar: graph-paper grid. */
+nav[aria-label="Bots and threads"] {
+  background-color: var(--sidebar);
+  background-image:
+    linear-gradient(to right, color-mix(in oklch, var(--ink) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--ink) 5%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Labels: mono caps with tracking. */
+.ob-section-toggle { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.ob-chat-row { font-feature-settings: "ss01", "tnum"; }
+
+/* Rows: vermilion bar, tint. */
+.ob-chat-row, .agent-row { border-radius: 4px; }
+.ob-chat-row[aria-current="page"] {
+  background: color-mix(in oklch, var(--primary) 12%, transparent) !important;
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+/* Composer: hairline, lit on focus. */
+form[data-promptbox] { border-radius: 8px; box-shadow: none !important; }
+form[data-promptbox]:focus-within {
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 22%, transparent) !important;
+}
+
+/* Code: crop-mark corners. */
+.rounded-md.border.bg-surface-recessed {
+  --tick: var(--primary);
+  border-radius: 2px; border-color: var(--border);
+  background-image:
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick)),
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick)),
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick)),
+    linear-gradient(var(--tick), var(--tick)), linear-gradient(var(--tick), var(--tick));
+  background-repeat: no-repeat;
+  background-size: 10px 2px, 2px 10px, 10px 2px, 2px 10px, 10px 2px, 2px 10px, 10px 2px, 2px 10px;
+  background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom;
+}
+[data-clipboard-ignore] span.font-mono.uppercase { color: var(--primary); letter-spacing: 0.12em; font-weight: 600; }

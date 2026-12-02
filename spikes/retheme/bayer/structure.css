@@ -1,0 +1,41 @@
+
+/* ── bayer: structure ───────────────────────────────────────────────── */
+::selection { background: var(--ink); color: var(--canvas); }
+:focus-visible { outline: 2px solid var(--ink) !important; outline-offset: 1px; }
+html { -webkit-font-smoothing: auto; }
+
+/* Pixel type for the plugin's headings; body stays mono. */
+.ob-section-toggle, .agent-row { font-family: var(--font-pixel); letter-spacing: 0.01em; }
+.ob-section-toggle { text-transform: uppercase; font-size: 12px; letter-spacing: 0.08em; }
+
+/* Sidebar: a Bayer gradient rises from the foot, in the empty space under the list. */
+nav[aria-label="Bots and threads"] { position: relative; background: var(--sidebar); }
+nav[aria-label="Bots and threads"]::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 136px;
+  background: var(--dz-gyr) repeat-x bottom left; background-size: 8px 136px;
+  pointer-events: none; z-index: 0;
+}
+nav[aria-label="Bots and threads"] > * { position: relative; z-index: 1; }
+
+/* Rows: sparse dither on hover, inverted when selected. */
+.ob-chat-row, .agent-row { border-radius: 0; }
+.ob-chat-row:hover:not([aria-current]), .agent-row:hover:not(.agent-row-active) { background-color: transparent; background-image: var(--dz-d2); }
+.ob-chat-row[aria-current="page"] { background: var(--ink) !important; color: var(--canvas) !important; }
+.ob-chat-row[aria-current="page"] * { color: inherit !important; }
+
+/* Composer: ink outline and a checkerboard drop shadow. */
+form[data-promptbox] { border: 1px solid var(--ink) !important; box-shadow: none !important; position: relative; }
+form[data-promptbox]::after {
+  content: ""; position: absolute; inset: 0; transform: translate(6px, 6px);
+  background-image: var(--dz-d8); z-index: -1; pointer-events: none;
+}
+form[data-promptbox]:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Code: ink frame, inverted language tag. */
+.rounded-md.border.bg-surface-recessed { border: 1px solid var(--ink) !important; background: color-mix(in oklch, var(--canvas) 92%, var(--ink)); }
+[data-clipboard-ignore] span.font-mono.uppercase { background: var(--ink); color: var(--canvas); padding: 1px 6px; letter-spacing: 0.08em; }
+
+/* Scrollbars: ink thumb on a dithered track. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--canvas) var(--dz-d2); }
+::-webkit-scrollbar-thumb { background: var(--ink); border: 2px solid var(--canvas); }
