@@ -43,6 +43,8 @@ for (const mode of MODES) {
     // Orion's "Cart drawer: empty state", shown in the sidebar: a plain child row under its parent.
     await load("agent");
     await clickButton("Show Orion");
+    await sleep(500);
+    await clickButton("Show 1 child conversation for Redesign");
     await sleep(800);
     await p.mouse.move(900, 500);
     await sleep(600);
