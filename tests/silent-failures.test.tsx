@@ -97,9 +97,9 @@ it("explains the real reason the harness switch menu entry is disabled", () => {
     expect(item.disabled).toBe(true);
     return item.detail;
   };
-  expect(detail("running")).toBe("Unavailable while this conversation is running.");
   expect(detail("continued")).toMatch(/continued in another harness/);
   expect(detail("continued")).not.toMatch(/running/);
+  expect(detail("running")).toBe("Unavailable while this conversation is running.");
 });
 
 it("starts a new bot with an empty role and shows Assistant only as the placeholder", async () => {

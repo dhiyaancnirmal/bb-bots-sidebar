@@ -30,6 +30,8 @@ it("deletes a bot in one step: chats unassigned, ownership and membership releas
   expect(list.projectOwners).toEqual([]);
   expect(host.harness.inspection.sdk.callsTo("projects.update")).toEqual([]);
   expect(host.harness.inspection.sdk.callsTo("files.write")).toEqual([]);
+  // The released ownership is really gone: another bot can own the project now.
+  await expect(host.harness.behavior.callRpc("state_apply", { botId: keep.id, change: { target: "project", action: "own", projectId: "project" } })).resolves.toBeTruthy();
   // The deleted conversations are free to be assigned again, e.g. to the other bot.
   expect(() => host.store.bind("t1", keep.id)).not.toThrow();
 });
