@@ -128,6 +128,18 @@ it("expands the threads under a bot's one conversation, never its earlier segmen
   expect(slot.queryByText("Fork the plan")).toBeNull();
 });
 
+it("lists a later thread that joined the bot without a harness switch under it, not as its conversation", async () => {
+  // o2 predates the cutover, so it is the conversation; o1 came later (an owned-project default or a BB handoff).
+  const list = () => rpcContract.bots_list.output.parse({ bots: [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: bindings, warnings: [], personalProjectId, projectOwners: [], segmentsSince: 250 });
+  const { slot } = await mount({ rpc: { bots_list: list } });
+  fireEvent.click(slot.getByRole("button", { name: /^Orion, Frontend designer/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
+  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s threads" }));
+  const threads = slot.getByRole("list", { name: "Threads under Orion" });
+  fireEvent.click(within(threads).getByRole("button", { name: /^Plan the empty state/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o1" });
+});
+
 it("shows a bot's subagents only as background activity on its row, and opens them from the expanded list", async () => {
   const working = rows.map((row) => row.id === "l1-child" ? { ...row, indicator: "runtime" as const } : row);
   const calls: unknown[] = [];

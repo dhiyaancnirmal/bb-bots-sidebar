@@ -1,11 +1,18 @@
 # Using the sidebar
 
-- The runtime plugin ID is `bots-sidebar`. A bot row opens its first manually
-  ordered conversation. The chevron expands its conversations. Child workers
-  appear as background threads and can be shown individually in the sidebar.
-- Right-click for bot settings or a new project or worktree conversation.
-  Worktree starts seed a fresh worktree in BB's composer. Conversation menus
-  use BB's native actions, including archive confirmation and Undo.
+- The runtime plugin ID is `bots-sidebar`. Each bot has one conversation. A bot
+  row opens its newest segment; older segments show in full above that thread's
+  first turn, with a divider at each harness switch. Only a harness switch adds
+  a segment. Other threads that join the bot later, such as a new thread in a
+  project it owns or a BB handoff, are listed under it as its own threads. The
+  chevron lists them and the bot's background threads. Child workers appear as
+  background threads and can be shown individually in the sidebar.
+  `bb bots segments` lists every bot's segments, read-only.
+- Switch harness keeps a model or reasoning change in the same harness on the
+  same thread. Another harness starts the next segment with an agent-only
+  handoff. Change the service tier from BB's composer.
+- Right-click for Edit bot, projects or Delete. Conversation menus use BB's
+  native actions, including archive confirmation and Undo.
 - Edit bot has Bot, Context, and Projects tabs. Context has one document
   picker. Click the avatar to customize it or use the adjacent dice to
   randomize it. Save to apply changes.

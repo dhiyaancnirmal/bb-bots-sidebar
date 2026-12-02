@@ -81,26 +81,39 @@ existing conversation histories and track legacy home project IDs for compatibil
 The old sidebar UX contract is retired; the layout, rows and menus follow
 `.bb/AGENTS.md`. These behaviours are data or routing rules and still hold:
 
-- A bot has one conversation. Its segments are its own threads that are not below another
-  of its threads (`lib/segments.ts`), oldest first by createdAt, then id. Segments are
-  derived, never stored: nothing is moved, archived or rebound to make them. The newest
-  segment is the conversation: the row's click target, the protected main for completion,
-  and the default `bb bots message` recipient. Older segments render in full above the
-  newest one's first user message (`experimental_messageMetadata`, placement "above"), each
-  followed by a divider; harness links only label dividers. Earlier segments may be
-  completed but are never auto-archived, so retention never deletes the history.
-  `bb bots segments` is the read-only migration listing.
+- A bot has one conversation, a chain of segments (`lib/segments.ts`, `SegmentRule`). Its
+  top-level threads (not below another of its threads) created before `segments_since`
+  (`bot_state`, set once at the first start of BOT-17) are all segments: existing history
+  is kept whole. After it, only a harness switch out of a segment adds one; the bot's
+  first thread is always one. Every other later top-level thread (owned-project default,
+  BB handoff, bot picker) is the bot's own thread, listed under it, with no history above
+  it and no "Continued" marker. Segments sort by createdAt, then id, and are derived:
+  nothing is moved, archived or rebound. The newest segment is the conversation: the row's
+  click target, the protected main for completion, and the default `bb bots message`
+  recipient. Earlier segments render in full above the first message BB shows of the
+  newest one's first turn (`experimental_messageMetadata`, placement "above";
+  `anchorMessageIds`), each followed by a divider; harness links label dividers. Earlier
+  segments may be completed but are never auto-archived. `bb bots segments` is the
+  read-only migration listing; the offline dry run (no `segments_since`) treats every
+  root as history.
 - A model or reasoning change in the same harness is in place (`threads.update`): no new
-  thread, link or start token. BB's composer owns the service tier. A harness switch is the
-  only switch that adds a segment. Any other new top-level thread that joins the bot (the
-  owned-project default, a BB handoff, the bot picker) also becomes its newest segment, with
-  a "new session" divider.
-- Before a new user turn on a bot's own segment, the dispatch hook compacts a cold, large
+  thread, link or start token. BB's composer owns the service tier. A harness switch sends
+  its handoff agent-only (no visible "Continue from" line). BB starts a turn with every
+  spawn and has no context-only seed for a new thread (`agentContextSeed` is fork-only), so
+  a manual switch asks for one plain reply without tools: its work summary would otherwise
+  sit above the history. A failover retry resends the user's visible message instead.
+- `bb bots message --thread` naming an earlier segment of the recipient delivers to its
+  newest segment (`redirectedFrom` in the receipt); any other thread gets it as addressed.
+  Native `bb thread tell` and the composer are BB's and send where they point.
+- Before a new user turn on a bot's own thread, the dispatch hook compacts a cold, large
   context first (`lib/cold-compaction.ts`: over 120k tokens, and the provider's cache has
-  expired per BB's `usage.compactionOfferAt`, else the last turn was over 1 h ago). BB's
-  `/compact` turn passes the hook; the held turn goes once that finishes. It fails open,
-  never waits longer than 10 minutes, and skips system turns, joins, subagents and
-  unassigned chats.
+  expired per BB's `usage.compactionOfferAt`, else the last turn was over 1 h ago). The hook
+  can only proceed, wait or reject, so it calls `threads.compact` and waits; BB's `/compact`
+  turn passes the hook and the held turn goes once that finishes. The plugin's own sends
+  (`bb bots message`) use `threads.send({ compactFirst: true })` instead. The hook cannot tell
+  a core retry from a follow-up (both have no origin or sender), so a cold retry compacts
+  too; BB may refuse to compact an errored thread, and the hook then fails open. It never
+  waits longer than 10 minutes, and skips system turns, joins, subagents and unassigned chats.
 - Completion lives in the plugin DB (`thread_completion`), never BB thread state.
   Live work, a pending question, queued input or attention newer than completedAt
   reopens a conversation. Completing covers the subtree; reopening affects one row;
@@ -116,7 +129,8 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   `botAgentConfiguration` as `bb.agents.configure`. Never fork a second formatter.
 - A new top-level thread whose first message is BB's handoff (`Continue from
   @thread:<id>`) or a handoff plugin attachment joins the continued thread's bot, placed
-  just before the continued root. Never reassign on later mentions.
+  just before the continued root, as the bot's own thread (not a segment). Never reassign
+  on later mentions.
 - Live workflow runs show as virtual child rows of the conversation that started them.
 - Assigning a chat to a bot joins a valid work project as Member in the same write;
   never move its project, environment, history or main pointers. Personal chats need

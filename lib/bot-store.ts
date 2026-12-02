@@ -67,6 +67,10 @@ export function createBotStore(bb: BbPluginApi) {
   const setState = (key: string, value: unknown) => { db.prepare("INSERT INTO bot_state(key,data) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(key, JSON.stringify(value)); };
   const skillHomesEnabledKey = "skill_homes_enabled_at";
   if (state<number>(skillHomesEnabledKey) === null) setState(skillHomesEnabledKey, Date.now());
+  // Bot threads created before this moment are conversation history (earlier segments); after it, only
+  // harness switches add segments. Set once, at the first start of a version that knows segments.
+  const segmentsSinceKey = "segments_since";
+  if (state<number>(segmentsSinceKey) === null) setState(segmentsSinceKey, Date.now());
   const owner = (threadId: string): string | null => (db.prepare("SELECT bot_id FROM bot_threads WHERE thread_id = ?").get(threadId) as { bot_id: string } | undefined)?.bot_id ?? null;
   const bind = (threadId: string, botId: string) => {
     if (!get(botId)) throw new Error("Bot no longer exists");
@@ -108,6 +112,7 @@ export function createBotStore(bb: BbPluginApi) {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
     skillHomePin, pinSkillHome,
     skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
+    segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
     harnessLink(threadId: string, direction: "previous" | "next") {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
       return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;

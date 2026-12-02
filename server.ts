@@ -32,6 +32,8 @@ export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./c
 
 const CHANGED = "project-bots-changed";
 const START_MARKER = /^\[bb-bot-start:([a-f0-9-]{36})\]/;
+/** The opening turn of a manual harness switch: no tools, one line the person reads under the divider. */
+const SWITCH_ACK = "You have taken over this conversation after the switch above. Do not run tools or repeat earlier work in this turn. Reply with one short sentence that you are ready to continue, then wait for the next message.";
 const sha256 = (content: string) => createHash("sha256").update(content).digest("hex");
 
 function plushAssetDirectory() {
@@ -68,7 +70,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
   const store = createBotStore(bb);
   const segments = createConversationSegments(bb, {
-    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), resolveOwner: (threadId) => resolveOwner(threadId, false),
+    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentsSince: () => store.segmentsSince(), resolveOwner: (threadId) => resolveOwner(threadId, false),
   });
   // Every published change can move a segment boundary (a binding, a switch, an assignment).
   const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
@@ -285,19 +287,22 @@ export default async function plugin(bb: BbPluginApi) {
       throw new Error("This failed turn is no longer eligible for failover.");
     }
     const token = randomUUID();
-    const prefix = "Continue from ";
-    const mention = `@thread:${sourceThreadId}`;
     const fallbackTitle = source.titleFallback?.split("[bb-bot-start:", 1)[0]?.trim();
     const title = redactSecrets(source.title || fallbackTitle || "Bot conversation");
-    const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [
-      { type: "text", text: prefix + mention, mentions: [{ start: prefix.length, end: prefix.length + mention.length, resource: { kind: "thread", label: title, threadId: sourceThreadId } }] },
-    ];
+    // The handoff is for the agent only: the person sees the earlier segments above, then the divider.
+    // The packet names the source thread, so nothing visible is needed to link them.
+    const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [];
     if (packet) input.push({ type: "text", text: packet, mentions: [], visibility: "agent-only" });
     if (retry) {
       input.push({
         type: "text", visibility: "agent-only", mentions: [],
         text: "Resume the interrupted request below. Check the handoff work log before repeating any actions.",
       }, ...retry.blocks);
+    } else {
+      // BB starts a turn with every spawn and has no context-only seed for a new thread (agentContextSeed is
+      // fork-only, and forks keep the harness). Keep that turn to one plain reply: its work summary would
+      // otherwise sit above the earlier segments, which mount above the reply.
+      input.push({ type: "text", visibility: "agent-only", mentions: [], text: SWITCH_ACK });
     }
     input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
     const permissionMode = execution.permissionMode ?? retry?.permissionMode;
@@ -483,7 +488,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread));
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
@@ -525,7 +530,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);

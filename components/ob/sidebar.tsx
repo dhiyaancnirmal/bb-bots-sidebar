@@ -99,10 +99,14 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
   }, [onComplete, row.completed, row.subagentIds, subagentItems]);
   const statusText = statusLabel(row.status, row.unread);
   const stateText = row.status === "waiting" && subtitle === "Waiting for input" ? "" : statusText;
-  // The bot row is its one conversation; the list below holds only what runs under it.
-  // View → Show → Completed also lists the completed threads under the conversation.
+  // The bot row is its one conversation; the list below holds what runs under it, then the bot's
+  // other threads (an owned-project default or a BB handoff, which are never segments).
+  // View → Show → Completed also lists the completed ones.
   const childrenByParent = showCompleted ? row.completedChildren : row.children;
-  const ownChildren = row.primary ? childrenByParent.get(row.primary.id) ?? [] : [];
+  // completedRoots also holds the top-most completed children; those stay under their parent.
+  const nested = new Set([...childrenByParent.values()].flatMap((list) => list.map((thread) => thread.id)));
+  const otherRoots = [...row.roots, ...(showCompleted ? row.completedRoots : [])].filter((thread) => thread.id !== row.primary?.id && !nested.has(thread.id));
+  const ownChildren = [...(row.primary ? childrenByParent.get(row.primary.id) ?? [] : []), ...otherRoots];
   const hasSecondary = ownChildren.length + hiddenBackground.length > 0;
   const clearCardTimers = useCallback(() => {
     if (openTimer.current !== null) window.clearTimeout(openTimer.current);
@@ -245,7 +249,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
   const data = useBotData();
-  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, loaded, error, warnings } = data;
+  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, loaded, error, warnings } = data;
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -265,9 +269,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const reportError = useCallback((cause: unknown) => setActionError(cause instanceof Error ? cause.message : String(cause)), []);
 
   const grouped = useMemo(() => buildGroupedView({
-    bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, activeThreadId,
+    bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, segmentsSince, activeThreadId,
     projects: sidebar.projects, hosts: data.hosts, projectOwners: data.projectOwners, personalProjectId: data.personalProjectId, hiddenGroups, prefs, visibleSubagents: visibleSubagentIds,
-  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
+  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
 
   // Recent activity reorders rows as conversations finish, fail or ask. The order is held while the
   // pointer is over the list or a menu is open, so a row never moves under the cursor; status stays live.

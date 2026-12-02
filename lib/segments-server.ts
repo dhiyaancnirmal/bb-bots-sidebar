@@ -8,6 +8,8 @@ export interface SegmentDeps {
   /** Explicit bindings; segments are the bot's bound threads. */
   bindings(): readonly { threadId: string; botId: string }[];
   harnessLinks(): readonly HarnessLink[];
+  /** See SegmentRule.since. */
+  segmentsSince(): number;
   resolveOwner(threadId: string): Promise<string | null>;
 }
 
@@ -15,10 +17,14 @@ export type ConversationSegments = {
   botId: string | null;
   earlier: EarlierSegment[];
   anchorMessageId: string | null;
+  anchorMessageIds: string[];
+  anchorFinal: boolean;
   newestThreadId: string | null;
 };
 
-const NONE: ConversationSegments = { botId: null, earlier: [], anchorMessageId: null, newestThreadId: null };
+const NONE: ConversationSegments = { botId: null, earlier: [], anchorMessageId: null, anchorMessageIds: [], anchorFinal: true, newestThreadId: null };
+/** The most first-turn messages the history may sit above. */
+const ANCHOR_LIMIT = 50;
 const PAGE = 200;
 
 /**
@@ -46,7 +52,7 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
 
   /** The bot's segments for the migration listing. Read-only. */
   async function forBot(botId: string) {
-    return segmentListing(await botThreads(botId), botId, deps.harnessLinks());
+    return segmentListing(await botThreads(botId), botId, deps.harnessLinks(), deps.segmentsSince());
   }
 
   async function read(threadId: string): Promise<ConversationSegments> {
@@ -54,15 +60,21 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     if (!botId) return NONE;
     const threads = await botThreads(botId);
     const owned = new Set(threads.map((thread) => thread.id));
-    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId);
-    const newestThreadId = segments.at(-1)?.id ?? null;
+    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, { links: deps.harnessLinks(), since: deps.segmentsSince() });
+    // Only a segment belongs to the conversation; the bot's other threads stand alone.
+    const newestThreadId = segments.some((segment) => segment.id === threadId) ? segments.at(-1)?.id ?? null : null;
     const earlier = earlierSegments(segments, threadId, deps.harnessLinks());
-    let anchorMessageId: string | null = null;
+    let anchorMessageIds: string[] = [];
+    let anchorFinal = true;
     if (earlier.length) {
-      const outline = await bb.sdk.threads.conversationOutline({ threadId, role: "user" });
-      anchorMessageId = outline.items[0]?.id ?? null;
+      // The first turn runs until the next user message. Its messages, in order, are where the history
+      // can sit: BB shows the user message, or only the reply when the segment opens with an agent-only handoff.
+      const { items } = await bb.sdk.threads.conversationOutline({ threadId });
+      const next = items.findIndex((item, index) => index > 0 && item.role === "user");
+      anchorMessageIds = (next < 0 ? items : items.slice(0, next)).slice(0, ANCHOR_LIMIT).map((item) => item.id);
+      anchorFinal = next >= 0 || anchorMessageIds.length === ANCHOR_LIMIT;
     }
-    return { botId, earlier, anchorMessageId, newestThreadId };
+    return { botId, earlier, anchorMessageId: anchorMessageIds[0] ?? null, anchorMessageIds, anchorFinal, newestThreadId };
   }
 
   return {
@@ -70,8 +82,8 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
       const cached = cache.get(threadId);
       if (cached) return cached;
       const pending = read(threadId).then((result) => {
-        // A new segment has no first message yet; ask again once it has one.
-        if (result.earlier.length && !result.anchorMessageId) cache.delete(threadId);
+        // A new segment's first turn may still add the message BB shows; ask again until it is done.
+        if (!result.anchorFinal) cache.delete(threadId);
         return result;
       }, (error) => { cache.delete(threadId); throw error; });
       cache.set(threadId, pending);

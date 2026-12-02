@@ -33,8 +33,11 @@ operations.
 | Your parent thread | `bb thread tell '<parent thread ID>' --mode queue '<result>'` |
 | A child thread you supervise | `bb thread tell '<child thread ID>' --mode queue '<follow-up>'` |
 
-Bot messages go to the bot's first ordered conversation unless you supply
-`--thread`. BB queues them while the recipient is busy and records the invoking
+Bot messages go to the bot's conversation (its newest segment) unless you supply
+`--thread`. A `--thread` that names an earlier segment of that conversation, such
+as a reply address from before a harness switch, is delivered to the newest
+segment; the receipt shows `redirectedFrom`. A cold, large conversation is
+compacted before the message is delivered. BB queues them while the recipient is busy and records the invoking
 thread as sender. For a reply to a plain thread, use its thread ID with
 `bb thread tell --mode queue`. Use `--mode steer` only for an urgent correction
 to a worker you supervise. When BB relays your final response to the parent,

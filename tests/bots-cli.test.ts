@@ -58,6 +58,35 @@ describe("bots CLI", () => {
     expect(JSON.stringify(send.mock.calls)).toContain("No agent sender was identified");
     expect(JSON.stringify(send.mock.calls)).not.toContain("senderThreadId");
   });
+  it("delivers a reply addressed to an earlier segment to the conversation's current segment, and any other thread where it points", async () => {
+    const { host, run, a, b, send } = await setup();
+    const since = host.store.segmentsSince();
+    const at = (id: string, offset: number) => host.threads.set(id, makeThreadResponse({ id, projectId: "project", status: "idle", createdAt: since + offset }));
+    // b's conversation: its thread from before the cutover, then a harness switch; plus an owner-routed side thread.
+    at("switched", 10); at("side", 20);
+    host.store.recordHarnessSwitch(b.id, { threadId: "switched", sourceThreadId: b.id, fromProviderId: "claude-code", providerId: "codex", fromModel: "x", model: "y", switchedAt: since + 10, reason: "manual" }, b.id);
+    host.store.bind("side", b.id);
+    const sent = () => (send.mock.calls.at(-1) as unknown as [{ threadId: string }])[0].threadId;
+    const old = JSON.parse((await run(["message", b.id, "Hi", "--thread", b.id, "--json"], { threadId: a.id })).stdout!);
+    expect(old).toMatchObject({ threadId: "switched", redirectedFrom: b.id });
+    expect(sent()).toBe("switched");
+    expect(JSON.parse((await run(["message", b.id, "Hi", "--thread", "side", "--json"], { threadId: a.id })).stdout!)).toMatchObject({ threadId: "side" });
+    expect(sent()).toBe("side");
+    expect(JSON.parse((await run(["message", b.id, "Hi", "--json"], { threadId: a.id })).stdout!)).toEqual({ botId: b.id, threadId: "switched", delivery: "sent" });
+  });
+  it("asks BB to compact a cold, large conversation before delivering, once", async () => {
+    const { host, run, a, b, send } = await setup();
+    host.threads.set(b.id, makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: Date.now() - 3 * 60 * 60 * 1000 }));
+    host.contexts.set(b.id, { usedTokens: 180_000, capturedAt: Date.now() - 3 * 60 * 60 * 1000 });
+    await run(["message", b.id, "Hi"], { threadId: a.id });
+    expect(send.mock.calls[0]).toEqual([expect.objectContaining({ threadId: b.id, compactFirst: true })]);
+    // The next message within the hour goes as is; so does a warm or small conversation.
+    await run(["message", b.id, "Again"], { threadId: a.id });
+    expect((send.mock.calls[1] as unknown as [object])[0]).not.toHaveProperty("compactFirst");
+    host.contexts.set(a.id, { usedTokens: 180_000, capturedAt: Date.now() });
+    await run(["message", a.id, "Warm"], { threadId: b.id });
+    expect((send.mock.calls[2] as unknown as [object])[0]).not.toHaveProperty("compactFirst");
+  });
   it("rejects invalid targets and arguments without sending", async () => {
     const {run,a,b,send,host}=await setup();
     for (const argv of [["message",b.id,"Hi","--thread",a.id],["message","missing","Hi"],["message",b.id," "],["message",b.id,"x".repeat(12001)],["list","--limit","101"],["message",b.id,"Hi","--from",a.id]]) expect((await run(argv)).exitCode).toBe(1);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import type { BotMetadata } from "../contract";
+import type { BotMetadata, HarnessLink } from "../contract";
 import { buildBotView } from "../lib/bot-view";
 import { backend } from "./backend-fixture";
 
@@ -72,6 +72,41 @@ describe("migrating a bot with several conversations", () => {
   });
 });
 
+type BotsList = { bots: BotMetadata[]; threadBindings: { threadId: string; botId: string }[]; detachedThreadIds?: string[]; harnessLinks?: HarnessLink[]; segmentsSince?: number };
+const asSidebar = (host: Awaited<ReturnType<typeof backend>>) => [...host.threads.values()].map((thread) => ({ ...thread, displayTitle: thread.title, isUnread: false, isPinned: false, isHidden: false, isArchived: false, hasPendingInteraction: false, indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 } })) as never;
+// The sidebar builds its view from bots_list exactly like this.
+const sidebarRow = (listed: BotsList, threads: never) => buildBotView({
+  bots: listed.bots, threads, bindings: listed.threadBindings, detached: new Set(listed.detachedThreadIds ?? []),
+  harnessLinks: listed.harnessLinks, segmentsSince: listed.segmentsSince,
+}).rows[0]!;
+
+describe("after the cutover, only harness switches add segments", () => {
+  it("keeps owner-routed and handed-off threads as the bot's own threads, outside the conversation, everywhere", async () => {
+    const host = await backend(); hosts.push(host);
+    const bot = await host.create("Atlas");
+    const since = host.store.segmentsSince();
+    const at = (id: string, offset: number) => host.threads.set(id, makeThreadResponse({ id, projectId: "project", createdAt: since + offset, updatedAt: since + offset, latestAttentionAt: since + offset }));
+    at("first", 10); at("switched", 20); at("owned", 30); at("handoff", 40);
+    for (const id of ["first", "owned", "handoff"]) host.store.bind(id, bot.id);
+    host.store.recordHarnessSwitch(bot.id, { threadId: "switched", sourceThreadId: "first", fromProviderId: "claude-code", providerId: "codex", fromModel: "a", model: "b", switchedAt: since + 20, reason: "manual" }, "first");
+
+    const listed = await host.harness.behavior.callRpc("bots_list", null) as BotsList;
+    expect(listed.segmentsSince).toBe(since);
+    const row = sidebarRow(listed, asSidebar(host));
+    const cli = JSON.parse((await host.harness.behavior.runCli(["list", "--json"])).stdout!) as { bots: { id: string; mainThreadId: string }[] };
+    const listing = JSON.parse((await host.harness.behavior.runCli(["segments", "--json"])).stdout!) as { bots: { id: string; conversationThreadId: string; segments: { threadId: string }[] }[] };
+    expect(row.primary?.id).toBe("switched");
+    expect(cli.bots.find((entry) => entry.id === bot.id)?.mainThreadId).toBe("switched");
+    expect(listing.bots[0]!.segments.map((segment) => segment.threadId)).toEqual(["first", "switched"]);
+    // The newer owner-routed and handed-off threads stay listed under the bot, with no history and no "Continued" marker.
+    expect(row.roots.map((thread) => thread.id).sort()).toEqual(["handoff", "owned", "switched"]);
+    for (const threadId of ["owned", "handoff"]) {
+      expect(await host.harness.behavior.callRpc("conversation_segments", { threadId })).toMatchObject({ botId: bot.id, earlier: [], newestThreadId: null });
+    }
+    expect(await host.harness.behavior.callRpc("conversation_segments", { threadId: "switched" })).toMatchObject({ earlier: [{ threadId: "first" }], newestThreadId: "switched" });
+  });
+});
+
 describe("the newest segment is the same thread everywhere", () => {
   it("for the sidebar row, the thread view's history and bb bots", async () => {
     const host = await backend(); hosts.push(host);
@@ -87,9 +122,9 @@ describe("the newest segment is the same thread everywhere", () => {
     // "No bot" on the newest-created thread: it leaves the conversation.
     await host.harness.behavior.callRpc("conversation_set_bot", { threadId: "dropped", botId: null });
 
-    const listed = await host.harness.behavior.callRpc("bots_list", null) as { bots: BotMetadata[]; threadBindings: { threadId: string; botId: string }[]; detachedThreadIds?: string[] };
-    const sidebarThreads = [...host.threads.values()].map((thread) => ({ ...thread, displayTitle: thread.title, isUnread: false, isPinned: false, isHidden: false, isArchived: false, hasPendingInteraction: false, indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 } })) as never;
-    const row = buildBotView({ bots: listed.bots, threads: sidebarThreads, bindings: listed.threadBindings, detached: new Set(listed.detachedThreadIds ?? []) }).rows[0]!;
+    const listed = await host.harness.behavior.callRpc("bots_list", null) as BotsList;
+    const sidebarThreads = asSidebar(host);
+    const row = sidebarRow(listed, sidebarThreads);
     const segments = await host.harness.behavior.callRpc("conversation_segments", { threadId: "first" }) as { newestThreadId: string };
     const cli = JSON.parse((await host.harness.behavior.runCli(["list", "--json"])).stdout!) as { bots: { id: string; mainThreadId: string }[] };
     const listing = JSON.parse((await host.harness.behavior.runCli(["segments", "--json"])).stdout!) as { bots: { id: string; conversationThreadId: string }[] };

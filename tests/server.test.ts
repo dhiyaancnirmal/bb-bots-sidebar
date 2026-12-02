@@ -501,7 +501,7 @@ describe("manual harness switching", () => {
     expect((host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count).toBe(0);
   });
 
-  it("starts a new segment for another harness, and the new thread shows the old one above its first message", async () => {
+  it("starts a new segment for another harness with an agent-only handoff, and shows the old one above the new thread's first turn", async () => {
     const host = await setup();
     const { bot, source } = await switchable(host);
     const execution = { providerId: "codex", model: "codex-model", reasoningLevel: "medium" };
@@ -511,11 +511,20 @@ describe("manual harness switching", () => {
     expect(host.store.owner(result.threadId)).toBe(bot.id);
     expect(host.store.harnessLink(source.id, "next")).toMatchObject({ sourceThreadId: source.id, threadId: result.threadId, fromProviderId: "pi", providerId: "codex", reason: "manual" });
     expect(host.spawnInputs.find((entry) => entry.threadId === result.threadId)).toMatchObject({ providerId: "codex", model: "codex-model" });
+    // Nothing of the handoff is visible: no "Continue from" bubble under the divider.
+    const blocks = host.spawnInputs.find((entry) => entry.threadId === result.threadId)!.input as { visibility?: string }[];
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(blocks.filter((block) => block.visibility !== "agent-only")).toEqual([]);
     host.threads.set(result.threadId, { ...host.threads.get(result.threadId)!, createdAt: host.threads.get(source.id)!.createdAt + 1 });
-    host.timelines.set(result.threadId, [{ id: "first", kind: "conversation", role: "user", text: `Continue from @thread:${source.id}`, createdAt: 2, messageSeq: 1 }]);
+    // BB folds the reply's opening into the turn's work summary, so either reply message may be the one shown.
+    host.timelines.set(result.threadId, [
+      { id: "opening", kind: "conversation", role: "assistant", text: "Reading the handoff.", createdAt: 2, messageSeq: 2 },
+      { id: "ready", kind: "conversation", role: "assistant", text: "Ready to continue.", createdAt: 3, messageSeq: 3 },
+      { id: "next", kind: "conversation", role: "user", text: "Carry on.", createdAt: 4, messageSeq: 4 },
+    ]);
     const segments = await host.harness.behavior.callRpc("conversation_segments", { threadId: result.threadId });
     expect(segments).toEqual({
-      botId: bot.id, anchorMessageId: "first", newestThreadId: result.threadId,
+      botId: bot.id, anchorMessageId: "opening", anchorMessageIds: ["opening", "ready"], anchorFinal: true, newestThreadId: result.threadId,
       earlier: [{ threadId: source.id, title: "Source thread", divider: { kind: "switch", label: "Pi → Codex · handoff", reason: "manual", at: expect.any(Number) } }],
     });
     const older = await host.harness.behavior.callRpc("conversation_segments", { threadId: source.id });

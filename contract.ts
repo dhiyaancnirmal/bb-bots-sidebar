@@ -159,7 +159,7 @@ export const rpcContract = defineRpcContract({
   /**
    * The bot conversation a thread belongs to, as segments (lib/segments.ts): every
    * segment before this one, oldest first, each with the divider after it, and the
-   * id of this thread's first user message, which the earlier segments render above.
+   * messages of this thread's first turn, which the earlier segments render above.
    */
   conversation_segments: {
     input: z.object({ threadId: id }).strict(),
@@ -170,7 +170,14 @@ export const rpcContract = defineRpcContract({
         divider: z.object({ kind: z.enum(["switch", "continued"]), label: z.string(), reason: harnessLinkSchema.shape.reason.unwrap().nullable(), at: z.number().nullable() }).strict(),
       }).strict()),
       anchorMessageId: z.string().nullable(),
-      /** The conversation's newest segment; equals threadId when this is the live one. */
+      /**
+       * Every message of this thread's first turn, in order. The history renders above the first
+       * of them BB shows: a segment that opens with an agent-only handoff shows only its reply.
+       */
+      anchorMessageIds: z.array(z.string()).max(50),
+      /** False while the first turn may still add messages; ask again later. */
+      anchorFinal: z.boolean(),
+      /** The conversation's newest segment; equals threadId when this is the live one, null when threadId is not a segment. */
       newestThreadId: id.nullable(),
     }).strict(),
   },
@@ -183,7 +190,7 @@ export const rpcContract = defineRpcContract({
   thread_bot_prompt: { input: z.object({ threadId: id }).strict(), output: threadBotPromptSchema },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
-  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional() }).strict() },
+  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional() }).strict() },
   project_browse: { input: projectBrowseInputSchema, output: projectBrowseOutputSchema },
   project_create: { input: projectCreateInputSchema, output: projectSchema },
   bot_create: { input: z.object({ ...editFields, hostId: id, launchPreset: launchPresetSchema.nullable().optional() }).strict(), output: metadataSchema },

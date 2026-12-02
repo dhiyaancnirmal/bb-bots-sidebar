@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { BotStore } from "./bot-store";
-import { conversationSegments } from "./segments";
+import { conversationSegments, type SegmentRule } from "./segments";
 import {
   decideCompletion, descendantIds, hiddenCompletedIds, normalizeCompletionSettings,
   type CompletionRecord, type CompletionSettings, type CompletionThread,
@@ -53,9 +53,9 @@ export function ownersByThread(threads: readonly { id: string; parentThreadId: s
  * It is the click target, the default `bb bots message` recipient and the protected main.
  * `threads` are one bot's own threads.
  */
-export function mainConversationId<T extends CompletionThread & { createdAt: number }>(threads: readonly T[]): string | null {
+export function mainConversationId<T extends CompletionThread & { createdAt: number }>(threads: readonly T[], rule: SegmentRule = {}): string | null {
   const ids = new Set(threads.map((thread) => thread.id));
-  return conversationSegments(threads, (id) => ids.has(id) ? "bot" : null, "bot").at(-1)?.id ?? null;
+  return conversationSegments(threads, (id) => ids.has(id) ? "bot" : null, "bot", rule).at(-1)?.id ?? null;
 }
 
 export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () => void, liveWorkflowOwners: () => Promise<ReadonlySet<string>> = async () => new Set()) {
@@ -121,12 +121,13 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
           if (!bot) continue;
           // A running BB workflow keeps the conversation that started it open.
           const view = list.map((thread) => { const row = toCompletionThread(thread); return workflowOwners.has(row.id) ? { ...row, busy: true } : row; });
-          const mainId = mainConversationId(view);
+          const rule = { links: store.harnessLinks(), since: store.segmentsSince() };
+          const mainId = mainConversationId(view, rule);
           const decision = decideCompletion({ threads: view, records: current, mainId, now, settings });
           completed.push(...decision.complete);
           // Earlier segments are the conversation's history: never archive them, so retention never deletes it.
           const ids = new Set(view.map((thread) => thread.id));
-          const segments = new Set(conversationSegments(view, (id) => ids.has(id) ? "bot" : null, "bot").map((thread) => thread.id));
+          const segments = new Set(conversationSegments(view, (id) => ids.has(id) ? "bot" : null, "bot", rule).map((thread) => thread.id));
           archived.push(...decision.archive.filter((threadId) => !segments.has(threadId)));
         }
         if (completed.length) { markCompleted(completed, now); publish(); }

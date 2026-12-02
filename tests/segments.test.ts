@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessLink } from "../contract";
-import { conversationSegments, earlierSegments, isSegment, segmentDivider } from "../lib/segments";
+import { conversationSegments, earlierSegments, isBotRoot, segmentDivider } from "../lib/segments";
 
 const seg = (id: string, createdAt: number, patch: { parentThreadId?: string | null; providerId?: string; title?: string } = {}) =>
   ({ id, createdAt, parentThreadId: null, providerId: "claude-code", title: id, ...patch });
@@ -14,8 +14,25 @@ describe("conversation segments", () => {
   it("are the bot's threads not below another of its threads, oldest first, ties by id", () => {
     const threads = [seg("c", 30), seg("child", 40, { parentThreadId: "a" }), seg("a", 10), seg("b", 10), seg("orphan", 5, { parentThreadId: "gone" })];
     expect(conversationSegments(threads, ownerOf, "bot").map((t) => t.id)).toEqual(["orphan", "a", "b", "c"]);
-    expect(isSegment(seg("x", 1, { parentThreadId: "sub" }), ownerOf, "bot")).toBe(true);
-    expect(isSegment(seg("x", 1, { parentThreadId: "a" }), ownerOf, "bot")).toBe(false);
+    expect(isBotRoot(seg("x", 1, { parentThreadId: "sub" }), ownerOf, "bot")).toBe(true);
+    expect(isBotRoot(seg("x", 1, { parentThreadId: "a" }), ownerOf, "bot")).toBe(false);
+  });
+
+  it("after the cutover grow only by harness switches out of a segment; history from before it stays whole", () => {
+    const own = new Map(["old1", "old2", "first", "owned", "switched", "handoff", "fromSide"].map((id) => [id, "bot"]));
+    const of = (id: string) => own.get(id);
+    const since = 100;
+    const links = [link("old2", "switched"), link("handoff", "fromSide")];
+    // Before the cutover every root is history; after it the owner default and a BB handoff stand alone,
+    // a switch out of the conversation extends it, and a switch out of a side thread does not.
+    const migrated = [seg("old1", 10), seg("old2", 20), seg("owned", 110), seg("switched", 120), seg("handoff", 130), seg("fromSide", 140)];
+    expect(conversationSegments(migrated, of, "bot", { links, since }).map((t) => t.id)).toEqual(["old1", "old2", "switched"]);
+    // A bot made after the cutover: its first thread is the conversation.
+    const fresh = [seg("first", 110), seg("owned", 120), seg("switched", 130)];
+    expect(conversationSegments(fresh, of, "bot", { links: [link("first", "switched")], since }).map((t) => t.id)).toEqual(["first", "switched"]);
+    expect(conversationSegments(fresh, of, "bot", { since }).map((t) => t.id)).toEqual(["first"]);
+    // No cutover (the offline dry run before deploy): everything is history.
+    expect(conversationSegments(fresh, of, "bot").map((t) => t.id)).toEqual(["first", "owned", "switched"]);
   });
 
   it("label a harness switch with its route and reason", () => {

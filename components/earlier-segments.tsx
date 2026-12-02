@@ -28,7 +28,7 @@ export function useConversationSegments(threadId: string) {
     if (!pending) {
       pending = rpc.call("conversation_segments", { threadId });
       cache.set(threadId, pending);
-      pending.then((result) => { if (result.earlier.length && !result.anchorMessageId) cache.delete(threadId); }, () => cache.delete(threadId));
+      pending.then((result) => { if (!result.anchorFinal) cache.delete(threadId); }, () => cache.delete(threadId));
     }
     pending.then((result) => { if (live) setValue(result); }, () => {});
     return () => { live = false; };
@@ -84,19 +84,47 @@ export function ConversationHistory({ earlier }: { earlier: readonly Earlier[] }
   </InHistory.Provider>;
 }
 
+// BB mounts the slot only beside messages it shows, and folds a turn's early replies into its
+// work summary. Of the first turn's messages that mounted, the earliest carries the history.
+const mounted = new Map<string, Set<number>>();
+const listeners = new Set<() => void>();
+const changed = () => { for (const listener of listeners) listener(); };
+
+function useFirstMounted(threadId: string, index: number): boolean {
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (index < 0) return;
+    const listener = () => rerender((current) => current + 1);
+    listeners.add(listener);
+    const set = mounted.get(threadId) ?? new Set<number>();
+    mounted.set(threadId, set.add(index));
+    changed();
+    return () => {
+      listeners.delete(listener);
+      set.delete(index);
+      if (!set.size) mounted.delete(threadId);
+      changed();
+    };
+  }, [threadId, index]);
+  const set = mounted.get(threadId);
+  return index >= 0 && Boolean(set) && Math.min(...set!) === index;
+}
+
 function HistoryAboveFirstMessage({ threadId, messageId }: { threadId: string; messageId: string }) {
   const segments = useConversationSegments(threadId);
-  if (!segments || !segments.earlier.length || segments.anchorMessageId !== messageId) return null;
+  const index = segments?.earlier.length ? segments.anchorMessageIds.indexOf(messageId) : -1;
+  const first = useFirstMounted(threadId, index);
+  if (!segments || !first) return null;
   return <ConversationHistory earlier={segments.earlier} />;
 }
 
 /**
- * `experimental_messageMetadata` above each message: on a segment's first user message
+ * `experimental_messageMetadata` above each message: on a segment's first message
  * it renders the bot's earlier segments, so scrolling up in the newest thread shows the
  * whole conversation in BB's own renderer.
  */
 export function EarlierSegmentsAboveMessage({ message }: ExperimentalMessageMetadataProps) {
   const nested = useContext(InHistory);
-  if (nested || message.role !== "user") return null;
+  if (nested) return null;
   return <HistoryAboveFirstMessage threadId={message.threadId} messageId={message.id} />;
 }

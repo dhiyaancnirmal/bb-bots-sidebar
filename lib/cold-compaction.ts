@@ -58,6 +58,22 @@ export function createColdCompaction(bb: Pick<BbPluginApi, "sdk" | "log">, now: 
   }
 
   return {
+    /**
+     * For the plugin's own sends to an idle thread: BB's `compactFirst` compacts, then sends. The
+     * hook lets that send through, since this records the attempt. Fails closed to a plain send.
+     */
+    async compactFirst(thread: DispatchThread): Promise<boolean> {
+      const at = now();
+      if (thread.status === "active" || compacting.has(thread.id)) return false;
+      const last = attempted.get(thread.id);
+      if (last !== undefined && at - last < COMPACT_RETRY_MS) return false;
+      try {
+        const { usedTokens, capturedAt, cacheExpiresAt } = await usage(thread.id);
+        if (!shouldCompact({ lastTurnAt: capturedAt ?? (thread.latestAttentionAt || null), cacheExpiresAt, usedTokens, now: at })) return false;
+      } catch { return false; }
+      attempted.set(thread.id, at);
+      return true;
+    },
     async decide(thread: DispatchThread): Promise<Decision> {
       const at = now();
       const started = compacting.get(thread.id);

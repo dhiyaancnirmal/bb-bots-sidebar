@@ -2,7 +2,7 @@ import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata, HarnessLink, ProjectOwner } from "../contract";
 import { conversationOwners, isBusy, isWorking, sidebarCompletionThread, splitCompletedConversations, subagentAnchors, type SubagentAnchor } from "./conversations";
 import { orderConversations } from "./conversation-order";
-import { conversationSegments } from "./segments";
+import { conversationSegments, type SegmentRule } from "./segments";
 import { isCompleted } from "./completion";
 
 export type ThreadStatus = "idle" | "working" | "waiting" | "unread" | "error";
@@ -73,15 +73,15 @@ export interface BotView {
 }
 
 /** The bot's segments as one chain, oldest to newest, so the tree folds them into the newest. */
-function segmentAdjacency(botId: string, owners: ReadonlyMap<string, string>, threads: readonly PluginSidebarThread[]) {
+function segmentAdjacency(botId: string, owners: ReadonlyMap<string, string>, threads: readonly PluginSidebarThread[], rule: SegmentRule) {
   const next = new Map<string, string>();
   const previous = new Map<string, string>();
-  const segments = conversationSegments(threads.filter((thread) => owners.get(thread.id) === botId), (id) => owners.get(id), botId);
+  const segments = conversationSegments(threads.filter((thread) => owners.get(thread.id) === botId), (id) => owners.get(id), botId, rule);
   for (let index = 1; index < segments.length; index++) {
     next.set(segments[index - 1]!.id, segments[index]!.id);
     previous.set(segments[index]!.id, segments[index - 1]!.id);
   }
-  return { next, previous };
+  return { next, previous, newest: segments.at(-1)?.id ?? null };
 }
 
 function conversationChains(threads: readonly PluginSidebarThread[], previous: ReadonlyMap<string, string>, next: ReadonlyMap<string, string>): string[][] {
@@ -124,6 +124,8 @@ interface BotTree {
   activePath: Set<string>;
   /** Conversations that are completed, wherever they are listed. */
   completed: Set<string>;
+  /** The newest segment: the conversation. */
+  newest: string | null;
   /** Top-level chains, completed or not. */
   topLevel: number;
 }
@@ -134,9 +136,9 @@ interface BotTree {
  */
 function botConversationTree(
   all: readonly PluginSidebarThread[], owners: ReadonlyMap<string, string>,
-  bot: Pick<BotMetadata, "id" | "threadOrder">, completions: ReadonlyMap<string, number>, activeThreadId: string | null,
+  bot: Pick<BotMetadata, "id" | "threadOrder">, completions: ReadonlyMap<string, number>, activeThreadId: string | null, rule: SegmentRule,
 ): BotTree {
-  const { next, previous } = segmentAdjacency(bot.id, owners, all);
+  const { next, previous, newest } = segmentAdjacency(bot.id, owners, all, rule);
   const byId = new Map(all.map((thread) => [thread.id, thread]));
   const repOf = new Map<string, PluginSidebarThread>();
   const chains: { rep: PluginSidebarThread; members: PluginSidebarThread[] }[] = [];
@@ -189,6 +191,7 @@ function botConversationTree(
     activePath,
     completed,
     topLevel: reps.filter((rep) => !parentOf.has(rep.id)).length,
+    newest,
   };
 }
 
@@ -243,6 +246,8 @@ export function buildBotView(input: {
   detached?: ReadonlySet<string>;
   completions?: ReadonlyMap<string, number>;
   harnessLinks?: readonly HarnessLink[];
+  /** See SegmentRule.since; omitted treats every bot thread as conversation history. */
+  segmentsSince?: number;
   activeThreadId?: string | null;
   /** Subagents the user chose to show in the sidebar ("Show in sidebar"). */
   visibleSubagents?: ReadonlySet<string>;
@@ -284,10 +289,11 @@ export function buildBotView(input: {
     const settled = (thread: PluginSidebarThread) => thread.id !== input.activeThreadId && !isBusy(thread)
       && (isCompleted(completionRecords.get(thread.id), sidebarCompletionThread(thread)) || hiddenOwn.has(anchors.get(thread.id)!.conversationId));
     const background = subagents.filter((thread) => !settled(thread)).sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
-    const tree = botConversationTree([...all, ...shown], owners, bot, input.completions ?? new Map(), activeId);
+    const tree = botConversationTree([...all, ...shown], owners, bot, input.completions ?? new Map(), activeId, { links: input.harnessLinks, since: input.segmentsSince });
     const rowThreads = treeRows(tree);
     // The one conversation: its newest segment, completed or not.
-    const primary = [...tree.roots, ...tree.completedRoots].find((thread) => owners.get(thread.id) === bot.id) ?? null;
+    const listedRoots = [...tree.roots, ...tree.completedRoots];
+    const primary = listedRoots.find((thread) => thread.id === tree.newest) ?? listedRoots.find((thread) => owners.get(thread.id) === bot.id) ?? null;
     const backgroundStatus = background.map((thread) => { const status = threadStatus(thread); return status === "unread" ? "idle" : status; });
     const listedIds = new Set(rowThreads.map((thread) => thread.id));
     return {
@@ -464,6 +470,8 @@ export interface GroupedViewInput {
   detached?: ReadonlySet<string>;
   completions?: ReadonlyMap<string, number>;
   harnessLinks?: readonly HarnessLink[];
+  /** See SegmentRule.since; omitted treats every bot thread as conversation history. */
+  segmentsSince?: number;
   activeThreadId?: string | null;
   /** BB's projects in BB's own order. */
   projects: readonly { id: string; name: string; isPersonal?: boolean }[];
@@ -531,7 +539,7 @@ function groupStatus(view: BotView): ThreadStatus {
  */
 export function buildGroupedView(input: GroupedViewInput): GroupedView {
   const { prefs } = input;
-  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
+  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
   const agent = buildBotView({ ...base, threads: input.threads });
   const flat = flatThreads(agent);
   const live = flat.filter((item) => !item.completed);
