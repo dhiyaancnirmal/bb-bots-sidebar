@@ -1,0 +1,14 @@
+{
+  "name": "bb-plugin-botia",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "bb": ">=0.50", "bbPluginSdk": ">=0.6.157" },
+  "bb": {
+    "name": "BotIA",
+    "description": "BOT-IA throwaway prototype: three sidebar layouts for bots under projects, with synthetic data.",
+    "branding": { "icon": "ListTodo" },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  }
+}
