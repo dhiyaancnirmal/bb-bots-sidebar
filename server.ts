@@ -482,7 +482,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {

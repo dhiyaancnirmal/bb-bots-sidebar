@@ -58,7 +58,8 @@ it("Group by Project lists each project with its bots and chats together and no 
   expect(labels(slot)).toEqual(["storefront", "docs-site", "scratch-notes"]);
   expect(slot.getByRole("region", { name: "Needs you" })).toBeTruthy();
   const docs = slot.getByRole("region", { name: "docs-site" });
-  expect(within(docs).getByRole("button", { name: /^Orion/ })).toBeTruthy();
+  // Orion's conversation is its newest segment, in storefront; it shows there only.
+  expect(within(docs).queryByRole("button", { name: /^Orion/ })).toBeNull();
   expect(within(docs).getByRole("button", { name: /^Lyra/ })).toBeTruthy();
   expect(within(docs).getByRole("button", { name: /^Which license\?/ })).toBeTruthy();
   expect(within(slot.getByRole("region", { name: "storefront" })).getByRole("button", { name: /^Orion/ })).toBeTruthy();
@@ -89,7 +90,8 @@ it("Group by None is one flat list, newest first", async () => {
   await chooseView(slot, "None");
   const titles = Array.from(slot.container.querySelectorAll(".ob-thread-title")).map((node) => node.textContent);
   // The strip lists the waiting conversation first; the flat list follows in activity order.
-  expect(titles).toEqual(["Docs sidebar audit", "Redesign the cart drawer", "Docs sidebar audit", "Cut release 2.14", "Which license?", "Regex for slugs"]);
+  // "Docs sidebar audit" is an earlier segment of Orion's conversation: its question reaches the strip, not the list.
+  expect(titles).toEqual(["Docs sidebar audit", "Redesign the cart drawer", "Cut release 2.14", "Which license?", "Regex for slugs"]);
 });
 
 it("shows the Needs you strip above the Agent grouping while something waits, and the Show toggle turns it off", async () => {

@@ -62,10 +62,9 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const sameHarness = execution.providerId === context.execution.providerId;
-  const unchanged = execution.providerId === context.execution.providerId
-    && execution.model === context.execution.model
-    && execution.reasoningLevel === context.execution.reasoningLevel
-    && (execution.serviceTier ?? null) === (context.execution.serviceTier ?? null);
+  // In the same harness only the model and reasoning level change in place; BB's composer owns the service tier.
+  const unchanged = sameHarness && execution.model === context.execution.model && execution.reasoningLevel === context.execution.reasoningLevel;
+  const tierOnly = unchanged && (execution.serviceTier ?? null) !== (context.execution.serviceTier ?? null);
 
   async function submit() {
     if (submitting.current) return;
@@ -98,7 +97,7 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
         </div>
         <span className="obf-hint">{sameHarness ? "Nothing new is created; the next turn uses the new model." : "Earlier messages stay in view above the new thread, with a divider at the switch."}</span>
       </div>
-      {unchanged ? <p role="status" className="obf-hint">Choose another model, reasoning level or harness.</p> : null}
+      {unchanged ? <p role="status" className="obf-hint">{tierOnly ? "Change the service tier from the composer. Here, choose another model, reasoning level or harness." : "Choose another model, reasoning level or harness."}</p> : null}
       {error ? <p role="alert" className="obf-error">{error}</p> : null}
       {!context.canSwitch ? <p role="status" className="obf-hint">{switchBlockCopy(context.switchBlock)}</p> : null}
       <DialogFooter>

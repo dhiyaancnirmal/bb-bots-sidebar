@@ -120,7 +120,7 @@ describe("bot view", () => {
     expect(row.background.map((t) => t.id)).toEqual(["asks"]);
   });
 
-  it("uses the latest harness thread as the primary conversation for its chain", () => {
+  it("folds every segment into the newest, with or without a harness link", () => {
     const row = buildBotView({
       bots: [bot("bot", ["main", "final", "next", "side"])],
       threads: [
@@ -136,19 +136,22 @@ describe("bot view", () => {
       ],
     }).rows[0]!;
     expect(row.primary?.id).toBe("final");
-    expect(row.roots.map(({ id }) => id)).toEqual(["final", "side"]);
+    expect(row.roots.map(({ id }) => id)).toEqual(["final"]);
+    expect(row.total).toBe(1);
   });
 
-  it("hides completed threads except the one in view", () => {
+  it("keeps a completed conversation as the bot's one conversation, shown again while in view", () => {
     const completions = new Map([["done", Date.now() + 1000]]);
-    const args = { bots: [bot("a")], threads: [thread("done"), thread("open")], bindings: ["done", "open"].map((threadId) => ({ threadId, botId: "a" })), completions };
-    expect(buildBotView(args).rows[0]!.primary?.id).toBe("open");
-    const active = buildBotView({ ...args, activeThreadId: "done" }).rows[0]!;
-    expect(active.primary?.id).toBe("done");
-    expect(active.roots.map((t) => t.id)).toEqual(["done", "open"]);
+    const args = { bots: [bot("a")], threads: [thread("done", { createdAt: 3 }), thread("old")], bindings: ["done", "old"].map((threadId) => ({ threadId, botId: "a" })), completions };
+    const closed = buildBotView(args).rows[0]!;
+    expect(closed.primary?.id).toBe("done");
+    expect(closed.roots).toEqual([]);
+    const viewing = buildBotView({ ...args, activeThreadId: "done" }).rows[0]!;
+    expect(viewing.roots.map((t) => t.id)).toEqual(["done"]);
+    expect([...viewing.activePath]).toEqual(["done"]);
   });
 
-  it("lists every conversation of a bot as a tree and counts exactly the rows it can show", () => {
+  it("hangs the bot's own child threads under the conversation and counts only rows it can show", () => {
     const row = buildBotView({
       bots: [bot("a")],
       threads: [
@@ -160,43 +163,38 @@ describe("bot view", () => {
         thread("new-segment", { createdAt: 8 }),
       ],
       bindings: ["parent", "child", "grandchild", "newest", "old-segment", "new-segment"].map((threadId) => ({ threadId, botId: "a" })),
-      harnessLinks: [{ sourceThreadId: "old-segment", threadId: "new-segment", fromProviderId: "alpha", providerId: "beta", fromModel: "a", model: "b", switchedAt: 1 }],
     }).rows[0]!;
-    expect(row.roots.map((t) => t.id)).toEqual(["newest", "new-segment", "parent"]);
-    expect(row.children.get("parent")?.map((t) => t.id)).toEqual(["child"]);
+    expect(row.roots.map((t) => t.id)).toEqual(["newest"]);
+    expect(row.children.get("newest")?.map((t) => t.id)).toEqual(["child"]);
     expect(row.children.get("child")?.map((t) => t.id)).toEqual(["grandchild"]);
-    expect(row.rowCount).toBe(5);
+    expect(row.rowCount).toBe(3);
     expect(row.unread).toBe(2);
   });
 
-  it("keeps a child reachable when its parent is not one of the bot's conversations", () => {
+  it("treats a thread whose parent is not the bot's as a segment", () => {
     const row = buildBotView({
       bots: [bot("a")],
       threads: [thread("orphan", { parentThreadId: "gone" }), thread("other", { createdAt: 5 })],
       bindings: [{ threadId: "orphan", botId: "a" }, { threadId: "other", botId: "a" }],
     }).rows[0]!;
-    expect(row.roots.map((t) => t.id).sort()).toEqual(["orphan", "other"]);
+    expect(row.roots.map((t) => t.id)).toEqual(["other"]);
+    expect(row.children.size).toBe(0);
   });
 
-  it("puts completed conversations behind the completed reveal with their subtree, and keeps the viewed one's ancestors", () => {
+  it("shows a completed child of the conversation only while it or a descendant is in view", () => {
     const later = Date.now() + 1000;
     const base = {
       bots: [bot("a")],
       threads: [thread("done", { createdAt: 5 }), thread("done-child", { parentThreadId: "done", createdAt: 4 }), thread("open", { createdAt: 6 })],
       bindings: ["done", "done-child", "open"].map((threadId) => ({ threadId, botId: "a" })),
-      completions: new Map([["done", later], ["done-child", later]]),
+      completions: new Map([["done-child", later]]),
     };
     const closed = buildBotView(base).rows[0]!;
     expect(closed.roots.map((t) => t.id)).toEqual(["open"]);
-    expect(closed.completedRoots.map((t) => t.id)).toEqual(["done"]);
-    expect(closed.completedChildren.get("done")?.map((t) => t.id)).toEqual(["done-child"]);
-    expect(closed.rowCount).toBe(3);
+    expect(closed.children.get("open")).toBeUndefined();
     const viewing = buildBotView({ ...base, activeThreadId: "done-child" }).rows[0]!;
-    expect(viewing.roots.map((t) => t.id)).toEqual(["open", "done"]);
-    expect(viewing.children.get("done")?.map((t) => t.id)).toEqual(["done-child"]);
-    expect(viewing.completedRoots).toEqual([]);
-    expect([...viewing.completed].sort()).toEqual(["done", "done-child"]);
-    expect([...viewing.activePath].sort()).toEqual(["done", "done-child"]);
+    expect(viewing.children.get("open")?.map((t) => t.id)).toEqual(["done-child"]);
+    expect([...viewing.activePath].sort()).toEqual(["done-child", "open"]);
   });
 
   it("builds a recursive chat tree across projects and records the active ancestor path", () => {

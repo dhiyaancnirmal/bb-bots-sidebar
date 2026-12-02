@@ -24,11 +24,6 @@ export function conversationSegments<T extends SegmentThread>(threads: readonly 
   return threads.filter((thread) => isSegment(thread, ownerOf, botId)).sort(bySegmentOrder);
 }
 
-/** The conversation's live segment: the newest one. */
-export function newestSegment<T extends SegmentThread>(threads: readonly T[], ownerOf: (threadId: string) => string | null | undefined, botId: string): T | null {
-  return conversationSegments(threads, ownerOf, botId).at(-1) ?? null;
-}
-
 export type SegmentDivider = {
   /** "switch": the plugin's harness switch; "continued": any other boundary (a BB handoff, or an older conversation). */
   kind: "switch" | "continued";

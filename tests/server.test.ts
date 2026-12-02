@@ -463,42 +463,62 @@ describe("manual harness switching", () => {
   it.each([
     ["model", { providerId: "pi", model: "pi-mini", reasoningLevel: "medium", serviceTier: "standard" }],
     ["reasoning level", { providerId: "pi", model: "source-model", reasoningLevel: "high", serviceTier: "standard" }],
-    ["service tier", { providerId: "pi", model: "source-model", reasoningLevel: "medium", serviceTier: "priority" }],
-  ])("treats a same-provider %s change as a real switch", async (_label, execution) => {
-    const host = await setup();
-    const { bot, source } = await switchable(host);
-    const result = await host.harness.behavior.callRpc("harness_switch", { sourceThreadId: source.id, execution }) as { threadId: string };
-    const link = host.store.harnessLink(source.id, "next");
-    expect(link).toMatchObject({ sourceThreadId: source.id, threadId: result.threadId, fromProviderId: "pi", providerId: "pi", fromModel: "source-model", model: execution.model, reason: "manual" });
-    expect(host.store.owner(result.threadId)).toBe(bot.id);
-    const spawn = host.spawnInputs.find((entry) => entry.threadId === result.threadId);
-    expect(spawn).toMatchObject({ providerId: "pi", model: execution.model, reasoningLevel: execution.reasoningLevel, serviceTier: execution.serviceTier });
-  });
-
-  it("rejects a fully identical execution without spawning or leaking a start token", async () => {
+  ])("changes a same-provider %s in place, with no new thread or link", async (_label, execution) => {
     const host = await setup();
     const { source } = await switchable(host);
-    await expect(host.harness.behavior.callRpc("harness_switch", {
-      sourceThreadId: source.id,
-      execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium", serviceTier: "standard" },
-    })).rejects.toThrow(/different harness/);
+    const result = await host.harness.behavior.callRpc("harness_switch", { sourceThreadId: source.id, execution });
+    expect(result).toEqual({ threadId: source.id, inPlace: true });
+    expect(host.updates).toEqual([{ threadId: source.id, model: execution.model, reasoningLevel: execution.reasoningLevel }]);
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
     expect(host.store.harnessLink(source.id, "next")).toBeNull();
     expect((host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count).toBe(0);
   });
 
-  it("treats absent service tiers as equal when both sides omit them", async () => {
+  it("leaves a same-provider service tier change to BB's composer", async () => {
     const host = await setup();
-    const { source } = await switchable(host, { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium" });
+    const { source } = await switchable(host);
     await expect(host.harness.behavior.callRpc("harness_switch", {
       sourceThreadId: source.id,
-      execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium" },
-    })).rejects.toThrow(/different harness/);
-    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
-    const changed = await host.harness.behavior.callRpc("harness_switch", {
-      sourceThreadId: source.id,
       execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium", serviceTier: "priority" },
-    }) as { threadId: string };
-    expect(host.store.harnessLink(source.id, "next")?.threadId).toBe(changed.threadId);
+    })).rejects.toThrow(/service tier from the composer/);
+    expect(host.updates).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+  });
+
+  it.each([
+    ["with service tiers", { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" }, { serviceTier: "standard" }],
+    ["when both sides omit the service tier", { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium" }, {}],
+  ])("rejects a fully identical execution %s without spawning or leaking a start token", async (_label, current, tier) => {
+    const host = await setup();
+    const { source } = await switchable(host, current);
+    await expect(host.harness.behavior.callRpc("harness_switch", {
+      sourceThreadId: source.id,
+      execution: { providerId: "pi", model: "source-model", reasoningLevel: "medium", ...tier },
+    })).rejects.toThrow(/Choose another model, reasoning level or harness/);
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+    expect(host.updates).toEqual([]);
+    expect(host.store.harnessLink(source.id, "next")).toBeNull();
+    expect((host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count).toBe(0);
+  });
+
+  it("starts a new segment for another harness, and the new thread shows the old one above its first message", async () => {
+    const host = await setup();
+    const { bot, source } = await switchable(host);
+    const execution = { providerId: "codex", model: "codex-model", reasoningLevel: "medium" };
+    const result = await host.harness.behavior.callRpc("harness_switch", { sourceThreadId: source.id, execution }) as { threadId: string; inPlace?: boolean };
+    expect(result.inPlace).toBeUndefined();
+    expect(result.threadId).not.toBe(source.id);
+    expect(host.store.owner(result.threadId)).toBe(bot.id);
+    expect(host.store.harnessLink(source.id, "next")).toMatchObject({ sourceThreadId: source.id, threadId: result.threadId, fromProviderId: "pi", providerId: "codex", reason: "manual" });
+    expect(host.spawnInputs.find((entry) => entry.threadId === result.threadId)).toMatchObject({ providerId: "codex", model: "codex-model" });
+    host.threads.set(result.threadId, { ...host.threads.get(result.threadId)!, createdAt: host.threads.get(source.id)!.createdAt + 1 });
+    host.timelines.set(result.threadId, [{ id: "first", kind: "conversation", role: "user", text: `Continue from @thread:${source.id}`, createdAt: 2, messageSeq: 1 }]);
+    const segments = await host.harness.behavior.callRpc("conversation_segments", { threadId: result.threadId });
+    expect(segments).toEqual({
+      botId: bot.id, anchorMessageId: "first", newestThreadId: result.threadId,
+      earlier: [{ threadId: source.id, title: "Source thread", divider: { kind: "switch", label: "Pi → Codex · handoff", reason: "manual", at: expect.any(Number) } }],
+    });
+    const older = await host.harness.behavior.callRpc("conversation_segments", { threadId: source.id });
+    expect(older).toMatchObject({ earlier: [], anchorMessageId: null, newestThreadId: result.threadId });
   });
 });

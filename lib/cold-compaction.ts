@@ -33,7 +33,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * Answers the dispatch hook for a bot's conversation. Fail-open: any read that fails
  * or is slow means "proceed", and one dispatch waits at most COMPACT_WAIT_MS.
  */
-export function createColdCompaction(bb: Pick<BbPluginApi, "sdk" | "log">, now: () => number = Date.now) {
+export function createColdCompaction(bb: Pick<BbPluginApi, "sdk" | "log">, now: () => number = () => Date.now()) {
   /** threadId → when compaction started, while the next turn waits for it. */
   const compacting = new Map<string, number>();
   /** threadId → last attempt, so a thread that does not shrink is not compacted on every turn. */
@@ -71,7 +71,5 @@ export function createColdCompaction(bb: Pick<BbPluginApi, "sdk" | "log">, now: 
       const thousands = Math.round((usedTokens ?? 0) / 1000);
       return { action: "wait", reason: `Compacting this conversation first: it holds about ${thousands}k tokens and its cache has gone cold.`, sendAt: at + RECHECK_MS };
     },
-    /** Compaction runs its own dispatch; it must never wait on itself. */
-    isCompacting(threadId: string) { return compacting.has(threadId); },
   };
 }

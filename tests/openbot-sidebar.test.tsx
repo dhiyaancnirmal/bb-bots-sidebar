@@ -96,40 +96,36 @@ it("opens the first-message composer for a bot with no conversation instead of a
   expect(slot.queryByRole("button", { name: /Empty’s conversations/ })).toBeNull();
 });
 
-it("keeps bots collapsed by default and shows a chevron for every bot that has conversations", async () => {
+it("keeps bots collapsed by default and shows a chevron only for a bot with threads under its conversation", async () => {
   const { slot } = await mount();
-  const toggle = slot.getByRole("button", { name: "Show Orion’s conversations" });
+  const toggle = slot.getByRole("button", { name: "Show Orion’s threads" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(slot.getByRole("button", { name: "Show Lyra’s conversations" })).toBeTruthy();
-  expect(slot.queryByText("Tidy the settings page")).toBeNull();
-  expect(slot.queryByText("Plan the empty state")).toBeNull();
+  expect(slot.getByRole("button", { name: "Show Lyra’s threads" })).toBeTruthy();
+  expect(slot.queryByText("Fork the plan")).toBeNull();
   expect(slot.queryByText("Release worker")).toBeNull();
   const row = slot.getByRole("button", { name: /^Orion, Frontend designer/ });
   expect(row.parentElement?.classList.contains("agent-row-top")).toBe(true);
   expect(toggle.parentElement).toBe(row.parentElement);
   expect(toggle.classList.contains("agent-row-toggle")).toBe(true);
-  expect(toggle.classList.contains("agent-row-new")).toBe(false);
+  cleanup();
+  const single = await mount({ threads: [thread("solo", 10, { title: "Only conversation" })], bindings: [{ botId: "orion", threadId: "solo" }], bots: [orion] });
+  expect(single.slot.queryByRole("button", { name: "Show Orion’s threads" })).toBeNull();
 });
 
-it("expands every conversation of a bot as a tree from the explicit chevron, children closed", async () => {
+it("expands the threads under a bot's one conversation, never its earlier segments", async () => {
   const { slot } = await mount();
   const before = slot.inspection.navigateCalls.length;
-  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
+  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s threads" }));
   expect(slot.inspection.navigateCalls).toHaveLength(before);
-  expect(slot.getByRole("button", { name: "Hide Orion’s conversations" }).getAttribute("aria-expanded")).toBe("true");
-  const list = slot.getByRole("list", { name: "Orion’s conversations" });
-  expect(within(list).getByRole("button", { name: /^Plan the empty state/ })).toBeTruthy();
-  expect(within(list).getByRole("button", { name: /^Tidy the settings page/ })).toBeTruthy();
-  expect(within(list).queryByText("Fork the plan")).toBeNull();
-  const disclosure = within(list).getByRole("button", { name: /^Show 1 child conversation for Plan the empty state/ });
-  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
-  expect(list.querySelectorAll(".ob-thread-disclosure-slot")).toHaveLength(1);
-  fireEvent.click(disclosure);
-  expect(within(list).getByRole("button", { name: /^Fork the plan/ })).toBeTruthy();
-  fireEvent.click(within(list).getByRole("button", { name: /^Tidy the settings page/ }));
-  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o2" });
-  fireEvent.click(slot.getByRole("button", { name: "Hide Orion’s conversations" }));
-  expect(slot.queryByText("Tidy the settings page")).toBeNull();
+  expect(slot.getByRole("button", { name: "Hide Orion’s threads" }).getAttribute("aria-expanded")).toBe("true");
+  const list = slot.getByRole("list", { name: "Threads under Orion" });
+  // o2 is an earlier segment of o1: it shows above o1's first message, not as a row.
+  expect(within(list).queryByText("Tidy the settings page")).toBeNull();
+  expect(within(list).queryByText("Plan the empty state")).toBeNull();
+  fireEvent.click(within(list).getByRole("button", { name: /^Fork the plan/ }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o1-child" });
+  fireEvent.click(slot.getByRole("button", { name: "Hide Orion’s threads" }));
+  expect(slot.queryByText("Fork the plan")).toBeNull();
 });
 
 it("shows a bot's subagents only as background activity on its row, and opens them from the expanded list", async () => {
@@ -137,13 +133,12 @@ it("shows a bot's subagents only as background activity on its row, and opens th
   const calls: unknown[] = [];
   const { slot } = await mount({ threads: working, rpc: { subagent_visibility_set: (raw) => { calls.push(rpcContract.subagent_visibility_set.input.parse(raw)); return { ok: true }; } } });
   const lyraRow = slot.getByRole("button", { name: /^Lyra, Release manager/ });
-  expect(lyraRow.textContent).toContain("1 background thread");
-  // Not a chat, and not one of Lyra's conversations.
+  expect(lyraRow.textContent).toContain("1 running in background");
+  // Not a chat, and not one of Lyra's threads.
   expect(slot.queryByText("Release worker")).toBeNull();
-  fireEvent.click(slot.getByRole("button", { name: "Show Lyra’s conversations" }));
-  const list = slot.getByRole("list", { name: "Lyra’s conversations" });
+  fireEvent.click(slot.getByRole("button", { name: "Show Lyra’s threads" }));
+  const list = slot.getByRole("list", { name: "Threads under Lyra" });
   expect(within(list).queryByRole("button", { name: /Release worker/ })).toBeNull();
-  expect(within(list).queryByRole("button", { name: /child conversation/ })).toBeNull();
   fireEvent.click(within(list).getByRole("button", { name: "1 background thread" }));
   const worker = within(list).getByRole("button", { name: /Release worker/ });
   fireEvent.contextMenu(worker);
@@ -153,12 +148,11 @@ it("shows a bot's subagents only as background activity on its row, and opens th
   expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "l1-child" });
 });
 
-it("nests a subagent shown in the sidebar under its parent as a plain thread that can be hidden again", async () => {
+it("lists a subagent shown in the sidebar under the conversation as a plain thread that can be hidden again", async () => {
   const { slot } = await mount({ visibleSubagentIds: ["l1-child"], activeThreadId: "l1-child" });
-  fireEvent.click(slot.getByRole("button", { name: "Show Lyra’s conversations" }));
-  const list = slot.getByRole("list", { name: "Lyra’s conversations" });
+  fireEvent.click(slot.getByRole("button", { name: "Show Lyra’s threads" }));
+  const list = slot.getByRole("list", { name: "Threads under Lyra" });
   const worker = within(list).getByRole("button", { name: /^Release worker/ });
-  expect(worker.closest(".ob-thread-children")).toBeTruthy();
   expect(within(list).queryByRole("button", { name: /background thread/ })).toBeNull();
   fireEvent.contextMenu(worker);
   expect(await slot.findByRole("menuitem", { name: "Hide from sidebar" })).toBeTruthy();
@@ -167,50 +161,31 @@ it("nests a subagent shown in the sidebar under its parent as a plain thread tha
   expect(slot.getByRole("button", { name: /^Lyra, Release manager/ }).getAttribute("aria-pressed")).toBe("true");
 });
 
-it("offers Reopen, not Complete, for a completed conversation that stays listed because it is viewed", async () => {
+it("offers Reopen, not Complete, for a completed thread under the conversation that stays listed because it is viewed", async () => {
   const calls: unknown[] = [];
-  const mounted = await mountWithCompletions([{ threadId: "o2", completedAt: Date.now() + 1000 }], calls, "o2");
-  fireEvent.click(mounted.getByRole("button", { name: "Show Orion’s conversations" }));
-  const list = mounted.getByRole("list", { name: "Orion’s conversations" });
-  expect(within(list).queryByRole("button", { name: /completed$/ })).toBeNull();
-  fireEvent.contextMenu(within(list).getByRole("button", { name: /^Tidy the settings page/ }));
-  expect(await mounted.findByRole("menuitem", { name: "Reopen" })).toBeTruthy();
+  const mounted = await mountWithCompletions([{ threadId: "o1-child", completedAt: Date.now() + 1000 }], calls, "o1-child");
+  fireEvent.click(mounted.getByRole("button", { name: "Show Orion’s threads" }));
+  const list = mounted.getByRole("list", { name: "Threads under Orion" });
+  fireEvent.contextMenu(within(list).getByRole("button", { name: /^Fork the plan/ }));
+  fireEvent.click(await mounted.findByRole("menuitem", { name: "Reopen" }));
   expect(mounted.queryByRole("menuitem", { name: "Complete" })).toBeNull();
+  await waitFor(() => expect(calls).toEqual([{ threadId: "o1-child", completed: false }]));
 });
 
-it("reveals nested conversations of a deep tree and the viewed one's ancestors", async () => {
+it("reveals nested threads of a deep tree and the viewed one's ancestors", async () => {
   const nested = [...rows, thread("o1-grand", 240, { title: "Fix the retry case", parentThreadId: "o1-child" })];
   const { slot } = await mount({ threads: nested, activeThreadId: "o1-grand" });
-  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s conversations" }));
-  const list = slot.getByRole("list", { name: "Orion’s conversations" });
+  fireEvent.click(slot.getByRole("button", { name: "Show Orion’s threads" }));
+  const list = slot.getByRole("list", { name: "Threads under Orion" });
   expect(within(list).getByRole("button", { name: /^Fork the plan/ })).toBeTruthy();
   expect(within(list).getByRole("button", { name: /^Fix the retry case/ }).getAttribute("aria-current")).toBe("page");
 });
 
-it("keeps completed conversations behind an N completed toggle with Complete and Reopen actions", async () => {
-  const completions = [{ threadId: "o2", completedAt: Date.now() + 1000 }];
-  const calls: unknown[] = [];
-  const mounted = await mountWithCompletions(completions, calls);
-  fireEvent.click(mounted.getByRole("button", { name: "Show Orion’s conversations" }));
-  const list = mounted.getByRole("list", { name: "Orion’s conversations" });
-  expect(within(list).queryByText("Tidy the settings page")).toBeNull();
-  const toggle = within(list).getByRole("button", { name: "1 completed" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(toggle);
-  const done = within(list).getByRole("button", { name: /^Tidy the settings page/ });
-  fireEvent.contextMenu(done);
-  fireEvent.click(await mounted.findByRole("menuitem", { name: "Reopen" }));
-  await waitFor(() => expect(calls).toEqual([{ threadId: "o2", completed: false }]));
-  fireEvent.contextMenu(within(list).getByRole("button", { name: /^Plan the empty state/ }));
-  fireEvent.click(await mounted.findByRole("menuitem", { name: "Complete" }));
-  await waitFor(() => expect(calls.at(-1)).toEqual({ threadId: "o1", completed: true }));
-});
-
-it("does not auto-expand for an active or working secondary conversation", async () => {
-  const working = rows.map((item) => item.id === "o2" ? { ...item, indicator: "runtime" as const } : item);
-  const { slot } = await mount({ activeThreadId: "o2", threads: working });
-  expect(slot.getByRole("button", { name: "Show Orion’s conversations" }).getAttribute("aria-expanded")).toBe("false");
-  expect(slot.queryByText("Tidy the settings page")).toBeNull();
+it("does not auto-expand for an active or working thread under the conversation", async () => {
+  const working = rows.map((item) => item.id === "o1-child" ? { ...item, indicator: "runtime" as const } : item);
+  const { slot } = await mount({ activeThreadId: "o1-child", threads: working });
+  expect(slot.getByRole("button", { name: "Show Orion’s threads" }).getAttribute("aria-expanded")).toBe("false");
+  expect(slot.queryByText("Fork the plan")).toBeNull();
 });
 
 it("opens a bot's primary thread from its row and a chat from its own row", async () => {
@@ -232,12 +207,11 @@ it("keeps generated thread titles out of bot subtitles and uses owned project na
   expect(lyraPreview?.textContent).not.toBe("Draft release notes");
 });
 
-it("keeps New conversation in the bot context menu", async () => {
+it("has no New conversation in the bot context menu: a bot has one conversation", async () => {
   const { slot } = await mount();
   fireEvent.contextMenu(slot.getByText("Orion"));
-  fireEvent.click(await slot.findByRole("menuitem", { name: "New conversation…" }));
-  await slot.findByRole("dialog", { name: /New conversation/ });
-  expect(slot.inspection.rpcCalls.some((call) => call.method === "bot_prepare")).toBe(true);
+  await slot.findByRole("menuitem", { name: "Edit bot…" });
+  expect(slot.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit bot…", "Add / manage projects…", "Delete bot…"]);
 });
 
 it("opens the first-message composer immediately after creating a bot", async () => {
@@ -318,7 +292,7 @@ it("offers Edit bot from the row's context menu without changing anything", asyn
   fireEvent.contextMenu(slot.getByText("Orion"));
   fireEvent.click(await slot.findByRole("menuitem", { name: "Edit bot…" }));
   await slot.findByRole("dialog", { name: "Edit bot" });
-  expect(slot.inspection.rpcCalls.every((call) => ["bots_list", "bot_prepare", "workflow_runs"].includes(call.method))).toBe(true);
+  expect(slot.inspection.rpcCalls.every((call) => ["bots_list", "bot_prepare", "workflow_runs", "thread_last_messages"].includes(call.method))).toBe(true);
 });
 
 const media = (matches: boolean) => vi.stubGlobal("matchMedia", (query: string) => ({ matches, media: query, addEventListener() {}, removeEventListener() {} }));

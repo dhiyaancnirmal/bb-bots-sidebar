@@ -60,11 +60,11 @@ describe("automatic completion", () => {
     expect(await completions()).toEqual(["child", ids[0]].sort());
   });
 
-  it("skips a completed first conversation when choosing the bot's default recipient", async () => {
+  it("keeps the newest segment as the bot's default recipient, completed or not", async () => {
     const { host, bot, ids, main } = await setup();
     await host.harness.behavior.callRpc("conversation_complete", { threadId: main, completed: true });
     const listed = await host.harness.behavior.runCli(["list", "--json"]);
     const entry = (JSON.parse(listed.stdout) as { bots: { id: string; mainThreadId: string | null }[] }).bots.find((row) => row.id === bot.id);
-    expect(entry?.mainThreadId).toBe(ids[1]);
+    expect(entry?.mainThreadId).toBe(main);
   });
 });

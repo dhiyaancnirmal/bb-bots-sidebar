@@ -533,9 +533,12 @@ export function buildGroupedView(input: GroupedViewInput): GroupedView {
   const agent = buildBotView({ ...base, threads: input.threads });
   const flat = flatThreads(agent);
   const live = flat.filter((item) => !item.completed);
-  // A hidden subagent stays out of every list, but a question or failure still reaches Needs you.
+  // A hidden subagent or an earlier segment stays out of every list, but a question or failure still reaches Needs you.
   const listed = new Set(live.map((item) => item.thread.id));
-  const hiddenAsking = agent.rows.flatMap((row) => row.background).filter((thread) => !listed.has(thread.id)).map((thread) => flatItem(thread, null, false));
+  const hiddenAsking = agent.rows.flatMap((row) => [
+    ...row.all.filter((thread) => !listed.has(thread.id) && !row.completed.has(thread.id)).map((thread) => flatItem(thread, row.bot, false)),
+    ...row.background.filter((thread) => !listed.has(thread.id)).map((thread) => flatItem(thread, null, false)),
+  ]);
   const needsYou = prefs.showNeedsYou && prefs.groupBy !== "status"
     ? [...live, ...hiddenAsking].filter((item) => item.status === "waiting" || item.status === "error").sort((a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b))
     : [];

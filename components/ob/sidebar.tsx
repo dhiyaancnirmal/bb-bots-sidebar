@@ -20,7 +20,6 @@ import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
 import { AssignConversationDialog } from "../assign-conversation-dialog";
 import { DeleteBotDialog } from "../delete-bot-dialog";
-import { worktreeLaunchEnvironment, projectLaunchEnvironment } from "../../lib/worktree-launch";
 import { ProjectCreateDialog } from "../project-create-dialog";
 import { ChevronDown, Plus } from "./icons";
 import { ThreadMenu } from "./thread-menu";
@@ -61,14 +60,6 @@ function CardThreadRow({ thread, current, onOpen, items }: { thread: PluginSideb
   </li>;
 }
 
-/** Why "in project" and "in worktree" have nothing to start from. */
-export function noOwnedProjectCopy(bot: Pick<BotMetadata, "name" | "linkedProjectIds">) {
-  return bot.linkedProjectIds.length
-    ? `${bot.name} is only a member of its projects. Make it the owner of a project (Edit bot → Projects), or start a personal conversation.`
-    : `${bot.name} has no project yet. Link a work project and make it the owner (Edit bot → Projects), or start a personal conversation.`;
-}
-
-type NewKind = "default" | "project" | "worktree";
 function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipKey, visibleSubagents, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility }: {
   row: BotViewRow; subtitle: string; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string;
   visibleSubagents: ReadonlySet<string>;
@@ -293,17 +284,10 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const idlePrimaries = useMemo(() => grouped.agent.rows.flatMap((row) => row.primary && row.status !== "working" ? [row.primary] : []), [grouped]);
   const lastMessages = useLastMessages(idlePrimaries);
   const start = useStartConversation(data, primaryOf);
-  const newConversation = async (bot: BotMetadata, kind: NewKind = "default") => {
+  // Only a bot with no conversation yet starts one; after that the bot has its one conversation.
+  const newConversation = async (bot: BotMetadata) => {
     setActionError(null);
-    try {
-      const target = await start.prepare(bot);
-      if (kind === "default") { setConversation(target); return; }
-      // A bot with no owned project has only its personal home: nothing to branch from.
-      if (target.kind === "bot") throw new Error(noOwnedProjectCopy(target.bot));
-      setConversation(kind === "worktree"
-        ? { ...target, kind, environment: worktreeLaunchEnvironment(target.bot.hostId) }
-        : { ...target, kind, environment: projectLaunchEnvironment(target.bot.hostId) });
-    } catch (cause) { reportError(cause); }
+    try { setConversation(await start.prepare(bot)); } catch (cause) { reportError(cause); }
   };
   const editor = useBotEditor(data, { onError: reportError, onCreated: (created) => { void newConversation(created); } });
 
