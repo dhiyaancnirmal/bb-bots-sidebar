@@ -26,6 +26,7 @@ The root AGENTS.md is Tobi's development guide. Its data and state contract stil
 - docs/plan/plan.md: the phases and spikes.
 - docs/plan/openbot-design.md: OpenBot's design system, covering tokens, motion, surface anatomy and a Kobalte-to-shadcn map. OpenBot's components are shadcn-shaped, so porting them to BB's kit is close to mechanical.
 - OpenBot source: github.com/nightly-labs/openbot.
+- yoji.sh (github.com/firecrawl/yoji, Apache-2.0) is Dhiyaan's quality bar for interaction, density, keyboard-first navigation and motion: `docs/design/yoji-design-extract.md` (tokens, sidebar anatomy, row metrics, shortcut hints, decision cards, springs, each cited to source). Borrow its patterns and measurements; don't copy its branding or pink accent.
 - The reference frames (BOT-7) are the acceptance test for "looks the same". Dhiyaan makes them with one visual worker.
 
 ## Safety
