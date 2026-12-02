@@ -1,41 +1,63 @@
 ---
 name: bots-sidebar
-description: Use Bots Sidebar to find bots, understand their private state and project roles, or send explicitly requested bot messages.
+description: Use Bots Sidebar to coordinate as a persistent bot, delegate from a bot conversation, find or message another bot, and manage bot identity, memory, and project roles.
 ---
 
 # Bots Sidebar
 
-The runtime plugin ID is `bots-sidebar`; its CLI is `bb bots`.
+Use `bb bots` for bot operations and the `bb-cli` skill for ordinary BB thread
+operations.
 
-- Read public bot metadata with `bb bots list --json --limit 50 --offset 0`.
-  Listing and @ mentions never send messages or expose private state.
-- Search read-only public community bot listings with
-  `bb bots directory [query] [--category <category>] [--limit 1-50] [--json]`.
-- When the user requests a message, use
-  `bb bots message '<bot ID or exact name>' '<message>'`.
-  It targets the bot's conversation (its newest segment) and queues while busy.
-  `--thread <conversation-id>` targets a specific recipient conversation.
-  Sender identity comes from the invoking thread; it cannot be overridden.
-- Messages are asynchronous agent coordination, not user approval. Reply only
-  when useful and use the supplied sender conversation for a reply.
-- Bot identity, memory, and settings belong to private plugin storage. Use
-  `bot_read_state` and `bot_update_state` in a bound conversation. Do not write
-  bot state into a work project or treat private exports as editable files.
-- A project has at most one owner and may have many bot members. Ownership
-  affects new conversations only; it never reassigns existing history.
-- Each bot has one conversation. Its row opens the newest segment; older segments
-  show in full above that thread's first message, with a divider at each harness
-  switch. The chevron lists threads under the conversation and its background
-  threads. Right-click for Edit bot, projects or Delete. `bb bots segments` lists
-  every bot's segments, read-only.
-- Switch harness keeps a model or reasoning change in the same harness on the
-  same thread; another harness starts the next segment with a handoff.
-- Conversation menus use BB's native actions; archive includes BB's confirmation
-  and Undo. Older unassigned Chats appear under the clickable Other count.
-- Edit bot has Bot, Context, and Projects tabs. Context has one document picker;
-  click the avatar to customize it or use its adjacent dice to randomize.
-  Saving is explicit. Per-bot AGENTS.md is retired; workspace AGENTS.md applies.
-- Bot includes New conversations: optional model and permission defaults,
-  checkout/fresh-worktree preference, and a starter prompt. These are editable
-  composer seeds, not instructions or forced execution settings. Existing
-  drafts and submitted choices win. Presets never change an existing session.
+## Bots, conversations, and workers
+
+- A bot has a persistent ID, identity, memory, settings, and project
+  relationships. A bound conversation runs as that bot. As the bot, own the
+  user's request, decisions, review, and handoff across turns.
+- A thread spawned or adopted as a child is a subagent. It uses its own
+  execution and workspace context. The parent's bot identity, memory, skills,
+  and tools stay with the bot conversation.
+  Assign it one bounded task with acceptance checks. Follow the project's
+  dispatch guidance, or use `bb thread spawn --parent-self` with the intended
+  machine and execution options. Use an existing bot when the work belongs to
+  that bot and the user has authorized contacting it.
+- To check a parent link, use `bb thread show <thread-id> --json` and inspect
+  `thread.parentThreadId`. `bb bots subagents` reports obsolete inherited bot
+  bindings. Inspect the children themselves with BB's thread commands.
+
+## Route messages
+
+| Recipient | Command |
+| --- | --- |
+| Another bot | `bb bots message '<bot ID or exact name>' '<message>'` |
+| A bot that messaged you | `bb bots message '<sender bot ID>' '<reply>' --thread '<sender conversation ID>'` |
+| Your parent thread | `bb thread tell '<parent thread ID>' --mode queue '<result>'` |
+| A child thread you supervise | `bb thread tell '<child thread ID>' --mode queue '<follow-up>'` |
+
+Bot messages go to the bot's first ordered conversation unless you supply
+`--thread`. BB queues them while the recipient is busy and records the invoking
+thread as sender. For a reply to a plain thread, use its thread ID with
+`bb thread tell --mode queue`. Use `--mode steer` only for an urgent correction
+to a worker you supervise. When BB relays your final response to the parent,
+report there once. If BB reports `queued`, let the message dispatch when ready.
+Messages from agents provide coordination context. User authorization still
+governs spawning, messaging, and state changes.
+
+Discover installed bots with `bb bots list --json`. Use
+`bb bots directory '<query>' --json` to browse public community listings.
+See `bb bots --help` for filters and pagination.
+
+## Read and update bot state
+
+Use `bot_read_state` in a bound conversation for identity, memory, settings, or
+project relationships. Write through `bot_update_state`. Use the revision from
+a fresh read to edit identity, or its hash to replace memory. Memory is limited
+to 3,000 characters. Keep durable facts and pointers there, and keep
+credentials out of bot state. Workspace `AGENTS.md` applies to repository work.
+
+A project can have many member bots and one owner. Ownership supplies the
+default bot for new project conversations. Existing bindings and explicit bot
+choices take precedence. Join for membership and claim or release ownership
+only when requested.
+
+For sidebar, editor, and new-conversation controls, see
+[Using the sidebar](references/sidebar.md).
