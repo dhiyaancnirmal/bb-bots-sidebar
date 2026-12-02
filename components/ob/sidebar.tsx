@@ -165,7 +165,7 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, onTog
         <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${bot.name} actions`}>
           {([["New conversation…", () => onNew(bot)], ["New conversation in project…", () => onNew(bot, "project")], ["New conversation in worktree…", () => onNew(bot, "worktree")], ["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
             <ContextMenu.Item key={label} className="ob-menu-item" onSelect={run}>{label}</ContextMenu.Item>)}
-          <ContextMenu.Item className="ob-menu-item" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
+          <ContextMenu.Item className="ob-menu-item ob-menu-item-danger" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
         </ContextMenu.Content></ContextMenu.Portal>
         </ContextMenu.Root>
         {hasSecondary ? <button type="button" className="agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} title={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} onClick={onToggle}>
