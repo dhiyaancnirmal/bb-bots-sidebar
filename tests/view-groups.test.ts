@@ -6,7 +6,7 @@ import { applyOrder, buildGroupedView, DEFAULT_VIEW_PREFS, flipDeltas, orderGrou
 function thread(id: string, patch: Partial<PluginSidebarThread> = {}): PluginSidebarThread {
   return {
     id, projectId: "storefront", title: id, titleFallback: null, displayTitle: id, parentThreadId: null, createdAt: 1, updatedAt: 1,
-    latestAttentionAt: 0, isArchived: false, isHidden: false, isUnread: false, isPinned: false, pinnedAt: null, pinSortKey: null, hasPendingInteraction: false,
+    latestAttentionAt: patch.latestAttentionAt ?? patch.updatedAt ?? 0, isArchived: false, isHidden: false, isUnread: false, isPinned: false, pinnedAt: null, pinSortKey: null, hasPendingInteraction: false,
     indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
     host: { id: "mac", name: "studio-mac" },
     ...patch,
@@ -184,14 +184,14 @@ describe("ordering", () => {
   it("puts the newest activity first in a group, and the group first among groups", () => {
     const view = build("project", { ...seat, threads });
     expect(keys(settle(view).view)).toEqual(["project:storefront", "project:docs", "project:personal"]);
-    const later = build("project", { ...seat, threads: threads.map((t) => t.id === "doc-chat" ? { ...t, updatedAt: 500 } : t) });
+    const later = build("project", { ...seat, threads: threads.map((t) => t.id === "doc-chat" ? { ...t, latestAttentionAt: 500 } : t) });
     const sorted = settle(later).view;
     expect(keys(sorted)[0]).toBe("project:docs");
     expect(ids(sorted.groups[0]!)[0]).toBe("chat:doc-chat");
   });
 
   it("keeps the source order under Manual", () => {
-    const later = build("project", { ...seat, threads: threads.map((t) => t.id === "doc-chat" ? { ...t, updatedAt: 500 } : t) });
+    const later = build("project", { ...seat, threads: threads.map((t) => t.id === "doc-chat" ? { ...t, latestAttentionAt: 500 } : t) });
     const sorted = settle(later, "manual").view;
     expect(keys(sorted)).toEqual(["project:storefront", "project:docs", "project:personal"]);
     expect(ids(sorted.groups[1]!)).toEqual(["bot:orion", "bot:lyra", "chat:doc-chat"]);
@@ -199,7 +199,7 @@ describe("ordering", () => {
 
   it("holds the previous order while frozen, yet shows live status", () => {
     const first = settle(build("project", { ...seat, threads }));
-    const later = build("project", { ...seat, threads: threads.map((t) => t.id === "doc-chat" ? { ...t, updatedAt: 500, indicator: "runtime" as const } : t) });
+    const later = build("project", { ...seat, threads: threads.map((t) => t.id === "doc-chat" ? { ...t, latestAttentionAt: 500, indicator: "runtime" as const } : t) });
     const held = settle(later, "recent", first.snapshot).view;
     expect(keys(held)).toEqual(keys(first.view));
     expect(ids(held.groups[1]!)).toEqual(ids(first.view.groups[1]!));
@@ -231,6 +231,21 @@ describe("ordering", () => {
     const link = [{ threadId: "ta", botId: "a" }, { threadId: "tb", botId: "b" }];
     expect(settle(build("agent", { bots: own, bindings: link, threads: pair(1) })).view.agent.rows.map((row) => row.bot.id)).toEqual(["b", "a"]);
     expect(settle(build("agent", { bots: own, bindings: link, threads: pair(9) })).view.agent.rows.map((row) => row.bot.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("what counts as activity", () => {
+  it("is when a conversation finished, failed or asked, so viewing one never lifts it", () => {
+    const own = [bot("a"), bot("b")];
+    const link = [{ threadId: "ta", botId: "a" }, { threadId: "tb", botId: "b" }];
+    // `ta` was only viewed: updatedAt is newest, attention is old. `tb` finished more recently.
+    const view = build("agent", { bots: own, bindings: link, threads: [thread("ta", { updatedAt: 900, latestAttentionAt: 10 }), thread("tb", { updatedAt: 50, latestAttentionAt: 50 })] });
+    expect(orderGroupedView(view, "recent", null).view.agent.rows.map((row) => row.bot.id)).toEqual(["b", "a"]);
+  });
+
+  it("counts a conversation that has not settled yet from its creation", () => {
+    const view = build("none", { threads: [thread("old", { updatedAt: 5, latestAttentionAt: 5, createdAt: 5 }), thread("new", { updatedAt: 6, latestAttentionAt: 0, createdAt: 40 })] });
+    expect(orderGroupedView(view, "recent", null).view.groups[0]!.items.map((item) => item.key)).toEqual(["thread:new", "thread:old"]);
   });
 });
 

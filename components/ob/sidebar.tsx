@@ -359,7 +359,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const sectionHead = (key: string, label: string, count: number, noun: string, options: { alwaysCount?: boolean; add?: { label: string; run: () => void }; dot?: ThreadStatus; flipKey?: string } = {}) => {
     const isCollapsed = collapsed.has(key);
-    return <div className={`ob-section-head${options.add ? " ob-group-head" : ""}`} data-flip-key={options.flipKey}>
+    return <div className="ob-section-head ob-group-head" data-flip-key={options.flipKey}>
       <button type="button" className="ob-section-toggle" aria-expanded={!isCollapsed} onClick={() => toggleSection(key)}>
         <span className="ob-section-name">{label}</span>
         {options.dot === "waiting" || options.dot === "error" ? <span className="ob-group-dot" data-kind={options.dot} role="img" aria-label={options.dot === "waiting" ? "Something here is waiting for you" : "Something here failed"} /> : null}
