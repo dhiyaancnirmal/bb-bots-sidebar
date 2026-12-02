@@ -82,10 +82,11 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
 `.bb/AGENTS.md`. These behaviours are data or routing rules and still hold:
 
 - A bot has one conversation, a chain of segments (`lib/segments.ts`, `SegmentRule`). Its
-  top-level threads (not below another of its threads) created before `segments_since`
-  (`bot_state`, set once at the first start of BOT-17) are all segments: existing history
-  is kept whole. After it, only a harness switch out of a segment adds one; the bot's
-  first thread is always one. Every other later top-level thread (owned-project default,
+  top-level threads (not below another of its threads) created and bound before
+  `segments_since` (`bot_state`, set once at the first start of BOT-17; `thread_bound_at`
+  records each later binding) are all segments: existing history is kept whole, and an old
+  chat moved to the bot later is not history. After it, only a harness switch out of a
+  segment adds one (also when that segment is archived); the bot's first thread is always one. Every other later top-level thread (owned-project default,
   BB handoff, bot picker) is the bot's own thread, listed under it, with no history above
   it and no "Continued" marker. Segments sort by createdAt, then id, and are derived:
   nothing is moved, archived or rebound. The newest segment is the conversation: the row's
@@ -110,7 +111,8 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   expired per BB's `usage.compactionOfferAt`, else the last turn was over 1 h ago). The hook
   can only proceed, wait or reject, so it calls `threads.compact` and waits; BB's `/compact`
   turn passes the hook and the held turn goes once that finishes. The plugin's own sends
-  (`bb bots message`) use `threads.send({ compactFirst: true })` instead. The hook cannot tell
+  (`bb bots message`) use `threads.send({ compactFirst: true })` instead, and send as is when BB
+  refuses it (HTTP 409 for a harness without manual compaction). The hook cannot tell
   a core retry from a follow-up (both have no origin or sender), so a cold retry compacts
   too; BB may refuse to compact an errored thread, and the hook then fails open. It never
   waits longer than 10 minutes, and skips system turns, joins, subagents and unassigned chats.
