@@ -2,7 +2,7 @@
 
 Dhiyaan's BB plugin for persistent bots, forked from tobi/bb-bots-sidebar. The goal is bots inside BB that look and feel like OpenBot's desktop app. Most of the work is frontend: BB already has the primitives (threads, spawn and tell, parent links, plugin storage, agent tools, configure, contributeEnv, events).
 
-The root AGENTS.md is Tobi's development guide. Its data and state contract still holds. Its plugin identity section changes when this plugin gets its own id.
+This file is the project brief and wins on product, UI and process. The root AGENTS.md holds only the code-level data contract and the behaviours every UI keeps. Its plugin identity section changes when this plugin gets its own id.
 
 ## Product
 

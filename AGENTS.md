@@ -1,14 +1,13 @@
-# Independent Bots development
+# Bots plugin: code and data contract
 
-Work on `main` in the installed Bots Sidebar source checkout. Confirm its path
-with `bb plugin list` before editing. Do not edit or reload older personal-workspace
-worktrees. Build and reload `bots-sidebar` from this checkout; verify the installed
-source before deploying. The owner requested private, ID-keyed state,
-not bot-home projects or special execution directories. Explicit user-created
-work projects are allowed, but never create a backing project for bot storage.
-Keep all UX refinements intact.
-A code-only downgrade is not a data rollback: preserve the plugin DB backup before
-restoring an older metadata format.
+The project brief is `.bb/AGENTS.md`: product, standing decisions, safety and how
+to verify. Read it first; it wins over this file. This file holds the code-level
+contract that every UI must keep.
+
+Bot state is private and ID-keyed, never bot-home projects or special execution
+directories. Explicit user-created work projects are allowed, but never create a
+backing project for bot storage. A code-only downgrade is not a data rollback:
+keep the plugin DB backup before restoring an older metadata format.
 
 Private state design: use the plugin SQLite database as the durable authority,
 with private per-bot Markdown/JSON exports under its own data directory. Embed
@@ -65,202 +64,42 @@ existing conversation histories and track legacy home project IDs for compatibil
   project files or historical conversation bindings. Reapply semantic edits on bounded CAS
   retries, never retry stale whole-file bytes. No shared-memory scope or routines.
 
-# Bots sidebar UX contract
+## Behaviour every UI keeps
 
-> Superseded for the UI by `.bb/AGENTS.md` (BOT-9): the sidebar and pages now copy
-> OpenBot, and the hover-checkbox, drag, completion and section rules below are
-> not built in the new UI yet. The data and state contract above still holds.
+The old sidebar UX contract is retired; the layout, rows and menus follow
+`.bb/AGENTS.md`. These behaviours are data or routing rules and still hold:
 
-Preserve the approved interaction model below. An older source snapshot once
-reintroduced removed controls during development. Do not restore old snapshots
-or reintroduce hover toolbars when making unrelated changes.
-
-- Clicking a bot opens its first ordered top-level conversation without changing
-  expansion. No special main UI: legacy main pointers remain compatibility data.
-  A separate end chevron toggles the whole list and counts all top-level roots.
-  Double-clicking the bot name/avatar also toggles the list; the first click
-  retains normal navigation, without repeating it on the second click.
-  Bots start collapsed. Viewing one of a bot's conversations, or the bot starting live
-  work or waiting for input, unfolds it. Only those transitions expand; the user can fold
-  it again, and it stays folded until the next transition. Dialog assignment never expands.
-  Successful outside conversation drops immediately unfold the destination bot,
-  then scroll the added conversation into view when the refreshed list renders.
-  Explicit expansion shows all roots, including the former main. Children retain
-  independent disclosure; reveal active ancestor paths only within an expanded bot.
-- Drag above/below a sibling to reorder it, or use Move to top in its context menu.
-  Dropping a Chat on a bot's avatar makes it first; the rest of the row atomically
-  assigns and appends it. Highlight the two drop zones while dragging. Shift-drop places it
-  first instead. Both unfold the destination. Dropping an existing root on its own
-  bot row moves it first. Short row hints: Add to end / Make first; longer help
-  belongs in the drag ghost. Use a single subtle row boundary and filled active
-  zone, not nested outlines or dashed avatar borders. Hide the row + during dragging.
-  Shift-drop retains nesting. Persist threadOrder privately in the plugin DB;
-  manual order wins, unplaced roots/siblings follow newest-created first. Activity,
-  unread state, pinning, and navigation never reshuffle them. No bot-root overflow.
-  Do not change bindings, parents, projects, environments, or historical main
-  pointers to reorder. Click target, activity badge, project defaults,
-  and default bot-message destination use the same first visible root.
-  Bot rows retain the bot name and role/title, followed by owned project names
-  in the subtitle. Never substitute a conversation title or show member-only
-  projects as owned. Keep this label stable when folding; truncate with full hover text.
-- Counts/chevrons never navigate. No Topics/Main's children labels or divider.
-  No multi-action hover overlay toolbars. Bot conversation rows end with the complete
-  checkbox, shown only on hover/keyboard focus (or when completed) and reserving no
-  width otherwise so titles get the full row; right-aligned across rows. Archive
-  is the one exception to "no overlay": a single button revealed directly BELOW the
-  checkbox while it is hovered or keyboard-focused (fine pointers only). Touch gets neither
-  inline; complete and archive stay in the long-press/context menu. Chats rows end with an
-  inline hover archive button. Keep controls outside the navigation link and prevent
-  their clicks from navigating or toggling children. Use BB Button/Tooltip and
-  the native archive action, which also archives child conversations.
-- The Bots header has ONE + dropdown: Bot / Section / Project. Do not restore a
-  separate + Section button or make + directly open the bot editor. Section creation
-  is explicit and cancellable; standalone project creation must not create a bot.
-  Portaled dropdown/context-menu Content needs `usePortalScopeProps()` so scoped
-  plugin CSS applies. Highlight Radix `data-highlighted` for mouse and keyboard;
-  keep disabled entries unhighlighted. Verify computed styles in the browser.
-- Each bot row has ONE inline + before its list disclosure, shown on hover
-  or keyboard focus and always available on touch. Reserve its width; no layout
-  shift or overlay toolbar. Keep it separate from opening a conversation, disclosures, and
-  bot reordering. Use BB Button/Tooltip. + and New conversation use an available
-  owned project (owned first-conversation project first, then linked order), otherwise personal.
-  Membership alone never chooses the default. Refresh ownership before opening;
-  use the bot's configured host and preserve composer overrides after opening.
-  Empty bots use the same ordinary new-conversation composer and ownership defaults.
-- Bot settings (avatar, role, SOUL, section) belong in **Edit bot**. Menus are
-  opened only by right-click/keyboard context-menu actions.
-- Reorder bots and move them between sections by dragging; never add arrow
-  controls back to the row. The null/default section is Main and has no sidebar
-  heading. Preserve explicit custom sections. The Section dropdown includes
-  Create New… (not a separate always-visible creation button).
-- Keep Create/Edit compact: small avatar beside name/role, Bot / Context /
-  Projects tabs, one logical file editor at a time, and a fixed visible
-  Save/Cancel footer. Do not bring back the tall stretching avatar panel or stack
-  all settings in one long form. Preserve drafts across tabs. Storage is private
-  and automatic: no home path picker or custom-working-directory control.
-  Projects shows only linked projects, Member / Owner roles, and an unlink action.
-  Add existing… opens a searchable picker; New project… opens an inline work-project
-  form with an explicit machine and folder browser. Keep it mounted across tabs.
-  A conflicting owner is shown and disabled. Save desired linked/owned IDs together;
-  retain drafts on conflict. Explicitly creating a project happens immediately,
-  then drafts Owner membership for the bot's Save. Cancelling a bot must not delete
-  an explicitly created project or discard its files; explain this in the UI.
-- Bot context contains fixed guidance + SOUL.md + MEMORY.md (full compliant memory).
-  Per-bot AGENTS.md is retired; preserve historical text as inactive private data,
-  never inject it or offer it as an editable state file. Workspace AGENTS.md still applies.
-- Edit bot is the single editor: Context has one document picker for SOUL.md,
-  MEMORY.md, and settings.json. Avatar click opens a compact appearance popover;
-  one small dice button beside the avatar randomizes the draft. Do not restore
-  separate Appearance/State tabs or a View bot state action.
-  Save all changed fields atomically with the original revision and per-file hashes;
-  invalid JSON/conflicts keep every draft and never partially save identity/state.
-- New bot drafts randomize color, shape, expression, and idle motion ONCE. Existing
-  bots and rerenders never reroll. Offer Randomize appearance explicitly. Presets
-  and random defaults are chromatic; no black/white/cream/gray (including migration
-  fallbacks). Preserve legacy/custom hex colors. Keep the expanded Bloub-derived
-  choices compact, retain original renderings, and retain MIT attribution.
-- Sidebar expressions are a temporary presentation layer, never saved avatar/state
-  edits. Brief idle looks last 3–5 seconds, spaced 5–12 minutes apart per bot;
-  after 30 minutes idle use unimpressed, after two hours sleepy. Work anywhere in
-  the bot, pending input, or unread errors restores the saved face immediately.
-  Editor/picker previews always show the saved/draft expression. Pause timers when
-  the page is hidden; dispose on unmount. Still/reduced-motion suppress random
-  bursts but retain static long-idle poses. Do not poll or call any write RPC.
-- All three New conversation actions open the SAME native composer popup directly.
-  Never restore a separate project pre-select/Continue screen. Use ownership-aware
-  defaults for the generic new-chat action, the selected host's checkout for
-  explicit project chat, and a fresh
-  managed worktree for worktree chat. Use row context or the first conversation's still-linked
-  project, then linked-first available fallback. The native project picker stays
-  editable; hold seeds stable after opening so refreshes cannot reset user choices.
-- New conversation in worktree ALWAYS seeds a fresh managed worktree with an
-  explicit hostId (clicked conversation host, or first-conversation/default machine for bot menu).
-  Do not reuse the clicked worktree or omit hostId: the host composer ignores a
-  host environment seed without it. Keep draft keys distinct by worktree host and
-  verify actual picker state. Preserve user overrides; unavailable hosts/sources
-  may be reconciled by the host composer, never silently claim same-host success.
-- Editors require an explicit Save click. Enter in text inputs must not submit;
-  SOUL.md must accept normal newlines. The bot editor can create a section.
-- The Bot tab includes New conversations. Persist optional launchPreset metadata with
-  the same identity revision and atomic Save; omitted fields from older clients
-  preserve it, null clears it. Native provider/model and permission pickers use
-  the bot's selected host. Model/permission overrides are opt-in; existing bots
-  inherit project defaults. A worktree preference changes only generic + starts
-  in owned projects, never personal chats or explicit checkout/fork actions.
-  Starter prompts seed empty drafts only. Capture all seeds on opening, never
-  reapply them over submitted selections, and forward executionInputSources and
-  provider-defined reasoning/service-tier values unchanged. New-chat presets
-  do not apply to forks. Keep tests/public-sdk.test.ts passing.
-- Do not restore Move main or Make main. Keep existing histories and legacy pointers.
-- Keep the later additions: worktree composer, conversation/Chats menus and
-  rename/archive, older unassigned Chats grouped under N Other, and status icons.
-- Highlight the actual current chat with `[aria-current="page"]` styles (the
-  Tailwind `aria-current:` variant only matches `true`). Child branches default
-  closed. Conversation disclosure chevrons LEAD the row (count in the tooltip); leaf
-  rows keep an empty `.conversation-disclosure-slot` so titles align (user direction,
-  replacing the earlier right-end `6 ›`). Bot rows keep their end chevron. Selected
-  rows use background highlighting only, without a left stripe.
-  Reveal the current chat's ancestor path on navigation.
-- The avatar's bottom-right activity badge reflects its FIRST conversation, not
-  aggregate bot work. Small pulsing dots to its left count other working threads,
-  including collapsed descendants; three slots maximum, with + and an exact-count
-  tooltip on overflow. Keep an idle first conversation visually distinct from busy others.
-  Waiting takes precedence over working; preserve unread errors, ignore archived
-  activity, and disable all animation under reduced motion. Counts never navigate.
-- Thread bot picker: every thread's header (`experimental_threadHeaderAction`) and Info
-  tab (`experimental_threadInfoRow`, thread group) show its bot as a "No bot"/bot select,
-  registered regardless of which thread list is active. This explicit user choice is the
-  one place a conversation may move between bots (`conversation_set_bot`): its subtree
-  in the old bot moves with it, the target joins a work project as Member, and main
-  pointers stay. "No bot" writes `thread_detached`, which stops parent/fork inheritance on
-  server and client until any explicit assignment clears it. Routing never steals.
-- Bot prompt preview: an Info tab section (`experimental_threadInfoSection`, group "0_bot",
-  directly below the details rows) shows the bot's system-prompt additions via
-  `thread_bot_prompt`, built by the same `botAgentConfiguration` as `bb.agents.configure`.
-  Each block starts folded; never fork that text into a second formatter.
-- Handoffs: a new top-level thread whose FIRST message is BB's native handoff
-  (`Continue from @thread:<id>`) or the handoff plugin's `handoff-<id>-<ts>.md`
-  attachment joins the continued thread's bot (at creation via `titleFallback`, or at
-  first dispatch while `pending`), placed just before the continued root in
-  `threadOrder` so a handoff of the main becomes main. Never reassign on later mentions,
-  for non-pending threads, or from unassigned chats (project default applies instead).
-- Workflows: live BB workflow runs appear as virtual child rows of the conversation that
-  started them (after real children; not threads, no complete/archive). The source is
-  the workflows plugin's hidden agent threads (`originPluginId: "workflows"`,
-  `lifecycleOwnerThreadId` = owner, run name/id parsed from `titleFallback`); it
-  archives finished agents, so only live agents are known. A run reveals its agent
-  threads; viewing an agent unfolds its bot, owner, and run. A newly started run reveals
-  itself once. A live run keeps its owner busy for completion and reopens it.
-- Completion (plugin DB `thread_completion`, never BB thread state): a completed bot
-  conversation leaves its bot's list. Live work, a pending question, queued input, or
-  attention newer than completedAt reopens it; `thread.active`/`interaction.pending`/
-  `thread.unarchived` clear the row and restart its idle clock. The viewed conversation
-  always stays visible with its ancestors. Hidden completed trees appear behind a small
-  "N completed" toggle below the expanded list. Manually completing covers the subtree;
-  un-completing affects only that row. Working rows cannot be completed.
-  The first ordered root that is not completed is the bot's main: click target, badge,
-  defaults. Auto-complete (default on, 72 h / 3 days idle) and auto-archive (default off, N days
-  after completion; 0 = immediately) are native plugin settings, run every 15 minutes, and
-  never touch the main, pinned, or busy conversations. A parent auto-completes only after
-  its whole subtree qualifies; auto-archive only archives top-most fully completed subtrees
-  because native archive cascades.
-- Completed conversation status is a green dot when unviewed, then a smaller gray
-  dot after viewing—not a checkmark. Preserve working/waiting/error indicators.
-- Unassigned Chats may be assigned through the dialog or dragged onto a bot row.
-  Offer all bots, not only existing project members. Join a valid work project as
-  Member atomically with the new binding; do not move the thread's project,
-  environment, history or main pointers, and never steal existing associations.
-  Personal chats need no membership. Keep legacy-home recovery rules.
-  Conversation dragging is pointer-based within the sidebar: keep BB's split
-  pointer handler, cancel on Escape/blur/unmount, and let drag-to-split take over
-  outside the sidebar. Show a drop target/ghost, suppress click-through, preserve
-  bot reorder dragging, and keep the assignment dialog for keyboard/touch.
-- Chats is a collapsible, vertically resizable bottom section. Keep its size and
-  collapsed state per client; the hidden-bot toggle belongs below the bot list,
-  not in the Bots heading. Do not reintroduce the per-row activity dates.
-- Before reloading, run `npm run typecheck`, `npm test`, and `bb plugin build`.
-  `tests/sidebar-ux.test.tsx` protects the approved interactions, not just markup.
-  For visual changes also check the live UI on hover, menu open, and edit open.
+- Completion lives in the plugin DB (`thread_completion`), never BB thread state.
+  Live work, a pending question, queued input or attention newer than completedAt
+  reopens a conversation. Completing covers the subtree; reopening affects one row;
+  working rows cannot be completed. The viewed conversation stays visible with its
+  ancestors. Auto-complete (default 72 h idle) and auto-archive (default off) run every
+  15 minutes and never touch the main, pinned or busy conversations.
+- The thread header and Info tab bot picker is the one place a conversation moves
+  between bots (`conversation_set_bot`): its subtree moves with it, the target joins a
+  work project as Member, main pointers stay. "No bot" writes `thread_detached`, which
+  stops inheritance until an explicit assignment. Routing never steals.
+- The Info tab bot prompt preview uses `thread_bot_prompt`, built by the same
+  `botAgentConfiguration` as `bb.agents.configure`. Never fork a second formatter.
+- A new top-level thread whose first message is BB's handoff (`Continue from
+  @thread:<id>`) or a handoff plugin attachment joins the continued thread's bot, placed
+  just before the continued root. Never reassign on later mentions.
+- Live workflow runs show as virtual child rows of the conversation that started them.
+- Assigning a chat to a bot joins a valid work project as Member in the same write;
+  never move its project, environment, history or main pointers. Personal chats need
+  no membership.
+- New conversations use ownership-aware defaults: an owned project first, else
+  personal; membership alone never chooses. Worktree starts always seed a fresh managed
+  worktree with an explicit hostId. Composer seeds are captured once and never
+  reapplied over the user's choices.
+- Editors save only on an explicit Save, atomically, with the original revision and
+  per-file hashes; a conflict keeps every draft. Optional launchPreset metadata saves
+  with the identity revision; omitted means keep, null means clear.
+- Avatars: new drafts randomize once and use chromatic colours only. Sidebar
+  expressions are a presentation layer: never saved, never a write RPC; reduced motion
+  suppresses random bursts. Keep the Bloub-derived MIT attribution.
+- Portaled menu and dialog content needs `usePortalScopeProps()` so scoped plugin CSS
+  applies.
 
 ## Screenshot privacy
 
