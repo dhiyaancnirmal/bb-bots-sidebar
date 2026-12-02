@@ -69,18 +69,45 @@ describe("Group by Project", () => {
   it("shows a bot under every project where it works, each time with only that project's conversations and status", () => {
     const view = build("project", { ...seat, threads });
     const rowIn = (group: number) => view.groups[group]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
-    expect(rowIn(0).all.map((t) => t.id)).toEqual(["o-store", "o-store-child"]);
+    expect(rowIn(0).all.map((t) => t.id)).toEqual(["o-store"]);
+    expect(rowIn(0).background.map((t) => t.id)).toEqual(["o-store-child"]);
     expect(rowIn(0).status).toBe("idle");
     expect(rowIn(1).all.map((t) => t.id)).toEqual(["o-docs"]);
     expect(rowIn(1).status).toBe("waiting");
     expect(rowIn(1).primary?.id).toBe("o-docs");
   });
 
-  it("keeps a child thread with its parent's bot even when the grouping cannot see the parent", () => {
+  it("seats a subagent with the conversation it runs under, never in its own project", () => {
     const view = build("project", { ...seat, threads: [...threads, thread("o-docs-child", { projectId: "docs", parentThreadId: "o-store", updatedAt: 90 })] });
-    const docsOrion = view.groups[1]!.items.find((item) => item.type === "bot" && item.row.bot.id === "orion");
-    expect(docsOrion?.type === "bot" && docsOrion.row.all.map((t) => t.id).sort()).toEqual(["o-docs", "o-docs-child"]);
+    const orionIn = (group: number) => view.groups[group]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
+    expect(orionIn(0).background.map((t) => t.id).sort()).toEqual(["o-docs-child", "o-store-child"]);
+    expect(orionIn(1).all.map((t) => t.id)).toEqual(["o-docs"]);
+    expect(orionIn(1).background).toEqual([]);
     expect(view.groups[1]!.items.some((item) => item.type === "chat" && item.thread.id === "o-docs-child")).toBe(false);
+  });
+
+  it("a subagent alone never puts its bot in the subagent's project or machine", () => {
+    // Lyra's conversation is in docs on the Mac; its subagent runs in scratch on the build box.
+    const adopted = thread("adopted", { projectId: "scratch", parentThreadId: "l-docs", host: { id: "box", name: "build-box" }, ...working });
+    const byProject = build("project", { ...seat, threads: [...threads, adopted] });
+    expect(keys(byProject)).not.toContain("project:scratch");
+    const docsLyra = byProject.groups.find((group) => group.key === "project:docs")!.items.find((item) => item.type === "bot" && item.row.bot.id === "lyra");
+    expect(docsLyra?.type === "bot" && docsLyra.row.status).toBe("working");
+    const byMachine = build("machine", { ...seat, threads: [...threads, adopted] });
+    expect(keys(byMachine)).not.toContain("machine:box");
+  });
+
+  it("a shown subagent stays in its parent's tree and group, as a plain thread in flat lists", () => {
+    const shown = thread("shown", { projectId: "scratch", parentThreadId: "o-store", updatedAt: 99 });
+    const visibleSubagents = new Set(["shown"]);
+    const byProject = build("project", { ...seat, threads: [...threads, shown], visibleSubagents });
+    expect(keys(byProject)).not.toContain("project:scratch");
+    const storeOrion = byProject.groups[0]!.items.flatMap((item) => item.type === "bot" && item.row.bot.id === "orion" ? [item.row] : [])[0]!;
+    expect(storeOrion.children.get("o-store")?.map((t) => t.id)).toEqual(["shown"]);
+    const flat = build("none", { ...seat, threads: [...threads, shown], visibleSubagents });
+    const rows = flat.groups[0]!.items.flatMap((item) => item.type === "thread" ? [[item.thread.id, item.bot?.id ?? null]] : []);
+    expect(rows[0]).toEqual(["shown", null]);
+    expect(rows.map(([id]) => id)).not.toContain("o-store-child");
   });
 
   it("seats a bot with no conversations in its owned project, else a linked one, else Personal", () => {
@@ -141,7 +168,7 @@ describe("Group by Status", () => {
     expect(view.groups.map((group) => [group.label, group.items.map((item) => item.type === "thread" && item.thread.id)])).toEqual([
       ["Needs you", ["o-docs", "doc-chat"]],
       ["Working", ["busy"]],
-      ["Idle", ["loose", "o-store-child", "o-store", "l-docs", "diary", "done"]],
+      ["Idle", ["loose", "o-store", "l-docs", "diary", "done"]],
     ]);
   });
 
@@ -160,7 +187,8 @@ describe("Group by None", () => {
   it("is one flat list, newest activity first, with the bot on bot rows", () => {
     const view = build("none", { ...seat, threads });
     const rows = view.groups[0]!.items.flatMap((item) => item.type === "thread" ? [[item.thread.id, item.bot?.id ?? null]] : []);
-    expect(rows).toEqual([["loose", null], ["o-store-child", "orion"], ["o-store", "orion"], ["o-docs", "orion"], ["l-docs", "lyra"], ["doc-chat", null], ["diary", null]]);
+    // o-store-child is Orion's hidden subagent: it lists nowhere.
+    expect(rows).toEqual([["loose", null], ["o-store", "orion"], ["o-docs", "orion"], ["l-docs", "lyra"], ["doc-chat", null], ["diary", null]]);
   });
 
   it("leaves completed conversations to the completed reveal", () => {
@@ -180,6 +208,17 @@ describe("the Needs you strip", () => {
   it("is empty while nothing waits or failed, and when the Show toggle is off", () => {
     expect(build("project", { ...seat, threads: [thread("a")] }).needsYou).toEqual([]);
     expect(build("project", { ...seat, threads }, { showNeedsYou: false }).needsYou).toEqual([]);
+  });
+
+  it("lists a hidden subagent's question, as a plain thread, though no list shows the subagent", () => {
+    const asking = thread("asking", { parentThreadId: "o-store", ...waiting, updatedAt: 1 });
+    const view = build("none", { ...seat, threads: [...threads, asking] });
+    expect(view.needsYou.map((item) => [item.thread.id, item.bot?.id ?? null])).toEqual([["o-docs", "orion"], ["asking", null], ["doc-chat", null]]);
+    expect(ids(view.groups[0]!)).not.toContain("thread:asking");
+    // Status has no strip: the question appears in its Needs you group, and in no other.
+    const byStatus = build("status", { ...seat, threads: [...threads, asking] });
+    expect(ids(byStatus.groups[0]!)).toEqual(["thread:o-docs", "thread:asking", "thread:doc-chat"]);
+    expect(byStatus.groups.slice(1).flatMap(ids)).not.toContain("thread:asking");
   });
 
   it("still lists a conversation that lives in a group BB hides", () => {

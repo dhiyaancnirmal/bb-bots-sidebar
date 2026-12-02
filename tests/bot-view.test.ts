@@ -38,16 +38,86 @@ describe("bot view", () => {
     expect(view.rows[0]!.total).toBe(2);
   });
 
-  it("lets a child inherit its parent's bot without making it a sidebar root", () => {
+  it("keeps a bot's subagent out of its tree and chats, as background activity only", () => {
     const view = buildBotView({
       bots: [bot("a")],
-      threads: [thread("root"), thread("child", { parentThreadId: "root" })],
+      threads: [thread("root"), thread("child", { parentThreadId: "root", projectId: "elsewhere", indicator: "runtime" }), thread("grandchild", { parentThreadId: "child", isUnread: true })],
       bindings: [{ threadId: "root", botId: "a" }],
     });
-    expect(view.rows[0]!.primary?.id).toBe("root");
-    expect(view.rows[0]!.roots.map((t) => t.id)).toEqual(["root"]);
-    expect(view.rows[0]!.children.get("root")?.map((t) => t.id)).toEqual(["child"]);
-    expect(view.rows[0]!.all.map((t) => t.id)).toEqual(["root", "child"]);
+    const row = view.rows[0]!;
+    expect(row.primary?.id).toBe("root");
+    expect(row.roots.map((t) => t.id)).toEqual(["root"]);
+    expect(row.children.size).toBe(0);
+    expect(row.all.map((t) => t.id)).toEqual(["root"]);
+    expect(row.background.map((t) => t.id)).toEqual(["child", "grandchild"]);
+    expect(view.chats).toEqual([]);
+    expect(view.owners.has("child")).toBe(false);
+    // Its work shows on the bot; its unread state does not.
+    expect(row.status).toBe("working");
+    expect(row.unread).toBe(0);
+    expect(row.rowCount).toBe(3);
+    expect(botSubtitle(row, [])).toBe("1 background thread");
+  });
+
+  it("puts running background threads first in the subtitle, then the bot's own work in short", () => {
+    const row = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("root", { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 2, planMode: 0 } }), thread("s1", { parentThreadId: "root", indicator: "runtime" }), thread("s2", { parentThreadId: "root", indicator: "runtime" })],
+      bindings: [{ threadId: "root", botId: "a" }],
+    }).rows[0]!;
+    expect(botSubtitle(row, [])).toBe("2 background threads · 2 commands");
+  });
+
+  it("nests a subagent the user showed as a plain child of its nearest shown ancestor", () => {
+    const view = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("root"), thread("hidden", { parentThreadId: "root" }), thread("shown", { parentThreadId: "hidden" })],
+      bindings: [{ threadId: "root", botId: "a" }],
+      visibleSubagents: new Set(["shown"]),
+    });
+    const row = view.rows[0]!;
+    expect(row.roots.map((t) => t.id)).toEqual(["root"]);
+    expect(row.children.get("root")?.map((t) => t.id)).toEqual(["shown"]);
+    expect(row.primary?.id).toBe("root");
+    expect(row.subagentIds).toEqual(new Set(["hidden", "shown"]));
+    expect(row.rowCount).toBe(3);
+  });
+
+  it("opening a hidden subagent selects its bot and reveals the conversation it runs under", () => {
+    const view = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("root"), thread("child", { parentThreadId: "root" }), thread("sub", { parentThreadId: "child" })],
+      bindings: [{ threadId: "root", botId: "a" }, { threadId: "child", botId: "a" }],
+      activeThreadId: "sub",
+    });
+    expect(view.anchors.get("sub")).toEqual({ botId: "a", conversationId: "child" });
+    expect([...view.rows[0]!.activePath].sort()).toEqual(["child", "root"]);
+  });
+
+  it("drops completed background threads, and those of a completed conversation, unless busy or open", () => {
+    const later = Date.now() + 1000;
+    const base = {
+      bots: [bot("a")],
+      threads: [
+        thread("open"), thread("done"),
+        thread("done-own", { parentThreadId: "open" }), thread("idle-under-done", { parentThreadId: "done" }),
+        thread("busy-under-done", { parentThreadId: "done", indicator: "runtime" }), thread("live", { parentThreadId: "open" }),
+      ],
+      bindings: [{ threadId: "open", botId: "a" }, { threadId: "done", botId: "a" }],
+      completions: new Map([["done", later], ["done-own", later]]),
+    };
+    expect(buildBotView(base).rows[0]!.background.map((t) => t.id)).toEqual(["busy-under-done", "live"]);
+    expect(buildBotView({ ...base, activeThreadId: "idle-under-done" }).rows[0]!.background.map((t) => t.id)).toEqual(["busy-under-done", "idle-under-done", "live"]);
+  });
+
+  it("a subagent's question shows on its bot", () => {
+    const row = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("root"), thread("asks", { parentThreadId: "root", hasPendingInteraction: true })],
+      bindings: [{ threadId: "root", botId: "a" }],
+    }).rows[0]!;
+    expect(row.status).toBe("waiting");
+    expect(row.background.map((t) => t.id)).toEqual(["asks"]);
   });
 
   it("uses the latest harness thread as the primary conversation for its chain", () => {
@@ -89,7 +159,7 @@ describe("bot view", () => {
         thread("old-segment", { createdAt: 2, isUnread: true }),
         thread("new-segment", { createdAt: 8 }),
       ],
-      bindings: ["parent", "newest", "old-segment", "new-segment"].map((threadId) => ({ threadId, botId: "a" })),
+      bindings: ["parent", "child", "grandchild", "newest", "old-segment", "new-segment"].map((threadId) => ({ threadId, botId: "a" })),
       harnessLinks: [{ sourceThreadId: "old-segment", threadId: "new-segment", fromProviderId: "alpha", providerId: "beta", fromModel: "a", model: "b", switchedAt: 1 }],
     }).rows[0]!;
     expect(row.roots.map((t) => t.id)).toEqual(["newest", "new-segment", "parent"]);
@@ -113,7 +183,7 @@ describe("bot view", () => {
     const base = {
       bots: [bot("a")],
       threads: [thread("done", { createdAt: 5 }), thread("done-child", { parentThreadId: "done", createdAt: 4 }), thread("open", { createdAt: 6 })],
-      bindings: ["done", "open"].map((threadId) => ({ threadId, botId: "a" })),
+      bindings: ["done", "done-child", "open"].map((threadId) => ({ threadId, botId: "a" })),
       completions: new Map([["done", later], ["done-child", later]]),
     };
     const closed = buildBotView(base).rows[0]!;

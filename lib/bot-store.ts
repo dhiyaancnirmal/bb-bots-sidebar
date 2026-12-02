@@ -21,6 +21,8 @@ export function createBotStore(bb: BbPluginApi) {
     "ALTER TABLE harness_switches ADD COLUMN model TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE harness_switches ADD COLUMN switched_at INTEGER NOT NULL DEFAULT 0",
     "CREATE TABLE IF NOT EXISTS thread_skill_homes (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, host_id TEXT NOT NULL, provider_id TEXT NOT NULL, home_path TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    // A bot's subagent (a child it spawned or adopted) the user chose to list in the sidebar.
+    "CREATE TABLE IF NOT EXISTS subagent_visible (thread_id TEXT PRIMARY KEY, shown_at INTEGER NOT NULL)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
@@ -249,6 +251,14 @@ export function createBotStore(bb: BbPluginApi) {
     },
     require(id: string) { const bot = get(id); if (!bot) throw new Error("Bot no longer exists"); return bot; },
     saveAll(bots: BotMetadata[]) { db.transaction(() => { bots.forEach(save); })(); },
+    subagentVisible: (threadId: string) => db.prepare("SELECT 1 FROM subagent_visible WHERE thread_id = ?").get(threadId) !== undefined,
+    setSubagentVisible(threadId: string, visible: boolean) {
+      if (visible) db.prepare("INSERT INTO subagent_visible(thread_id,shown_at) VALUES (?,?) ON CONFLICT(thread_id) DO NOTHING").run(threadId, Date.now());
+      else db.prepare("DELETE FROM subagent_visible WHERE thread_id = ?").run(threadId);
+    },
+    visibleSubagentIds: () => (db.prepare("SELECT thread_id AS threadId FROM subagent_visible ORDER BY thread_id").all() as { threadId: string }[]).map((row) => row.threadId),
+    /** Removes one binding and nothing else: no detach, no membership or order change. */
+    unbind(threadId: string) { return db.prepare("DELETE FROM bot_threads WHERE thread_id = ?").run(threadId).changes > 0; },
     bindings(): { threadId: string; botId: string }[] { return db.prepare("SELECT thread_id AS threadId, bot_id AS botId FROM bot_threads ORDER BY thread_id").all() as { threadId: string; botId: string }[]; },
     sections(): BotSection[] { return (state<unknown[]>("sections") ?? []).map((value) => sectionSchema.parse(value)).sort((a, b) => a.order - b.order); },
     saveSections(sections: BotSection[]) { setState("sections", sections.map((value) => sectionSchema.parse(value))); },

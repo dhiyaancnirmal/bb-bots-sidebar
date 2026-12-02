@@ -27,7 +27,11 @@ export function toCompletionThread(thread: SdkThread): CompletionThread {
   };
 }
 
-/** Explicit bindings, else the nearest bound ancestor: the sidebar's ownership rule. */
+/**
+ * Explicit bindings, else the nearest bound ancestor. Broader than ownership on purpose:
+ * a bot's subagents sit in their parent conversation's subtree, so a busy subagent keeps
+ * its parent open and archiving the parent covers them, like BB's own child threads.
+ */
 export function ownersByThread(threads: readonly { id: string; parentThreadId: string | null }[], owner: (threadId: string) => string | null) {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const owners = new Map<string, string>();

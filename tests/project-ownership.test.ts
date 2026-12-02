@@ -53,7 +53,7 @@ it("explicit bot starts beat the project default and join the member bot before 
   expect(host.initialConfigurations.at(-1)?.instructions).not.toContain("You are Atlas.");
 });
 
-it("nearest bot ancestry overrides the default even when the intermediate parent is unbound", async () => {
+it("a bot's subagent, even two levels down, takes neither its bot nor the project owner's default", async () => {
   const host = await setup(); const owner = await host.create("Atlas"); const member = await host.create("Nova", []);
   await role(host, owner.id, "own");
   const root = await host.harness.behavior.callRpc("conversation_create", { botId: member.id, request: request(PERSONAL_ID) }) as { threadId: string };
@@ -61,9 +61,26 @@ it("nearest bot ancestry overrides the default even when the intermediate parent
   const child = fresh(host, "child", { parentThreadId: "middle" });
   await host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
   await dispatch(host, child);
-  expect(host.store.owner(child.id)).toBe(member.id);
-  expect(host.store.require(member.id).linkedProjectIds).toContain("project");
+  expect(host.store.owner(child.id)).toBeNull();
+  expect(host.store.require(member.id).linkedProjectIds).not.toContain("project");
   expect(host.store.projectOwner("project")?.botId).toBe(owner.id);
+});
+
+it("a subagent the owning bot spawns in its own project is not defaulted to it", async () => {
+  const host = await setup(); const owner = await host.create("Atlas"); await role(host, owner.id, "own");
+  const root = await host.harness.behavior.callRpc("conversation_create", { botId: owner.id, request: request() }) as { threadId: string };
+  const child = fresh(host, "spawned", { parentThreadId: root.threadId });
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
+  await dispatch(host, child);
+  expect(host.store.owner(child.id)).toBeNull();
+});
+
+it("a child of an unassigned chat in an owned project still takes the owner's default", async () => {
+  const host = await setup(); const owner = await host.create("Atlas"); await role(host, owner.id, "own");
+  fresh(host, "chat", { status: "idle", createdAt: 1 });
+  const child = fresh(host, "chat-child", { parentThreadId: "chat" });
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
+  expect(host.store.owner(child.id)).toBe(owner.id);
 });
 
 it("a fork's bot context also beats the project default", async () => {
@@ -184,8 +201,9 @@ it("does not prematurely default while ancestry resolution races the first dispa
   await started;
   try { expect(host.store.owner(child.id)).toBeNull(); } finally { unblock(); }
   await Promise.all([event, sending]);
-  expect(host.store.owner(child.id)).toBe(member.id);
-  expect(host.store.require(member.id).linkedProjectIds).toContain("project");
+  // Once the ancestry resolves to a bot conversation, the child is its subagent: still no default.
+  expect(host.store.owner(child.id)).toBeNull();
+  expect(host.store.require(member.id).linkedProjectIds).not.toContain("project");
 });
 
 it("rebases role changes on concurrent inherited memberships", async () => {

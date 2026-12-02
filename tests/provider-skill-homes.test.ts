@@ -151,52 +151,48 @@ it("still starts a stale-pinned Claude thread in the default home when session c
   expect(host.harness.inspection.logEntries.filter((entry) => entry.level === "warn" && entry.message.includes("Could not carry"))).toHaveLength(2);
 });
 
-it("does not treat a Claude pin on an ancestor as an isolated Devin home", async () => {
+it("does not treat a Claude pin on a fork's source as an isolated Devin home", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
   host.store.pinSkillHome({ threadId: parentId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: `/remote-skill-homes/${bot.id}/claude` });
-  const child = makeThreadResponse({ id: "devin-child", projectId: "project", parentThreadId: parentId, createdAt: host.store.skillHomesEnabledAt() - 1 });
-  host.threads.set(child.id, child);
+  const fork = makeThreadResponse({ id: "devin-fork", projectId: "project", sourceThreadId: parentId, createdAt: host.store.skillHomesEnabledAt() - 1 });
+  host.threads.set(fork.id, fork);
 
-  expect(await resolve("acp-devin", child.id)).toEqual([]);
-  expect(host.store.skillHomePin(child.id)).toMatchObject({ homePath: "" });
+  expect(await resolve("acp-devin", fork.id)).toEqual([]);
+  expect(host.store.skillHomePin(fork.id)).toMatchObject({ homePath: "" });
 });
 
-it("inherits the ancestor bot's isolated home in child and grandchild threads", async () => {
+it("a bot's subagents start in the default home; its forks keep the isolated one", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
   const [parentEnv] = await resolve("acp-devin", parentId);
   const child = makeThreadResponse({ id: "skill-child", projectId: "project", parentThreadId: parentId, createdAt: Date.now() });
   const grandchild = makeThreadResponse({ id: "skill-grandchild", projectId: "project", parentThreadId: child.id, createdAt: Date.now() });
-  host.threads.set(child.id, child);
-  host.threads.set(grandchild.id, grandchild);
+  const fork = makeThreadResponse({ id: "skill-fork", projectId: "project", parentThreadId: parentId, sourceThreadId: parentId, createdAt: Date.now() });
+  for (const thread of [child, grandchild, fork]) host.threads.set(thread.id, thread);
 
-  // Resolving the grandchild first proves the owner walk crosses both parents
-  // without persisting inherited bindings during configuration lookup.
-  expect(await resolve("acp-devin", grandchild.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
-  expect(host.store.owner(child.id)).toBeNull();
-  expect(host.store.owner(grandchild.id)).toBeNull();
-  expect(await resolve("acp-devin", child.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
-  expect(host.store.owner(child.id)).toBeNull();
-  expect(host.store.skillHomePin(child.id)?.homePath).toBe(parentEnv!.value);
-  expect(host.store.skillHomePin(grandchild.id)?.homePath).toBe(parentEnv!.value);
+  expect(await resolve("acp-devin", grandchild.id)).toEqual([]);
+  expect(await resolve("acp-devin", child.id)).toEqual([]);
+  expect(host.store.skillHomePin(child.id)).toBeNull();
+  expect(host.store.skillHomePin(grandchild.id)).toBeNull();
+  expect(await resolve("acp-devin", fork.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
 });
 
-it("keeps descendants of a pinned isolated thread isolated even when their timestamps predate the migration", async () => {
+it("keeps forks of a pinned isolated thread isolated even when their timestamps predate the migration", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
   const [parentEnv] = await resolve("acp-devin", parentId);
   const oldAt = host.store.skillHomesEnabledAt() - 1;
-  const child = makeThreadResponse({ id: "old-skill-child", projectId: "project", parentThreadId: parentId, createdAt: oldAt });
-  const grandchild = makeThreadResponse({ id: "old-skill-grandchild", projectId: "project", parentThreadId: child.id, createdAt: oldAt });
-  host.threads.set(child.id, child);
-  host.threads.set(grandchild.id, grandchild);
+  const fork = makeThreadResponse({ id: "old-skill-fork", projectId: "project", sourceThreadId: parentId, createdAt: oldAt });
+  const forkOfFork = makeThreadResponse({ id: "old-skill-fork-2", projectId: "project", sourceThreadId: fork.id, createdAt: oldAt });
+  host.threads.set(fork.id, fork);
+  host.threads.set(forkOfFork.id, forkOfFork);
 
-  expect(await resolve("acp-devin", grandchild.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
-  expect(host.store.skillHomePin(grandchild.id)?.homePath).toBe(parentEnv!.value);
+  expect(await resolve("acp-devin", forkOfFork.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
+  expect(host.store.skillHomePin(forkOfFork.id)?.homePath).toBe(parentEnv!.value);
 });
 
 it("degrades to no contributed environment and logs when the host call fails", async () => {

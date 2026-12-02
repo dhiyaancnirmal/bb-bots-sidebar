@@ -23,7 +23,7 @@ it("attributes new bot conversations to the new plugin ID before their first tur
   expect(host.initialConfigurations.at(-1)?.instructions).toContain("You are Atlas.");
 });
 
-it("preserves migrated bindings and inheritance for historical bots-origin threads", async () => {
+it("preserves migrated bindings for historical bots-origin threads; their children are subagents", async () => {
   const host = await setup(); const owner = await host.create("Owner"); const member = await host.create("Historical bot");
   await host.harness.behavior.callRpc("state_apply", { botId: owner.id, change: { target: "project", action: "own", projectId: "project" } });
   const legacy = makeThreadResponse({ id: "legacy", projectId: "project", originPluginId: "bots", createdAt: Date.now() + 1 });
@@ -31,7 +31,7 @@ it("preserves migrated bindings and inheritance for historical bots-origin threa
   await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread: legacy }));
   const child = makeThreadResponse({ id: "child", projectId: "project", parentThreadId: legacy.id, originPluginId: null, createdAt: Date.now() + 1 });
   host.threads.set(child.id, child); await host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
-  expect(host.store.owner(legacy.id)).toBe(member.id); expect(host.store.owner(child.id)).toBe(member.id);
+  expect(host.store.owner(legacy.id)).toBe(member.id); expect(host.store.owner(child.id)).toBeNull();
   const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: legacy.id }, project: { id: "project" } }));
   expect(config.instructions).toContain("You are Historical bot.");
   expect(config.tools.map(tool => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);

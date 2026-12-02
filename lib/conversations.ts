@@ -8,10 +8,13 @@ export function isWorking(thread: PluginSidebarThread): boolean {
   return WORKING_INDICATORS.has(thread.indicator) || Object.values(thread.activity).some((count) => count > 0);
 }
 
-// Ownership is explicit (or inherited from the nearest bound ancestor), never
-// inferred from a project: several independent bots can link the same project.
+type OwnershipThread = Pick<PluginSidebarThread, "id" | "parentThreadId" | "sourceThreadId">;
+
+// Ownership is explicit, or continued by a fork from its source; never inferred
+// from a project (several bots can link one) and never from a parent: a child
+// spawned or adopted under a bot conversation is that bot's subagent, not the bot.
 export function conversationOwners(
-  threads: readonly PluginSidebarThread[],
+  threads: readonly OwnershipThread[],
   bindings: readonly { threadId: string; botId: string }[],
   /** Threads the user set to "No bot": inheritance stops there. */
   detached: ReadonlySet<string> = new Set(),
@@ -27,10 +30,37 @@ export function conversationOwners(
       const owner = direct.get(id);
       if (owner) { owners.set(thread.id, owner); break; }
       if (detached.has(id)) break;
-      id = byId.get(id)?.parentThreadId ?? null;
+      id = byId.get(id)?.sourceThreadId ?? null;
     }
   }
   return owners;
+}
+
+export interface SubagentAnchor {
+  botId: string;
+  /** The nearest bot conversation above it: its tree, group and project/machine seat. */
+  conversationId: string;
+}
+
+/** Threads below a bot conversation that are not the bot's own: its subagents (background threads). */
+export function subagentAnchors(
+  threads: readonly OwnershipThread[],
+  owners: ReadonlyMap<string, string>,
+  detached: ReadonlySet<string> = new Set(),
+): Map<string, SubagentAnchor> {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const anchors = new Map<string, SubagentAnchor>();
+  for (const thread of threads) {
+    if (owners.has(thread.id) || detached.has(thread.id)) continue;
+    const visited = new Set([thread.id]);
+    for (let id = thread.parentThreadId; id && !visited.has(id) && byId.has(id); id = byId.get(id)!.parentThreadId) {
+      visited.add(id);
+      const botId = owners.get(id);
+      if (botId) { anchors.set(thread.id, { botId, conversationId: id }); break; }
+      if (detached.has(id)) break;
+    }
+  }
+  return anchors;
 }
 
 function buildConversationTree(threads: readonly PluginSidebarThread[], mainThreadId: string | null, activeThreadId: string | null) {

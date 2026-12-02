@@ -95,8 +95,9 @@ Projects may have many members but only one owner. Claiming an already-owned
 project is rejected; release its current ownership before assigning another bot.
 
 - **Owner:** new ordinary project conversations default to this bot.
-- **Member:** an explicitly selected bot, or inherited parent/fork bot context,
-  overrides that default. Starting under a bot joins it to the selected project
+- **Member:** an explicitly selected bot, or a fork or handoff of a bot's
+  conversation, overrides that default. A child thread a bot spawns or adopts is
+  its subagent: it never becomes the bot and never takes the default. Starting under a bot joins it to the selected project
   if needed, without changing the project's owner.
 - Existing conversations and main pointers never move. Ownership does not capture
   older unassigned conversations, including ones still waiting for their first send.
@@ -338,7 +339,7 @@ Listing exposes public bot metadata only and paginates at 100 bots maximum. Name
 **JOINED PROJECTS** by name. Joined projects are memberships without ownership;
 JSON includes both project IDs and names. The first column is the stable bot ID
 accepted by `bb bots message`. Activity aggregates all non-archived bot conversations,
-including inherited children and hidden conversations: waiting takes precedence over
+including forks, hidden conversations and the bot's subagents: waiting takes precedence over
 working, then error, then idle. Visibility separately reflects the bot's hidden setting.
 
 Incoming bot messages use BB's native attributed, expandable agent-message row

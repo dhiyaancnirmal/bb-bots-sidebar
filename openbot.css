@@ -263,6 +263,9 @@
 .ob-thread-card-icon svg { width: 15px; height: 15px; }
 .ob-thread-card-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ob-thread-card-time { flex: none; color: var(--ob-text-muted); font-size: var(--ob-text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A bot's subagents, below its own conversations. */
+.ob-thread-card-label { margin: 6px 0 2px; padding: 0 10px; color: var(--ob-text-muted); font-size: var(--ob-text-sm); font-weight: 500; }
+.ob-thread-card-list + .ob-thread-card-label { margin-top: 10px; }
 
 /* ---- Focus and phone widths ---- */
 .ob .agent-row:focus-visible, .ob .ob-thread-row:focus-visible, .ob .ob-chat-row:focus-visible, .ob .ob-thread-card-row:focus-visible {
