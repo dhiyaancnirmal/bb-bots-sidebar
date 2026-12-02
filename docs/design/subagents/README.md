@@ -10,7 +10,7 @@ The seed: Bartholomew (Chief of Staff, owns mobile-app) spawned three threads un
 
 Orion's "Cart drawer: empty state" was spawned the same way under "Redesign the cart drawer".
 
-The before frames were shot on `main` while #21 was live. The after frames were shot on current `main`, which reverts #21 and includes #23. So the Needs you and Chats rows and the sidebar colour also differ for reasons unrelated to this change.
+Neither set has #21's flat rows. The before frames were shot on `main` before #21. The after frames were shot on current `main`, which reverts #21 and includes #23, so the sidebar colour differs. The other bots' states also differ (Orion waiting, Lyra working), because the scripted agent's turns were at different points in each run. Only Bartholomew's row, and where its subagents appear, is this change.
 
 In `after-visible-light`, the working subagent's scripted turn had ended before the shot, so Bartholomew's subtitle falls back to its project. That frame is about Orion's row.
 
