@@ -1,0 +1,54 @@
+/* bayer — 1-bit paper and ink. Hard edges, hard shadows, ordered-dither gradients. No accent hue: ink is the accent. */
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Pixelify+Sans:wght@400;500;600&display=swap");
+
+:root, .light {
+  --canvas: #f3f0e6;
+  --ink: #111111;
+  --primary: #111111;
+  --primary-foreground: #f3f0e6;
+  --sidebar: #eae6d8;
+  --muted-foreground: color-mix(in oklch, var(--ink) 74%, var(--canvas));
+  --subtle-foreground: color-mix(in oklch, var(--ink) 60%, var(--canvas));
+  --readback-foreground: color-mix(in oklch, var(--ink) 66%, var(--canvas));
+  --border: color-mix(in oklch, var(--ink) 80%, var(--canvas));
+  --border-hairline: color-mix(in oklch, var(--ink) 55%, var(--canvas));
+  --border-seam: var(--ink);
+  --input: var(--ink);
+  --destructive: #d3260a;
+  --destructive-foreground: #f3f0e6;
+  --destructive-text: #b01d06;
+  --warning: #b86e00;
+  --warning-text: #8a5200;
+  --attention: #d98a00;
+  --success: #12733a;
+  --diff-added: #12733a;
+  --diff-removed: #b01d06;
+  --pr-merged: #5b34b0;
+  --file-accent: #111111;
+  --radius: 0px;
+  --shadow-sm: 2px 2px 0 var(--ink);
+  --shadow-md: 4px 4px 0 var(--ink);
+  --shadow-lg: 6px 6px 0 var(--ink);
+  --font-sans: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-terminal: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --font-pixel: "Pixelify Sans", "JetBrains Mono", monospace;
+}
+.dark {
+  --canvas: #0c0c0b;
+  --ink: #ebe7da;
+  --primary: #ebe7da;
+  --primary-foreground: #0c0c0b;
+  --sidebar: #131311;
+  --destructive: #ff6a4d;
+  --destructive-foreground: #0c0c0b;
+  --destructive-text: #ff8a73;
+  --warning: #e0a030;
+  --warning-text: #f0c060;
+  --attention: #f0b030;
+  --success: #6fdc8c;
+  --diff-added: #6fdc8c;
+  --diff-removed: #ff8a73;
+  --pr-merged: #b79cf0;
+  --file-accent: #ebe7da;
+}

@@ -1,0 +1,51 @@
+/* riso — risograph print on cream stock. Two fluorescent inks, halftone dots, soft chunky corners. */
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=JetBrains+Mono:wght@400;500;700&display=swap");
+
+:root, .light {
+  --canvas: #f7f0df;
+  --ink: #1d1b3d;
+  --primary: #ff3fa4;
+  --primary-foreground: #1d1b3d;
+  --sidebar: #efe6cf;
+  --muted-foreground: color-mix(in oklch, var(--ink) 72%, var(--canvas));
+  --subtle-foreground: color-mix(in oklch, var(--ink) 58%, var(--canvas));
+  --readback-foreground: color-mix(in oklch, var(--ink) 64%, var(--canvas));
+  --border: color-mix(in oklch, var(--ink) 20%, var(--canvas));
+  --border-seam: color-mix(in oklch, var(--ink) 16%, var(--canvas));
+  --destructive: #e8431f;
+  --destructive-foreground: #fff7ea;
+  --destructive-text: #b7300f;
+  --warning: #e0a800;
+  --warning-text: #7a5a00;
+  --attention: #f2b600;
+  --success: #00875a;
+  --diff-added: #00875a;
+  --diff-removed: #c4300f;
+  --pr-merged: #4d3fd6;
+  --file-accent: #2a43d8;
+  --radius: 0.875rem;
+  --shadow-sm: 0 1px 0 color-mix(in oklch, var(--ink) 18%, transparent);
+  --shadow-md: 3px 3px 0 color-mix(in oklch, var(--ink) 85%, transparent);
+  --shadow-lg: 5px 5px 0 color-mix(in oklch, var(--ink) 85%, transparent);
+  --font-sans: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --font-terminal: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+.dark {
+  --canvas: #17142b;
+  --ink: #f6eedb;
+  --primary: #ff5cb4;
+  --primary-foreground: #17142b;
+  --sidebar: #1e1a38;
+  --destructive: #ff6a45;
+  --destructive-foreground: #17142b;
+  --destructive-text: #ff9276;
+  --warning: #ffc933;
+  --warning-text: #ffd966;
+  --attention: #ffc933;
+  --success: #3be0a4;
+  --diff-added: #3be0a4;
+  --diff-removed: #ff8e72;
+  --pr-merged: #a79bff;
+  --file-accent: #6fd0ff;
+}
