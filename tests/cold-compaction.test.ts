@@ -17,6 +17,14 @@ describe("the cold-cache rule", () => {
   ] as const)("%s → compact: %s", (_label, lastTurnAt, usedTokens, expected) => {
     expect(shouldCompact({ lastTurnAt, usedTokens, now })).toBe(expected);
   });
+
+  it.each([
+    ["before the provider's reported cache expiry, even long after the last turn", now + 1, false],
+    ["once the provider's cache has expired, even minutes after the last turn", now - 1, true],
+  ] as const)("uses the provider cache expiry when BB reports it: %s", (_label, cacheExpiresAt, expected) => {
+    expect(shouldCompact({ lastTurnAt: expected ? now - 60_000 : now - 3 * WARM_MS, cacheExpiresAt, usedTokens: 200_000, now })).toBe(expected);
+    expect(shouldCompact({ lastTurnAt: now - 3 * WARM_MS, cacheExpiresAt, usedTokens: COLD_COMPACT_TOKENS, now })).toBe(false);
+  });
 });
 
 describe("compaction before a bot conversation's next turn", () => {
@@ -69,6 +77,17 @@ describe("compaction before a bot conversation's next turn", () => {
     // BB's compactThreadContext dispatches the builtin /compact command as a user turn, before the context shrinks.
     host.contexts.set("conversation", { usedTokens: 180_000, capturedAt: Date.now() - 2 * WARM_MS });
     expect(await dispatch({ input: { blocks: [{ type: "text", text: "/compact", mentions: [] }], text: "/compact" } as never })).toEqual({ action: "proceed" });
+  });
+
+  it("sends the held turn once the compaction turn has finished, even before usage is read again", async () => {
+    const { host, thread, dispatch } = await bound();
+    host.contexts.set("conversation", { usedTokens: 180_000, capturedAt: Date.now() - 2 * WARM_MS });
+    expect(await dispatch()).toMatchObject({ action: "wait" });
+    // The provider has not reported new usage yet; the reading still says 180k.
+    host.contexts.set("conversation", { usedTokens: 180_000, capturedAt: Date.now() - 2 * WARM_MS });
+    expect(await dispatch()).toMatchObject({ action: "wait" });
+    host.threads.set(thread.id, { ...host.threads.get(thread.id)!, status: "idle", latestAttentionAt: Date.now() + 1 });
+    expect(await dispatch()).toEqual({ action: "proceed" });
   });
 
   it("never holds a turn longer than the compaction wait", async () => {

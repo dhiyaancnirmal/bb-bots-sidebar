@@ -2,11 +2,12 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 /**
  * Cold-cache policy for a bot's conversation, decided before each new turn:
- * - the last turn ended within WARM_MS: the provider's prompt cache is warm, resume;
+ * - the provider's prompt cache is still warm: resume. BB reports when it expires
+ *   (`usage.compactionOfferAt`, from the provider's own cache lifetime) when it can;
+ *   otherwise the cache counts as warm for WARM_MS after the last turn;
  * - cold, and the context is at most COLD_COMPACT_TOKENS: resume;
  * - cold and larger: compact in place with BB's own compaction, then send.
- * The thresholds are a first guess (Claude's and Codex's prompt caches last minutes to
- * about an hour); tune them with real usage.
+ * The fallback window and the threshold are a first guess; tune them with real usage.
  */
 export const WARM_MS = 60 * 60 * 1000;
 export const COLD_COMPACT_TOKENS = 120_000;
@@ -17,9 +18,10 @@ export const COMPACT_RETRY_MS = 60 * 60 * 1000;
 const RECHECK_MS = 5_000;
 const READ_TIMEOUT_MS = 2_000;
 
-export function shouldCompact(input: { lastTurnAt: number | null; usedTokens: number | null; now: number }): boolean {
-  if (input.lastTurnAt === null || input.usedTokens === null) return false;
-  return input.now - input.lastTurnAt > WARM_MS && input.usedTokens > COLD_COMPACT_TOKENS;
+export function shouldCompact(input: { lastTurnAt: number | null; cacheExpiresAt?: number | null; usedTokens: number | null; now: number }): boolean {
+  if (input.usedTokens === null || input.usedTokens <= COLD_COMPACT_TOKENS) return false;
+  if (input.cacheExpiresAt != null) return input.now >= input.cacheExpiresAt;
+  return input.lastTurnAt !== null && input.now - input.lastTurnAt > WARM_MS;
 }
 
 
@@ -51,7 +53,8 @@ export function createColdCompaction(bb: Pick<BbPluginApi, "sdk" | "log">, now: 
     const context = await withTimeout(bb.sdk.threads.context({ threadId }), READ_TIMEOUT_MS);
     const used = context?.usage?.usedTokens;
     const captured = context?.usage?.snapshot?.capturedAt;
-    return { usedTokens: typeof used === "number" ? used : null, capturedAt: captured ? Date.parse(captured) : null };
+    const offer = context?.usage?.compactionOfferAt;
+    return { usedTokens: typeof used === "number" ? used : null, capturedAt: captured ? Date.parse(captured) : null, cacheExpiresAt: offer ? Date.parse(offer) : null };
   }
 
   return {
@@ -60,15 +63,16 @@ export function createColdCompaction(bb: Pick<BbPluginApi, "sdk" | "log">, now: 
       const started = compacting.get(thread.id);
       if (started !== undefined) {
         const { usedTokens } = await usage(thread.id);
-        const done = thread.status !== "active" && (usedTokens === null || usedTokens <= COLD_COMPACT_TOKENS);
+        // Done once the thread is idle again and either the context shrank or a turn (the compaction) finished since.
+        const done = thread.status !== "active" && (usedTokens === null || usedTokens <= COLD_COMPACT_TOKENS || thread.latestAttentionAt > started);
         if (done || at - started > COMPACT_WAIT_MS) { compacting.delete(thread.id); return { action: "proceed" }; }
         return { action: "wait", reason: "Compacting this conversation before the next turn.", sendAt: at + RECHECK_MS };
       }
       const last = attempted.get(thread.id);
       if (last !== undefined && at - last < COMPACT_RETRY_MS) return { action: "proceed" };
-      const { usedTokens, capturedAt } = await usage(thread.id);
+      const { usedTokens, capturedAt, cacheExpiresAt } = await usage(thread.id);
       const lastTurnAt = capturedAt ?? (thread.latestAttentionAt || null);
-      if (!shouldCompact({ lastTurnAt, usedTokens, now: at })) return { action: "proceed" };
+      if (!shouldCompact({ lastTurnAt, cacheExpiresAt, usedTokens, now: at })) return { action: "proceed" };
       attempted.set(thread.id, at);
       compacting.set(thread.id, at);
       // Not awaited: the hook must answer in milliseconds, and compaction is a turn of its own.

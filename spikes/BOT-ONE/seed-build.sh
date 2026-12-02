@@ -19,8 +19,8 @@ json() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));conso
 HOST=$($T machine list --json | json "j[0].id")
 
 $T plugin config provider-acp set customAgents "[
-  {\"id\":\"alpha\",\"displayName\":\"Alpha Agent\",\"command\":\"node\",\"args\":[\"$HERE/fake-acp-agent.mjs\",\"Alpha\"]},
-  {\"id\":\"beta\",\"displayName\":\"Beta Agent\",\"command\":\"node\",\"args\":[\"$HERE/fake-acp-agent.mjs\",\"Beta\"]}]" >/dev/null
+  {\"id\":\"alpha\",\"displayName\":\"Alpha Agent\",\"command\":\"node\",\"args\":[\"$HERE/fake-acp-agent.mjs\",\"Alpha\"],\"supportsManualCompaction\":true},
+  {\"id\":\"beta\",\"displayName\":\"Beta Agent\",\"command\":\"node\",\"args\":[\"$HERE/fake-acp-agent.mjs\",\"Beta\"],\"supportsManualCompaction\":true}]" >/dev/null
 
 if [ ! -f "$S/project" ]; then
   mkdir -p "$S/synthetic-one"; git -C "$S/synthetic-one" init -q
@@ -45,6 +45,12 @@ turns() { # thread label from to
     $T thread wait "$1" --timeout 120s >/dev/null
   done
 }
+spawn_child() { # parent title prompt -> thread id
+  local id
+  id=$($T thread spawn --project "$P" --machine "$HOST" --provider acp-alpha --parent-thread "$1" --title "$2" --prompt "$3" --json | json j.id)
+  $T thread wait "$id" --timeout 120s >/dev/null
+  echo "$id"
+}
 switch() { # source provider -> new thread id
   rpc harness_switch "{\"sourceThreadId\":\"$1\",\"execution\":{\"providerId\":\"$2\",\"model\":\"demo-1\",\"reasoningLevel\":\"medium\"}}" | json j.result.threadId
 }
@@ -59,6 +65,14 @@ if [ ! -f "$S/orion.tsv" ]; then
   C=$(switch "$B" acp-alpha); $T thread wait "$C" --timeout 120s >/dev/null
   turns "$C" Alpha2 1 3
   printf 'bot\t%s\nA\t%s\nB\t%s\nC\t%s\n' "$BO" "$A" "$B" "$C" > "$S/orion.tsv"
+fi
+
+# Two subagents under Orion's live segment: one still running, one finished.
+if [ ! -f "$S/orion-subagents.tsv" ]; then
+  C=$(awk -F'\t' '$1=="C"{print $2}' "$S/orion.tsv")
+  RUN=$($T thread spawn --project "$P" --machine "$HOST" --provider acp-beta --parent-thread "$C" --title "Audit the pricing copy" --prompt "HOLDDEMO audit the pricing copy." --json | json j.id)
+  DONE=$(spawn_child "$C" "Check the plan matrix" "FASTDEMO TURN-Sub-1 check the plan matrix.")
+  printf 'running\t%s\ndone\t%s\n' "$RUN" "$DONE" > "$S/orion-subagents.tsv"
 fi
 
 if [ ! -f "$S/lyra.tsv" ]; then
@@ -83,4 +97,4 @@ fi
 if [ ! -f "$S/chat" ]; then
   spawn acp-alpha "Which license?" "FASTDEMO TURN-Chat-1 which license fits?" > "$S/chat"
 fi
-cat "$S/orion.tsv" "$S/vega.tsv"
+cat "$S/orion.tsv" "$S/orion-subagents.tsv" "$S/vega.tsv"

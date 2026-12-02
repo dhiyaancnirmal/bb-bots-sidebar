@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import type { BotMetadata } from "../contract";
+import { buildBotView } from "../lib/bot-view";
 import { backend } from "./backend-fixture";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
@@ -67,5 +69,36 @@ describe("migrating a bot with several conversations", () => {
     const segments = await host.harness.behavior.callRpc("conversation_segments", { threadId: "adopted" }) as { earlier: { threadId: string }[]; newestThreadId: string };
     expect(segments.newestThreadId).toBe("adopted");
     expect(segments.earlier).toHaveLength(12);
+  });
+});
+
+describe("the newest segment is the same thread everywhere", () => {
+  it("for the sidebar row, the thread view's history and bb bots", async () => {
+    const host = await backend(); hosts.push(host);
+    const bot = await host.create("Atlas");
+    const at = (id: string, createdAt: number, patch: Partial<ReturnType<typeof makeThreadResponse>> = {}) =>
+      host.threads.set(id, makeThreadResponse({ id, projectId: "project", createdAt, updatedAt: createdAt, latestAttentionAt: createdAt, ...patch }));
+    at("first", 10);
+    at("second", 20);
+    at("fork", 25, { parentThreadId: "second", sourceThreadId: "second" });
+    at("handoff", 30);
+    at("dropped", 40);
+    for (const id of ["first", "second", "fork", "handoff", "dropped"]) host.store.bind(id, bot.id);
+    // "No bot" on the newest-created thread: it leaves the conversation.
+    await host.harness.behavior.callRpc("conversation_set_bot", { threadId: "dropped", botId: null });
+
+    const listed = await host.harness.behavior.callRpc("bots_list", null) as { bots: BotMetadata[]; threadBindings: { threadId: string; botId: string }[]; detachedThreadIds?: string[] };
+    const sidebarThreads = [...host.threads.values()].map((thread) => ({ ...thread, displayTitle: thread.title, isUnread: false, isPinned: false, isHidden: false, isArchived: false, hasPendingInteraction: false, indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 } })) as never;
+    const row = buildBotView({ bots: listed.bots, threads: sidebarThreads, bindings: listed.threadBindings, detached: new Set(listed.detachedThreadIds ?? []) }).rows[0]!;
+    const segments = await host.harness.behavior.callRpc("conversation_segments", { threadId: "first" }) as { newestThreadId: string };
+    const cli = JSON.parse((await host.harness.behavior.runCli(["list", "--json"])).stdout!) as { bots: { id: string; mainThreadId: string }[] };
+    const listing = JSON.parse((await host.harness.behavior.runCli(["segments", "--json"])).stdout!) as { bots: { id: string; conversationThreadId: string }[] };
+
+    expect(row.primary?.id).toBe("handoff");
+    expect(segments.newestThreadId).toBe("handoff");
+    expect(cli.bots.find((entry) => entry.id === bot.id)?.mainThreadId).toBe("handoff");
+    expect(listing.bots.find((entry) => entry.id === bot.id)?.conversationThreadId).toBe("handoff");
+    const history = await host.harness.behavior.callRpc("conversation_segments", { threadId: "handoff" }) as { earlier: { threadId: string }[] };
+    expect(history.earlier.map((entry) => entry.threadId)).toEqual(["first", "second"]);
   });
 });

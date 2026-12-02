@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Scripted ACP agent for BOT-ONE (from BOT-3's). Adds TURN-<n> echo, FASTDEMO
 // (no chunk delay), LONGDEMO (a command with 2,000 lines of output) and USAGE-<n>
-// (a usage_update reporting n tokens in context).
+// (a usage_update reporting n tokens in context), HOLDDEMO (busy for 20 minutes),
+// /compact (manual compaction) and session/load.
 // Scripted ACP agent for BOT-3. No network, no credentials: it answers every
 // prompt with fixed, made-up content (markdown, a read, a command, an edit)
 // so BB renders a real thread. Usage: node fake-acp-agent.mjs <name>
@@ -42,6 +43,14 @@ async function tool(sessionId, { title, kind, rawInput, output }) {
 }
 
 async function prompt(sessionId, text) {
+  // BB's manual compaction (supportsManualCompaction in the agent config) arrives as /compact.
+  if (text.split("\n").some((line) => line.trim() === "/compact")) {
+    notify(sessionId, { sessionUpdate: "usage_update", used: 20000, size: 200000 });
+    await say(sessionId, "Compacted the conversation to a summary.\n");
+    return;
+  }
+  // HOLDDEMO: stay busy for 20 minutes, as a long-running subagent would.
+  if (text.includes("HOLDDEMO")) { await say(sessionId, "Working through the audit…\n"); await new Promise((r) => setTimeout(r, 20 * 60 * 1000)); return; }
   delay = text.includes("SLOWDEMO") ? 700 : text.includes("FASTDEMO") ? 0 : 15;
   const turn = (text.match(/TURN-\w+-\d+/) ?? [""])[0];
   // USAGE-<n>: report n tokens in context, the way a real agent reports usage_update.
@@ -82,9 +91,12 @@ rl.on("line", async (line) => {
   try { m = JSON.parse(line); } catch { return; }
   const { id, method, params } = m;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: {} }, authMethods: [] } });
+    send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: {} }, authMethods: [] } });
   } else if (method === "session/new") {
     send({ id, result: { sessionId: `${name.toLowerCase()}-${process.pid}-${Date.now()}-s${++sessionSeq}`, modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }, { modelId: "demo-2", name: "Demo 2" }] } } });
+  } else if (method === "session/load") {
+    // No history to replay: the session id is enough for BB to keep going on it.
+    send({ id, result: { modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }, { modelId: "demo-2", name: "Demo 2" }] } } });
   } else if (method === "session/prompt") {
     const text = (params.prompt ?? []).map((p) => p.text ?? "").join("\n");
     await prompt(params.sessionId, text);
