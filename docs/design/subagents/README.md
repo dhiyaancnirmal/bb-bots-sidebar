@@ -10,7 +10,9 @@ The seed: Bartholomew (Chief of Staff, owns mobile-app) spawned three threads un
 
 Orion's "Cart drawer: empty state" was spawned the same way under "Redesign the cart drawer".
 
-The before frames were shot on the `main` that predates #21, and the after frames on top of it. So the Needs you and Chats rows also differ for reasons unrelated to this change: #21 gave flat rows a bot face and a project tile.
+The before frames were shot on `main` while #21 was live. The after frames were shot on current `main`, which reverts #21 and includes #23. So the Needs you and Chats rows and the sidebar colour also differ for reasons unrelated to this change.
+
+In `after-visible-light`, the working subagent's scripted turn had ended before the shot, so Bartholomew's subtitle falls back to its project. That frame is about Orion's row.
 
 | Frame | Shows |
 | --- | --- |
