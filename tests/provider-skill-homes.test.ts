@@ -88,6 +88,15 @@ it("pins pre-existing bot threads unisolated so their sessions are preserved", a
   expect(hostCalls).toEqual([]);
 });
 
+it("starts a former bot thread without a contributed environment after the bot is deleted", async () => {
+  const { host, createBot, createConversation, resolve } = await scope();
+  const bot = await createBot(["skill-alpha"]);
+  const threadId = await createConversation(bot.id);
+  expect(await resolve("acp-devin", threadId)).toHaveLength(1);
+  await host.harness.behavior.callRpc("bot_delete", { botId: bot.id });
+  expect(await resolve("acp-devin", threadId)).toEqual([]);
+});
+
 it("prepares, pins, and returns a shadow HOME for new Devin bot threads", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
