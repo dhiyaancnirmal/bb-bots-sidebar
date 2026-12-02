@@ -153,7 +153,31 @@ export const rpcContract = defineRpcContract({
   },
   harness_switch: {
     input: z.object({ sourceThreadId: id, execution: harnessSelectionSchema }).strict(),
-    output: z.object({ threadId: id }).strict(),
+    /** `inPlace`: the harness stayed the same, so the model or reasoning level changed on this thread. */
+    output: z.object({ threadId: id, inPlace: z.boolean().optional() }).strict(),
+  },
+  /**
+   * The bot conversation a thread belongs to, as segments (lib/segments.ts): every
+   * segment before this one, oldest first, each with the divider after it, and the
+   * id of this thread's first user message, which the earlier segments render above.
+   */
+  conversation_segments: {
+    input: z.object({ threadId: id }).strict(),
+    output: z.object({
+      botId: id.nullable(),
+      earlier: z.array(z.object({
+        threadId: id, title: z.string(),
+        divider: z.object({ kind: z.enum(["switch", "continued"]), label: z.string(), reason: harnessLinkSchema.shape.reason.unwrap().nullable(), at: z.number().nullable() }).strict(),
+      }).strict()),
+      anchorMessageId: z.string().nullable(),
+      /** The conversation's newest segment; equals threadId when this is the live one. */
+      newestThreadId: id.nullable(),
+    }).strict(),
+  },
+  /** The last assistant message of each thread, for the bot row's subtitle. `updatedAt` keys the cache. */
+  thread_last_messages: {
+    input: z.object({ threads: z.array(z.object({ threadId: id, updatedAt: z.number() }).strict()).max(200) }).strict(),
+    output: z.array(z.object({ threadId: id, text: z.string() }).strict()),
   },
   thread_bot: { input: z.object({ threadId: id }).strict(), output: threadBotSchema },
   thread_bot_prompt: { input: z.object({ threadId: id }).strict(), output: threadBotPromptSchema },

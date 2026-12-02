@@ -14,28 +14,28 @@ function thread(id: string, patch: Partial<PluginSidebarThread> = {}): PluginSid
 const bot = (id: string, threadOrder: string[] = [], linkedProjectIds: string[] = []) => ({ id, name: id, threadOrder, linkedProjectIds }) as unknown as BotMetadata;
 
 describe("bot view", () => {
-  it("puts one primary root and secondary roots on their bot and leaves the rest as chats", () => {
+  it("gives each bot one conversation, its newest segment, and leaves unassigned threads as chats", () => {
     const view = buildBotView({
       bots: [bot("a"), bot("b")],
       threads: [thread("t1", { createdAt: 3 }), thread("t2", { createdAt: 2 }), thread("loose", { updatedAt: 9 })],
       bindings: [{ threadId: "t1", botId: "a" }, { threadId: "t2", botId: "a" }],
     });
     expect(view.rows[0]!.primary?.id).toBe("t1");
-    expect(view.rows[0]!.roots.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(view.rows[0]!.roots.map((t) => t.id)).toEqual(["t1"]);
+    expect(view.rows[0]!.total).toBe(1);
     expect(view.rows[1]!.primary).toBeNull();
     expect(view.rows[1]!.roots).toEqual([]);
     expect(view.chats.map((t) => t.id)).toEqual(["loose"]);
   });
 
-  it("honors the bot's manual order and hides archived threads", () => {
+  it("picks the newest segment over the old manual order, and leaves archived threads out of the sidebar", () => {
     const view = buildBotView({
       bots: [bot("a", ["t2", "t1"])],
-      threads: [thread("t1", { createdAt: 3 }), thread("t2", { createdAt: 2 }), thread("old", { isArchived: true })],
+      threads: [thread("t1", { createdAt: 3 }), thread("t2", { createdAt: 2 }), thread("old", { createdAt: 9, isArchived: true })],
       bindings: ["t1", "t2", "old"].map((threadId) => ({ threadId, botId: "a" })),
     });
-    expect(view.rows[0]!.primary?.id).toBe("t2");
-    expect(view.rows[0]!.roots.map((t) => t.id)).toEqual(["t2", "t1"]);
-    expect(view.rows[0]!.total).toBe(2);
+    expect(view.rows[0]!.primary?.id).toBe("t1");
+    expect(view.rows[0]!.roots.map((t) => t.id)).toEqual(["t1"]);
   });
 
   it("keeps a bot's subagent out of its tree and chats, as background activity only", () => {
@@ -56,16 +56,16 @@ describe("bot view", () => {
     expect(row.status).toBe("working");
     expect(row.unread).toBe(0);
     expect(row.rowCount).toBe(3);
-    expect(botSubtitle(row, [])).toBe("1 background thread");
+    expect(botSubtitle(row, [])).toBe("1 running in background");
   });
 
-  it("puts running background threads first in the subtitle, then the bot's own work in short", () => {
+  it("says how many background threads run, then the bot's own work in short", () => {
     const row = buildBotView({
       bots: [bot("a")],
       threads: [thread("root", { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 2, planMode: 0 } }), thread("s1", { parentThreadId: "root", indicator: "runtime" }), thread("s2", { parentThreadId: "root", indicator: "runtime" })],
       bindings: [{ threadId: "root", botId: "a" }],
     }).rows[0]!;
-    expect(botSubtitle(row, [])).toBe("2 background threads · 2 commands");
+    expect(botSubtitle(row, [])).toBe("2 running in background · 2 commands");
   });
 
   it("nests a subagent the user showed as a plain child of its nearest shown ancestor", () => {

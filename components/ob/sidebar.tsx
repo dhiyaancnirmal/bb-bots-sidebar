@@ -13,6 +13,7 @@ import type { BotMetadata } from "../../contract";
 import { useBotData } from "../../hooks/use-bot-data";
 import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
+import { useLastMessages } from "../../hooks/use-last-messages";
 import { botSubtitle, buildGroupedView, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
@@ -21,7 +22,7 @@ import { AssignConversationDialog } from "../assign-conversation-dialog";
 import { DeleteBotDialog } from "../delete-bot-dialog";
 import { worktreeLaunchEnvironment, projectLaunchEnvironment } from "../../lib/worktree-launch";
 import { ProjectCreateDialog } from "../project-create-dialog";
-import { ChevronDown, MessageCirclePlus, Plus } from "./icons";
+import { ChevronDown, Plus } from "./icons";
 import { ThreadMenu } from "./thread-menu";
 import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
@@ -68,16 +69,15 @@ export function noOwnedProjectCopy(bot: Pick<BotMetadata, "name" | "linkedProjec
 }
 
 type NewKind = "default" | "project" | "worktree";
-function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipKey, showCompleted: allowCompleted, visibleSubagents, onToggle, onOpenBot, onOpenThread, onNew, onEdit, onDelete, onComplete, onSubagentVisibility }: {
-  row: BotViewRow; subtitle: string; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string; showCompleted: boolean;
+function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipKey, visibleSubagents, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility }: {
+  row: BotViewRow; subtitle: string; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string;
   visibleSubagents: ReadonlySet<string>;
-  onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onNew: (bot: BotMetadata, kind?: NewKind) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
+  onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
   onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
   onSubagentVisibility: (thread: PluginSidebarThread, visible: boolean) => void;
 }) {
   const portalScope = usePortalScopeProps();
   const { bot } = row;
-  const [showCompleted, setShowCompleted] = useState(false);
   const hiddenBackground = row.background.filter((thread) => !visibleSubagents.has(thread.id));
   const viewingBackground = hiddenBackground.some((thread) => thread.id === activeThreadId);
   const [backgroundOverride, setBackgroundOverride] = useState<boolean | null>(null);
@@ -108,7 +108,9 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
   }, [onComplete, row.completed, row.subagentIds, subagentItems]);
   const statusText = statusLabel(row.status, row.unread);
   const stateText = row.status === "waiting" && subtitle === "Waiting for input" ? "" : statusText;
-  const hasSecondary = row.rowCount > 0;
+  // The bot row is its one conversation; the list below holds only what runs under it.
+  const ownChildren = row.primary ? row.children.get(row.primary.id) ?? [] : [];
+  const hasSecondary = ownChildren.length + hiddenBackground.length > 0;
   const clearCardTimers = useCallback(() => {
     if (openTimer.current !== null) window.clearTimeout(openTimer.current);
     if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
@@ -152,27 +154,20 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
         </button>
         </ContextMenu.Trigger>
         <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${bot.name} actions`}>
-          {([["New conversation…", () => onNew(bot)], ["New conversation in project…", () => onNew(bot, "project")], ["New conversation in worktree…", () => onNew(bot, "worktree")], ["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
+          {([["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
             <ContextMenu.Item key={label} className="ob-menu-item" onSelect={run}>{label}</ContextMenu.Item>)}
           <ContextMenu.Item className="ob-menu-item ob-menu-item-danger" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
         </ContextMenu.Content></ContextMenu.Portal>
         </ContextMenu.Root>
-        {hasSecondary ? <button type="button" className="agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} title={`${open ? "Hide" : "Show"} ${bot.name}’s conversations`} onClick={onToggle}>
+        {hasSecondary ? <button type="button" className="agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s threads`} title={`${open ? "Hide" : "Show"} what runs under ${bot.name}`} onClick={onToggle}>
           <ChevronDown className="agent-row-toggle-icon" />
         </button> : null}
       </div>
       {hasSecondary ? <div className="ob-threads" data-open={open ? "" : undefined} inert={!open}>
         <div className="ob-threads-clip">
-          {open ? <ul className="ob-threads-list" aria-label={`${bot.name}’s conversations`}>
-            {row.roots.map((thread, index) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.children} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={completeItems} itemClass="ob-thread-item" itemIndex={index} />)}
-            {allowCompleted && row.completedRoots.length ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": row.roots.length } as CSSProperties}>
-              <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showCompleted} onClick={() => setShowCompleted(!showCompleted)}>
-                <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
-                <span className="ob-thread-title">{row.completedRoots.length} completed</span>
-              </button>
-            </li> : null}
-            {allowCompleted && showCompleted ? row.completedRoots.map((thread) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.completedChildren} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={completeItems} itemClass="ob-thread-item ob-thread-completed" />) : null}
-            {hiddenBackground.length ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": row.roots.length + 1 } as CSSProperties}>
+          {open ? <ul className="ob-threads-list" aria-label={`Threads under ${bot.name}`}>
+            {ownChildren.map((thread, index) => <ThreadTreeRow key={thread.id} thread={thread} childrenByParent={row.children} activeThreadId={activeThreadId} depth={0} childOpen={childOpen} onToggleChildren={toggleChildren} onOpen={onOpenThread} itemsFor={completeItems} itemClass="ob-thread-item" itemIndex={index} />)}
+            {hiddenBackground.length ? <li className="ob-thread-item" style={{ "--sidebar-thread-index": ownChildren.length } as CSSProperties}>
               <button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showBackground} onClick={() => setBackgroundOverride(!showBackground)}>
                 <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span>
                 <span className="ob-thread-title">{backgroundLabel(hiddenBackground)}</span>
@@ -184,14 +179,11 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
       </div> : null}
     </li>
     </Popover.Anchor>
-    {hasSecondary ? <Popover.Portal><Popover.Content {...portalScope} side="right" align="start" sideOffset={14} collisionPadding={8} className="ob-menu ob-threads-card" aria-label={`${bot.name}’s conversations`}
+    {hasSecondary ? <Popover.Portal><Popover.Content {...portalScope} side="right" align="start" sideOffset={14} collisionPadding={8} className="ob-menu ob-threads-card" aria-label={`What runs under ${bot.name}`}
       onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()} onPointerEnter={keepCard} onPointerLeave={leaveCard}>
-      <button type="button" className="ob-thread-card-row ob-thread-card-new" onClick={() => { closeCard(); onNew(bot); }}>
-        <span className="ob-thread-card-icon"><MessageCirclePlus /></span><span className="ob-thread-card-title">New conversation</span>
-      </button>
-      <ul className="ob-thread-card-list">
-        {row.roots.map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
-      </ul>
+      {row.primary ? <ul className="ob-thread-card-list">
+        {[row.primary, ...ownChildren].map((thread) => <CardThreadRow key={thread.id} thread={thread} current={activeThreadId === thread.id} onOpen={(openThread) => { closeCard(); onOpenThread(openThread); }} />)}
+      </ul> : null}
       {row.background.length ? <>
         <p className="ob-thread-card-label" id={`${flipKey}-background`}>Background</p>
         <ul className="ob-thread-card-list" aria-labelledby={`${flipKey}-background`}>
@@ -297,6 +289,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
 
   const view = ordered.agent;
   const primaryOf = useCallback((bot: BotMetadata) => grouped.agent.rows.find((row) => row.bot.id === bot.id)?.primary ?? undefined, [grouped]);
+  // Idle rows show their last message; working rows say what they are doing, so they need no read.
+  const idlePrimaries = useMemo(() => grouped.agent.rows.flatMap((row) => row.primary && row.status !== "working" ? [row.primary] : []), [grouped]);
+  const lastMessages = useLastMessages(idlePrimaries);
   const start = useStartConversation(data, primaryOf);
   const newConversation = async (bot: BotMetadata, kind: NewKind = "default") => {
     setActionError(null);
@@ -384,12 +379,13 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
 
   const renderBotRow = (row: BotViewRow, scope: string | null) => {
-    const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners)) : scopedBotSubtitle(row);
+    const lastMessage = row.primary ? lastMessages.get(row.primary.id) : null;
+    const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners), lastMessage) : scopedBotSubtitle(row, lastMessage);
     const id = scope === null ? row.bot.id : `${scope}:${row.bot.id}`;
-    return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} compact={compact} showCompleted={prefs.showCompleted}
+    return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} compact={compact}
       open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
       activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
-      onOpenThread={openThread} onNew={(bot, kind) => void newConversation(bot, kind)} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} />;
+      onOpenThread={openThread} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
     if (item.type === "bot") return renderBotRow(item.row, group.key);

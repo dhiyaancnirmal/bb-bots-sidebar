@@ -54,9 +54,10 @@ describe("completion visibility", () => {
     expect([...hiddenCompletedIds(threads, done, t => t.id === "a1")].sort()).toEqual([]);
   });
 
-  it("picks the first ordered root that is not completed as main", () => {
-    const threads = [row("first", 48), row("second", 48), row("third", 48)];
-    expect(mainConversationId(threads, ["first", "second", "third"], records([["first", now - HOUR_MS]]))).toBe("second");
+  it("makes the newest segment main, completed or not, and never a child thread", () => {
+    const threads = [row("old", 1, { createdAt: now - 30 * HOUR_MS }), row("newest", 48, { createdAt: now - 10 * HOUR_MS }), row("child", 0, { parentThreadId: "old", createdAt: now })];
+    expect(mainConversationId(threads)).toBe("newest");
+    expect(mainConversationId([])).toBeNull();
   });
 
   it("inherits ownership through the parent chain", () => {

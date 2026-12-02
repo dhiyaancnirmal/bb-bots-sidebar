@@ -169,7 +169,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         const message = raw.trim();
         if (!message || message.length > MESSAGE_MAX_CHARS) throw new Error(`Message must contain 1-${MESSAGE_MAX_CHARS} characters`);
         const bot = recipient(store.list(), selector);
-        const threadId = options.threadId ?? mainConversationId((await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread), bot.threadOrder, completionRecords()) ?? undefined;
+        const threadId = options.threadId ?? mainConversationId((await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread)) ?? undefined;
         if (!threadId) throw new Error("This bot has no visible conversation. Open one in the sidebar first, or choose a bound conversation with --thread.");
         if (ctx.threadId === threadId) throw new Error("Cannot message the current conversation. Choose another bot or conversation.");
         ctx.signal?.throwIfAborted();
@@ -228,8 +228,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         : runtime === "error" || thread.queuedWork === "failed" ? "error" : "idle";
       if (rank[status] > rank[result.get(owner) ?? "idle"]) result.set(owner, status);
     }
-    const records = completionRecords();
-    const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), bot.threadOrder, records) ?? undefined]));
+    const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread)) ?? undefined]));
     return { activity: result, firstThreads };
   }
   /**

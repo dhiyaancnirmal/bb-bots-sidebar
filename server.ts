@@ -25,6 +25,8 @@ import { createCompletion } from "./lib/completion-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
+import { createConversationSegments } from "./lib/segments-server";
+import { createColdCompaction } from "./lib/cold-compaction";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -65,13 +67,18 @@ function registerPlushAssets(bb: BbPluginApi) {
 export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
   const store = createBotStore(bb);
-  const publish = () => bb.realtime.publish(CHANGED, { updatedAt: Date.now() });
+  const segments = createConversationSegments(bb, {
+    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), resolveOwner: (threadId) => resolveOwner(threadId, false),
+  });
+  // Every published change can move a segment boundary (a binding, a switch, an assignment).
+  const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
   const state = createPrivateBotState(bb, store, publish);
   const importLegacy = createLegacyImporter(bb, store);
   // Late-bound: workflow events reopen completions; completion asks for live runs.
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners);
   const botDirectory = createBotDirectorySearcher();
+  const coldCompaction = createColdCompaction(bb);
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -250,7 +257,18 @@ export default async function plugin(bb: BbPluginApi) {
       && execution.model === (sourceExecution?.model ?? "")
       && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")
       && (execution.serviceTier ?? null) === (sourceExecution?.serviceTier ?? null);
-    if (!execution.model || unchanged) throw new Error("Choose a model in a different harness.");
+    if (!execution.model || unchanged) throw new Error("Choose another model, reasoning level or harness.");
+    // The same harness keeps the conversation on this thread: BB changes the model and
+    // reasoning level in place. Only a harness change needs a new segment.
+    if (execution.providerId === source.providerId) {
+      if (failure) throw new Error("This failed turn is no longer eligible for failover.");
+      if (execution.model === (sourceExecution?.model ?? "") && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")) {
+        throw new Error("BB changes the service tier from the composer. Choose another model or reasoning level here.");
+      }
+      await bb.sdk.threads.update({ threadId: sourceThreadId, model: execution.model, reasoningLevel: execution.reasoningLevel });
+      publish();
+      return { threadId: sourceThreadId, inPlace: true };
+    }
     const history = await readHarnessHistory(sourceThreadId, botId);
     const reason = failure?.reason ?? "manual";
     const packet = renderHandoffPacket(history, { sourceThreadId, from: source.providerId, to: execution.providerId, reason });
@@ -449,7 +467,13 @@ export default async function plugin(bb: BbPluginApi) {
       store.finishStart(token, ctx.thread.id); publish(); return { action: "proceed" };
     }
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
-    return { action: "proceed" };
+    // A bot conversation whose cache went cold compacts in place before a large next turn.
+    // Only new turns on a bot's own segment; never subagents, steers or core's own sends.
+    if (ctx.attempt !== "start-turn" || ctx.initiator === "system") return { action: "proceed" };
+    const botId = store.owner(ctx.thread.id);
+    if (!botId || (ctx.thread.parentThreadId && store.owner(ctx.thread.parentThreadId) === botId)) return { action: "proceed" };
+    try { return await coldCompaction.decide(ctx.thread); }
+    catch { return { action: "proceed" }; }
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
   registerHarnessFailover(bb, {
@@ -489,6 +513,8 @@ export default async function plugin(bb: BbPluginApi) {
       };
     },
     harness_switch: ({ sourceThreadId, execution }) => serial("registry", () => switchHarness(sourceThreadId, execution)),
+    conversation_segments: ({ threadId }) => segments.forThread(threadId),
+    thread_last_messages: ({ threads }) => segments.lastMessages(threads),
     bots_list: async () => {
       const warnings = await importLegacy();
       await Promise.all(store.list().map((bot) => serial(bot.id, () => state.prepare(bot.id))));

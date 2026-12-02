@@ -4,6 +4,7 @@ import type { HarnessLink } from "../contract";
 import { harnessName } from "../lib/harness-copy";
 import { sidebarTime } from "../lib/bot-view";
 import { useHarnessContext } from "./harness-switch";
+import { useConversationSegments } from "./earlier-segments";
 import "../openbot.css";
 
 export function harnessSwitchCopy(link: HarnessLink): string {
@@ -24,6 +25,21 @@ export function harnessSwitchTitle(link: HarnessLink): string {
 export function HarnessSwitchMarker({ threadId }: ExperimentalThreadHeaderRowProps) {
   const navigate = useBbNavigate();
   const { context } = useHarnessContext(threadId);
+  const segments = useConversationSegments(threadId);
+  // An older segment without a harness link (a BB handoff, or a migrated conversation) still points at the live one.
+  const newest = segments?.newestThreadId && segments.newestThreadId !== threadId ? segments.newestThreadId : null;
+  if (newest && !context?.next) {
+    return <div className="ob-switch-marker-row">
+      <div className="ob-switch-marker" data-reason="manual">
+        <span className="ob-switch-marker-side" />
+        <span className="ob-switch-marker-center"><span className="ob-switch-marker-label">An earlier part of this conversation</span></span>
+        <span className="ob-switch-marker-side ob-switch-marker-side-end">
+          <button type="button" className="ob-switch-marker-jump ob-switch-marker-continued" title="Open the latest part of this conversation"
+            aria-label="This conversation continued in a newer thread. Open it" onClick={() => navigate.toThread(newest)}>Continued →</button>
+        </span>
+      </div>
+    </div>;
+  }
   if (!context || (!context.previous && !context.next)) return null;
   const link = context.previous ?? context.next!;
   const timestamp = link.switchedAt ? sidebarTime(link.switchedAt) : "";

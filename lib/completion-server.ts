@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { BotStore } from "./bot-store";
-import { conversationRoots, orderConversations } from "./conversation-order";
+import { conversationSegments } from "./segments";
 import {
   decideCompletion, descendantIds, hiddenCompletedIds, normalizeCompletionSettings,
   type CompletionRecord, type CompletionSettings, type CompletionThread,
@@ -48,11 +48,14 @@ export function ownersByThread(threads: readonly { id: string; parentThreadId: s
   return owners;
 }
 
-/** The first ordered visible root: the bot's click target and protected main. */
-export function mainConversationId<T extends CompletionThread & { createdAt: number }>(threads: readonly T[], order: readonly string[] | undefined, records: ReadonlyMap<string, CompletionRecord>): string | null {
-  const hidden = hiddenCompletedIds(threads, records);
-  const shown = threads.filter((thread) => !hidden.has(thread.id));
-  return conversationRoots(orderConversations(shown, order))[0]?.id ?? null;
+/**
+ * The bot's one conversation: its newest segment (lib/segments.ts), completed or not.
+ * It is the click target, the default `bb bots message` recipient and the protected main.
+ * `threads` are one bot's own threads.
+ */
+export function mainConversationId<T extends CompletionThread & { createdAt: number }>(threads: readonly T[]): string | null {
+  const ids = new Set(threads.map((thread) => thread.id));
+  return conversationSegments(threads, (id) => ids.has(id) ? "bot" : null, "bot").at(-1)?.id ?? null;
 }
 
 export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () => void, liveWorkflowOwners: () => Promise<ReadonlySet<string>> = async () => new Set()) {
@@ -118,7 +121,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
           if (!bot) continue;
           // A running BB workflow keeps the conversation that started it open.
           const view = list.map((thread) => { const row = toCompletionThread(thread); return workflowOwners.has(row.id) ? { ...row, busy: true } : row; });
-          const mainId = mainConversationId(view, bot.threadOrder, current);
+          const mainId = mainConversationId(view);
           const decision = decideCompletion({ threads: view, records: current, mainId, now, settings });
           completed.push(...decision.complete);
           archived.push(...decision.archive);

@@ -61,6 +61,7 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
+  const sameHarness = execution.providerId === context.execution.providerId;
   const unchanged = execution.providerId === context.execution.providerId
     && execution.model === context.execution.model
     && execution.reasoningLevel === context.execution.reasoningLevel
@@ -86,24 +87,24 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
     <DialogContent className="sm:max-w-md">
       <DialogHeader>
         <DialogTitle>Switch harness</DialogTitle>
-        <DialogDescription>Choose another harness for this bot. BB sends recent messages and work steps to a new thread in the same workspace.</DialogDescription>
+        <DialogDescription>Same harness: the model or reasoning level changes on this thread. Another harness: BB hands recent messages and work steps to a new thread in the same workspace, and the conversation carries on there.</DialogDescription>
       </DialogHeader>
       <div className="obf-field">
-        <span className="obf-label">New harness</span>
+        <span className="obf-label">Harness and model</span>
         <div className="obf-picker-field">
           <ProviderModelPicker value={execution} onChange={setExecution} disabled={pending}
             className="obf-picker-control max-w-full"
             routing={context.environmentId ? { kind: "environment", environmentId: context.environmentId } : undefined} />
         </div>
-        <span className="obf-hint">The current thread stays unchanged; the switch marker links both sides of the conversation.</span>
+        <span className="obf-hint">{sameHarness ? "Nothing new is created; the next turn uses the new model." : "Earlier messages stay in view above the new thread, with a divider at the switch."}</span>
       </div>
-      {unchanged ? <p role="status" className="obf-hint">Choose a model in a different harness.</p> : null}
+      {unchanged ? <p role="status" className="obf-hint">Choose another model, reasoning level or harness.</p> : null}
       {error ? <p role="alert" className="obf-error">{error}</p> : null}
       {!context.canSwitch ? <p role="status" className="obf-hint">{switchBlockCopy(context.switchBlock)}</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
         <Button type="button" disabled={pending || !context.canSwitch || !execution.model || unchanged} onClick={() => void submit()}>
-          {pending ? "Switching…" : "Continue in new harness"}
+          {pending ? "Switching…" : sameHarness ? "Change model" : "Continue in new harness"}
         </Button>
       </DialogFooter>
     </DialogContent>

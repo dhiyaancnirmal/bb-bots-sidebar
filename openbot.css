@@ -413,6 +413,15 @@
 .ob-switch-marker-continued {
   color: var(--ob-accent-text, var(--ob-text-muted, color-mix(in srgb, var(--foreground) 62%, transparent)));
 }
+/* Earlier segments above a segment's first message (components/earlier-segments.tsx). */
+.ob-history { width: 100%; min-width: 0; }
+.ob-segment { width: 100%; min-width: 0; }
+.ob-segment-placeholder {
+  display: flex; min-height: 320px; align-items: center; justify-content: center;
+  color: var(--ob-text-dim, color-mix(in srgb, var(--foreground) 46%, transparent)); font-size: 13px;
+}
+.ob-segment-divider { margin: 12px 0 16px; }
+.ob-segment-divider .ob-switch-marker { width: 100%; }
 @media (max-width: 480px) {
   .ob-switch-marker-row { padding-inline: 8px; }
   .ob-switch-marker-center { padding-inline: 3px; }
