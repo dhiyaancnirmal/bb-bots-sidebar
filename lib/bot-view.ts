@@ -295,6 +295,13 @@ export function botSubtitle(row: Pick<BotViewRow, "all" | "status">, ownedProjec
   return row.all.length ? "" : "Ready to chat";
 }
 
+/** A bot row inside a project or machine group: the group already names the place, so idle rows count conversations instead. */
+export function scopedBotSubtitle(row: Pick<BotViewRow, "all" | "status" | "total">): string {
+  const base = botSubtitle(row, []);
+  if (base || !row.total) return base || "Ready to chat";
+  return plural(row.total, "conversation");
+}
+
 export function ownedProjectNames(
   bot: Pick<BotMetadata, "id" | "linkedProjectIds">,
   projects: readonly { id: string; name: string }[],

@@ -70,13 +70,15 @@ it("registers only BB's Home thread list, with no Bots nav panel", () => {
   expect(app.navPanels).toEqual([]);
 });
 
-it("puts a labeled New bot action first in the scroll area and opens the create editor", async () => {
+it("has no New bot or New thread row above the lists, and creates a bot from the Bots header plus", async () => {
   const { slot } = await mount();
   const nav = slot.getByRole("navigation", { name: "Bots and threads" });
-  const action = within(nav).getByRole("button", { name: "New bot" });
-  expect(nav.firstElementChild).toBe(action);
-  expect(action.className).toBe("ob-new-bot");
-  fireEvent.click(action);
+  expect(slot.queryByRole("button", { name: "New bot" })).toBeNull();
+  expect(slot.queryByRole("button", { name: "New thread" })).toBeNull();
+  expect(nav.querySelector(".ob-new-bot")).toBeNull();
+  expect(nav.firstElementChild?.className).not.toContain("ob-new-bot");
+  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
   expect(await slot.findByRole("dialog", { name: "Create bot" })).toBeTruthy();
 });
 
@@ -202,7 +204,8 @@ it("keeps New conversation in the bot context menu", async () => {
 
 it("opens the first-message composer immediately after creating a bot", async () => {
   const { slot } = await mount();
-  fireEvent.click(slot.getByRole("button", { name: "New bot" }));
+  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
   const editor = await slot.findByRole("dialog", { name: "Create bot" });
   fireEvent.change(within(editor).getByLabelText("Bot name"), { target: { value: "Nova" } });
   fireEvent.click(within(editor).getByRole("button", { name: "Create bot" }));
