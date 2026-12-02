@@ -18,6 +18,7 @@ export function useBotData() {
   const [projectOwners, setProjectOwners] = useState<ProjectOwner[]>([]);
   const [completions, setCompletions] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [detachedThreadIds, setDetachedThreadIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [visibleSubagentIds, setVisibleSubagentIds] = useState<ReadonlySet<string>>(() => new Set());
   const [harnessLinks, setHarnessLinks] = useState<HarnessLink[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +40,7 @@ export function useBotData() {
         setProjectOwners(result.projectOwners ?? []);
         setCompletions(new Map((result.completions ?? []).map(({ threadId, completedAt }) => [threadId, completedAt])));
         setDetachedThreadIds(new Set(result.detachedThreadIds ?? []));
+        setVisibleSubagentIds(new Set(result.visibleSubagentIds ?? []));
         setHarnessLinks(result.harnessLinks ?? []);
         setLoaded(true);
         setError(null);
@@ -57,5 +59,5 @@ export function useBotData() {
     previousConnection.current = connectionState;
   }, [connectionState, refresh]);
   useRealtime("project-bots-changed", refresh);
-  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, harnessLinks, loaded, error, refresh };
+  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, visibleSubagentIds, harnessLinks, loaded, error, refresh };
 }

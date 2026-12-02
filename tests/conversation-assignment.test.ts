@@ -91,12 +91,19 @@ it("assigns personal chats without creating a project membership", async () => {
   expect(host.store.owner(chat.id)).toBe(bot.id); expect(host.store.require(bot.id).linkedProjectIds).toEqual([]);
 });
 
-it("does not steal an existing or inherited association, or change membership on a rejected request", async () => {
+it("does not steal an existing association, or change membership on a rejected request", async () => {
   const host = await setup(); const first = await host.create("First"); const second = await host.create("Second", []);
-  const root = addThread(host, "root"); const child = addThread(host, "child", "project", root.id); host.store.bind(root.id, first.id);
-  for (const threadId of [root.id, child.id]) await expect(host.harness.behavior.callRpc("conversation_assign", { botId: second.id, threadId })).rejects.toThrow(/another bot/);
-  expect(host.store.owner(root.id)).toBe(first.id); expect(host.store.owner(child.id)).toBeNull();
+  const root = addThread(host, "root"); host.store.bind(root.id, first.id);
+  await expect(host.harness.behavior.callRpc("conversation_assign", { botId: second.id, threadId: root.id })).rejects.toThrow(/another bot/);
+  expect(host.store.owner(root.id)).toBe(first.id);
   expect(host.store.require(second.id)).toEqual(second);
+});
+
+it("a subagent belongs to no bot, so an explicit assignment can make it one's conversation", async () => {
+  const host = await setup(); const first = await host.create("First"); const second = await host.create("Second");
+  const root = addThread(host, "root"); const child = addThread(host, "child", "project", root.id); host.store.bind(root.id, first.id);
+  await host.harness.behavior.callRpc("conversation_assign", { botId: second.id, threadId: child.id });
+  expect(host.store.owner(child.id)).toBe(second.id); expect(host.store.owner(root.id)).toBe(first.id);
 });
 
 it("keeps explicit child associations when a previously unassigned parent is assigned", async () => {

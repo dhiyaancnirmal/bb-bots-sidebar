@@ -89,12 +89,13 @@ export default async function plugin(bb: BbPluginApi) {
   }
   // Configuration may inspect a fork before its creation handler finishes.
   // Keep reads pure so they cannot preempt the atomic inherited bind + join.
-  function owner(context: { id: string; parentThreadId?: string | null; sourceThreadId?: string | null }) {
+  // Only a fork (sourceThreadId) continues its source as the same bot. A child
+  // under parentThreadId is a subagent: it never becomes the bot.
+  function owner(context: { id: string; sourceThreadId?: string | null }) {
     const explicit = store.owner(context.id);
     if (explicit) return explicit;
     if (store.detached(context.id)) return null;
-    const inherited = (context.parentThreadId && store.owner(context.parentThreadId)) || (context.sourceThreadId && store.owner(context.sourceThreadId));
-    return inherited || null;
+    return (context.sourceThreadId && store.owner(context.sourceThreadId)) || null;
   }
   async function resolveOwner(threadId: string, persist = true): Promise<string | null> {
     const chain: string[] = [];
@@ -106,12 +107,23 @@ export default async function plugin(bb: BbPluginApi) {
       if (store.detached(current)) break;
       const thread = await bb.sdk.threads.get({ threadId: current });
       chain.push(current);
-      botId = (thread.parentThreadId && store.owner(thread.parentThreadId)) || (thread.sourceThreadId && store.owner(thread.sourceThreadId)) || null;
-      if (botId) break;
-      current = thread.parentThreadId ?? thread.sourceThreadId;
+      current = thread.sourceThreadId;
     }
     if (botId && persist) for (const id of chain) store.bind(id, botId);
     return botId;
+  }
+  /** The bot whose conversation this thread was spawned or adopted under, when it is not the bot's own. */
+  async function subagentOf(thread: { id: string; parentThreadId: string | null }): Promise<string | null> {
+    if (await resolveOwner(thread.id, false)) return null;
+    const seen = new Set([thread.id]);
+    for (let current = thread.parentThreadId; current && !seen.has(current);) {
+      seen.add(current);
+      if (store.detached(current)) return null;
+      const botId = await resolveOwner(current, false);
+      if (botId) return botId;
+      current = (await bb.sdk.threads.get({ threadId: current }).catch(() => null))?.parentThreadId ?? null;
+    }
+    return null;
   }
   const skillHomes = createProviderSkillHomes({ bb, store, resolveOwner: (threadId) => resolveOwner(threadId, false) });
   skillHomes.register();
@@ -294,7 +306,7 @@ export default async function plugin(bb: BbPluginApi) {
     // Our creation request carries a durable explicit choice. A fire-and-forget
     // creation event must not let the project default claim it before dispatch.
     if (atCreation && thread.originPluginId === bb.pluginId) return null;
-    const inherited = thread.parentThreadId || thread.sourceThreadId ? await resolveOwner(thread.id, false) : null;
+    const inherited = thread.sourceThreadId ? await resolveOwner(thread.id, false) : null;
     if (inherited) {
       const adopted = store.adoptInherited(thread.id, inherited, await projectToJoinFor(thread, atCreation));
       if (adopted.joined) await state.mirror(store.require(adopted.botId));
@@ -314,6 +326,8 @@ export default async function plugin(bb: BbPluginApi) {
       }
     }
     if (thread.originPluginId === bb.pluginId || (!atCreation && thread.status !== "pending")) return null;
+    // A bot's subagent stays a subagent even in a project that bot owns.
+    if (thread.parentThreadId && await subagentOf(thread)) return null;
     const assigned = store.bindProjectDefault(thread.id, thread.projectId, thread.createdAt);
     if (assigned) publish();
     return assigned;
@@ -444,7 +458,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
@@ -484,7 +498,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), harnessLinks: store.harnessLinks(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
@@ -600,6 +614,17 @@ export default async function plugin(bb: BbPluginApi) {
         current = ancestor.parentThreadId;
       }
       await bb.sdk.threads.update({ threadId, parentThreadId });
+      // Nesting a chat under a bot conversation is a deliberate placement: keep it listed.
+      if (await subagentOf({ id: threadId, parentThreadId })) store.setSubagentVisible(threadId, true);
+      publish();
+      return { ok: true } as const;
+    }),
+    subagent_visibility_set: ({ threadId, visible }) => serial("registry", async () => {
+      if (visible) {
+        const thread = await bb.sdk.threads.get({ threadId });
+        if (!await subagentOf(thread)) throw new Error("Only a bot's background threads can be shown or hidden.");
+      }
+      store.setSubagentVisible(threadId, visible);
       publish();
       return { ok: true } as const;
     }),

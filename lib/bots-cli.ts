@@ -9,6 +9,7 @@ import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
 bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]
 bb bots directory [query] [--category <category>] [--limit 1-50] [--json]
+bb bots subagents [--json] [--unbind <thread-id>]
 
 Messages go to the bot's first conversation by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
@@ -23,11 +24,11 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents") throw new Error(`Unknown command: ${command}\n${USAGE}`);
   const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
@@ -38,10 +39,11 @@ function parse(argv: string[]): Options | null {
     if (seen.has(arg)) throw new Error(`Repeated option: ${arg}`);
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
-    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)))) throw new Error(`Unknown option: ${arg}`);
+    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind"))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
     if (arg === "--thread") options.threadId = value;
+    else if (arg === "--unbind") options.unbind = value;
     else if (arg === "--category") options.category = value;
     else {
       if (!/^\d+$/.test(value)) throw new Error(`${arg} must be an integer`);
@@ -51,7 +53,7 @@ function parse(argv: string[]): Options | null {
       if (arg === "--limit") options.limit = number; else options.offset = number;
     }
   }
-  if (command === "list" && options.positional.length) throw new Error(`Unexpected list arguments\n${USAGE}`);
+  if ((command === "list" || command === "subagents") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
   if (command === "message" && options.positional.length !== 2) throw new Error(`Supply one bot and one quoted message\n${USAGE}`);
   if (command === "directory" && options.positional.length > 1) throw new Error(`Supply at most one directory query; quote queries containing spaces\n${USAGE}`);
   return options;
@@ -90,13 +92,14 @@ export function frameBotMessage(sender: Sender, message: string): string {
 }
 
 // The default recipient is the sidebar's first conversation that is not completed.
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
       { name: "list", summary: "List bot IDs, activity, visibility, and owned/joined project names without private state", usage: "bb bots list [--json] [--limit 1-100] [--offset N]" },
       { name: "message", summary: "Message a bot's first conversation, or reply to one of its conversations; queues while busy", usage: "bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]" },
       { name: "directory", summary: "Search read-only public community bot listings from grok-bot.directory", usage: "bb bots directory [query] [--category <category>] [--limit 1-50] [--json]" },
+      { name: "subagents", summary: "List bound child threads that may be bots' subagents bound only by old parent inheritance; --unbind removes one such binding", usage: "bb bots subagents [--json] [--unbind <thread-id>]" },
     ],
     async run(argv, ctx) {
       try {
@@ -125,6 +128,24 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             ...(nextOffset !== null ? [`More bots: bb bots list --offset ${nextOffset} --limit ${options.limit}`] : []),
             `${bots.length} shown; ${all.length} total.`,
             'Message: bb bots message <bot-id> "Your message"',
+          ].join("\n") };
+        }
+        if (options.command === "subagents") {
+          const { candidates, memberships } = await subagentCandidates(ctx);
+          if (options.unbind) {
+            const candidate = candidates.find((entry) => entry.threadId === options.unbind);
+            if (!candidate) throw new Error("That thread is not a candidate. Run bb bots subagents to list them.");
+            store.unbind(candidate.threadId);
+            publish();
+            const value = { unbound: candidate };
+            return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : `Unbound ${candidate.threadId} from ${printable(candidate.botName)}. It is now a background thread of ${candidate.parentThreadId}.` };
+          }
+          const value = { candidates, memberships };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
+            "THREAD\tBOT\tPARENT\tPROJECT\tTITLE",
+            ...candidates.map((entry) => [entry.threadId, printable(entry.botName), entry.parentThreadId, printable(entry.projectName), excerpt(entry.title, 80)].join("\t")),
+            `${candidates.length} bound child threads whose parent belongs to the same bot. Each is either an old inherited binding or an explicit pick; stored data cannot tell them apart.`,
+            ...(memberships.length ? ["", "Memberships whose only conversations there are candidates:", ...memberships.map((entry) => `${printable(entry.botName)} in ${printable(entry.projectName)} (${entry.projectId})`)] : []),
           ].join("\n") };
         }
         if (options.command === "directory") {
@@ -185,17 +206,20 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       if (thread.archivedAt || thread.deletedAt) continue;
       let id: string | null = thread.id;
       let owner: string | undefined;
+      // A subagent (reached through a parent, not a fork source) counts toward its bot's activity, never its conversations.
+      let subagent = false;
       const visited = new Set<string>();
       while (id && !visited.has(id)) {
         visited.add(id);
         owner = direct.get(id);
-        if (owner) break;
+        if (owner || store.detached(id)) break;
         const ancestor = byId.get(id);
         if (!ancestor) { owner = await resolveOwner(id, false) ?? undefined; break; }
-        id = ancestor.parentThreadId ?? ancestor.sourceThreadId;
+        if (ancestor.sourceThreadId) id = ancestor.sourceThreadId;
+        else { id = ancestor.parentThreadId; subagent = true; }
       }
       if (!owner) continue;
-      if (thread.visibility !== "hidden") {
+      if (thread.visibility !== "hidden" && !subagent) {
         const rows = botRows.get(owner) ?? []; rows.push(thread); botRows.set(owner, rows);
       }
       const runtime = thread.runtime.displayStatus;
@@ -207,6 +231,50 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
     const records = completionRecords();
     const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), bot.threadOrder, records) ?? undefined]));
     return { activity: result, firstThreads };
+  }
+  /**
+   * Bound child threads whose nearest bound parent is the same bot, excluding forks, harness
+   * switches and this plugin's own starts. Old parent inheritance wrote exactly these bindings,
+   * but so does an explicit pick of a child; nothing stored tells them apart, so this only lists.
+   */
+  async function subagentCandidates(ctx: PluginCliContext) {
+    const threads: Awaited<ReturnType<typeof bb.sdk.threads.list>> = [];
+    for (let offset = 0; ; offset += 100) {
+      ctx.signal?.throwIfAborted();
+      const page = await bb.sdk.threads.list({ archived: false, includeHidden: true, offset, limit: 100, signal: ctx.signal });
+      threads.push(...page);
+      if (page.length < 100) break;
+    }
+    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    const projects = new Map((await bb.sdk.projects.list({ includePersonal: true })).map((project) => [project.id, project.name]));
+    const direct = new Map(store.bindings().map((binding) => [binding.threadId, binding.botId]));
+    const candidates: { threadId: string; botId: string; botName: string; parentThreadId: string; projectId: string; projectName: string; title: string }[] = [];
+    for (const [threadId, botId] of direct) {
+      const thread = byId.get(threadId) ?? await bb.sdk.threads.get({ threadId }).catch(() => null);
+      if (!thread || thread.deletedAt || !thread.parentThreadId || thread.sourceThreadId || thread.originPluginId === bb.pluginId || store.harnessLink(threadId, "previous")) continue;
+      let parentBot: string | null = null;
+      const seen = new Set([threadId]);
+      for (let id: string | null = thread.parentThreadId; id && !seen.has(id);) {
+        seen.add(id);
+        if (store.detached(id)) break;
+        parentBot = direct.get(id) ?? await resolveOwner(id, false);
+        if (parentBot) break;
+        id = (byId.get(id) ?? await bb.sdk.threads.get({ threadId: id }).catch(() => null))?.parentThreadId ?? null;
+      }
+      if (parentBot !== botId) continue;
+      const bot = store.get(botId);
+      candidates.push({ threadId, botId, botName: bot?.name ?? botId, parentThreadId: thread.parentThreadId, projectId: thread.projectId, projectName: projects.get(thread.projectId) ?? "Unavailable project", title: thread.title || thread.titleFallback || "" });
+    }
+    const candidateIds = new Set(candidates.map((entry) => entry.threadId));
+    const memberships: { botId: string; botName: string; projectId: string; projectName: string }[] = [];
+    for (const bot of store.list()) {
+      for (const projectId of bot.linkedProjectIds) {
+        if (store.projectOwner(projectId)?.botId === bot.id) continue;
+        const here = [...direct].filter(([threadId, owner]) => owner === bot.id && byId.get(threadId)?.projectId === projectId).map(([threadId]) => threadId);
+        if (here.length && here.every((threadId) => candidateIds.has(threadId))) memberships.push({ botId: bot.id, botName: bot.name, projectId, projectName: projects.get(projectId) ?? "Unavailable project" });
+      }
+    }
+    return { candidates, memberships };
   }
   async function resolveSender(ctx: PluginCliContext): Promise<Sender> {
     if (!ctx.threadId) return null;

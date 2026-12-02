@@ -1,6 +1,6 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata, HarnessLink, ProjectOwner } from "../contract";
-import { conversationOwners, isBusy, isWorking, splitCompletedConversations } from "./conversations";
+import { conversationOwners, isBusy, isWorking, splitCompletedConversations, subagentAnchors, type SubagentAnchor } from "./conversations";
 import { orderConversations } from "./conversation-order";
 
 export type ThreadStatus = "idle" | "working" | "waiting" | "unread" | "error";
@@ -40,8 +40,16 @@ export interface BotViewRow {
   completed: ReadonlySet<string>;
   /** Rows the expanded list can show: visible conversations plus the completed ones behind the toggle. */
   rowCount: number;
-  /** Every live thread owned by the bot, including descendants, for status and avatar activity. */
+  /** Every live thread owned by the bot, including descendants. Subagents are not here. */
   all: PluginSidebarThread[];
+  /**
+   * The bot's subagents: threads spawned or adopted under its conversations that are not
+   * its own. Working first, then newest. They feed the row's status, avatar and subtitle,
+   * and list in the hover card and expanded list; only the visible ones also nest in the tree.
+   */
+  background: PluginSidebarThread[];
+  /** Subagent ids, hidden or shown, so rows can offer "Show in sidebar" / "Hide from sidebar". */
+  subagentIds: ReadonlySet<string>;
   /** Count of live top-level conversation chains, hidden or not. */
   total: number;
   status: ThreadStatus;
@@ -58,6 +66,8 @@ export interface BotView {
   /** The open chat and every unassigned ancestor that must stay revealed. */
   chatActivePath: ReadonlySet<string>;
   owners: Map<string, string>;
+  /** Each subagent's bot and the bot conversation it sits under. */
+  anchors: ReadonlyMap<string, SubagentAnchor>;
 }
 
 function harnessAdjacency(botId: string, owners: ReadonlyMap<string, string>, links: readonly HarnessLink[] | undefined) {
@@ -231,23 +241,42 @@ export function buildBotView(input: {
   completions?: ReadonlyMap<string, number>;
   harnessLinks?: readonly HarnessLink[];
   activeThreadId?: string | null;
+  /** Subagents the user chose to show in the sidebar ("Show in sidebar"). */
+  visibleSubagents?: ReadonlySet<string>;
 }): BotView {
   const live = input.threads.filter((thread) => !thread.isArchived && !thread.isHidden);
   const owners = conversationOwners(live, input.bindings, input.detached);
+  const anchors = subagentAnchors(live, owners, input.detached);
+  const visible = input.visibleSubagents ?? new Set<string>();
+  const liveById = new Map(live.map((thread) => [thread.id, thread]));
   const byBot = new Map<string, PluginSidebarThread[]>();
+  const backgroundByBot = new Map<string, PluginSidebarThread[]>();
   const chatRows: PluginSidebarThread[] = [];
+  const push = (map: Map<string, PluginSidebarThread[]>, key: string, thread: PluginSidebarThread) => map.set(key, [...(map.get(key) ?? []), thread]);
   for (const thread of live) {
     const botId = owners.get(thread.id);
-    if (!botId) { chatRows.push(thread); continue; }
-    const list = byBot.get(botId) ?? [];
-    list.push(thread);
-    byBot.set(botId, list);
+    if (botId) { push(byBot, botId, thread); continue; }
+    const anchor = anchors.get(thread.id);
+    if (anchor) { push(backgroundByBot, anchor.botId, thread); continue; }
+    chatRows.push(thread);
   }
+  // A visible subagent nests under its nearest ancestor that the tree shows; hidden ones in between are skipped.
+  const shownParent = (thread: PluginSidebarThread) => {
+    let parent = thread.parentThreadId;
+    while (parent && anchors.has(parent) && !visible.has(parent)) parent = liveById.get(parent)?.parentThreadId ?? null;
+    return parent;
+  };
+  const activeAnchor = input.activeThreadId ? anchors.get(input.activeThreadId) : undefined;
   const rows = input.bots.map((bot): BotViewRow => {
     const all = byBot.get(bot.id) ?? [];
-    const tree = botConversationTree(all, input.harnessLinks, owners, bot, input.completions ?? new Map(), input.activeThreadId ?? null);
+    const background = (backgroundByBot.get(bot.id) ?? []).sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
+    const shown = background.filter((thread) => visible.has(thread.id)).map((thread) => ({ ...thread, parentThreadId: shownParent(thread) }));
+    // Opening a hidden subagent reveals the conversation it runs under.
+    const activeId = activeAnchor && activeAnchor.botId === bot.id && !visible.has(input.activeThreadId!) ? activeAnchor.conversationId : input.activeThreadId ?? null;
+    const tree = botConversationTree([...all, ...shown], input.harnessLinks, owners, bot, input.completions ?? new Map(), activeId);
     const rowThreads = treeRows(tree);
-    const [primary = null] = tree.roots;
+    const [primary = null] = tree.roots.filter((thread) => owners.has(thread.id));
+    const backgroundStatus = background.map((thread) => { const status = threadStatus(thread); return status === "unread" ? "idle" : status; });
     return {
       bot,
       primary,
@@ -257,46 +286,54 @@ export function buildBotView(input: {
       completedChildren: tree.completedChildren,
       activePath: tree.activePath,
       completed: tree.completed,
-      rowCount: rowThreads.length,
+      rowCount: rowThreads.length + background.filter((thread) => !visible.has(thread.id)).length,
       all,
+      background,
+      subagentIds: new Set(background.map((thread) => thread.id)),
       total: tree.topLevel,
-      status: strongestStatus(all.map(threadStatus)),
-      unread: rowThreads.filter((thread) => thread.isUnread).length,
-      lastActivityAt: all.reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0),
+      // A subagent's work, question or failure shows on its bot; its unread state does not.
+      status: strongestStatus([...all.map(threadStatus), ...backgroundStatus]),
+      unread: rowThreads.filter((thread) => thread.isUnread && owners.has(thread.id)).length,
+      lastActivityAt: [...all, ...background].reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0),
     };
   });
   const chats = chatTree(chatRows, input.activeThreadId ?? null);
-  return { rows, chats: chats.roots, chatChildrenByParent: chats.childrenByParent, chatActivePath: chats.activePath, owners };
+  return { rows, chats: chats.roots, chatChildrenByParent: chats.childrenByParent, chatActivePath: chats.activePath, owners, anchors };
 }
 
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function activitySummary(threads: readonly PluginSidebarThread[]): string {
+function activitySummary(threads: readonly PluginSidebarThread[], background: readonly PluginSidebarThread[]): string {
   const totals = threads.reduce((sum, thread) => ({
     workflows: sum.workflows + thread.activity.workflows,
     backgroundAgents: sum.backgroundAgents + thread.activity.backgroundAgents,
     backgroundCommands: sum.backgroundCommands + thread.activity.backgroundCommands,
     planMode: sum.planMode + thread.activity.planMode,
   }), { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 });
-  if (totals.backgroundAgents) return plural(totals.backgroundAgents, "background agent");
-  if (totals.backgroundCommands) return plural(totals.backgroundCommands, "background command");
-  if (totals.workflows) return plural(totals.workflows, "workflow");
+  const runningThreads = background.filter(isWorking).length;
+  const parts = [
+    runningThreads ? plural(runningThreads, "background thread") : "",
+    totals.backgroundAgents ? plural(totals.backgroundAgents, "background agent") : "",
+    totals.backgroundCommands ? plural(totals.backgroundCommands, "background command") : "",
+    totals.workflows ? plural(totals.workflows, "workflow") : "",
+  ].filter(Boolean);
+  if (parts.length) return parts.join(" · ");
   if (totals.planMode) return "Planning…";
   return "Working…";
 }
 
 /** The bot row's second line. BB's generated thread titles are deliberately not a source. */
-export function botSubtitle(row: Pick<BotViewRow, "all" | "status">, ownedProjects: readonly string[]): string {
+export function botSubtitle(row: Pick<BotViewRow, "all" | "status"> & Partial<Pick<BotViewRow, "background">>, ownedProjects: readonly string[]): string {
   if (row.status === "waiting") return "Waiting for input";
-  if (row.status === "working") return activitySummary(row.all);
+  if (row.status === "working") return activitySummary(row.all, row.background ?? []);
   if (ownedProjects.length) return ownedProjects.join(", ");
   return row.all.length ? "" : "Ready to chat";
 }
 
 /** A bot row inside a project or machine group: the group already names the place, so idle rows count conversations instead. */
-export function scopedBotSubtitle(row: Pick<BotViewRow, "all" | "status" | "total">): string {
+export function scopedBotSubtitle(row: Pick<BotViewRow, "all" | "status" | "total"> & Partial<Pick<BotViewRow, "background">>): string {
   const base = botSubtitle(row, []);
   if (base || !row.total) return base || "Ready to chat";
   return plural(row.total, "conversation");
@@ -365,7 +402,8 @@ export function threadActivity(thread: Pick<PluginSidebarThread, "latestAttentio
   return thread.latestAttentionAt || thread.createdAt;
 }
 
-const rowActivity = (row: Pick<BotViewRow, "all">) => row.all.reduce((latest, thread) => Math.max(latest, threadActivity(thread)), 0);
+/** A bot rises when its own conversation or one of its background threads settles. */
+const rowActivity = (row: Pick<BotViewRow, "all"> & Partial<Pick<BotViewRow, "background">>) => [...row.all, ...(row.background ?? [])].reduce((latest, thread) => Math.max(latest, threadActivity(thread)), 0);
 
 export type FlatItem = { type: "thread"; key: string; thread: PluginSidebarThread; bot: BotMetadata | null; status: ThreadStatus; completed: boolean; activity: number };
 export type GroupItem =
@@ -418,6 +456,8 @@ export interface GroupedViewInput {
   personalProjectId?: string | null;
   /** `sidebar.hiddenGroups`: `project:<id>` and `machine:<id>` entries. */
   hiddenGroups?: readonly string[];
+  /** Subagents the user chose to show in the sidebar. */
+  visibleSubagents?: ReadonlySet<string>;
   prefs: ViewPrefs;
 }
 
@@ -442,8 +482,10 @@ function flatItem(thread: PluginSidebarThread, bot: BotMetadata | null, complete
 function flatThreads(view: BotView): FlatItem[] {
   const items: FlatItem[] = [];
   for (const row of view.rows) {
-    for (const thread of walk(row.roots, row.children)) items.push(flatItem(thread, row.bot, false));
-    for (const thread of walk(row.completedRoots, row.completedChildren)) items.push(flatItem(thread, row.bot, true));
+    // A shown subagent lists as a plain thread: it is not the bot.
+    const botOf = (thread: PluginSidebarThread) => row.subagentIds.has(thread.id) ? null : row.bot;
+    for (const thread of walk(row.roots, row.children)) items.push(flatItem(thread, botOf(thread), false));
+    for (const thread of walk(row.completedRoots, row.completedChildren)) items.push(flatItem(thread, botOf(thread), true));
   }
   for (const thread of walk(view.chats, view.chatChildrenByParent)) items.push(flatItem(thread, null, false));
   return items;
@@ -462,7 +504,7 @@ function pinnedOrder(a: FlatItem, b: FlatItem) {
 const GROUP_STATUS_LABEL: Record<"waiting" | "working" | "idle", string> = { waiting: "Needs you", working: "Working", idle: "Idle" };
 
 function groupStatus(view: BotView): ThreadStatus {
-  return strongestStatus([...view.rows.flatMap((row) => row.all), ...view.chats, ...[...view.chatChildrenByParent.values()].flat()].map(threadStatus));
+  return strongestStatus([...view.rows.map((row) => row.status), ...[...view.chats, ...[...view.chatChildrenByParent.values()].flat()].map(threadStatus)]);
 }
 
 /**
@@ -473,12 +515,15 @@ function groupStatus(view: BotView): ThreadStatus {
  */
 export function buildGroupedView(input: GroupedViewInput): GroupedView {
   const { prefs } = input;
-  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, activeThreadId: input.activeThreadId };
+  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
   const agent = buildBotView({ ...base, threads: input.threads });
   const flat = flatThreads(agent);
   const live = flat.filter((item) => !item.completed);
+  // A hidden subagent stays out of every list, but a question or failure still reaches Needs you.
+  const listed = new Set(live.map((item) => item.thread.id));
+  const hiddenAsking = agent.rows.flatMap((row) => row.background).filter((thread) => !listed.has(thread.id)).map((thread) => flatItem(thread, null, false));
   const needsYou = prefs.showNeedsYou && prefs.groupBy !== "status"
-    ? live.filter((item) => item.status === "waiting" || item.status === "error").sort((a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b))
+    ? [...live, ...hiddenAsking].filter((item) => item.status === "waiting" || item.status === "error").sort((a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b))
     : [];
   const pinned = prefs.groupBy === "agent" ? [] : live.filter((item) => item.thread.isPinned).sort(pinnedOrder);
   const result: GroupedView = { groupBy: prefs.groupBy, agent, needsYou, pinned, groups: [], hiddenGroups: [], completed: [] };
@@ -506,11 +551,16 @@ export function buildGroupedView(input: GroupedViewInput): GroupedView {
   const liveThreads = input.threads.filter((thread) => !thread.isArchived && !thread.isHidden);
   const owners = conversationOwners(liveThreads, input.bindings, input.detached);
   const effective = [...owners].map(([threadId, botId]) => ({ threadId, botId }));
+  const anchors = subagentAnchors(liveThreads, owners, input.detached);
+  const liveById = new Map(liveThreads.map((thread) => [thread.id, thread]));
   const personalIds = new Set<string>([...input.projects.filter((project) => project.isPersonal).map((project) => project.id), ...(input.personalProjectId ? [input.personalProjectId] : [])]);
   const byProject = prefs.groupBy === "project";
-  const keyOf = (thread: PluginSidebarThread) => byProject
-    ? (personalIds.has(thread.projectId) ? "personal" : thread.projectId)
-    : thread.host?.id ?? "none";
+  // A subagent sits with the bot conversation it runs under, never in its own project or machine.
+  const keyOf = (thread: PluginSidebarThread): string => {
+    const anchor = anchors.get(thread.id);
+    const seat = anchor ? liveById.get(anchor.conversationId) ?? thread : thread;
+    return byProject ? (personalIds.has(seat.projectId) ? "personal" : seat.projectId) : seat.host?.id ?? "none";
+  };
   const buckets = new Map<string, PluginSidebarThread[]>();
   for (const thread of liveThreads) buckets.set(keyOf(thread), [...(buckets.get(keyOf(thread)) ?? []), thread]);
   // A bot with no conversation at all still needs one seat: its owned project, else a linked one, else Personal; or its machine.

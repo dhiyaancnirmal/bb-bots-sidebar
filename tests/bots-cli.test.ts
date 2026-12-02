@@ -127,15 +127,49 @@ it("routes default messages to the first ordered root instead of the legacy main
   expect(listed.bots.find((bot: { id: string }) => bot.id === b.id).mainThreadId).toBe("preferred");
   expect(host.store.require(b.id).mainThreadId).toBe(b.id);
 });
-it("resolves inherited reply targets read-only and does not retry failed delivery",async () => {
+it("resolves fork reply targets read-only and does not retry failed delivery",async () => {
   const {host,a,b,run}=await setup();
-  host.threads.set("child",makeThreadResponse({id:"child",parentThreadId:b.id,projectId:"project"}));
+  host.threads.set("fork",makeThreadResponse({id:"fork",parentThreadId:b.id,sourceThreadId:b.id,projectId:"project"}));
   const send=vi.fn(async () => { throw new Error("Delivery failed"); });
   host.harness.inspection.sdk.stub("threads.send",send);
   const before=host.store.require(b.id);
-  const result=await run(["message",b.id,"Hi","--thread","child"],{threadId:a.id});
+  const result=await run(["message",b.id,"Hi","--thread","fork"],{threadId:a.id});
   expect(result.exitCode).toBe(1); expect(send).toHaveBeenCalledOnce();
-  expect(host.store.owner("child")).toBeNull(); expect(host.store.require(b.id)).toEqual(before);
+  expect(host.store.owner("fork")).toBeNull(); expect(host.store.require(b.id)).toEqual(before);
+});
+it("a bot's subagent is neither a reply target of that bot nor a sender as that bot",async () => {
+  const {host,a,b,run,send}=await setup();
+  host.threads.set("child",makeThreadResponse({id:"child",parentThreadId:b.id,projectId:"project"}));
+  const reply=await run(["message",b.id,"Hi","--thread","child"],{threadId:a.id});
+  expect(reply.exitCode).toBe(1); expect(reply.stderr).toMatch(/does not belong/);
+  expect(send).not.toHaveBeenCalled();
+  expect((await run(["message",a.id,"Hi"],{threadId:"child"})).exitCode).toBe(0);
+  const text=(send.mock.calls[0] as unknown as [{input:{text:string}[]}])[0].input[0]!.text;
+  expect(text).not.toContain(b.name); expect(text).toContain('an agent in conversation "child"');
+});
+it("lists bindings that only parent inheritance could have written, and unbinds one on request",async () => {
+  const {host,a,b,run}=await setup();
+  const rows=[
+    makeThreadResponse({id:a.id,projectId:"project"}), makeThreadResponse({id:b.id,projectId:"project"}),
+    makeThreadResponse({id:"inherited",parentThreadId:a.id,projectId:"project",title:"Spawned work"}),
+    makeThreadResponse({id:"fork",parentThreadId:a.id,sourceThreadId:a.id,projectId:"project"}),
+    makeThreadResponse({id:"other-bot",parentThreadId:a.id,projectId:"project"}),
+    makeThreadResponse({id:"root",projectId:"project"}),
+  ];
+  for (const row of rows) host.threads.set(row.id,row);
+  host.harness.inspection.sdk.stub("threads.list",async (args?: {offset?: number}) => (args?.offset ?? 0) ? [] : rows);
+  for (const id of ["inherited","fork","root"]) host.store.bind(id,a.id);
+  host.store.bind("other-bot",b.id);
+  const listed=JSON.parse((await run(["subagents","--json"])).stdout!);
+  expect(listed.candidates.map((entry:{threadId:string})=>entry.threadId)).toEqual(["inherited"]);
+  expect(listed.candidates[0]).toMatchObject({botId:a.id,parentThreadId:a.id,title:"Spawned work"});
+  expect(host.store.owner("inherited")).toBe(a.id);
+  expect((await run(["subagents","--unbind","root"])).exitCode).toBe(1);
+  expect(host.store.owner("root")).toBe(a.id);
+  expect((await run(["subagents","--unbind","inherited"])).exitCode).toBe(0);
+  expect(host.store.owner("inherited")).toBeNull();
+  expect(host.store.detached("inherited")).toBe(false);
+  expect(host.store.owner("fork")).toBe(a.id);
 });
 it("lists named owned/joined projects, visibility and inherited activity beyond the first page", async () => {
   const {host,a,b,run}=await setup();

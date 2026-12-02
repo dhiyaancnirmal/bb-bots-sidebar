@@ -181,15 +181,35 @@ describe("private bot identities", () => {
     expect(config.tools).toEqual([]);
   });
 
-  it("inherits ownership into children and forks without project-based inference", async () => {
+  it("a child of a bot conversation is a subagent: no bot configuration, tools or binding; a fork still continues the bot", async () => {
     const host = await setup(); const bot = await host.create();
     const created = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) }) as { threadId: string };
     const child = makeThreadResponse({ id: "child", parentThreadId: created.threadId, projectId: "other-project" }); host.threads.set(child.id, child);
     await host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
     const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: child.id, parentThreadId: created.threadId }, project: { id: "other-project" } }));
-    expect(config.instructions).toContain("You are Atlas.");
-    const fork = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "fork", sourceThreadId: child.id }, project: { id: "project" } }));
+    expect(config).toMatchObject({ tools: [], skills: [] }); expect(config.instructions ?? "").toBe("");
+    await expect(host.harness.behavior.callAgentTool("bot_read_state", { target: "identity" }, { threadId: child.id, projectId: "other-project" })).rejects.toThrow(/not assigned to a bot/);
+    expect(host.store.owner(child.id)).toBeNull();
+    expect(host.store.require(bot.id).linkedProjectIds).not.toContain("other-project");
+    // BB sets parentThreadId on forks too; sourceThreadId is what makes it a continuation.
+    const fork = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "fork", parentThreadId: created.threadId, sourceThreadId: created.threadId }, project: { id: "project" } }));
     expect(fork.instructions).toContain("You are Atlas.");
+    const childFork = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "child-fork", sourceThreadId: child.id }, project: { id: "project" } }));
+    expect(childFork).toMatchObject({ tools: [], skills: [] }); expect(childFork.instructions ?? "").toBe("");
+  });
+
+  it("an existing thread adopted under a bot conversation later stays itself", async () => {
+    const host = await setup(); const bot = await host.create();
+    const created = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) }) as { threadId: string };
+    const worker = makeThreadResponse({ id: "worker", projectId: "other-project", status: "idle" }); host.threads.set(worker.id, worker);
+    await host.harness.behavior.emitThreadEvent("thread.created", { thread: worker });
+    host.threads.set(worker.id, { ...worker, parentThreadId: created.threadId });
+    const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: worker.id, parentThreadId: created.threadId }, project: { id: "other-project" } }));
+    expect(config).toMatchObject({ tools: [], skills: [] }); expect(config.instructions ?? "").toBe("");
+    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: worker.id })).toMatchObject({ botId: null, sections: [] });
+    expect(await host.harness.behavior.callRpc("thread_bot", { threadId: worker.id })).toMatchObject({ botId: null });
+    expect(host.store.owner(worker.id)).toBeNull();
+    expect(host.store.require(bot.id).linkedProjectIds).not.toContain("other-project");
   });
 
   it("joins explicitly selected work projects but rejects missing projects and stealing conversations", async () => {

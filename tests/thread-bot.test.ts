@@ -14,13 +14,14 @@ function addThread(host: Awaited<ReturnType<typeof backend>>, id: string, projec
 const call = (host: Awaited<ReturnType<typeof backend>>, method: string, input: unknown) => host.harness.behavior.callRpc(method as never, input as never);
 
 describe("choosing a thread's bot", () => {
-  it("reports the bound or inherited bot with every bot to choose from", async () => {
+  it("reports the bound bot with every bot to choose from; a subagent child is assigned to none", async () => {
     const host = await setup(); const atlas = await host.create("Atlas", []); const nova = await host.create("Nova", []);
     addThread(host, "root"); addThread(host, "child", PERSONAL_ID, "root"); host.store.bind("root", atlas.id);
     const root = await call(host, "thread_bot", { threadId: "root" }) as ThreadBot;
     expect(root).toMatchObject({ botId: atlas.id, explicit: true, detached: false });
     expect(root.bots.map((bot) => bot.name)).toEqual(["Atlas", "Nova"]);
-    expect(await call(host, "thread_bot", { threadId: "child" })).toMatchObject({ botId: atlas.id, explicit: false });
+    expect(await call(host, "thread_bot", { threadId: "child" })).toMatchObject({ botId: null, explicit: false, detached: false });
+    expect(host.store.owner("child")).toBeNull();
     expect(nova.id).toBeTruthy();
   });
 
@@ -38,10 +39,10 @@ describe("choosing a thread's bot", () => {
     expect(host.harness.inspection.sdk.callsTo("threads.update")).toEqual([]);
   });
 
-  it("detaches an inherited child with No bot, so neither server nor sidebar inherits, until it is assigned again", async () => {
+  it("detaches a bound child and its bound descendants with No bot, so no fork inherits, until it is assigned again", async () => {
     const host = await setup(); const atlas = await host.create("Atlas", []);
     addThread(host, "root"); addThread(host, "child", PERSONAL_ID, "root"); addThread(host, "grandchild", PERSONAL_ID, "child");
-    host.store.bind("root", atlas.id); host.store.bind("grandchild", atlas.id);
+    for (const id of ["root", "child", "grandchild"]) host.store.bind(id, atlas.id);
     const result = await call(host, "conversation_set_bot", { threadId: "child", botId: null }) as { threadIds: string[] };
     expect(result.threadIds.sort()).toEqual(["child", "grandchild"]);
     expect(await call(host, "thread_bot", { threadId: "child" })).toMatchObject({ botId: null, detached: true });
@@ -50,12 +51,19 @@ describe("choosing a thread's bot", () => {
     expect(config.tools).toEqual([]);
     const listed = await call(host, "bots_list", null) as { threadBindings: { threadId: string; botId: string }[]; detachedThreadIds: string[] };
     expect(listed.detachedThreadIds).toEqual(["child"]);
-    const threads = ["root", "child", "grandchild"].map((id) => ({ id, parentThreadId: host.threads.get(id)!.parentThreadId })) as never;
+    const threads = ["root", "child", "grandchild"].map((id) => ({ id, parentThreadId: host.threads.get(id)!.parentThreadId, sourceThreadId: null })) as never;
     expect([...conversationOwners(threads, listed.threadBindings, new Set(listed.detachedThreadIds)).keys()]).toEqual(["root"]);
-    // An explicit assignment (dialog or drag) clears the detachment.
+    // An explicit assignment (dialog or drag) clears the detachment; the unbound grandchild stays a subagent.
     await call(host, "conversation_assign", { botId: atlas.id, threadId: "child" });
     expect(await call(host, "thread_bot", { threadId: "child" })).toMatchObject({ botId: atlas.id, detached: false });
-    expect(await call(host, "thread_bot", { threadId: "grandchild" })).toMatchObject({ botId: atlas.id });
+    expect(await call(host, "thread_bot", { threadId: "grandchild" })).toMatchObject({ botId: null });
+  });
+
+  it("No bot on a subagent changes nothing: it already belongs to no bot", async () => {
+    const host = await setup(); const atlas = await host.create("Atlas", []);
+    addThread(host, "root"); addThread(host, "child", PERSONAL_ID, "root"); host.store.bind("root", atlas.id);
+    expect(await call(host, "conversation_set_bot", { threadId: "child", botId: null })).toEqual({ ok: true, threadIds: [] });
+    expect(host.store.detached("child")).toBe(false);
   });
 
   it("assigns an unassigned chat, and treats choosing the current bot as a no-op", async () => {
@@ -71,11 +79,13 @@ describe("choosing a thread's bot", () => {
     const host = await setup(); const atlas = await host.create("Atlas", ["project"]);
     addThread(host, "chat", "project"); addThread(host, "child", "project", "chat"); addThread(host, "loose", "project");
     host.store.bind("chat", atlas.id);
-    const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "child", parentThreadId: "chat" }, project: (await host.bb.sdk.projects.list()).find((entry) => entry.id === "project")! }));
-    const prompt = await call(host, "thread_bot_prompt", { threadId: "child" }) as ThreadBotPrompt;
+    const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "chat" }, project: (await host.bb.sdk.projects.list()).find((entry) => entry.id === "project")! }));
+    const prompt = await call(host, "thread_bot_prompt", { threadId: "chat" }) as ThreadBotPrompt;
     expect(prompt).toMatchObject({ botId: atlas.id, tools: config.tools.map((tool: { name: string }) => tool.name), skills: config.skills });
     expect(prompt.sections).toEqual([{ id: "bot", title: "Bot context", text: config.instructions }, { id: "tools", title: "Tool guidance", text: BOT_GUIDANCE }]);
     expect(prompt.sections[0]!.text).toContain("# Bot: Atlas");
     expect(await call(host, "thread_bot_prompt", { threadId: "loose" })).toEqual({ botId: null, tools: [], skills: [], sections: [] });
+    // The bot conversation's subagent previews nothing, matching its empty configuration.
+    expect(await call(host, "thread_bot_prompt", { threadId: "child" })).toEqual({ botId: null, tools: [], skills: [], sections: [] });
   });
 });
