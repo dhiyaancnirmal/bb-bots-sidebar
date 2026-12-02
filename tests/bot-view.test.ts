@@ -171,6 +171,22 @@ describe("bot view", () => {
     expect(row.unread).toBe(2);
   });
 
+  it("does not show an earlier segment's unread state on the row, so the badge matches its count", () => {
+    const row = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("old", { createdAt: 1, isUnread: true }), thread("live", { createdAt: 2 })],
+      bindings: ["old", "live"].map((threadId) => ({ threadId, botId: "a" })),
+    }).rows[0]!;
+    expect(row.unread).toBe(0);
+    expect(row.status).toBe("idle");
+    const asking = buildBotView({
+      bots: [bot("a")],
+      threads: [thread("old", { createdAt: 1, hasPendingInteraction: true }), thread("live", { createdAt: 2 })],
+      bindings: ["old", "live"].map((threadId) => ({ threadId, botId: "a" })),
+    }).rows[0]!;
+    expect(asking.status).toBe("waiting");
+  });
+
   it("treats a thread whose parent is not the bot's as a segment", () => {
     const row = buildBotView({
       bots: [bot("a")],

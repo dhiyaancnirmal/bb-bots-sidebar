@@ -289,6 +289,7 @@ export function buildBotView(input: {
     // The one conversation: its newest segment, completed or not.
     const primary = [...tree.roots, ...tree.completedRoots].find((thread) => owners.get(thread.id) === bot.id) ?? null;
     const backgroundStatus = background.map((thread) => { const status = threadStatus(thread); return status === "unread" ? "idle" : status; });
+    const listedIds = new Set(rowThreads.map((thread) => thread.id));
     return {
       bot,
       primary,
@@ -303,8 +304,9 @@ export function buildBotView(input: {
       background,
       subagentIds: new Set(subagents.map((thread) => thread.id)),
       total: tree.topLevel,
-      // A subagent's work, question or failure shows on its bot; its unread state does not.
-      status: strongestStatus([...all.map(threadStatus), ...backgroundStatus]),
+      // A subagent's or an earlier segment's work, question or failure shows on its bot; its unread state does not,
+      // so the unread badge always matches the rows it counts.
+      status: strongestStatus([...all.map((thread) => { const status = threadStatus(thread); return status === "unread" && !listedIds.has(thread.id) ? "idle" : status; }), ...backgroundStatus]),
       unread: rowThreads.filter((thread) => thread.isUnread && owners.has(thread.id)).length,
       lastActivityAt: [...all, ...background].reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0),
     };
