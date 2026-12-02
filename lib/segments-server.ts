@@ -42,7 +42,7 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     for (let start = 0; start < ids.length; start += PAGE) {
       const threadIds = ids.slice(start, start + PAGE);
       for (const archived of [false, true]) {
-        const page = await bb.sdk.threads.list({ threadIds, archived, limit: PAGE });
+        const page = await bb.sdk.threads.list({ threadIds, archived, includeHidden: true, limit: PAGE });
         rows.push(...page.filter((row) => row.deletedAt === null));
       }
     }

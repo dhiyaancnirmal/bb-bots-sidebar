@@ -71,6 +71,10 @@ describe("bots CLI", () => {
     const old = JSON.parse((await run(["message", b.id, "Hi", "--thread", b.id, "--json"], { threadId: a.id })).stdout!);
     expect(old).toMatchObject({ threadId: "switched", redirectedFrom: b.id });
     expect(sent()).toBe("switched");
+    host.threads.set(b.id, { ...host.threads.get(b.id)!, archivedAt: since + 30, visibility: "hidden" });
+    const archivedAddress = await run(["message", b.id, "Hi", "--thread", b.id, "--json"], { threadId: a.id });
+    expect(archivedAddress.exitCode).toBe(0);
+    expect(JSON.parse(archivedAddress.stdout!)).toMatchObject({ threadId: "switched", redirectedFrom: b.id });
     expect(JSON.parse((await run(["message", b.id, "Hi", "--thread", "side", "--json"], { threadId: a.id })).stdout!)).toMatchObject({ threadId: "side" });
     expect(sent()).toBe("side");
     expect(JSON.parse((await run(["message", b.id, "Hi", "--json"], { threadId: a.id })).stdout!)).toEqual({ botId: b.id, threadId: "switched", delivery: "sent" });
