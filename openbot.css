@@ -5,7 +5,7 @@
  * the list sits naturally beside BB chrome in either theme.
  */
 .ob, .ob-menu {
-  --ob-bg-sidebar: var(--sidebar-background, var(--background));
+  --ob-bg-sidebar: var(--sidebar, var(--background));
   --ob-bg-page: var(--background);
   --ob-bg-surface: var(--background);
   --ob-bg-surface: light-dark(#ffffff, #212121);
@@ -68,7 +68,7 @@
 .ob-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 
 /* ---- Sidebar list ---- */
-.ob-list { display: flex; height: 100%; min-height: 0; flex-direction: column; background: var(--ob-bg-sidebar); }
+.ob-list { display: flex; height: 100%; min-height: 0; flex-direction: column; background: transparent; }
 .ob-scroll { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; padding: 4px 4px 0; scrollbar-width: none; }
 .ob-scroll::-webkit-scrollbar { display: none; }
 .ob-scroll::after { display: block; height: 76px; content: ""; }

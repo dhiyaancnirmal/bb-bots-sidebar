@@ -18,7 +18,7 @@
   height: 0.72rem;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid var(--sidebar-background, var(--background));
+  border: 1.5px solid var(--sidebar, var(--background));
   border-radius: 999px;
   background: var(--primary);
   color: var(--primary-foreground);
@@ -50,10 +50,10 @@
 }
 .bot-main-activity {
   border-radius: 999px;
-  background: var(--sidebar-background, var(--background));
+  background: var(--sidebar, var(--background));
 }
 .bot-main-activity[data-state="done"] { background: transparent; }
-.bot-main-activity[data-state="done"] .conversation-status { filter: drop-shadow(0 0 1px var(--sidebar-background, var(--background))); }
+.bot-main-activity[data-state="done"] .conversation-status { filter: drop-shadow(0 0 1px var(--sidebar, var(--background))); }
 .bot-main-activity .conversation-status { width: 12px; height: 12px; }
 .bot-main-activity .conversation-status-working { color: var(--foreground); }
 .bot-other-working-dot {
@@ -62,7 +62,7 @@
   flex: 0 0 3px;
   border-radius: 999px;
   background: currentColor;
-  box-shadow: 0 0 0 1px var(--sidebar-background, var(--background));
+  box-shadow: 0 0 0 1px var(--sidebar, var(--background));
   animation: bot-activity-pulse 1.4s ease-in-out infinite;
 }
 .bot-other-working-dot:nth-child(2) { animation-delay: -0.2s; }
@@ -74,7 +74,7 @@
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
-  text-shadow: 0 0 2px var(--sidebar-background, var(--background));
+  text-shadow: 0 0 2px var(--sidebar, var(--background));
 }
 @keyframes bot-activity-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 .bot-done-badge-error {
