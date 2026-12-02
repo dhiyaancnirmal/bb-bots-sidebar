@@ -248,6 +248,8 @@ export function buildBotView(input: {
   harnessLinks?: readonly HarnessLink[];
   /** See SegmentRule.since; omitted treats every bot thread as conversation history. */
   segmentsSince?: number;
+  /** Threads that joined their bot after segmentsSince (SegmentRule.lateJoins). */
+  lateJoins?: readonly string[];
   activeThreadId?: string | null;
   /** Subagents the user chose to show in the sidebar ("Show in sidebar"). */
   visibleSubagents?: ReadonlySet<string>;
@@ -289,7 +291,7 @@ export function buildBotView(input: {
     const settled = (thread: PluginSidebarThread) => thread.id !== input.activeThreadId && !isBusy(thread)
       && (isCompleted(completionRecords.get(thread.id), sidebarCompletionThread(thread)) || hiddenOwn.has(anchors.get(thread.id)!.conversationId));
     const background = subagents.filter((thread) => !settled(thread)).sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
-    const tree = botConversationTree([...all, ...shown], owners, bot, input.completions ?? new Map(), activeId, { links: input.harnessLinks, since: input.segmentsSince });
+    const tree = botConversationTree([...all, ...shown], owners, bot, input.completions ?? new Map(), activeId, { links: input.harnessLinks, since: input.segmentsSince, lateJoins: input.lateJoins });
     const rowThreads = treeRows(tree);
     // The one conversation: its newest segment, completed or not.
     const listedRoots = [...tree.roots, ...tree.completedRoots];
@@ -472,6 +474,8 @@ export interface GroupedViewInput {
   harnessLinks?: readonly HarnessLink[];
   /** See SegmentRule.since; omitted treats every bot thread as conversation history. */
   segmentsSince?: number;
+  /** Threads that joined their bot after segmentsSince (SegmentRule.lateJoins). */
+  lateJoins?: readonly string[];
   activeThreadId?: string | null;
   /** BB's projects in BB's own order. */
   projects: readonly { id: string; name: string; isPersonal?: boolean }[];
@@ -539,7 +543,7 @@ function groupStatus(view: BotView): ThreadStatus {
  */
 export function buildGroupedView(input: GroupedViewInput): GroupedView {
   const { prefs } = input;
-  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
+  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, lateJoins: input.lateJoins, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
   const agent = buildBotView({ ...base, threads: input.threads });
   const flat = flatThreads(agent);
   const live = flat.filter((item) => !item.completed);

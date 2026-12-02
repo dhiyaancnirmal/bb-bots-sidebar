@@ -31,7 +31,8 @@ const threads = new Map((JSON.parse(readFileSync(threadsPath, "utf8")) as Export
 
 const listing: SegmentListingBot[] = bots.map((bot) => {
   const own = bindings.filter((entry) => entry.botId === bot.id).flatMap((entry) => threads.get(entry.threadId) ?? []);
-  const segments = segmentListing(own, bot.id, links);
+  // No segments_since: every bound thread is history, as on the first start after deploy.
+  const segments = segmentListing(own, bot.id, { links });
   return { id: bot.id, name: bot.name, conversationThreadId: segments.at(-1)?.threadId ?? null, segments };
 });
 const missing = bindings.filter((entry) => !threads.has(entry.threadId)).length;

@@ -60,7 +60,8 @@ describe("bots CLI", () => {
   });
   it("delivers a reply addressed to an earlier segment to the conversation's current segment, and any other thread where it points", async () => {
     const { host, run, a, b, send } = await setup();
-    const since = host.store.segmentsSince();
+    const since = Date.now();
+    host.store.setState("segments_since", since);
     const at = (id: string, offset: number) => host.threads.set(id, makeThreadResponse({ id, projectId: "project", status: "idle", createdAt: since + offset }));
     // b's conversation: its thread from before the cutover, then a harness switch; plus an owner-routed side thread.
     at("switched", 10); at("side", 20);
@@ -86,6 +87,21 @@ describe("bots CLI", () => {
     host.contexts.set(a.id, { usedTokens: 180_000, capturedAt: Date.now() });
     await run(["message", a.id, "Warm"], { threadId: b.id });
     expect((send.mock.calls[2] as unknown as [object])[0]).not.toHaveProperty("compactFirst");
+  });
+  it("still delivers when the harness cannot compact and BB refuses compactFirst", async () => {
+    const { host, run, a, b } = await setup();
+    host.threads.set(b.id, makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: Date.now() - 3 * 60 * 60 * 1000 }));
+    host.contexts.set(b.id, { usedTokens: 180_000, capturedAt: Date.now() - 3 * 60 * 60 * 1000 });
+    // What BB answered on the dev instance for an ACP agent without manual compaction.
+    const send = vi.fn(async (args: { compactFirst?: true }) => {
+      if (args.compactFirst) throw new Error("HTTP 409: Provider \"acp-alpha\" does not support manual context compaction");
+      return { ok: true as const, delivery: "sent" as const };
+    });
+    host.harness.inspection.sdk.stub("threads.send", send as never);
+    const result = await run(["message", b.id, "Hi", "--json"], { threadId: a.id });
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout!)).toMatchObject({ threadId: b.id, delivery: "sent" });
+    expect(send.mock.calls.map(([args]) => Boolean(args.compactFirst))).toEqual([true, false]);
   });
   it("rejects invalid targets and arguments without sending", async () => {
     const {run,a,b,send,host}=await setup();

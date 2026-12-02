@@ -249,7 +249,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
   const data = useBotData();
-  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, loaded, error, warnings } = data;
+  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, loaded, error, warnings } = data;
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -269,9 +269,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const reportError = useCallback((cause: unknown) => setActionError(cause instanceof Error ? cause.message : String(cause)), []);
 
   const grouped = useMemo(() => buildGroupedView({
-    bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, segmentsSince, activeThreadId,
+    bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, segmentsSince, lateJoins: lateBoundThreadIds, activeThreadId,
     projects: sidebar.projects, hosts: data.hosts, projectOwners: data.projectOwners, personalProjectId: data.personalProjectId, hiddenGroups, prefs, visibleSubagents: visibleSubagentIds,
-  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
+  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
 
   // Recent activity reorders rows as conversations finish, fail or ask. The order is held while the
   // pointer is over the list or a menu is open, so a row never moves under the cursor; status stays live.

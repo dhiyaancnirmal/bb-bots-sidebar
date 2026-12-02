@@ -70,7 +70,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
   const store = createBotStore(bb);
   const segments = createConversationSegments(bb, {
-    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentsSince: () => store.segmentsSince(), resolveOwner: (threadId) => resolveOwner(threadId, false),
+    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentRule: () => store.segmentRule(), resolveOwner: (threadId) => resolveOwner(threadId, false),
   });
   // Every published change can move a segment boundary (a binding, a switch, an assignment).
   const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
@@ -530,7 +530,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);

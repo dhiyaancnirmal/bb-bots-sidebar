@@ -121,7 +121,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
           if (!bot) continue;
           // A running BB workflow keeps the conversation that started it open.
           const view = list.map((thread) => { const row = toCompletionThread(thread); return workflowOwners.has(row.id) ? { ...row, busy: true } : row; });
-          const rule = { links: store.harnessLinks(), since: store.segmentsSince() };
+          const rule = store.segmentRule();
           const mainId = mainConversationId(view, rule);
           const decision = decideCompletion({ threads: view, records: current, mainId, now, settings });
           completed.push(...decision.complete);

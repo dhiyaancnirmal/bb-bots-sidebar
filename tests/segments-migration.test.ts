@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata, HarnessLink } from "../contract";
 import { buildBotView } from "../lib/bot-view";
+import { mainConversationId, toCompletionThread } from "../lib/completion-server";
 import { backend } from "./backend-fixture";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
@@ -72,19 +73,20 @@ describe("migrating a bot with several conversations", () => {
   });
 });
 
-type BotsList = { bots: BotMetadata[]; threadBindings: { threadId: string; botId: string }[]; detachedThreadIds?: string[]; harnessLinks?: HarnessLink[]; segmentsSince?: number };
+type BotsList = { bots: BotMetadata[]; threadBindings: { threadId: string; botId: string }[]; detachedThreadIds?: string[]; harnessLinks?: HarnessLink[]; segmentsSince?: number; lateBoundThreadIds?: string[] };
 const asSidebar = (host: Awaited<ReturnType<typeof backend>>) => [...host.threads.values()].map((thread) => ({ ...thread, displayTitle: thread.title, isUnread: false, isPinned: false, isHidden: false, isArchived: false, hasPendingInteraction: false, indicator: "none", queuedWork: "none", activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 } })) as never;
 // The sidebar builds its view from bots_list exactly like this.
 const sidebarRow = (listed: BotsList, threads: never) => buildBotView({
   bots: listed.bots, threads, bindings: listed.threadBindings, detached: new Set(listed.detachedThreadIds ?? []),
-  harnessLinks: listed.harnessLinks, segmentsSince: listed.segmentsSince,
+  harnessLinks: listed.harnessLinks, segmentsSince: listed.segmentsSince, lateJoins: listed.lateBoundThreadIds,
 }).rows[0]!;
 
 describe("after the cutover, only harness switches add segments", () => {
   it("keeps owner-routed and handed-off threads as the bot's own threads, outside the conversation, everywhere", async () => {
     const host = await backend(); hosts.push(host);
     const bot = await host.create("Atlas");
-    const since = host.store.segmentsSince();
+    const since = Date.now();
+    host.store.setState("segments_since", since);
     const at = (id: string, offset: number) => host.threads.set(id, makeThreadResponse({ id, projectId: "project", createdAt: since + offset, updatedAt: since + offset, latestAttentionAt: since + offset }));
     at("first", 10); at("switched", 20); at("owned", 30); at("handoff", 40);
     for (const id of ["first", "owned", "handoff"]) host.store.bind(id, bot.id);
@@ -104,6 +106,46 @@ describe("after the cutover, only harness switches add segments", () => {
       expect(await host.harness.behavior.callRpc("conversation_segments", { threadId })).toMatchObject({ botId: bot.id, earlier: [], newestThreadId: null });
     }
     expect(await host.harness.behavior.callRpc("conversation_segments", { threadId: "switched" })).toMatchObject({ earlier: [{ threadId: "first" }], newestThreadId: "switched" });
+  });
+
+  it("keeps an old chat moved to the bot with the picker out of the timeline, however old it is", async () => {
+    const host = await backend(); hosts.push(host);
+    const bot = await host.create("Atlas");
+    for (const [id, createdAt] of [["history", 10], ["chat", 20]] as const) host.threads.set(id, makeThreadResponse({ id, projectId: "project", createdAt, updatedAt: createdAt }));
+    host.store.bind("history", bot.id);
+    host.store.setState("segments_since", Date.now());
+    await host.harness.behavior.callRpc("conversation_set_bot", { threadId: "chat", botId: bot.id });
+    expect(host.store.owner("chat")).toBe(bot.id);
+    const listing = JSON.parse((await host.harness.behavior.runCli(["segments", "--json"])).stdout!) as { bots: { conversationThreadId: string; segments: { threadId: string }[] }[] };
+    expect(listing.bots[0]!.segments.map((segment) => segment.threadId)).toEqual(["history"]);
+    const row = sidebarRow(await host.harness.behavior.callRpc("bots_list", null) as BotsList, asSidebar(host));
+    expect(row.primary?.id).toBe("history");
+    expect(row.roots.map((thread) => thread.id).sort()).toEqual(["chat", "history"]);
+    expect(await host.harness.behavior.callRpc("conversation_segments", { threadId: "chat" })).toMatchObject({ earlier: [], newestThreadId: null });
+  });
+
+  it("keeps a switched-to segment the conversation when the segment before it is archived", async () => {
+    const host = await backend(); hosts.push(host);
+    const bot = await host.create("Atlas");
+    // Live history from before the cutover, then the conversation moved on through a switch.
+    host.threads.set("history", makeThreadResponse({ id: "history", projectId: "project", createdAt: 5 }));
+    host.store.bind("history", bot.id);
+    const since = Date.now();
+    host.store.setState("segments_since", since);
+    host.threads.set("first", makeThreadResponse({ id: "first", projectId: "project", createdAt: since + 10, archivedAt: since + 30 }));
+    host.threads.set("switched", makeThreadResponse({ id: "switched", projectId: "project", createdAt: since + 20 }));
+    host.threads.set("side", makeThreadResponse({ id: "side", projectId: "project", createdAt: since + 25 }));
+    host.store.bind("first", bot.id);
+    host.store.recordHarnessSwitch(bot.id, { threadId: "switched", sourceThreadId: "first", fromProviderId: "claude-code", providerId: "codex", fromModel: "a", model: "b", switchedAt: since + 20, reason: "manual" }, "first");
+    host.store.bind("side", bot.id);
+    // The sidebar, bb bots and the completion sweep see live threads only; the archived source is not among them.
+    const live = asSidebar(host) as unknown as { isArchived: boolean; archivedAt: number | null }[];
+    const row = sidebarRow(await host.harness.behavior.callRpc("bots_list", null) as BotsList, live.filter((thread) => !thread.archivedAt) as never);
+    expect(row.primary?.id).toBe("switched");
+    const cli = JSON.parse((await host.harness.behavior.runCli(["list", "--json"])).stdout!) as { bots: { mainThreadId: string }[] };
+    expect(cli.bots[0]!.mainThreadId).toBe("switched");
+    const rows = [...host.threads.values()].filter((thread) => !thread.archivedAt).map((thread) => toCompletionThread(thread as never));
+    expect(mainConversationId(rows, host.store.segmentRule())).toBe("switched");
   });
 });
 

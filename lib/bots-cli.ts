@@ -183,7 +183,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         const message = raw.trim();
         if (!message || message.length > MESSAGE_MAX_CHARS) throw new Error(`Message must contain 1-${MESSAGE_MAX_CHARS} characters`);
         const bot = recipient(store.list(), selector);
-        const rule = { links: store.harnessLinks(), since: store.segmentsSince() };
+        const rule = store.segmentRule();
         const rows = (await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread);
         const current = mainConversationId(rows, rule) ?? undefined;
         // A reply address saved before a harness switch names an earlier segment: deliver it to the
@@ -200,12 +200,15 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         if (await resolveOwner(threadId, false) !== bot.id) throw new Error("The target conversation does not belong to this bot. Choose a bound conversation.");
         const sender = await resolveSender(ctx);
         ctx.signal?.throwIfAborted();
-        const result = await bb.sdk.threads.send({
-          threadId, mode: "queue-if-active", ...(sender ? { senderThreadId: sender.threadId } : {}),
-          // A cold, large conversation compacts before this message instead of resending its whole context.
-          ...(await compactFirst(thread) ? { compactFirst: true as const } : {}),
-          input: [{ type: "text", text: frameBotMessage(sender, message), mentions: [] }],
-        });
+        const request = {
+          threadId, mode: "queue-if-active" as const, ...(sender ? { senderThreadId: sender.threadId } : {}),
+          input: [{ type: "text" as const, text: frameBotMessage(sender, message), mentions: [] }],
+        };
+        // A cold, large conversation compacts before this message instead of resending its whole context.
+        // BB refuses compactFirst when the harness cannot compact (HTTP 409); the message then goes as is.
+        const result = await compactFirst(thread)
+          ? await bb.sdk.threads.send({ ...request, compactFirst: true }).catch(() => bb.sdk.threads.send(request))
+          : await bb.sdk.threads.send(request);
         const receipt = { botId: bot.id, threadId, delivery: result.delivery, ...(earlier ? { redirectedFrom: options.threadId } : {}),
           ...(result.delivery === "queued" ? { queuedMessageId: result.queuedMessage.id, waitingOn: result.queuedMessage.waitingOn } : {}) };
         return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `${result.delivery === "queued" ? "Queued for" : "Sent to"} ${printable(bot.name)} (${bot.id}), conversation ${threadId}${earlier ? ` (${options.threadId} is an earlier segment of it)` : ""}. This confirms delivery acceptance, not a reply.` };
@@ -252,7 +255,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         : runtime === "error" || thread.queuedWork === "failed" ? "error" : "idle";
       if (rank[status] > rank[result.get(owner) ?? "idle"]) result.set(owner, status);
     }
-    const rule = { links: store.harnessLinks(), since: store.segmentsSince() };
+    const rule = store.segmentRule();
     const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), rule) ?? undefined]));
     return { activity: result, firstThreads };
   }

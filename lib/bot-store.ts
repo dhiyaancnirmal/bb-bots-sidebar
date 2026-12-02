@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
+import type { SegmentRule } from "./segments";
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -23,6 +24,9 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE IF NOT EXISTS thread_skill_homes (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, host_id TEXT NOT NULL, provider_id TEXT NOT NULL, home_path TEXT NOT NULL, created_at INTEGER NOT NULL)",
     // A bot's subagent (a child it spawned or adopted) the user chose to list in the sidebar.
     "CREATE TABLE IF NOT EXISTS subagent_visible (thread_id TEXT PRIMARY KEY, shown_at INTEGER NOT NULL)",
+    // When a thread joined its bot, recorded from BOT-17 on: a thread that joins after segments_since is the
+    // bot's own thread, not history, however old it is.
+    "CREATE TABLE IF NOT EXISTS thread_bound_at (thread_id TEXT PRIMARY KEY, bound_at INTEGER NOT NULL)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
@@ -76,7 +80,8 @@ export function createBotStore(bb: BbPluginApi) {
     if (!get(botId)) throw new Error("Bot no longer exists");
     const existing = owner(threadId);
     if (existing && existing !== botId) throw new Error("Conversation already belongs to another bot");
-    db.prepare("INSERT OR IGNORE INTO bot_threads(thread_id,bot_id) VALUES (?,?)").run(threadId, botId);
+    const inserted = db.prepare("INSERT OR IGNORE INTO bot_threads(thread_id,bot_id) VALUES (?,?)").run(threadId, botId).changes > 0;
+    if (inserted) db.prepare("INSERT OR REPLACE INTO thread_bound_at(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now());
     db.prepare("DELETE FROM thread_detached WHERE thread_id = ?").run(threadId);
   };
   const detached = (threadId: string) => db.prepare("SELECT 1 FROM thread_detached WHERE thread_id = ?").get(threadId) !== undefined;
@@ -113,6 +118,10 @@ export function createBotStore(bb: BbPluginApi) {
     skillHomePin, pinSkillHome,
     skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
     segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
+    /** Threads that joined their bot at or after segments_since. */
+    lateBoundIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?").all(state<number>(segmentsSinceKey) ?? 0) as { id: string }[]).map((row) => row.id),
+    /** The inputs of conversationSegments for this store (lib/segments.ts). */
+    segmentRule(): SegmentRule { return { links: this.harnessLinks(), since: this.segmentsSince(), lateJoins: this.lateBoundIds() }; },
     harnessLink(threadId: string, direction: "previous" | "next") {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
       return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;

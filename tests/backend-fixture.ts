@@ -107,6 +107,9 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   } });
   await plugin(host.bb);
   let store = createBotStore(host.bb);
+  // Bindings a test makes stand for history from before one-conversation-per-bot: the cutover is in the
+  // future unless a test sets segments_since itself (the post-cutover tests do).
+  store.setState("segments_since", Number.MAX_SAFE_INTEGER);
   return {
     projects, threads, files, offline, put, get, initialConfigurations, spawnInputs,
     timelines, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers, updates, contexts, compactions,

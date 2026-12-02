@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { HarnessLink } from "../contract";
-import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment } from "./segments";
+import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment, type SegmentRule } from "./segments";
 
 type ThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 
@@ -8,8 +8,8 @@ export interface SegmentDeps {
   /** Explicit bindings; segments are the bot's bound threads. */
   bindings(): readonly { threadId: string; botId: string }[];
   harnessLinks(): readonly HarnessLink[];
-  /** See SegmentRule.since. */
-  segmentsSince(): number;
+  /** The inputs of conversationSegments (store.segmentRule). */
+  segmentRule(): SegmentRule;
   resolveOwner(threadId: string): Promise<string | null>;
 }
 
@@ -52,7 +52,7 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
 
   /** The bot's segments for the migration listing. Read-only. */
   async function forBot(botId: string) {
-    return segmentListing(await botThreads(botId), botId, deps.harnessLinks(), deps.segmentsSince());
+    return segmentListing(await botThreads(botId), botId, deps.segmentRule());
   }
 
   async function read(threadId: string): Promise<ConversationSegments> {
@@ -60,7 +60,8 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     if (!botId) return NONE;
     const threads = await botThreads(botId);
     const owned = new Set(threads.map((thread) => thread.id));
-    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, { links: deps.harnessLinks(), since: deps.segmentsSince() });
+    const rule = deps.segmentRule();
+    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, rule);
     // Only a segment belongs to the conversation; the bot's other threads stand alone.
     const newestThreadId = segments.some((segment) => segment.id === threadId) ? segments.at(-1)?.id ?? null : null;
     const earlier = earlierSegments(segments, threadId, deps.harnessLinks());

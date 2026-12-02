@@ -21,25 +21,32 @@ const bySegmentOrder = (a: SegmentThread, b: SegmentThread) => a.createdAt - b.c
 
 /**
  * Which of a bot's top-level threads are its conversation.
- * - `since`: threads created before it are history from before one-conversation-per-bot, so they
- *   all become earlier segments. Omitted means every thread is that history (the offline dry run).
- * - `links`: after `since`, only a harness switch out of a segment adds the next segment.
+ * - `since`: threads that were the bot's before it are history from before one-conversation-per-bot,
+ *   so they all become earlier segments. Omitted means every thread is that history (the offline dry run).
+ * - `lateJoins`: threads that joined the bot at or after `since` (thread_bound_at). However old, they
+ *   are not history: assigning an old chat to a bot with the picker does not put it in the timeline.
+ * - `links`: after `since`, only a harness switch out of a segment adds the next segment. A switch
+ *   whose source is not in `threads` (archived, for callers that list live threads only) still counts.
  * The bot's first thread is always a segment, so a new bot has a conversation. Any other later
  * thread (the owned-project default, a BB handoff, the bot picker) stays the bot's own thread.
  */
-export type SegmentRule = { links?: readonly HarnessLink[]; since?: number };
+export type SegmentRule = { links?: readonly HarnessLink[]; since?: number; lateJoins?: ReadonlySet<string> | readonly string[] };
 
 /** The bot's segments, oldest first. `threads` are the bot's own threads. */
 export function conversationSegments<T extends SegmentThread>(threads: readonly T[], ownerOf: (threadId: string) => string | null | undefined, botId: string, rule: SegmentRule = {}): T[] {
   const roots = threads.filter((thread) => isBotRoot(thread, ownerOf, botId)).sort(bySegmentOrder);
   if (rule.since === undefined) return roots;
   const since = rule.since;
+  const late = new Set(rule.lateJoins ?? []);
+  const listed = new Set(roots.map((thread) => thread.id));
   const sourceOf = new Map((rule.links ?? []).map((link) => [link.threadId, link.sourceThreadId]));
   const out: T[] = [];
   const ids = new Set<string>();
   for (const thread of roots) {
     const source = sourceOf.get(thread.id);
-    if (!out.length || thread.createdAt < since || (source !== undefined && ids.has(source))) {
+    const history = thread.createdAt < since && !late.has(thread.id);
+    const switched = source !== undefined && (ids.has(source) || !listed.has(source));
+    if (!out.length || history || switched) {
       out.push(thread);
       ids.add(thread.id);
     }
@@ -90,12 +97,12 @@ export type SegmentListingBot = { id: string; name: string; conversationThreadId
 
 /** One bot's segments for the migration listing, oldest first. `threads` are the bot's bound threads, archived ones included. */
 export function segmentListing<T extends SegmentThread & { title?: string | null; archivedAt?: number | null }>(
-  threads: readonly T[], botId: string, links: readonly HarnessLink[], since?: number,
+  threads: readonly T[], botId: string, rule: SegmentRule,
 ): SegmentListingRow[] {
   const owned = new Set(threads.map((thread) => thread.id));
-  const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, { links, since });
+  const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, rule);
   const newest = segments.at(-1);
-  const dividers = newest ? earlierSegments(segments, newest.id, links) : [];
+  const dividers = newest ? earlierSegments(segments, newest.id, rule.links) : [];
   return segments.map((segment, index) => ({
     threadId: segment.id, title: segment.title ?? "", createdAt: segment.createdAt, providerId: segment.providerId ?? null,
     archived: Boolean(segment.archivedAt), dividerAfter: dividers[index]?.divider.label ?? null,
