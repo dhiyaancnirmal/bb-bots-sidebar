@@ -108,6 +108,16 @@ describe("Group by Project", () => {
     const pins = [thread("p1", { isPinned: true, pinnedAt: 5 }), thread("p2", { isPinned: true, pinnedAt: 9, pinSortKey: "a" }), thread("p3", { isPinned: true, pinnedAt: 8 })];
     expect(build("project", { threads: pins }).pinned.map((item) => item.thread.id)).toEqual(["p2", "p3", "p1"]);
   });
+
+  it("shows a pinned conversation once in the flat Status and None lists", () => {
+    const mixed = [thread("pin", { isPinned: true, pinnedAt: 5 }), thread("plain")];
+    for (const mode of ["status", "none"] as const) {
+      const view = build(mode, { threads: mixed });
+      expect(view.pinned.map((item) => item.thread.id)).toEqual(["pin"]);
+      const listed = view.groups.flatMap((group) => group.items).map((item) => item.type === "chat" ? item.thread.id : item.type === "thread" ? item.thread.id : "");
+      expect(listed).toEqual(["plain"]);
+    }
+  });
 });
 
 describe("Group by Machine", () => {
