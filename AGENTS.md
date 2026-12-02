@@ -92,11 +92,15 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   `bb bots segments` is the read-only migration listing.
 - A model or reasoning change in the same harness is in place (`threads.update`): no new
   thread, link or start token. BB's composer owns the service tier. A harness switch is the
-  only thing that adds a segment.
+  only switch that adds a segment. Any other new top-level thread that joins the bot (the
+  owned-project default, a BB handoff, the bot picker) also becomes its newest segment, with
+  a "new session" divider.
 - Before a new user turn on a bot's own segment, the dispatch hook compacts a cold, large
-  context first (`lib/cold-compaction.ts`: last turn over 1 h ago and over 120k tokens).
-  It fails open, never waits longer than 10 minutes, and skips system turns, joins,
-  subagents and unassigned chats.
+  context first (`lib/cold-compaction.ts`: over 120k tokens, and the provider's cache has
+  expired per BB's `usage.compactionOfferAt`, else the last turn was over 1 h ago). BB's
+  `/compact` turn passes the hook; the held turn goes once that finishes. It fails open,
+  never waits longer than 10 minutes, and skips system turns, joins, subagents and
+  unassigned chats.
 - Completion lives in the plugin DB (`thread_completion`), never BB thread state.
   Live work, a pending question, queued input or attention newer than completedAt
   reopens a conversation. Completing covers the subtree; reopening affects one row;
