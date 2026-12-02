@@ -89,7 +89,7 @@ rl.on("line", async (line) => {
   if (method === "initialize") {
     send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false, promptCapabilities: {} }, authMethods: [] } });
   } else if (method === "session/new") {
-    send({ id, result: { sessionId: `${name.toLowerCase()}-s${++sessionSeq}`, modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }, { modelId: "demo-2", name: "Demo 2" }] } } });
+    send({ id, result: { sessionId: `${name.toLowerCase()}-${process.pid}-${Date.now()}-${++sessionSeq}`, modes: null, models: { currentModelId: "demo-1", availableModels: [{ modelId: "demo-1", name: "Demo 1" }, { modelId: "demo-2", name: "Demo 2" }] } } });
   } else if (method === "session/prompt") {
     const text = (params.prompt ?? []).map((p) => p.text ?? "").join("\n");
     try { await prompt(params.sessionId, text); send({ id, result: { stopReason: "end_turn" } }); }

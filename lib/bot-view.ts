@@ -356,10 +356,16 @@ export function parseViewPrefs(raw: unknown): ViewPrefs {
   return { groupBy, sort: value.sort === "manual" ? "manual" : "recent", showNeedsYou: flag("showNeedsYou"), showCompleted: flag("showCompleted"), showHidden: flag("showHidden") };
 }
 
-/** When a thread last did something worth surfacing: finished, failed or asked. `updatedAt` holds still while a turn streams. */
-export function threadActivity(thread: Pick<PluginSidebarThread, "updatedAt" | "latestAttentionAt">): number {
-  return Math.max(thread.updatedAt, thread.latestAttentionAt);
+/**
+ * When a thread last did something worth surfacing: finished, failed or asked.
+ * Never `updatedAt`: BB also moves it when someone merely views the thread, which
+ * would lift a row because it was read. A thread that has not settled yet counts from its creation.
+ */
+export function threadActivity(thread: Pick<PluginSidebarThread, "latestAttentionAt" | "createdAt">): number {
+  return thread.latestAttentionAt || thread.createdAt;
 }
+
+const rowActivity = (row: Pick<BotViewRow, "all">) => row.all.reduce((latest, thread) => Math.max(latest, threadActivity(thread)), 0);
 
 export type FlatItem = { type: "thread"; key: string; thread: PluginSidebarThread; bot: BotMetadata | null; status: ThreadStatus; completed: boolean; activity: number };
 export type GroupItem =
@@ -539,7 +545,7 @@ export function buildGroupedView(input: GroupedViewInput): GroupedView {
     const seated = new Set(homeless.filter((bot) => homeOf(bot) === key).map((bot) => bot.id));
     const rows = view.rows.filter((row) => row.all.length > 0 || seated.has(row.bot.id));
     const items: GroupItem[] = [
-      ...rows.map((row): GroupItem => ({ type: "bot", key: `bot:${row.bot.id}`, row, activity: row.lastActivityAt })),
+      ...rows.map((row): GroupItem => ({ type: "bot", key: `bot:${row.bot.id}`, row, activity: rowActivity(row) })),
       ...view.chats.map((thread): GroupItem => ({ type: "chat", key: `chat:${thread.id}`, thread, activity: threadActivity(thread) })),
     ];
     if (!items.length) continue;
@@ -580,7 +586,7 @@ export function orderGroupedView(view: GroupedView, sort: ViewSort, held: OrderS
   };
   const recent = sort === "recent";
   // Agent grouping: bots rise by their newest activity inside each bot list; chats already come newest first.
-  const rows = place("agent:bots", view.agent.rows, (row) => row.bot.id, (a, b) => b.lastActivityAt - a.lastActivityAt);
+  const rows = place("agent:bots", view.agent.rows, (row) => row.bot.id, (a, b) => rowActivity(b) - rowActivity(a));
   const agent: BotView = {
     ...view.agent,
     rows: rows.map((row) => ({ ...row, roots: orderRoots(row, recent, held, snapshot, "agent") })),
