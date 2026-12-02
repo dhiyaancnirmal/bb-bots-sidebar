@@ -13,10 +13,10 @@ import { switchBlockCopy } from "./lib/harness-copy";
 import { useCompactViewport } from "./hooks/use-compact";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
-function HomeSidebar({ activeThreadId, isCompactViewport, onNavigate }: PluginThreadListProps) {
+function HomeSidebar({ activeThreadId, activeProjectId, isCompactViewport, onNavigate }: PluginThreadListProps) {
   // BB also flags coarse pointers. Phone row metrics are for phone widths only, so a wide touch screen keeps the desktop rows.
   const narrow = useCompactViewport();
-  return <BotsList activeThreadId={activeThreadId} compact={isCompactViewport && narrow} onNavigate={onNavigate} />;
+  return <BotsList activeThreadId={activeThreadId} activeProjectId={activeProjectId} compact={isCompactViewport && narrow} onNavigate={onNavigate} />;
 }
 
 export default definePluginApp((app) => {

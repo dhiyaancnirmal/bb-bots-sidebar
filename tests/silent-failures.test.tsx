@@ -104,7 +104,8 @@ it("explains the real reason the harness switch menu entry is disabled", () => {
 
 it("starts a new bot with an empty role and shows Assistant only as the placeholder", async () => {
   const slot = await mount();
-  fireEvent.click(slot.getByRole("button", { name: "New bot" }));
+  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
   const editor = await slot.findByRole("dialog", { name: "Create bot" });
   const role = within(editor).getByLabelText("Role") as HTMLInputElement;
   expect(role.value).toBe("");
