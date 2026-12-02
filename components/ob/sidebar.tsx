@@ -15,7 +15,6 @@ import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
 import { botSubtitle, buildGroupedView, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
-import { isWorking } from "../../lib/conversations";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
 import { AssignConversationDialog } from "../assign-conversation-dialog";
@@ -39,11 +38,9 @@ const CARD_CLOSE_DELAY = 220;
 
 const EMPTY_CHILDREN: ReadonlyMap<string, readonly PluginSidebarThread[]> = new Map();
 
-/** "2 background threads", or how many of them run right now. */
+/** "2 background threads". Which ones run shows on their rows and on the bot's subtitle. */
 function backgroundLabel(threads: readonly PluginSidebarThread[]) {
-  const noun = threads.length === 1 ? "background thread" : "background threads";
-  const running = threads.filter(isWorking).length;
-  return running ? `${threads.length} ${noun}, ${running} running` : `${threads.length} ${noun}`;
+  return `${threads.length} ${threads.length === 1 ? "background thread" : "background threads"}`;
 }
 
 function SectionCount({ count, collapsed, noun }: { count: number; collapsed: boolean; noun: string }) {

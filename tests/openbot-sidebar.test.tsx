@@ -144,7 +144,7 @@ it("shows a bot's subagents only as background activity on its row, and opens th
   const list = slot.getByRole("list", { name: "Lyra’s conversations" });
   expect(within(list).queryByRole("button", { name: /Release worker/ })).toBeNull();
   expect(within(list).queryByRole("button", { name: /child conversation/ })).toBeNull();
-  fireEvent.click(within(list).getByRole("button", { name: "1 background thread, 1 running" }));
+  fireEvent.click(within(list).getByRole("button", { name: "1 background thread" }));
   const worker = within(list).getByRole("button", { name: /Release worker/ });
   fireEvent.contextMenu(worker);
   fireEvent.click(await slot.findByRole("menuitem", { name: "Show in sidebar" }));
