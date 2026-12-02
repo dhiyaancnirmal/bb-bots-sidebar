@@ -41,15 +41,19 @@ describe("automatic completion", () => {
     expect(await completions()).not.toContain(ids[0]);
   });
 
-  it("honours the settings: disabled auto-complete and immediate auto-archive", async () => {
+  it("honours the settings: disabled auto-complete, and immediate auto-archive that keeps every segment", async () => {
     const { host, main, ids, archived, completions } = await setup();
+    const old = Date.now() - 4 * 24 * 60 * 60 * 1000;
+    host.threads.set("fork", makeThreadResponse({ id: "fork", projectId: PERSONAL_ID, parentThreadId: main, sourceThreadId: main, createdAt: old, updatedAt: old, latestAttentionAt: old }));
+    host.store.bind("fork", host.store.owner(main)!);
     await host.harness.behavior.setSettings({ autoComplete: false });
     await host.harness.behavior.runSchedule("auto-complete");
     expect(await completions()).toEqual([]);
     await host.harness.behavior.setSettings({ autoComplete: true, autoArchive: true, autoArchiveAfterDays: 0 });
     await host.harness.behavior.runSchedule("auto-complete");
-    expect(archived.sort()).toEqual(ids.filter((id) => id !== main).sort());
-    expect(archived).not.toContain(main);
+    // The earlier segments are completed (out of the sidebar) but stay unarchived as history.
+    expect(await completions()).toEqual([...ids.filter((id) => id !== main), "fork"].sort());
+    expect(archived).toEqual(["fork"]);
   });
 
   it("only completes bot conversations, including their children", async () => {

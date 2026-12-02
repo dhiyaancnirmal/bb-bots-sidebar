@@ -81,6 +81,22 @@ existing conversation histories and track legacy home project IDs for compatibil
 The old sidebar UX contract is retired; the layout, rows and menus follow
 `.bb/AGENTS.md`. These behaviours are data or routing rules and still hold:
 
+- A bot has one conversation. Its segments are its own threads that are not below another
+  of its threads (`lib/segments.ts`), oldest first by createdAt, then id. Segments are
+  derived, never stored: nothing is moved, archived or rebound to make them. The newest
+  segment is the conversation: the row's click target, the protected main for completion,
+  and the default `bb bots message` recipient. Older segments render in full above the
+  newest one's first user message (`experimental_messageMetadata`, placement "above"), each
+  followed by a divider; harness links only label dividers. Earlier segments may be
+  completed but are never auto-archived, so retention never deletes the history.
+  `bb bots segments` is the read-only migration listing.
+- A model or reasoning change in the same harness is in place (`threads.update`): no new
+  thread, link or start token. BB's composer owns the service tier. A harness switch is the
+  only thing that adds a segment.
+- Before a new user turn on a bot's own segment, the dispatch hook compacts a cold, large
+  context first (`lib/cold-compaction.ts`: last turn over 1 h ago and over 120k tokens).
+  It fails open, never waits longer than 10 minutes, and skips system turns, joins,
+  subagents and unassigned chats.
 - Completion lives in the plugin DB (`thread_completion`), never BB thread state.
   Live work, a pending question, queued input or attention newer than completedAt
   reopens a conversation. Completing covers the subtree; reopening affects one row;
@@ -136,7 +152,7 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   Configuration stays read-only; project state reads refresh the relationship.
 - `bb bots list` exposes paginated public metadata, never private bot documents.
   `bb bots message` uses native `threads.send` with `queue-if-active` and the invoking
-  `senderThreadId`. Default to the first visible ordered root; explicit reply threads must resolve
+  `senderThreadId`. Default to the bot's conversation (its newest segment); explicit reply threads must resolve
   to the recipient bot. Resolve sender identity from bindings and fork continuations, not project ownership; a subagent sends as itself, never as its bot.
   Never forge a sender, auto-create a conversation, or change permissions/bindings to send.
 - Frame messages as asynchronous agent coordination, not user approval. Include an exact

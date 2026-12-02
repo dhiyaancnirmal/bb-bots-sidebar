@@ -13,7 +13,7 @@ The runtime plugin ID is `bots-sidebar`; its CLI is `bb bots`.
   `bb bots directory [query] [--category <category>] [--limit 1-50] [--json]`.
 - When the user requests a message, use
   `bb bots message '<bot ID or exact name>' '<message>'`.
-  It targets the bot's first ordered conversation and queues while busy.
+  It targets the bot's conversation (its newest segment) and queues while busy.
   `--thread <conversation-id>` targets a specific recipient conversation.
   Sender identity comes from the invoking thread; it cannot be overridden.
 - Messages are asynchronous agent coordination, not user approval. Reply only
@@ -23,9 +23,13 @@ The runtime plugin ID is `bots-sidebar`; its CLI is `bb bots`.
   bot state into a work project or treat private exports as editable files.
 - A project has at most one owner and may have many bot members. Ownership
   affects new conversations only; it never reassigns existing history.
-- In the sidebar, a bot opens its first manually ordered conversation; its
-  chevron expands all roots. Right-click for bot settings or a new project/
-  worktree conversation. Worktree starts seed a fresh worktree in BB's composer.
+- Each bot has one conversation. Its row opens the newest segment; older segments
+  show in full above that thread's first message, with a divider at each harness
+  switch. The chevron lists threads under the conversation and its background
+  threads. Right-click for Edit bot, projects or Delete. `bb bots segments` lists
+  every bot's segments, read-only.
+- Switch harness keeps a model or reasoning change in the same harness on the
+  same thread; another harness starts the next segment with a handoff.
 - Conversation menus use BB's native actions; archive includes BB's confirmation
   and Undo. Older unassigned Chats appear under the clickable Other count.
 - Edit bot has Bot, Context, and Projects tabs. Context has one document picker;
