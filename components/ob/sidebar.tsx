@@ -126,7 +126,7 @@ function BotItem({ row, subtitle, open, selected, activeThreadId, compact, flipK
           </span>
           <span className="agent-row-copy">
             <span className="agent-row-heading">
-              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto">{bot.name}</strong></span>{bot.role ? <span className="agent-role-badge" title={bot.role}><span dir="auto">{bot.role}</span></span> : null}</span>
+              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto">{bot.name}</strong></span></span>
               {row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
             </span>
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
