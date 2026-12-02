@@ -22,6 +22,14 @@ export function shouldCompact(input: { lastTurnAt: number | null; usedTokens: nu
   return input.now - input.lastTurnAt > WARM_MS && input.usedTokens > COLD_COMPACT_TOKENS;
 }
 
+
+/**
+ * BB's own compaction (and a user's `/compact`) dispatches as a user turn whose input is
+ * the builtin compact command. It must never wait on the compaction it is.
+ */
+export function isCompactCommand(input: { text: string } | null | undefined): boolean {
+  return input?.text.trim() === "/compact";
+}
 type Decision = { action: "proceed" } | { action: "wait"; reason: string; sendAt: number };
 type DispatchThread = { id: string; status: string; latestAttentionAt: number };
 

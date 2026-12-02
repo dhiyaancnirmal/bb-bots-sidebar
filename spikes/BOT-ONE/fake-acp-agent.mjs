@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Scripted ACP agent for BOT-ONE (from BOT-3's). Adds TURN-<n> echo, FASTDEMO
-// (no chunk delay) and LONGDEMO (a command with 2,000 lines of output).
+// (no chunk delay), LONGDEMO (a command with 2,000 lines of output) and USAGE-<n>
+// (a usage_update reporting n tokens in context).
 // Scripted ACP agent for BOT-3. No network, no credentials: it answers every
 // prompt with fixed, made-up content (markdown, a read, a command, an edit)
 // so BB renders a real thread. Usage: node fake-acp-agent.mjs <name>
@@ -43,6 +44,9 @@ async function tool(sessionId, { title, kind, rawInput, output }) {
 async function prompt(sessionId, text) {
   delay = text.includes("SLOWDEMO") ? 700 : text.includes("FASTDEMO") ? 0 : 15;
   const turn = (text.match(/TURN-\w+-\d+/) ?? [""])[0];
+  // USAGE-<n>: report n tokens in context, the way a real agent reports usage_update.
+  const usage = text.match(/USAGE-(\d+)/);
+  if (usage) notify(sessionId, { sessionUpdate: "usage_update", used: Number(usage[1]), size: 200000 });
   if (turn) {
     await say(sessionId, `**${name}** answering ${turn}. I'll check the module.\n\n`);
     await tool(sessionId, { title: `Read src/mod-${turn}.ts`, kind: "read", rawInput: { path: `src/mod-${turn}.ts` }, output: `export const id = "${turn}";\n` });

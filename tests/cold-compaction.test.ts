@@ -62,6 +62,15 @@ describe("compaction before a bot conversation's next turn", () => {
     expect(host.compactions).toEqual(["conversation"]);
   });
 
+  it("lets BB's own compaction turn through while the user's turn waits on it", async () => {
+    const { host, dispatch } = await bound();
+    host.contexts.set("conversation", { usedTokens: 180_000, capturedAt: Date.now() - 2 * WARM_MS });
+    expect(await dispatch()).toMatchObject({ action: "wait" });
+    // BB's compactThreadContext dispatches the builtin /compact command as a user turn, before the context shrinks.
+    host.contexts.set("conversation", { usedTokens: 180_000, capturedAt: Date.now() - 2 * WARM_MS });
+    expect(await dispatch({ input: { blocks: [{ type: "text", text: "/compact", mentions: [] }], text: "/compact" } as never })).toEqual({ action: "proceed" });
+  });
+
   it("never holds a turn longer than the compaction wait", async () => {
     const { host, thread, dispatch } = await bound();
     host.contexts.set("conversation", { usedTokens: 180_000, capturedAt: Date.now() - 2 * WARM_MS });

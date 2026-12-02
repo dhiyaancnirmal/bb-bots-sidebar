@@ -26,7 +26,7 @@ import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
-import { createColdCompaction } from "./lib/cold-compaction";
+import { createColdCompaction, isCompactCommand } from "./lib/cold-compaction";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -472,6 +472,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (ctx.attempt !== "start-turn" || ctx.initiator === "system") return { action: "proceed" };
     const botId = store.owner(ctx.thread.id);
     if (!botId || (ctx.thread.parentThreadId && store.owner(ctx.thread.parentThreadId) === botId)) return { action: "proceed" };
+    if (isCompactCommand(ctx.input)) return { action: "proceed" };
     try { return await coldCompaction.decide(ctx.thread); }
     catch { return { action: "proceed" }; }
   });
