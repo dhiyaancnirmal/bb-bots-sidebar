@@ -120,4 +120,3 @@ it.each([false, true])("seeds fresh conversations without overriding ownership o
   await act(() => props().onSubmit(chosen));
   expect(slot.inspection.rpcCalls).toContainEqual({ method: "conversation_create", input: { botId: bot.id, request: chosen, makeMain: false } });
 });
-

@@ -103,6 +103,19 @@ describe("bots CLI", () => {
     expect(JSON.parse(result.stdout!)).toMatchObject({ threadId: b.id, delivery: "sent" });
     expect(send.mock.calls.map(([args]) => Boolean(args.compactFirst))).toEqual([true, false]);
   });
+  it("does not resend a cold message when its first delivery is uncertain", async () => {
+    const { host, run, a, b, send } = await setup();
+    const coldAt = Date.now() - 3 * 60 * 60 * 1000;
+    host.threads.set(b.id, makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: coldAt }));
+    host.contexts.set(b.id, { usedTokens: 180_000, capturedAt: coldAt });
+    send.mockRejectedValueOnce(new Error("Connection closed before the delivery receipt arrived"));
+
+    const result = await run(["message", b.id, "Review the changes"], { threadId: a.id });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Connection closed before the delivery receipt arrived");
+    expect(send).toHaveBeenCalledOnce();
+  });
   it("rejects invalid targets and arguments without sending", async () => {
     const {run,a,b,send,host}=await setup();
     for (const argv of [["message",b.id,"Hi","--thread",a.id],["message","missing","Hi"],["message",b.id," "],["message",b.id,"x".repeat(12001)],["list","--limit","101"],["message",b.id,"Hi","--from",a.id]]) expect((await run(argv)).exitCode).toBe(1);

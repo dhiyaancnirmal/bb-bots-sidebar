@@ -204,11 +204,13 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           threadId, mode: "queue-if-active" as const, ...(sender ? { senderThreadId: sender.threadId } : {}),
           input: [{ type: "text" as const, text: frameBotMessage(sender, message), mentions: [] }],
         };
-        // A cold, large conversation compacts before this message instead of resending its whole context.
-        // BB refuses compactFirst when the harness cannot compact (HTTP 409); the message then goes as is.
-        const result = await compactFirst(thread)
-          ? await bb.sdk.threads.send({ ...request, compactFirst: true }).catch(() => bb.sdk.threads.send(request))
-          : await bb.sdk.threads.send(request);
+        const compact = await compactFirst(thread);
+        const result = await bb.sdk.threads.send(compact ? { ...request, compactFirst: true } : request).catch((error: unknown) => {
+          if (!compact || !(error instanceof Error)
+            || !/^HTTP 409: Provider "[^"]+" does not support manual context compaction$/.test(error.message)) throw error;
+          ctx.signal?.throwIfAborted();
+          return bb.sdk.threads.send(request);
+        });
         const receipt = { botId: bot.id, threadId, delivery: result.delivery, ...(earlier ? { redirectedFrom: options.threadId } : {}),
           ...(result.delivery === "queued" ? { queuedMessageId: result.queuedMessage.id, waitingOn: result.queuedMessage.waitingOn } : {}) };
         return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `${result.delivery === "queued" ? "Queued for" : "Sent to"} ${printable(bot.name)} (${bot.id}), conversation ${threadId}${earlier ? ` (${options.threadId} is an earlier segment of it)` : ""}. This confirms delivery acceptance, not a reply.` };

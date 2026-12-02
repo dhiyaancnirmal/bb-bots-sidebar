@@ -159,7 +159,7 @@ export const rpcContract = defineRpcContract({
   /**
    * The bot conversation a thread belongs to, as segments (lib/segments.ts): every
    * segment before this one, oldest first, each with the divider after it, and the
-   * messages of this thread's first turn, which the earlier segments render above.
+   * messages that can anchor its history.
    */
   conversation_segments: {
     input: z.object({ threadId: id }).strict(),
@@ -171,8 +171,8 @@ export const rpcContract = defineRpcContract({
       }).strict()),
       anchorMessageId: z.string().nullable(),
       /**
-       * Every message of this thread's first turn, in order. The history renders above the first
-       * of them BB shows: a segment that opens with an agent-only handoff shows only its reply.
+       * Messages from the first turn and the next user message, in order. The history renders above
+       * the first one BB shows. The next user message still works if the opening turn has no visible reply.
        */
       anchorMessageIds: z.array(z.string()).max(50),
       /** False while the first turn may still add messages; ask again later. */

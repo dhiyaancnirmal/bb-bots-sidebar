@@ -68,11 +68,10 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     let anchorMessageIds: string[] = [];
     let anchorFinal = true;
     if (earlier.length) {
-      // The first turn runs until the next user message. Its messages, in order, are where the history
-      // can sit: BB shows the user message, or only the reply when the segment opens with an agent-only handoff.
+      // When BB folds the first turn into its work summary, the next user message can anchor the history.
       const { items } = await bb.sdk.threads.conversationOutline({ threadId });
       const next = items.findIndex((item, index) => index > 0 && item.role === "user");
-      anchorMessageIds = (next < 0 ? items : items.slice(0, next)).slice(0, ANCHOR_LIMIT).map((item) => item.id);
+      anchorMessageIds = (next < 0 ? items : items.slice(0, next + 1)).slice(0, ANCHOR_LIMIT).map((item) => item.id);
       anchorFinal = next >= 0 || anchorMessageIds.length === ANCHOR_LIMIT;
     }
     return { botId, earlier, anchorMessageId: anchorMessageIds[0] ?? null, anchorMessageIds, anchorFinal, newestThreadId };

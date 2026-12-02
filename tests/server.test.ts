@@ -516,7 +516,7 @@ describe("manual harness switching", () => {
     expect(blocks.length).toBeGreaterThan(0);
     expect(blocks.filter((block) => block.visibility !== "agent-only")).toEqual([]);
     host.threads.set(result.threadId, { ...host.threads.get(result.threadId)!, createdAt: host.threads.get(source.id)!.createdAt + 1 });
-    // BB folds the reply's opening into the turn's work summary, so either reply message may be the one shown.
+    // The opening turn may fold into the work summary. The next user message can anchor its history.
     host.timelines.set(result.threadId, [
       { id: "opening", kind: "conversation", role: "assistant", text: "Reading the handoff.", createdAt: 2, messageSeq: 2 },
       { id: "ready", kind: "conversation", role: "assistant", text: "Ready to continue.", createdAt: 3, messageSeq: 3 },
@@ -524,7 +524,7 @@ describe("manual harness switching", () => {
     ]);
     const segments = await host.harness.behavior.callRpc("conversation_segments", { threadId: result.threadId });
     expect(segments).toEqual({
-      botId: bot.id, anchorMessageId: "opening", anchorMessageIds: ["opening", "ready"], anchorFinal: true, newestThreadId: result.threadId,
+      botId: bot.id, anchorMessageId: "opening", anchorMessageIds: ["opening", "ready", "next"], anchorFinal: true, newestThreadId: result.threadId,
       earlier: [{ threadId: source.id, title: "Source thread", divider: { kind: "switch", label: "Pi → Codex · handoff", reason: "manual", at: expect.any(Number) } }],
     });
     const older = await host.harness.behavior.callRpc("conversation_segments", { threadId: source.id });
