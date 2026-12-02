@@ -1,6 +1,6 @@
 #!/bin/bash
 # Synthetic data for the Status/None row frames: a realistic, mostly non-bot sidebar.
-# Three scripted ACP agents stand in for Claude Code / Codex / Devin (ids claude-code, codex, devin), skewed
+# Three scripted ACP agents; devin picks up BB's own logo by id; claude-code and codex get the generic glyph. They stand in for Claude Code, Codex and Devin (ids claude-code, codex, devin), skewed
 # toward claude-code as on a real sidebar. Run once on a fresh BOT2_ROOT after the plugin is installed.
 set -euo pipefail
 umask 077
@@ -17,7 +17,7 @@ $T plugin config provider-acp set customAgents "$AG" >/dev/null
 proj() { mkdir -p "$S/$1"; git -C "$S/$1" init -q; git -C "$S/$1" -c user.name=demo -c user.email=demo@example.invalid commit -q --allow-empty -m init; $T project create --name "$1" --root "$S/$1" --machine "$HOST" --json | json j.id; }
 STORE=$(proj storefront); API=$(proj api-gateway); DOCS=$(proj docs-site)
 spawn() { $T thread spawn --project "$1" --machine "$HOST" --provider "acp-$2" --title "$3" --prompt "${4:-Say hello.}" --json | json j.id; }
-mkbot() { rpc bot_create "{\"name\":\"$1\",\"role\":\"$2\",\"hostId\":\"$HOST\",\"avatar\":{\"color\":\"$3\",\"shape\":\"$4\",\"expression\":\"$5\",\"motion\":\"calm\"},\"sectionId\":null,\"linkedProjectIds\":$6,\"ownedProjectIds\":$6,\"soul\":\"Synthetic demo bot.\",\"memory\":\"- Synthetic data only.\",\"settings\":{}}" | json j.result.id; }
+mkbot() { rpc bot_create "{\"name\":\"$1\",\"role\":\"$2\",\"hostId\":\"$HOST\",\"avatar\":{\"color\":\"$3\",\"shape\":\"$4\",\"expression\":\"$5\",\"motion\":\"calm\"},\"sectionId\":null,\"linkedProjectIds\":$6,\"ownedProjectIds\":[],\"soul\":\"Synthetic demo bot.\",\"memory\":\"- Synthetic data only.\",\"settings\":{}}" | json j.result.id; }
 ORION=$(mkbot Orion "Frontend designer" "#6d5efc" blob curious "[\"$STORE\"]")
 LYRA=$(mkbot Lyra "Release manager" "#e0612b" squircle happy "[\"$API\"]")
 assign() { rpc conversation_set_bot "{\"threadId\":\"$1\",\"botId\":\"$2\"}" >/dev/null; }
