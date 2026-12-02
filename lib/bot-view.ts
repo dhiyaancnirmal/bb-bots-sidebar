@@ -483,9 +483,11 @@ export function buildGroupedView(input: GroupedViewInput): GroupedView {
   const pinned = prefs.groupBy === "agent" ? [] : live.filter((item) => item.thread.isPinned).sort(pinnedOrder);
   const result: GroupedView = { groupBy: prefs.groupBy, agent, needsYou, pinned, groups: [], hiddenGroups: [], completed: [] };
   if (prefs.groupBy === "agent") return result;
+  // Flat lists show a pinned conversation once, in Pinned. Project and machine groups keep it inside its bot's tree.
+  const unpinned = live.filter((item) => !item.thread.isPinned);
 
   if (prefs.groupBy === "none") {
-    const items = live.slice().sort(byActivity);
+    const items = unpinned.slice().sort(byActivity);
     result.groups = [{ key: "all", kind: "all", label: "All", id: null, hidden: false, items, view: null, activity: items[0]?.activity ?? 0, status: strongestStatus(items.map((item) => item.status)), count: items.length }];
     result.completed = flat.filter((item) => item.completed);
     return result;
@@ -493,7 +495,7 @@ export function buildGroupedView(input: GroupedViewInput): GroupedView {
   if (prefs.groupBy === "status") {
     const bucket = (status: ThreadStatus): "waiting" | "working" | "idle" => status === "waiting" || status === "error" ? "waiting" : status === "working" ? "working" : "idle";
     result.groups = (["waiting", "working", "idle"] as const).map((name) => {
-      const items = live.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? needsYouRank(a) - needsYouRank(b) || byActivity(a, b) : byActivity(a, b));
+      const items = unpinned.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? needsYouRank(a) - needsYouRank(b) || byActivity(a, b) : byActivity(a, b));
       return { key: `status:${name}`, kind: "status" as const, label: GROUP_STATUS_LABEL[name], id: null, hidden: false, items, view: null, activity: items[0]?.activity ?? 0, status: name === "waiting" ? "waiting" as const : name === "working" ? "working" as const : "idle" as const, count: items.length };
     });
     result.completed = flat.filter((item) => item.completed);

@@ -1,6 +1,7 @@
 // Reorder frames: before, held while the pointer is over the list (a conversation finishes meanwhile), applied after the pointer leaves.
 // run.sh's TELL hook sends Mira's conversation a message about 30 s after the run starts.
 const THEME = "__THEME__";
+const WATCH = "__WATCH__";
 const [pr, th] = ids["Which license for the docs?"].split("/");
 await p.evaluate(() => localStorage.setItem("bots:view-prefs", JSON.stringify({ groupBy: "agent", sort: "recent", showNeedsYou: true, showCompleted: true, showHidden: false })));
 await open("/projects/" + pr + "/threads/" + th);
@@ -15,7 +16,7 @@ const order = () => p.evaluate(() => [...document.querySelectorAll(".agent-row-t
 const before = await order();
 await shot("reorder-1-before-" + THEME);
 await p.mouse.move(150, 600);
-const mira = () => p.evaluate(() => [...document.querySelectorAll(".agent-row")].find((r) => /^Bartholomew/.test(r.getAttribute("aria-label") || ""))?.innerText || "");
+const mira = () => p.evaluate((w) => [...document.querySelectorAll(".agent-row")].find((r) => new RegExp("^" + w).test(r.getAttribute("aria-label") || ""))?.innerText || "", WATCH);
 const start = await mira();
 for (let i = 0; i < 100; i++) { await sleep(500); if ((await mira()) !== start) break; }
 await sleep(500);
