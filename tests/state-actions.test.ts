@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { backend, hash, PERSONAL_ID, project, request } from "./backend-fixture";
 import { memoryFacts, mutateStateDocument } from "../lib/state-actions";
+import { memoryPromptBudget } from "../lib/bot-instructions";
 import { applyState, stateContent } from "../lib/private-state";
 import type { BotStore } from "../lib/bot-store";
 import type { BotStateFile } from "../contract";
@@ -210,4 +211,18 @@ it("keeps oversized legacy memory readable until a compliant overwrite, without 
   await update({ target: "memory", action: "overwrite", content: "- Condensed legacy memory.\n", expectedSha256: legacy.state.sha256 });
   expect(host.store.require(bot.id)).toMatchObject({ agents: "Archived custom operating rules", memory: "- Condensed legacy memory.\n" });
   await expect(update({ target: "identity", action: "set", expectedRevision: host.store.require(bot.id).updatedAt, agents: "Retired edit" })).rejects.toThrow();
+});
+
+it("rejects memory writes that would not fit beside SOUL.md in the prompt, naming how much to cut", async () => {
+  const { host, bot, read, update } = await scope();
+  const identity = await read("identity");
+  await update({ target: "identity", action: "set", expectedRevision: identity.revision, soul: "s".repeat(3000) });
+  const budget = memoryPromptBudget(host.store.require(bot.id));
+  expect(budget).toBeLessThan(1000);
+  const fits = "f".repeat(budget - 3);
+  expect((await update({ target: "memory", action: "append", fact: fits })).changed).toBe(true);
+  await expect(update({ target: "memory", action: "append", fact: "One more line." })).rejects.toThrow(/fit in the prompt beside SOUL\.md.*Cut at least \d+ characters/s);
+  const memory = await read("memory");
+  await expect(update({ target: "memory", action: "overwrite", content: "o".repeat(budget + 10), expectedSha256: memory.state.sha256 })).rejects.toThrow(/Cut at least 10 characters/);
+  expect((await update({ target: "memory", action: "forget", fact: fits })).changed).toBe(true);
 });

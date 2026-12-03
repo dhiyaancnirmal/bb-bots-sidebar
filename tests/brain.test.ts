@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { applyBrainUpdates, brainRuleSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, easternClock, formatBrainInstructions, isWakingHoursET, shouldRunDailyDistill, type BrainRule } from "../lib/brain";
-import { collectHumanTurns, createBrainService, humanTurnText, isBotConversationThread, isHumanCorrectionTurn, pickDistillHost, readTimelineSince, type BrainTimelineRow } from "../lib/brain-server";
+import { buildBrainDistillPrompt, collectHumanTurns, createBrainService, humanTurnText, standingInstructions, isBotConversationThread, isHumanCorrectionTurn, pickDistillHost, readTimelineSince, type BrainTimelineRow } from "../lib/brain-server";
 import { backend } from "./backend-fixture";
 import { fakeKey } from "./fake-keys";
 
@@ -244,5 +244,18 @@ describe("server integration", () => {
     expect(JSON.parse((await run(["brain", "list", "--json"])).stdout!).rules).toHaveLength(0);
     expect((await run(["brain", "config", bot.id, "none", "--json"])).exitCode).toBe(0);
     expect((await run(["brain", "delete", "missing"])).exitCode).toBe(1);
+  });
+});
+
+describe("standing instructions", () => {
+  it("gives the distiller every SOUL and the global rules, and asks it to skip and drop restatements", () => {
+    const standing = standingInstructions([{ name: "Chief", soul: "Route work to the leads." }], "Never run SWE-2 Flash.\nOPENAI_API_KEY=abc123");
+    expect(standing).toContain("### Chief SOUL\nRoute work to the leads.");
+    expect(standing).toContain("Never run SWE-2 Flash.");
+    expect(standing).not.toContain("abc123");
+    const prompt = buildBrainDistillPrompt({ rules: [], turns: [], standing });
+    expect(prompt).toContain("## Standing instructions (already in every prompt)\n### Chief SOUL");
+    expect(prompt).toMatch(/Never add a rule they already state, and put the id of any existing rule that only restates them in drop/);
+    expect(buildBrainDistillPrompt({ rules: [], turns: [] })).toContain("## Standing instructions (already in every prompt)\nNone.");
   });
 });
