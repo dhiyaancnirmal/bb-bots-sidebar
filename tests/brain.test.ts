@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { applyBrainUpdates, brainRuleSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, easternClock, formatBrainInstructions, isWakingHoursET, shouldRunDailyDistill, type BrainRule } from "../lib/brain";
-import { collectHumanTurns, createBrainService, humanTurnText, isBotConversationThread, isHumanCorrectionTurn, type BrainTimelineRow } from "../lib/brain-server";
+import { collectHumanTurns, createBrainService, humanTurnText, isBotConversationThread, isHumanCorrectionTurn, readTimelineSince, type BrainTimelineRow } from "../lib/brain-server";
 import { backend } from "./backend-fixture";
 
 const rule = (id: string, text: string, signal: 1|2|3 = 2, date = "2026-12-01", lane: BrainRule["lane"] = "global", updatedAt = 1): BrainRule => ({ id, lane, rule: text, date, signal, sourceThreadId: null, sourceMessageId: null, createdAt: 1, updatedAt });
@@ -104,6 +104,28 @@ describe("human-turn extraction", () => {
       row("[bb message from thread:x] hello"), row("[bot message] hello"), row("**From Atlas**"), row("**From Atlas**\nhello"),
       row("Continue from @thread:abc"), row("Continue this conversation in a new harness."), row("You are continuing YOUR OWN work"), row("Handoff brief from x"), row("[bb-bot-start:abc]"),
     ]) expect(isHumanCorrectionTurn(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it("drops agent-written briefs that name Dhiyaan in the third person", () => {
+    expect(humanTurnText(row("Dhiyaan corrected the role routing. You are the Engineering Lead."))).toBeNull();
+    expect(humanTurnText(row("[Handoff note] This thread is restarting from a summary."))).toBeNull();
+    expect(humanTurnText(row("The Gift button is the wrong size next to the other icons."))).not.toBeNull();
+  });
+
+  it("walks older timeline pages back to the brain cursor", async () => {
+    const pages: Record<string, { rows: BrainTimelineRow[]; timelinePage: { olderCursor: { anchorId: string; anchorSeq: number } | null } }> = {
+      newest: { rows: [row("newest", { id: "r3", messageSeq: 30 })], timelinePage: { olderCursor: { anchorId: "a2", anchorSeq: 20 } } },
+      a2: { rows: [row("middle", { id: "r2", messageSeq: 20 }), row("newest", { id: "r3", messageSeq: 30 })], timelinePage: { olderCursor: { anchorId: "a1", anchorSeq: 10 } } },
+      a1: { rows: [row("oldest", { id: "r1", messageSeq: 10 })], timelinePage: { olderCursor: null } },
+    };
+    const calls: (string | undefined)[] = [];
+    const bb = { sdk: { threads: { timeline: async (args: { beforeAnchorId?: string }) => { calls.push(args.beforeAnchorId); return pages[args.beforeAnchorId ?? "newest"]!; } } } };
+    const all = await readTimelineSince(bb as never, "thr", 0);
+    expect(all.map((entry) => entry.id)).toEqual(["r1", "r2", "r3"]);
+    calls.length = 0;
+    const recent = await readTimelineSince(bb as never, "thr", 20);
+    expect(calls).toEqual([undefined]);
+    expect(recent.map((entry) => entry.id)).toEqual(["r3"]);
   });
 
   it("reads only bot conversation threads, never task workers or agent-spawned children", () => {

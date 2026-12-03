@@ -54,8 +54,13 @@ type Distiller = (payload: BrainDistillPayload) => Promise<unknown>;
 const MACHINE_PREFIXES = [
   "[bb system]", "[bb message", "[bot message]", "**🤖 Bot message", "**From ",
   "Continue this conversation in a new harness.", "You are continuing YOUR OWN",
-  "Handoff brief from", "[bb-bot-start:",
+  "Handoff brief from", "[bb-bot-start:", "[Handoff note]",
 ];
+
+// Agent-written briefs (bot spawn prompts, role corrections, cache-restart
+// summaries) arrive as initiator "user" rows but talk about Dhiyaan in the
+// third person. He never names himself, so a turn that does is a brief.
+const THIRD_PERSON_FOUNDER = /\bDhiyaan\b/;
 
 /**
  * The human-authored text of a visible user row, or null for agent, system and
@@ -70,6 +75,7 @@ export function humanTurnText(row: BrainTimelineRow): string | null {
   if (row.systemMessageKind && row.systemMessageKind !== "unlabeled") return null;
   const text = stripHandoff(row.text?.trim() ?? "").trim();
   if (!text) return null;
+  if (THIRD_PERSON_FOUNDER.test(text)) return null;
   return MACHINE_PREFIXES.some((prefix) => text.startsWith(prefix)) ? null : text;
 }
 
@@ -233,6 +239,31 @@ async function productionDistill(bb: BbPluginApi, deps: BrainServiceDeps, payloa
   }
 }
 
+const TIMELINE_MAX_PAGES = 200;
+
+/**
+ * `threads.timeline` returns only the newest page of a long thread. Walk
+ * `timelinePage.olderCursor` back until the page reaches the brain cursor
+ * (or the thread start), and return rows oldest first.
+ */
+export async function readTimelineSince(bb: BbPluginApi, threadId: string, sinceSeq: number): Promise<BrainTimelineRow[]> {
+  const pages: BrainTimelineRow[][] = [];
+  let before: { anchorId: string; anchorSeq: number } | null = null;
+  for (let page = 0; page < TIMELINE_MAX_PAGES; page++) {
+    const timeline = await bb.sdk.threads.timeline({
+      threadId, includeNestedRows: "false",
+      ...(before ? { beforeAnchorId: before.anchorId, beforeAnchorSeq: String(before.anchorSeq) } : {}),
+    });
+    pages.unshift(timeline.rows as BrainTimelineRow[]);
+    const older = (timeline as { timelinePage?: { olderCursor?: { anchorId: string; anchorSeq: number } | null } }).timelinePage?.olderCursor ?? null;
+    if (!older || older.anchorSeq <= sinceSeq || (before && older.anchorSeq >= before.anchorSeq)) break;
+    before = older;
+  }
+  // Pages can overlap at their anchors; keep the first copy of each row.
+  const seen = new Set<string>();
+  return pages.flat().filter((row) => !row.id || (seen.has(row.id) ? false : (seen.add(row.id), true)));
+}
+
 export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
   const distill = deps.distill ?? ((payload: BrainDistillPayload) => productionDistill(bb, deps, payload));
   const now = deps.now ?? Date.now;
@@ -247,8 +278,9 @@ export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
       for (const segment of segments) {
         const thread = await bb.sdk.threads.get({ threadId: segment.threadId }).catch(() => null);
         if (!thread || !isBotConversationThread(thread, bb.pluginId)) continue;
-        const timeline = await bb.sdk.threads.timeline({ threadId: segment.threadId, includeNestedRows: "false" });
-        const collected = collectHumanTurns(segment.threadId, timeline.rows as BrainTimelineRow[], deps.store.brainCursor(segment.threadId), config.lane);
+        const cursor = deps.store.brainCursor(segment.threadId);
+        const rows = await readTimelineSince(bb, segment.threadId, cursor?.lastSeq ?? 0);
+        const collected = collectHumanTurns(segment.threadId, rows, cursor, config.lane);
         turns.push(...collected.turns);
         cursors.push(collected.cursor);
       }
