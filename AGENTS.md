@@ -109,16 +109,10 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
 - `bb bots message --thread` naming an earlier segment of the recipient delivers to its
   newest segment (`redirectedFrom` in the receipt); any other thread gets it as addressed.
   Native `bb thread tell` and the composer are BB's and send where they point.
-- Before a new user turn on a bot's own thread, the dispatch hook compacts a cold, large
-  context first (`lib/cold-compaction.ts`: over 120k tokens, and the provider's cache has
-  expired per BB's `usage.compactionOfferAt`, else the last turn was over 1 h ago). The hook
-  can only proceed, wait or reject, so it calls `threads.compact` and waits; BB's `/compact`
-  turn passes the hook and the held turn goes once that finishes. The plugin's own sends
-  (`bb bots message`) use `threads.send({ compactFirst: true })` instead, and send as is when BB
-  refuses it (HTTP 409 for a harness without manual compaction). The hook cannot tell
-  a core retry from a follow-up (both have no origin or sender), so a cold retry compacts
-  too; BB may refuse to compact an errored thread, and the hook then fails open. It never
-  waits longer than 10 minutes, and skips system turns, joins, subagents and unassigned chats.
+- Cold prompt caches are the prompt-cache plugin's job (config repo, CONF-40): it restarts a
+  large cold Claude Code thread in place from a summary. This plugin's dispatch hook never
+  holds or compacts a turn for a cold cache, and `bb bots message` sends as is; the in-place
+  cold compaction (`lib/cold-compaction.ts`) was retired on 2026-12-03 so the two never both act.
 - Completion lives in the plugin DB (`thread_completion`), never BB thread state.
   Live work, a pending question, queued input or attention newer than completedAt
   reopens a conversation. Completing covers the subtree; reopening affects one row;

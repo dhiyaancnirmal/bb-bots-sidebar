@@ -26,7 +26,6 @@ import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
-import { createColdCompaction, isCompactCommand } from "./lib/cold-compaction";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -99,7 +98,6 @@ export default async function plugin(bb: BbPluginApi) {
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners);
   const botDirectory = createBotDirectorySearcher();
-  const coldCompaction = createColdCompaction(bb);
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -525,14 +523,8 @@ export default async function plugin(bb: BbPluginApi) {
       store.finishStart(token, ctx.thread.id); publish(); return { action: "proceed" };
     }
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
-    // A bot conversation whose cache went cold compacts in place before a large next turn.
-    // Only new turns on a bot's own segment; never subagents, steers or core's own sends.
-    if (ctx.attempt !== "start-turn" || ctx.initiator === "system") return { action: "proceed" };
-    const botId = store.owner(ctx.thread.id);
-    if (!botId || (ctx.thread.parentThreadId && store.owner(ctx.thread.parentThreadId) === botId)) return { action: "proceed" };
-    if (isCompactCommand(ctx.input)) return { action: "proceed" };
-    try { return await coldCompaction.decide(ctx.thread); }
-    catch { return { action: "proceed" }; }
+    // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
+    return { action: "proceed" };
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
   registerHarnessFailover(bb, {
@@ -541,7 +533,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread));
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
