@@ -117,4 +117,27 @@ describe("handoffs of bot conversations", () => {
     expect(host.store.harnessLinks()).toHaveLength(before);
   });
 
+
+  it("writes non-empty harness ids and keeps bots_list valid when the source lookup fails", async () => {
+    const host = await backend(); instances.push(host);
+    const bot = await host.create("Atlas");
+    const since = Date.now();
+    host.store.setState("segments_since", since);
+    host.threads.set("first", makeThreadResponse({ id: "first", projectId: PERSONAL_ID, createdAt: since + 10, providerId: "claude-code" }));
+    host.store.bind("first", bot.id);
+    host.harness.inspection.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
+      if (threadId === "first") throw new Error("source unavailable");
+      const found = host.threads.get(threadId);
+      if (!found) throw new Error("Thread missing");
+      return found;
+    });
+    const handoff = makeThreadResponse({ id: "handoff-missing-source", projectId: PERSONAL_ID, status: "pending", createdAt: since + 20, providerId: "codex", titleFallback: "Continue from @thread:first" });
+    host.threads.set(handoff.id, handoff);
+    await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread: handoff, input: { blocks: [{ type: "text", text: "Continue from @thread:first", mentions: [] }] as never, text: "" } }));
+
+    expect(host.store.harnessLinkBySource("first")).toMatchObject({ threadId: handoff.id, fromProviderId: "unknown", providerId: "codex" });
+    const listed = await host.harness.behavior.callRpc("bots_list", null) as { harnessLinks?: { fromProviderId: string; providerId: string }[] };
+    expect(listed.harnessLinks?.at(-1)).toMatchObject({ fromProviderId: "unknown", providerId: "codex" });
+  });
+
 });

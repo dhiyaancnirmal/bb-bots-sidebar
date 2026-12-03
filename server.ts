@@ -76,7 +76,7 @@ export default async function plugin(bb: BbPluginApi) {
       const sourceThread = await bb.sdk.threads.get({ threadId: sourceThreadId }).catch(() => null);
       store.recordHarnessSwitch(botId, {
         threadId: thread.id, sourceThreadId,
-        fromProviderId: sourceThread?.providerId ?? "", providerId: thread.providerId ?? "",
+        fromProviderId: sourceThread?.providerId || "unknown", providerId: thread.providerId || sourceThread?.providerId || "unknown",
         fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
       }, await conversationRoot(sourceThreadId));
       publish();
@@ -368,11 +368,14 @@ export default async function plugin(bb: BbPluginApi) {
         if (segmentRows.some((segment) => segment.threadId === handoffFrom) && !store.harnessLinkBySource(handoffFrom)) {
           const sourceThread = await bb.sdk.threads.get({ threadId: handoffFrom }).catch(() => null);
           try {
+            const projectToJoin = await projectToJoinFor(thread, atCreation);
+            const joinedProject = projectToJoin !== null && !store.require(source).linkedProjectIds.includes(projectToJoin);
             store.recordHarnessSwitch(source, {
               threadId: thread.id, sourceThreadId: handoffFrom,
-              fromProviderId: sourceThread?.providerId ?? "", providerId: thread.providerId ?? "",
+              fromProviderId: sourceThread?.providerId || "unknown", providerId: thread.providerId || sourceThread?.providerId || "unknown",
               fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
-            }, await conversationRoot(handoffFrom), await projectToJoinFor(thread, atCreation));
+            }, await conversationRoot(handoffFrom), projectToJoin);
+            if (joinedProject) await state.mirror(store.require(source));
             publish();
             return source;
           } catch (error) {
