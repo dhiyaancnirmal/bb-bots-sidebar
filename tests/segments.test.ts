@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessLink } from "../contract";
 import { conversationSegments, earlierSegments, isBotRoot, segmentDivider } from "../lib/segments";
 
-const seg = (id: string, createdAt: number, patch: { parentThreadId?: string | null; providerId?: string; title?: string } = {}) =>
+const seg = (id: string, createdAt: number, patch: { parentThreadId?: string | null; providerId?: string; title?: string; titleFallback?: string | null } = {}) =>
   ({ id, createdAt, parentThreadId: null, providerId: "claude-code", title: id, ...patch });
 const link = (sourceThreadId: string, threadId: string, patch: Partial<HarnessLink> = {}): HarnessLink =>
   ({ sourceThreadId, threadId, fromProviderId: "claude-code", providerId: "codex", fromModel: "a", model: "b", switchedAt: 500, reason: "manual", ...patch });
@@ -60,4 +60,38 @@ describe("conversation segments", () => {
     expect(earlierSegments(segments, "a", links)).toEqual([]);
     expect(earlierSegments(segments, "missing", links)).toEqual([]);
   });
+
+  it("folds a native handoff of a segment, but never of a side or unknown thread", () => {
+    const own = new Map(["first", "owned", "handoff", "side", "side-handoff", "unknown-handoff"].map((id) => [id, "bot"]));
+    const of = (id: string) => own.get(id);
+    const since = 100;
+    const threads = [
+      seg("first", 110), seg("owned", 115), seg("side", 116),
+      seg("handoff", 120, { titleFallback: "Continue from @thread:first\n\nkeep going" }),
+      seg("side-handoff", 121, { titleFallback: "Continue from @thread:side" }),
+      seg("unknown-handoff", 122, { titleFallback: "Continue from @thread:missing" }),
+    ];
+    expect(conversationSegments(threads, of, "bot", { since }).map((thread) => thread.id)).toEqual(["first", "handoff"]);
+  });
+
+  it("folds a native handoff whose segment source is archived out of a live-only list", () => {
+    const own = new Map(["first", "handoff"].map((id) => [id, "bot"]));
+    const of = (id: string) => own.get(id);
+    const live = [seg("old", 90), seg("handoff", 120, { titleFallback: "Continue from @thread:first" })];
+    expect(conversationSegments(live, of, "bot", { since: 100 }).map((thread) => thread.id)).toEqual(["old"]);
+    expect(conversationSegments(live, of, "bot", { since: 100, archivedSegmentIds: ["first"] }).map((thread) => thread.id)).toEqual(["old", "handoff"]);
+  });
+
+
+  it("folds only the first native handoff out of an already continued source", () => {
+    const own = new Map(["first", "handoff-1", "handoff-2"].map((id) => [id, "bot"]));
+    const threads = [
+      seg("first", 110),
+      seg("handoff-1", 120, { titleFallback: "Continue from @thread:first" }),
+      seg("handoff-2", 130, { titleFallback: "Continue from @thread:first" }),
+    ];
+    expect(conversationSegments(threads, (id) => own.get(id), "bot", { since: 100 }).map((thread) => thread.id)).toEqual(["first", "handoff-1"]);
+    expect(conversationSegments(threads, (id) => own.get(id), "bot", { since: 100, links: [link("first", "handoff-1")] }).map((thread) => thread.id)).toEqual(["first", "handoff-1"]);
+  });
+
 });

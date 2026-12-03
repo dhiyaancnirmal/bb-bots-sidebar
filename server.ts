@@ -71,10 +71,29 @@ export default async function plugin(bb: BbPluginApi) {
   const store = createBotStore(bb);
   const segments = createConversationSegments(bb, {
     bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentRule: () => store.segmentRule(), resolveOwner: (threadId) => resolveOwner(threadId, false),
+    recordNativeHandoff: async (botId, thread, sourceThreadId) => {
+      if (store.harnessLink(thread.id, "previous") || store.harnessLinkBySource(sourceThreadId)) return false;
+      const sourceThread = await bb.sdk.threads.get({ threadId: sourceThreadId }).catch(() => null);
+      store.recordHarnessSwitch(botId, {
+        threadId: thread.id, sourceThreadId,
+        fromProviderId: sourceThread?.providerId ?? "", providerId: thread.providerId ?? "",
+        fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
+      }, await conversationRoot(sourceThreadId));
+      publish();
+      return true;
+    },
   });
   // Every published change can move a segment boundary (a binding, a switch, an assignment).
   const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
   const state = createPrivateBotState(bb, store, publish);
+  const nativeHandoffBackfillScanned = new Set<string>();
+  async function backfillNativeHandoffsOnce() {
+    await Promise.all(store.list().map((bot) => serial(bot.id, async () => {
+      if (nativeHandoffBackfillScanned.has(bot.id)) return;
+      await segments.forBot(bot.id);
+      nativeHandoffBackfillScanned.add(bot.id);
+    })));
+  }
   const importLegacy = createLegacyImporter(bb, store);
   // Late-bound: workflow events reopen completions; completion asks for live runs.
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
@@ -342,10 +361,31 @@ export default async function plugin(bb: BbPluginApi) {
     if (handoffFrom && handoffFrom !== thread.id && !thread.parentThreadId && (atCreation || thread.status === "pending")) {
       const source = await resolveOwner(handoffFrom, false).catch(() => null);
       if (source) {
-        const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
-        if (adopted.joined) await state.mirror(store.require(adopted.botId));
-        if (adopted.changed) publish();
-        return adopted.botId;
+        // A native/plugin handoff of the bot's one conversation is a manual harness switch into
+        // its next segment. A handoff of any side thread remains a side thread, and a second
+        // handoff from an already-switched segment cannot enter the unique-source chain.
+        const segmentRows = await segments.forBot(source).catch(() => []);
+        if (segmentRows.some((segment) => segment.threadId === handoffFrom) && !store.harnessLinkBySource(handoffFrom)) {
+          const sourceThread = await bb.sdk.threads.get({ threadId: handoffFrom }).catch(() => null);
+          try {
+            store.recordHarnessSwitch(source, {
+              threadId: thread.id, sourceThreadId: handoffFrom,
+              fromProviderId: sourceThread?.providerId ?? "", providerId: thread.providerId ?? "",
+              fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
+            }, await conversationRoot(handoffFrom), await projectToJoinFor(thread, atCreation));
+            publish();
+            return source;
+          } catch (error) {
+            if (!store.harnessLinkBySource(handoffFrom)) throw error;
+          }
+        }
+        if (!store.owner(thread.id)) {
+          const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
+          if (adopted.joined) await state.mirror(store.require(adopted.botId));
+          if (adopted.changed) publish();
+          return adopted.botId;
+        }
+        return source;
       }
     }
     if (thread.originPluginId === bb.pluginId || (!atCreation && thread.status !== "pending")) return null;
@@ -523,6 +563,7 @@ export default async function plugin(bb: BbPluginApi) {
     thread_last_messages: ({ threads }) => segments.lastMessages(threads),
     bots_list: async () => {
       const warnings = await importLegacy();
+      await backfillNativeHandoffsOnce();
       await Promise.all(store.list().map((bot) => serial(bot.id, () => state.prepare(bot.id))));
       const [hosts, projects] = await Promise.all([bb.sdk.hosts.list(), bb.sdk.projects.list({ includePersonal: true })]);
       const personal = projects.find((project) => project.kind === "personal");

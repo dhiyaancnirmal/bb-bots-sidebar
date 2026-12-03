@@ -86,17 +86,19 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   `segments_since` (`bot_state`, set once at the first start of BOT-17; `thread_bound_at`
   records each later binding) are all segments: existing history is kept whole, and an old
   chat moved to the bot later is not history. After it, only a harness switch out of a
-  segment adds one (also when that segment is archived); the bot's first thread is always one. Every other later top-level thread (owned-project default,
-  BB handoff, bot picker) is the bot's own thread, listed under it, with no history above
-  it and no "Continued" marker. Segments sort by createdAt, then id, and are derived:
+  segment adds one (also when that segment is archived); a native BB or handoff-plugin continuation of a
+  segment is recorded as a manual harness switch, and already-bound native handoffs are backfilled once.
+  The bot's first thread is always one. Every other later top-level thread (owned-project default, a handoff
+  of a non-segment side thread, bot picker, or a second handoff from an already-continued segment) is the
+  bot's own thread, listed under it, with no history above it and no "Continued" marker. Segments sort by createdAt, then id, and are derived:
   nothing is moved, archived or rebound. The newest segment is the conversation: the row's
   click target, the protected main for completion, and the default `bb bots message`
   recipient. Earlier segments render in full above the first message BB shows of the
   newest one's first turn (`experimental_messageMetadata`, placement "above";
   `anchorMessageIds`), each followed by a divider; harness links label dividers. Earlier
   segments may be completed but are never auto-archived. `bb bots segments` is the
-  read-only migration listing; the offline dry run (no `segments_since`) treats every
-  root as history.
+  migration listing; apart from the one-time native-handoff link backfill it is read-only, and the offline
+  dry run (no `segments_since`) treats every root as history.
 - A model or reasoning change in the same harness is in place (`threads.update`): no new
   thread, link or start token. BB's composer owns the service tier. A harness switch sends
   its handoff agent-only (no visible "Continue from" line). BB starts a turn with every
@@ -131,7 +133,8 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   `botAgentConfiguration` as `bb.agents.configure`. Never fork a second formatter.
 - A new top-level thread whose first message is BB's handoff (`Continue from
   @thread:<id>`) or a handoff plugin attachment joins the continued thread's bot, placed
-  just before the continued root, as the bot's own thread (not a segment). Never reassign
+  just before the continued root. When the continued thread is a conversation segment it becomes the
+  next segment through a manual harness link; otherwise it stays the bot's own side thread. Never reassign
   on later mentions.
 - Live workflow runs show as virtual child rows of the conversation that started them.
 - Assigning a chat to a bot joins a valid work project as Member in the same write;
@@ -175,6 +178,7 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   `senderThreadId`. Default to the bot's conversation (its newest segment); explicit reply threads must resolve
   to the recipient bot. Resolve sender identity from bindings and fork continuations, not project ownership; a subagent sends as itself, never as its bot.
   Never forge a sender, auto-create a conversation, or change permissions/bindings to send.
-- Frame messages as asynchronous agent coordination, not user approval. Include an exact
-  sender-conversation reply command and discourage acknowledgement-only loops.
+- Frame messages with a clean visible attribution and body; put asynchronous coordination context in an
+  agent-only block. It must state that this is not user approval, include an exact sender-conversation reply
+  command, and discourage acknowledgement-only loops.
   Test delivery with the SDK fake host; never send unsolicited live test messages.

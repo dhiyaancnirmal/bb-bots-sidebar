@@ -18,6 +18,7 @@ export interface CompletionThread {
   id: string;
   parentThreadId: string | null;
   createdAt: number;
+  titleFallback?: string | null;
   updatedAt: number;
   latestAttentionAt: number;
   pinned: boolean;

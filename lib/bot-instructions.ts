@@ -11,7 +11,7 @@ export const BOT_GUIDANCE = [
   'Memory must stay within 3000 characters. If an update would exceed the limit, read the complete memory with bot_read_state({"target":"memory"}), condense it, and call bot_update_state({"target":"memory","action":"overwrite","content":"...","expectedSha256":"<sha256 from read>"}). A conflict requires another read and merge; never overwrite with stale content. Keep memory concise and factual.'
 ].join("\n\n");
 
-const DYNAMIC_MAX_CHARS = 4096; // PluginAgentConfiguration.instructions SDK contract.
+const DYNAMIC_MAX_CHARS = 4096; // Plugin budget; the SDK itself truncates instructions only much higher (32768).
 const TRUNCATED = "\n[Truncated: use bot_read_state for complete state.]";
 function excerpt(text: string, budget: number) {
   if (budget <= 0) return "";
@@ -23,15 +23,17 @@ export function botInstructions(bot: BotMetadata, project?: BotProjectContext) {
   const identity = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}`;
   const identityHeading = "\n\n## Identity (SOUL.md)\n";
   const memoryHeading = "\n\n## Memory (MEMORY.md)\n";
-  // Existing oversized memory remains readable through the tool; never trim storage.
-  const memory = `${memoryHeading}${excerpt(bot.memory, MEMORY_MAX_CHARS)}`;
-  // Reserve complete compliant memory first, then give the project relationship a
-  // bounded share and SOUL the remaining provider budget.
-  const reserved = identity.length + scopedSkills.length + identityHeading.length + memory.length;
   const projectHeading = "\n\n## Project relationship\n";
-  const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, Math.min(projectHeading.length + 550, Math.max(0, DYNAMIC_MAX_CHARS - reserved))) : "";
+  // The relationship block is bounded, then SOUL gets priority. Memory keeps only a
+  // modest floor when SOUL itself is large; compliant small memories survive intact.
+  const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + 450) : "";
+  const fixedOverhead = identity.length + scopedSkills.length + projectBlock.length + identityHeading.length + memoryHeading.length;
+  const remaining = Math.max(0, DYNAMIC_MAX_CHARS - fixedOverhead);
+  const minMemory = Math.min(bot.memory.length, 600);
+  const soulBudget = Math.max(0, remaining - minMemory);
+  const soulText = excerpt(bot.soul, soulBudget);
+  const memoryBudget = Math.min(MEMORY_MAX_CHARS, Math.max(0, remaining - soulText.length));
+  const memoryText = excerpt(bot.memory, memoryBudget);
   const header = `${identity}${projectBlock}${scopedSkills}${identityHeading}`;
-  const soulBudget = Math.min(1300, Math.max(0, DYNAMIC_MAX_CHARS - header.length - memory.length));
-  const instructions = header + excerpt(bot.soul, soulBudget) + memory;
-  return instructions.length <= DYNAMIC_MAX_CHARS ? instructions : excerpt(instructions, DYNAMIC_MAX_CHARS);
+  return header + soulText + memoryHeading + memoryText;
 }

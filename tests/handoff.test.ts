@@ -38,6 +38,7 @@ describe("handoffs of bot conversations", () => {
     host.threads.set(handoff.id, handoff);
     await dispatch(handoff, [{ type: "text", text: `Continue from @thread:${main}\n\nkeep going`, mentions: [] }]);
     expect(host.store.owner("handoff")).toBe(bot.id);
+    expect(host.store.harnessLinkBySource(main)?.threadId).toBe("handoff");
     expect(order().slice(0, 2)).toEqual(["handoff", main]);
     const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: handoff.id }, project: { id: PERSONAL_ID } }));
     expect(config.instructions).toContain("You are Atlas.");
@@ -68,4 +69,52 @@ describe("handoffs of bot conversations", () => {
     await dispatch(fromChat, [{ type: "text", text: "Continue from @thread:chat" }]);
     expect(host.store.owner("from-chat")).toBeNull();
   });
+
+  it("keeps handoffs of side threads out of the conversation and tolerates a second handoff of a switched segment", async () => {
+    const host = await backend(); instances.push(host);
+    const bot = await host.create("Atlas");
+    const since = Date.now();
+    host.store.setState("segments_since", since);
+    for (const [id, createdAt] of [["first", since + 10], ["side", since + 20]] as const) {
+      host.threads.set(id, makeThreadResponse({ id, projectId: PERSONAL_ID, createdAt, providerId: "claude-code" }));
+      host.store.bind(id, bot.id);
+    }
+    const dispatchNative = async (id: string, source: string, createdAt: number) => {
+      const thread = makeThreadResponse({ id, projectId: PERSONAL_ID, status: "pending", createdAt, providerId: "codex", titleFallback: `Continue from @thread:${source}` });
+      host.threads.set(id, thread);
+      await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread, input: { blocks: [{ type: "text", text: `Continue from @thread:${source}`, mentions: [] }] as never, text: "" } }));
+    };
+    await dispatchNative("handoff-1", "first", since + 30);
+    await dispatchNative("handoff-2", "first", since + 40);
+    await dispatchNative("side-handoff", "side", since + 50);
+
+    expect(host.store.harnessLinkBySource("first")?.threadId).toBe("handoff-1");
+    expect(host.store.harnessLink("handoff-2", "previous")).toBeNull();
+    expect(host.store.harnessLink("side-handoff", "previous")).toBeNull();
+    expect(host.store.owner("handoff-2")).toBe(bot.id);
+    expect(host.store.owner("side-handoff")).toBe(bot.id);
+    const listing = JSON.parse((await host.harness.behavior.runCli(["segments", "--json"])).stdout!) as { bots: { segments: { threadId: string }[] }[] };
+    expect(listing.bots[0]!.segments.map((segment) => segment.threadId)).toEqual(["first", "handoff-1"]);
+  });
+
+  it("backfills an already-bound native handoff once, even when its source segment is archived", async () => {
+    const host = await backend(); instances.push(host);
+    const bot = await host.create("Atlas");
+    const since = Date.now();
+    host.store.setState("segments_since", since);
+    host.threads.set("first", makeThreadResponse({ id: "first", projectId: PERSONAL_ID, createdAt: since + 10, archivedAt: since + 25, providerId: "claude-code" }));
+    host.threads.set("handoff", makeThreadResponse({ id: "handoff", projectId: PERSONAL_ID, createdAt: since + 20, providerId: "codex", titleFallback: "Continue from @thread:first\n\nkeep going" }));
+    host.store.bind("first", bot.id);
+    host.store.bind("handoff", bot.id);
+
+    const result = await host.harness.behavior.callRpc("conversation_segments", { threadId: "handoff" }) as { newestThreadId: string; earlier: { threadId: string; divider: { label: string } }[] };
+    expect(result.newestThreadId).toBe("handoff");
+    expect(result.earlier).toHaveLength(1);
+    expect(result.earlier[0]).toMatchObject({ threadId: "first", divider: { label: "Claude Code → Codex · handoff" } });
+    expect(host.store.harnessLinkBySource("first")?.threadId).toBe("handoff");
+    const before = host.store.harnessLinks().length;
+    await host.harness.behavior.callRpc("conversation_segments", { threadId: "handoff" });
+    expect(host.store.harnessLinks()).toHaveLength(before);
+  });
+
 });
