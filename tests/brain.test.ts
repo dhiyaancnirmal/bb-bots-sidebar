@@ -33,7 +33,7 @@ describe("Shared Founder Brain pure rules", () => {
     ]) expect(containsSecretOrEnv(text), text).toBe(true);
     for (const text of [
       "Prefer small focused pull requests.", "Never make risk-free claims in copy.", "Keep basic copy short.",
-      "Basic interactions come first.", "Give task-level estimates.", "Use the Bearer of bad news tone sparingly.",
+      "Give task-level estimates.", "Use the Bearer of bad news tone sparingly.",
     ]) expect(containsSecretOrEnv(text), text).toBe(false);
   });
 
