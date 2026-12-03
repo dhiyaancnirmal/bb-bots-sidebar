@@ -250,12 +250,12 @@ export async function readTimelineSince(bb: BbPluginApi, threadId: string, since
   const pages: BrainTimelineRow[][] = [];
   let before: { anchorId: string; anchorSeq: number } | null = null;
   for (let page = 0; page < TIMELINE_MAX_PAGES; page++) {
-    const timeline = await bb.sdk.threads.timeline({
+    const timeline: { rows: unknown[]; timelinePage?: { olderCursor?: { anchorId: string; anchorSeq: number } | null } } = await bb.sdk.threads.timeline({
       threadId, includeNestedRows: "false",
       ...(before ? { beforeAnchorId: before.anchorId, beforeAnchorSeq: String(before.anchorSeq) } : {}),
     });
     pages.unshift(timeline.rows as BrainTimelineRow[]);
-    const older = (timeline as { timelinePage?: { olderCursor?: { anchorId: string; anchorSeq: number } | null } }).timelinePage?.olderCursor ?? null;
+    const older: { anchorId: string; anchorSeq: number } | null = timeline.timelinePage?.olderCursor ?? null;
     if (!older || older.anchorSeq <= sinceSeq || (before && older.anchorSeq >= before.anchorSeq)) break;
     before = older;
   }
