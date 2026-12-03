@@ -540,7 +540,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread), () => brain.distillNow({ force: true }));
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread), () => brain.distillNow({ force: true }), () => brain.preview());
   registerBotMentions(bb, store);
 
   const brainState = () => {

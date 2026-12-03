@@ -17,6 +17,7 @@ bb bots brain list [--lane <lane>] [--json]
 bb bots brain delete <rule-id> [--json]
 bb bots brain config [<bot-id> <all|product|eng|design|growth|none>] [--json]
 bb bots brain distill [--json]
+bb bots brain preview [--json]
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
@@ -110,7 +111,7 @@ export function frameBotMessage(sender: Sender, message: string): string {
 
 // The default recipient is the bot's conversation: its newest segment.
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false, distillBrain: () => Promise<{ status: string; added: number; replaced: number; dropped: number; scannedTurns: number }> = async () => ({ status: "unavailable", added: 0, replaced: 0, dropped: 0, scannedTurns: 0 })) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false, distillBrain: () => Promise<{ status: string; added: number; replaced: number; dropped: number; scannedTurns: number }> = async () => ({ status: "unavailable", added: 0, replaced: 0, dropped: 0, scannedTurns: 0 }), previewBrain: () => Promise<{ scannedTurns: number; perThread: Record<string, number> }> = async () => ({ scannedTurns: 0, perThread: {} })) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -119,7 +120,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       { name: "directory", summary: "Search read-only public community bot listings from grok-bot.directory", usage: "bb bots directory [query] [--category <category>] [--limit 1-50] [--json]" },
       { name: "subagents", summary: "List bound child threads that may be bots' subagents bound only by old parent inheritance; --unbind removes one such binding", usage: "bb bots subagents [--json] [--unbind <thread-id>]" },
       { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
-      { name: "brain", summary: "Inspect and manage Shared Founder Brain rules, bot lanes, and distillation", usage: "bb bots brain list|delete|config|distill ..." },
+      { name: "brain", summary: "Inspect and manage Shared Founder Brain rules, bot lanes, and distillation", usage: "bb bots brain list|delete|config|preview|distill ..." },
     ],
     async run(argv, ctx) {
       try {
@@ -215,6 +216,11 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             publish();
             const config = store.brainBotConfig(bot.id);
             return { exitCode: 0, stdout: options.json ? JSON.stringify({ botId: bot.id, config }) : config ? `${printable(bot.name)} brain lane: ${config.lane} (source ${config.isSource ? "yes" : "no"}, inject ${config.inject ? "yes" : "no"}).` : `${printable(bot.name)} removed from Brain.` };
+          }
+          if (action === "preview") {
+            if (args.length) throw new Error(`Unexpected brain preview arguments\n${USAGE}`);
+            const preview = await previewBrain();
+            return { exitCode: 0, stdout: options.json ? JSON.stringify(preview) : [`Brain preview: ${preview.scannedTurns} new human turns.`, ...Object.entries(preview.perThread).map(([threadId, count]) => `  ${threadId}\t${count}`)].join("\n") };
           }
           if (action === "distill") {
             if (args.length) throw new Error(`Unexpected brain distill arguments\n${USAGE}`);

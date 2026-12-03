@@ -5,7 +5,7 @@ import {
   brainDistillOutputSchema, easternClock, isWakingHoursET, shouldRunDailyDistill,
   type BrainBotConfig, type BrainCursor, type BrainDistillOutput, type BrainRule, type BrainStatus,
 } from "./brain";
-import { redactSecrets } from "./handoff-packet";
+import { redactSecrets, stripHandoff } from "./handoff-packet";
 import type { SegmentListingRow } from "./segments";
 
 export interface BrainTimelineRow {
@@ -48,21 +48,32 @@ export interface BrainDistillSummary {
 
 type Distiller = (payload: BrainDistillPayload) => Promise<unknown>;
 
-const MACHINE_TEXT = [
+// Machine framing always opens the row, so match prefixes only: a human turn
+// that mentions or quotes one of these strings still distills.
+const MACHINE_PREFIXES = [
   "[bb system]", "[bb message", "[bot message]", "**🤖 Bot message", "**From ",
-  "Continue this conversation in a new harness.", "Continue from @thread:", "You are continuing YOUR OWN",
+  "Continue this conversation in a new harness.", "You are continuing YOUR OWN",
   "Handoff brief from", "[bb-bot-start:",
 ];
 
+/**
+ * The human-authored text of a visible user row, or null for agent, system and
+ * machine-framed rows. A "Continue from @thread:X" handoff keeps only what
+ * Dhiyaan typed after BB's handoff line and packet.
+ */
+export function humanTurnText(row: BrainTimelineRow): string | null {
+  if (row.kind !== "conversation" || row.role !== "user") return null;
+  if (row.senderThreadId) return null;
+  if (row.visibility === "agent-only") return null;
+  if (row.initiator && row.initiator !== "user") return null;
+  const text = stripHandoff(row.text?.trim() ?? "").trim();
+  if (!text) return null;
+  return MACHINE_PREFIXES.some((prefix) => text.startsWith(prefix)) ? null : text;
+}
+
 /** Strictly accept a visible human-authored conversation row; agent, system and machine-framed rows never distill. */
 export function isHumanCorrectionTurn(row: BrainTimelineRow): boolean {
-  if (row.kind !== "conversation" || row.role !== "user") return false;
-  if (row.senderThreadId) return false;
-  if (row.visibility === "agent-only") return false;
-  if (row.initiator && row.initiator !== "user") return false;
-  const text = row.text?.trim() ?? "";
-  if (!text) return false;
-  return !MACHINE_TEXT.some((prefix) => text.includes(prefix));
+  return humanTurnText(row) !== null;
 }
 
 function flatten(rows: readonly BrainTimelineRow[]): BrainTimelineRow[] {
@@ -96,7 +107,8 @@ export function collectHumanTurns(threadId: string, rows: readonly BrainTimeline
     if (seq !== null) lastSeq = Math.max(lastSeq, seq);
     else if (row.sourceSeqEnd) lastSeq = Math.max(lastSeq, row.sourceSeqEnd);
     lastCreatedAt = Math.max(lastCreatedAt, createdMs(row));
-    if (!isHumanCorrectionTurn(row) || !newerThanCursor(row, cursor)) return;
+    const human = humanTurnText(row);
+    if (human === null || !newerThanCursor(row, cursor)) return;
     const previousAssistant = flat.slice(0, index).reverse().find((entry) => entry.kind === "conversation" && entry.role === "assistant" && entry.text?.trim());
     const at = createdMs(row);
     turns.push({
@@ -106,7 +118,7 @@ export function collectHumanTurns(threadId: string, rows: readonly BrainTimeline
       createdAt: at,
       date: easternClock(at).date,
       botLane,
-      text: redactBrainText(row.text!.trim()),
+      text: redactBrainText(human),
       assistantContext: previousAssistant?.text ? redactBrainText(previousAssistant.text.replace(/\s+/g, " ").trim()).slice(0, 200) : null,
     });
   });
@@ -169,11 +181,16 @@ async function productionDistill(bb: BbPluginApi, deps: BrainServiceDeps, payloa
   const personalProjectId = await deps.personalProjectId();
   const hosts = (await bb.sdk.hosts.list()).filter((host) => host.status === "connected");
   if (!hosts.length) throw new Error("No connected compute host is available for Brain distillation");
-  const host = hosts.find((entry) => entry.type === "persistent") ?? hosts[0]!;
+  // Prefer the BB server host: it stays on and holds the Claude login. Never
+  // default to whichever persistent host lists first (that can be the Mac).
+  const host = hosts.find((entry) => (entry as { role?: string | null }).role === "server")
+    ?? hosts.find((entry) => entry.type === "persistent") ?? hosts[0]!;
+  // A short text-only extraction with a fixed output schema: Sonnet 5.5 at
+  // medium. Not Devin, whose weekly quota can run out mid-week.
   const thread = await bb.sdk.threads.spawn({
     projectId: personalProjectId,
-    providerId: "acp-devin",
-    model: "swe-2-1-medium",
+    providerId: "claude-code",
+    model: "claude-sonnet-5-5",
     reasoningLevel: "medium",
     permissionMode: "accept-edits",
     visibility: "hidden",
@@ -252,7 +269,9 @@ export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
       return resultSummary;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      deps.store.setBrainStatus({ ...prior, lastRunAt: at, lastStatus: "error", lastError: message.slice(0, 1000), lastAdded: 0, lastReplaced: 0, lastDropped: 0, activeThreadId: null });
+      // Mark the Eastern day as attempted so a failing distill does not respawn
+      // every waking hour; "Distill now" (force) still retries on demand.
+      deps.store.setBrainStatus({ ...prior, lastRunAt: at, lastRunDateET: clock.date, lastStatus: "error", lastError: message.slice(0, 1000), lastAdded: 0, lastReplaced: 0, lastDropped: 0, activeThreadId: null });
       deps.publish();
       throw error;
     }
@@ -268,6 +287,13 @@ export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
   return {
     collect,
     runScheduled: () => run({ scheduled: true }),
+    /** Read-only: count the new human turns a distill would send, per segment thread, without an LLM call or cursor move. */
+    preview: async () => {
+      const { turns } = await collect();
+      const perThread: Record<string, number> = {};
+      for (const turn of turns) perThread[turn.threadId] = (perThread[turn.threadId] ?? 0) + 1;
+      return { scannedTurns: turns.length, perThread };
+    },
     distillNow: (options: { force?: boolean; respectWindow?: boolean } = {}) => run({ scheduled: false, ...options }),
   };
 }

@@ -109,18 +109,19 @@ export interface BrainUpdateResult {
 
 const SECRET_PATTERNS: RegExp[] = [
   /[A-Z][A-Z0-9_]{2,}=[^\s]+/,
-  /Bearer\s/i,
-  /Basic\s/i,
+  // Token prefixes are anchored to a word start and a token-shaped tail, so
+  // ordinary words ("risk-free", "basic copy", "task-level") still distill.
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{3,}/i,
+  /\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/,
   /BEGIN\s+.+PRIVATE\s+KEY/i,
-  /sk-/,
-  /ghp_/,
-  /gho_/,
-  /github_pat_/,
-  /xox[baprs]-/,
-  /AKIA/,
-  /AIza/,
-  /npm_/,
-  /eyJ/,
+  /\bsk-[A-Za-z0-9_-]{8,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{8,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{8,}/,
+  /\bxox[baprs]-[A-Za-z0-9-]{8,}/,
+  /\bAKIA[0-9A-Z]{12,}/,
+  /\bAIza[0-9A-Za-z_-]{20,}/,
+  /\bnpm_[A-Za-z0-9]{20,}/,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
   /\.env\b/i,
   /secrets\.env/i,
   /cli-proxy-api/i,
@@ -160,8 +161,8 @@ function normalized(input: BrainRuleInput, now: number, index: number): BrainRul
     id: ruleId(), lane: input.lane, rule, date, signal,
     sourceThreadId: input.sourceThreadId ?? null,
     sourceMessageId: input.sourceMessageId ?? null,
-    createdAt: now + index / 1000,
-    updatedAt: now + index / 1000,
+    createdAt: Math.trunc(now) + index,
+    updatedAt: Math.trunc(now) + index,
   };
 }
 
@@ -235,16 +236,17 @@ export function applyBrainUpdates(existing: readonly BrainRule[], input: BrainUp
   };
 
   update.add.forEach((candidate, index) => {
-    for (const id of candidate.replaces ?? []) remove(id, true);
+    // Validate first: a rejected replacement must not delete the rule it targets.
     const clean = normalized(candidate, now, index);
     if (!clean) { rejected++; return; }
+    for (const id of candidate.replaces ?? []) remove(id, true);
     const key = duplicateKey(clean);
     const duplicate = rules.find((rule) => duplicateKey(rule) === key);
     if (duplicate) {
       if (clean.date > duplicate.date || (clean.date === duplicate.date && clean.signal > duplicate.signal)) {
         duplicate.date = clean.date;
         duplicate.signal = clean.signal;
-        duplicate.updatedAt = now + index / 1000;
+        duplicate.updatedAt = Math.trunc(now) + index;
       } else unchangedDuplicates++;
       return;
     }

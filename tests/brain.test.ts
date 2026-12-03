@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { applyBrainUpdates, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, easternClock, formatBrainInstructions, isWakingHoursET, shouldRunDailyDistill, type BrainRule } from "../lib/brain";
-import { collectHumanTurns, createBrainService, isHumanCorrectionTurn, type BrainTimelineRow } from "../lib/brain-server";
+import { applyBrainUpdates, brainRuleSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, easternClock, formatBrainInstructions, isWakingHoursET, shouldRunDailyDistill, type BrainRule } from "../lib/brain";
+import { collectHumanTurns, createBrainService, humanTurnText, isHumanCorrectionTurn, type BrainTimelineRow } from "../lib/brain-server";
 import { backend } from "./backend-fixture";
 
 const rule = (id: string, text: string, signal: 1|2|3 = 2, date = "2026-12-01", lane: BrainRule["lane"] = "global", updatedAt = 1): BrainRule => ({ id, lane, rule: text, date, signal, sourceThreadId: null, sourceMessageId: null, createdAt: 1, updatedAt });
@@ -26,12 +26,28 @@ describe("Shared Founder Brain pure rules", () => {
 
   it("rejects credentials, tokens, env assignments and secret-looking material", () => {
     for (const text of [
-      "Use OPENAI_API_KEY=abc123", "Bearer abc", "Basic abc", "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----",
+      "Use OPENAI_API_KEY=abc123", "Bearer abc", "Basic dXNlcjpwYXNzMTIz", "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----",
       "sk-testabcdef", "ghp_12345678", "gho_12345678", "github_pat_12345678", "xoxb-12345678", "AKIAABCDEFGHIJKLMNOP",
       "AIzaabcdefghijklmnopqrstuvwxyz123456789", "npm_abcdefghijklmnopqrstuvwxyz1234567890", "eyJabc.eyJdef.signature",
       "read .env", "read secrets.env", "use cli-proxy-api", "password=hunter2", "token=abc", "api_key=abc",
     ]) expect(containsSecretOrEnv(text), text).toBe(true);
-    expect(containsSecretOrEnv("Prefer small focused pull requests.")).toBe(false);
+    for (const text of [
+      "Prefer small focused pull requests.", "Never make risk-free claims in copy.", "Keep basic copy short.",
+      "Basic interactions come first.", "Give task-level estimates.", "Use the Bearer of bad news tone sparingly.",
+    ]) expect(containsSecretOrEnv(text), text).toBe(false);
+  });
+
+  it("stores integer timestamps for multi-rule updates and keeps a rule whose replacement is rejected", () => {
+    const now = 1_796_000_000_123.4;
+    const result = applyBrainUpdates([], { add: [
+      { lane: "global", rule: "First rule" }, { lane: "design", rule: "Second rule" }, { lane: "eng", rule: "Third rule" },
+    ], drop: [] }, now);
+    expect(result.added).toBe(3);
+    for (const stored of result.rules) expect(() => brainRuleSchema.parse(stored)).not.toThrow();
+    const kept = rule("keep", "Ship small PRs");
+    const rejected = applyBrainUpdates([kept], { add: [{ lane: "eng", rule: "Put OPENAI_API_KEY=abc123 in CI", replaces: ["keep"] }], drop: [] }, now);
+    expect(rejected.rejected).toBe(1);
+    expect(rejected.rules.map((entry) => entry.id)).toEqual(["keep"]);
   });
 
   it("normalizes, dedupes case-insensitively, replaces contradictions and evicts oldest low-signal rules", () => {
@@ -88,6 +104,12 @@ describe("human-turn extraction", () => {
       row("[bb message from thread:x] hello"), row("[bot message] hello"), row("**From Atlas**"), row("**From Atlas**\nhello"),
       row("Continue from @thread:abc"), row("Continue this conversation in a new harness."), row("You are continuing YOUR OWN work"), row("Handoff brief from x"), row("[bb-bot-start:abc]"),
     ]) expect(isHumanCorrectionTurn(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it("keeps the human part of a handoff turn and human turns that quote machine markers", () => {
+    expect(humanTurnText(row("Continue from @thread:thr_abc, can you audit it? I don't like the bot emoji."))).toBe(", can you audit it? I don't like the bot emoji.");
+    expect(humanTurnText(row("Stop prefixing **From bots with an emoji; it looks cheap."))).toBe("Stop prefixing **From bots with an emoji; it looks cheap.");
+    expect(humanTurnText(row("Continue from @thread:abc"))).toBeNull();
   });
 
   it("redacts turns, adds context-only assistant excerpts and advances cursors", () => {
