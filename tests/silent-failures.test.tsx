@@ -71,12 +71,12 @@ const context = (patch: Partial<HarnessContext> = {}): HarnessContext => ({
   execution: { providerId: "claude-code", model: "Opus 5.5", reasoningLevel: "medium" }, environmentId: "env", canSwitch: true, previous: null, next: null, ...patch,
 });
 
-it("names the harnesses in the switch marker and keeps the model in the tooltip", async () => {
+it("keeps the harness switch out of the live thread's header entirely", async () => {
   const slot = renderSlot({ component: HarnessSwitchMarker }, { threadId: "thread", projectId: "project", environment: null }, { rpc: { harness_context: () => context({ previous: link() }) } as never });
-  const label = await slot.findByText("Claude Code to Codex");
-  expect(label.textContent).toBe("Claude Code to Codex");
-  expect(label.getAttribute("title")).toBe("Claude Code to Codex. Now using gpt-6.2-sol.");
+  await waitFor(() => expect(slot.inspection.rpcCalls.some((entry) => entry.method === "harness_context")).toBe(true));
+  expect(slot.container.textContent).not.toContain("Claude Code to Codex");
   expect(slot.container.textContent).not.toContain("gpt-6.2-sol");
+  expect(slot.container.querySelector(".ob-switch-marker")).toBeNull();
 });
 
 it("explains the real reason the harness switch menu entry is disabled", () => {
