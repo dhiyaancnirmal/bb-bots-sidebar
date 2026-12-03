@@ -111,7 +111,7 @@ export function frameBotMessage(sender: Sender, message: string): string {
 
 // The default recipient is the bot's conversation: its newest segment.
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false, distillBrain: () => Promise<{ status: string; added: number; replaced: number; dropped: number; scannedTurns: number }> = async () => ({ status: "unavailable", added: 0, replaced: 0, dropped: 0, scannedTurns: 0 }), previewBrain: () => Promise<{ scannedTurns: number; perThread: Record<string, number> }> = async () => ({ scannedTurns: 0, perThread: {} })) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false, distillBrain: () => Promise<{ status: string; added: number; replaced: number; dropped: number; scannedTurns: number }> = async () => ({ status: "unavailable", added: 0, replaced: 0, dropped: 0, scannedTurns: 0 }), previewBrain: () => Promise<{ scannedTurns: number; perThread: Record<string, number>; excerpts: { threadId: string; date: string; text: string }[] }> = async () => ({ scannedTurns: 0, perThread: {}, excerpts: [] })) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -220,7 +220,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           if (action === "preview") {
             if (args.length) throw new Error(`Unexpected brain preview arguments\n${USAGE}`);
             const preview = await previewBrain();
-            return { exitCode: 0, stdout: options.json ? JSON.stringify(preview) : [`Brain preview: ${preview.scannedTurns} new human turns.`, ...Object.entries(preview.perThread).map(([threadId, count]) => `  ${threadId}\t${count}`)].join("\n") };
+            return { exitCode: 0, stdout: options.json ? JSON.stringify(preview) : [`Brain preview: ${preview.scannedTurns} new human turns.`, ...Object.entries(preview.perThread).map(([threadId, count]) => `  ${threadId}\t${count}`), "", ...preview.excerpts.map((turn) => `  ${turn.date} ${turn.threadId}: ${printable(turn.text)}`)].join("\n") };
           }
           if (action === "distill") {
             if (args.length) throw new Error(`Unexpected brain distill arguments\n${USAGE}`);
