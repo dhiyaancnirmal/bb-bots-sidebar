@@ -1,5 +1,6 @@
 import type { HarnessLink } from "../contract";
 import { harnessName } from "./harness-copy";
+import { handoffSourceFromText } from "./handoff-source";
 
 /**
  * A bot has one conversation. Underneath it is a chain of BB threads, its segments:
@@ -10,7 +11,7 @@ import { harnessName } from "./harness-copy";
  * with several old conversations reads them as earlier segments in creation order.
  * No thread is moved, archived or rebound.
  */
-export type SegmentThread = { id: string; parentThreadId: string | null; createdAt: number; providerId?: string | null };
+export type SegmentThread = { id: string; parentThreadId: string | null; createdAt: number; providerId?: string | null; titleFallback?: string | null };
 
 /** A thread is one of the bot's top-level threads when it is not below another of the bot's threads. */
 export function isBotRoot(thread: Pick<SegmentThread, "parentThreadId">, ownerOf: (threadId: string) => string | null | undefined, botId: string): boolean {
@@ -30,7 +31,7 @@ const bySegmentOrder = (a: SegmentThread, b: SegmentThread) => a.createdAt - b.c
  * The bot's first thread is always a segment, so a new bot has a conversation. Any other later
  * thread (the owned-project default, a BB handoff, the bot picker) stays the bot's own thread.
  */
-export type SegmentRule = { links?: readonly HarnessLink[]; since?: number; lateJoins?: ReadonlySet<string> | readonly string[] };
+export type SegmentRule = { links?: readonly HarnessLink[]; since?: number; lateJoins?: ReadonlySet<string> | readonly string[]; archivedSegmentIds?: ReadonlySet<string> | readonly string[] };
 
 /** The bot's segments, oldest first. `threads` are the bot's own threads. */
 export function conversationSegments<T extends SegmentThread>(threads: readonly T[], ownerOf: (threadId: string) => string | null | undefined, botId: string, rule: SegmentRule = {}): T[] {
@@ -40,10 +41,22 @@ export function conversationSegments<T extends SegmentThread>(threads: readonly 
   const late = new Set(rule.lateJoins ?? []);
   const listed = new Set(roots.map((thread) => thread.id));
   const sourceOf = new Map((rule.links ?? []).map((link) => [link.threadId, link.sourceThreadId]));
+  const archivedSegments = new Set(rule.archivedSegmentIds ?? []);
+  const claimedSources = new Set((rule.links ?? []).map((link) => link.sourceThreadId));
   const out: T[] = [];
   const ids = new Set<string>();
   for (const thread of roots) {
-    const source = sourceOf.get(thread.id);
+    let source = sourceOf.get(thread.id);
+    if (source === undefined) {
+      // Native BB handoffs have no structural source link. Fold one only when its named
+      // source is already this bot's conversation; a side thread, another bot's thread,
+      // or an unknown unlisted thread never pulls the handoff into the chain.
+      const handoffSource = handoffSourceFromText(thread.titleFallback);
+      if (handoffSource && handoffSource !== thread.id && !claimedSources.has(handoffSource) && (ids.has(handoffSource) || (!listed.has(handoffSource) && archivedSegments.has(handoffSource)))) {
+        source = handoffSource;
+        claimedSources.add(handoffSource);
+      }
+    }
     const history = thread.createdAt < since && !late.has(thread.id);
     const switched = source !== undefined && (ids.has(source) || !listed.has(source));
     if (!out.length || history || switched) {

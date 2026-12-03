@@ -427,7 +427,7 @@ it("injects fixed guidance, SOUL and all compliant memory, without archived bot 
   host.store.bind("configured", bot.id);
   const configuration = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "configured" } }));
   expect(configuration.instructions).toContain("Unique soul");
-  expect(configuration.instructions).toContain("m".repeat(3000));
+  expect(configuration.instructions).not.toContain("m".repeat(3000));
   expect(configuration.instructions!.length).toBeLessThanOrEqual(4096);
   expect(configuration.instructions).toContain("[Truncated: use bot_read_state for complete state.]");
   const guidance = host.harness.inspection.registrations.agentTools.find(tool => tool.name === "bot_read_state")!.instructions!;

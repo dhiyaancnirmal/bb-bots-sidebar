@@ -23,7 +23,7 @@ export function sdkThreadBusy(thread: SdkThread): boolean {
 export function toCompletionThread(thread: SdkThread): CompletionThread {
   return {
     id: thread.id, parentThreadId: thread.parentThreadId, createdAt: thread.createdAt, updatedAt: thread.updatedAt,
-    latestAttentionAt: thread.latestAttentionAt, pinned: thread.pinnedAt !== null, busy: sdkThreadBusy(thread),
+    titleFallback: thread.titleFallback, latestAttentionAt: thread.latestAttentionAt, pinned: thread.pinnedAt !== null, busy: sdkThreadBusy(thread),
   };
 }
 

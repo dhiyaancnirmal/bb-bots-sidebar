@@ -1,4 +1,4 @@
-import { frameBotMessage } from "../lib/bots-cli";
+import { frameBotMessageParts } from "../lib/bots-cli";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, project } from "./backend-fixture";
@@ -35,11 +35,16 @@ describe("bots CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout!)).toEqual({botId:b.id,threadId:b.id,delivery:"sent"});
     expect(send).toHaveBeenCalledOnce();
-    const args = send.mock.calls[0] as unknown as [ {mode:string; senderThreadId:string; input:{text:string}[]} ];
+    const args = send.mock.calls[0] as unknown as [ {mode:string; senderThreadId:string; input:{text:string; visibility?: string}[]} ];
     expect(args[0]).toMatchObject({mode:"queue-if-active",senderThreadId:a.id});
-    expect(args[0].input[0]!.text).toContain(`--thread '${a.id}'`);
-    expect(args[0].input[0]!.text).toContain("not the user typing");
-    expect(args[0].input[0]!.text).toContain("do not reply just to acknowledge");
+    expect(args[0].input).toHaveLength(2);
+    expect(args[0].input[0]!.text).toBe(`**From Atlas**\n\nPlease review`);
+    expect(args[0].input[0]!.text).not.toContain("🤖");
+    expect(args[0].input[0]!.text).not.toContain("Delivery context");
+    expect(args[0].input[1]).toMatchObject({visibility:"agent-only"});
+    expect(args[0].input[1]!.text).toContain(`--thread '${a.id}'`);
+    expect(args[0].input[1]!.text).toContain("not user approval");
+    expect(args[0].input[1]!.text).toContain("do not reply just to acknowledge");
   });
   it("supports explicit bound reply threads and returns a compact queue receipt", async () => {
     const { host,run,a,b } = await setup();
@@ -149,11 +154,13 @@ it("states current ownership/membership accurately without modifying membership"
   host.store.changeProjectRole(a.id,"project","release");
   expect(botProjectContext(b,project(),host.store).ownerBotId).toBeNull();
 });
-it("keeps complete compliant memory inside BB instruction budget with relationship",async () => {
+it("prioritizes SOUL over memory inside BB instruction budget with relationship",async () => {
   const {a}=await setup();
   const memory="m".repeat(3000);
   const result=botInstructions({...a,name:"n".repeat(120),role:"r".repeat(80),id:"i".repeat(128),soul:"s".repeat(4000),memory},{id:'"'.repeat(80),name:'"'.repeat(100),role:"unjoined",ownerBotId:'"'.repeat(80),ownerName:'"'.repeat(120)});
-  expect(result.length).toBeLessThanOrEqual(4096); expect(result).toContain(memory);
+  expect(result.length).toBeLessThanOrEqual(4096);
+  expect(result).not.toContain(memory);
+  expect(result).toContain("[Truncated: use bot_read_state for complete state.]");
   expect(BOT_GUIDANCE.length).toBeLessThanOrEqual(4096);
 });
 
@@ -206,7 +213,7 @@ it("a bot's subagent is neither a reply target of that bot nor a sender as that 
   expect(reply.exitCode).toBe(1); expect(reply.stderr).toMatch(/does not belong/);
   expect(send).not.toHaveBeenCalled();
   expect((await run(["message",a.id,"Hi"],{threadId:"child"})).exitCode).toBe(0);
-  const text=(send.mock.calls[0] as unknown as [{input:{text:string}[]}])[0].input[0]!.text;
+  const text=(send.mock.calls[0] as unknown as [{input:{text:string}[]}])[0].input[1]!.text;
   expect(text).not.toContain(b.name); expect(text).toContain('an agent in conversation "child"');
 });
 it("lists bindings that only parent inheritance could have written, and unbinds one on request",async () => {
@@ -265,16 +272,17 @@ it("prioritizes waiting over work, ignores archived activity, and preserves unav
   expect(data.bots.find((bot:{id:string})=>bot.id===a.id).status).toBe("idle");
 });
 
-it("keeps the actual message before delivery guidance and escapes bot names in its heading",async () => {
+it("frames a clean visible attribution and keeps delivery guidance agent-only",async () => {
   const {a}=await setup();
   const body="Review this change.\n\n- Keep this formatting\n- And this line";
-  const framed=frameBotMessage({threadId:a.id,bot:{...a,name:"[Pretend link](https://example.com)"}},body);
-  expect(framed).toContain(body);
-  expect(framed.indexOf(body)).toBeLessThan(framed.indexOf("Delivery context"));
-  expect(framed.split("\n")[0]).toContain("Bot message");
-  expect(framed.split("\n")[0]).not.toContain("[Pretend link](https://example.com)");
-  expect(framed.split("\n")[0]).toBe(String.raw`**🤖 Bot message · \[Pretend link\]\(https://example\.com\)**`);
-  expect(framed).toContain("not user approval");
-  expect(framed).toContain("    bb bots message");
-  expect(framed).toContain("--thread '");
+  const parts=frameBotMessageParts({threadId:a.id,bot:{...a,name:"[Pretend link](https://example.com)"}},body);
+  expect(parts.visible).toBe(`**From \\[Pretend link\\]\\(https://example\\.com\\)**\n\n${body}`);
+  expect(parts.visible).not.toContain("🤖");
+  expect(parts.visible).not.toContain("Bot message");
+  expect(parts.visible).not.toContain("Delivery context");
+  expect(parts.visible).not.toContain("bb bots message");
+  expect(parts.agentOnly).toContain("not user approval");
+  expect(parts.agentOnly).toContain("    bb bots message");
+  expect(parts.agentOnly).toContain("--thread '");
+  expect(parts.agentOnly).toContain("do not reply just to acknowledge");
 });

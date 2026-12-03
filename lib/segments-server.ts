@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { HarnessLink } from "../contract";
+import { handoffSourceFromText } from "./handoff-source";
 import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment, type SegmentRule } from "./segments";
 
 type ThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
@@ -11,6 +12,11 @@ export interface SegmentDeps {
   /** The inputs of conversationSegments (store.segmentRule). */
   segmentRule(): SegmentRule;
   resolveOwner(threadId: string): Promise<string | null>;
+  /**
+   * Persist one inferred native handoff as a harness link. Return true only when a row was written;
+   * implementations must first respect harness_switches' unique source constraint.
+   */
+  recordNativeHandoff?(botId: string, thread: ThreadRow, sourceThreadId: string): Promise<boolean>;
 }
 
 export type ConversationSegments = {
@@ -50,15 +56,43 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     return rows.filter((row) => !seen.has(row.id) && Boolean(seen.add(row.id)));
   }
 
-  /** The bot's segments for the migration listing. Read-only. */
+  /**
+   * Post-cutover native handoffs were once adopted without a harness link. The archived-inclusive
+   * row set can prove whether each handoff names a real segment; write those missing links once so
+   * live-only callers and the thread view all derive the same chain and divider.
+   */
+  async function backfillNativeHandoffs(botId: string, threads: readonly ThreadRow[]) {
+    if (!deps.recordNativeHandoff) return;
+    const owned = new Set(threads.map((thread) => thread.id));
+    const ownerOf = (id: string) => owned.has(id) ? botId : null;
+    const rule = deps.segmentRule();
+    const segments = conversationSegments(threads, ownerOf, botId, rule);
+    const segmentIds = new Set(segments.map((thread) => thread.id));
+    const ordered = [...threads].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    for (const thread of ordered) {
+      if (!segmentIds.has(thread.id)) continue;
+      if (deps.segmentRule().links?.some((link) => link.threadId === thread.id)) continue;
+      const sourceThreadId = handoffSourceFromText(thread.titleFallback);
+      if (!sourceThreadId || !segmentIds.has(sourceThreadId)) continue;
+      await deps.recordNativeHandoff(botId, thread, sourceThreadId);
+    }
+  }
+
+  async function threadsAfterBackfill(botId: string) {
+    const threads = await botThreads(botId);
+    await backfillNativeHandoffs(botId, threads);
+    return threads;
+  }
+
+  /** The bot's segments for the migration listing. Read-only except the one-time native-handoff link backfill. */
   async function forBot(botId: string) {
-    return segmentListing(await botThreads(botId), botId, deps.segmentRule());
+    return segmentListing(await threadsAfterBackfill(botId), botId, deps.segmentRule());
   }
 
   async function read(threadId: string): Promise<ConversationSegments> {
     const botId = await deps.resolveOwner(threadId);
     if (!botId) return NONE;
-    const threads = await botThreads(botId);
+    const threads = await threadsAfterBackfill(botId);
     const owned = new Set(threads.map((thread) => thread.id));
     const rule = deps.segmentRule();
     const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, rule);

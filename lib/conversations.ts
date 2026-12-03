@@ -150,7 +150,7 @@ export function isBusy(thread: PluginSidebarThread): boolean {
 export function sidebarCompletionThread(thread: PluginSidebarThread): CompletionThread {
   return {
     id: thread.id, parentThreadId: thread.parentThreadId, createdAt: thread.createdAt, updatedAt: thread.updatedAt,
-    latestAttentionAt: thread.latestAttentionAt, pinned: thread.isPinned, busy: isBusy(thread),
+    titleFallback: thread.titleFallback, latestAttentionAt: thread.latestAttentionAt, pinned: thread.isPinned, busy: isBusy(thread),
   };
 }
 

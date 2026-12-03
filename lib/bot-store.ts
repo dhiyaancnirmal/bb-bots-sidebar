@@ -126,10 +126,13 @@ export function createBotStore(bb: BbPluginApi) {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
       return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
     },
+    harnessLinkBySource(sourceThreadId: string) {
+      return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE source_thread_id = ?`).get(sourceThreadId) as HarnessLink | undefined) ?? null;
+    },
     harnessLinks() {
       return db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches ORDER BY rowid`).all() as HarnessLink[];
     },
-    recordHarnessSwitch(botId: string, link: HarnessLink, placeBefore: string) {
+    recordHarnessSwitch(botId: string, link: HarnessLink, placeBefore: string, projectId: string | null = null) {
       db.transaction(() => {
         bind(link.threadId, botId);
         db.prepare("INSERT INTO harness_switches (thread_id, source_thread_id, from_provider_id, provider_id, from_model, model, switched_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -138,7 +141,8 @@ export function createBotStore(bb: BbPluginApi) {
         const order = [...(bot.threadOrder ?? [])];
         const index = order.indexOf(placeBefore);
         order.splice(index < 0 ? order.length : index, 0, link.threadId);
-        save({ ...bot, threadOrder: order, updatedAt: nextTimestamp(bot.updatedAt) });
+        const linkedProjectIds = projectId !== null && !bot.linkedProjectIds.includes(projectId) ? [...bot.linkedProjectIds, projectId] : bot.linkedProjectIds;
+        saveWithProjects({ ...bot, linkedProjectIds, threadOrder: order, updatedAt: nextTimestamp(bot.updatedAt) });
       }).immediate();
     },
     /**
