@@ -197,14 +197,25 @@ export interface BrainServiceDeps {
   onDistillThread?: (threadId: string | null) => void;
 }
 
+/** The host that runs the daily distill. Hosts carry no role field, so match by name. */
+export const BRAIN_DISTILL_HOST_NAME = "doji";
+
+/**
+ * Prefer Doji: it is the always-on BB server and holds the Claude relay. The
+ * first persistent host in the list is the Mac, which must not carry Doji's
+ * background work; it is used only when nothing else is connected.
+ */
+export function pickDistillHost<T extends { name: string; type: string }>(hosts: readonly T[]): T {
+  return hosts.find((entry) => entry.name.toLowerCase() === BRAIN_DISTILL_HOST_NAME)
+    ?? hosts.find((entry) => entry.type === "persistent" && !/mac/i.test(entry.name))
+    ?? hosts[0]!;
+}
+
 async function productionDistill(bb: BbPluginApi, deps: BrainServiceDeps, payload: BrainDistillPayload): Promise<unknown> {
   const personalProjectId = await deps.personalProjectId();
   const hosts = (await bb.sdk.hosts.list()).filter((host) => host.status === "connected");
   if (!hosts.length) throw new Error("No connected compute host is available for Brain distillation");
-  // Prefer the BB server host: it stays on and holds the Claude login. Never
-  // default to whichever persistent host lists first (that can be the Mac).
-  const host = hosts.find((entry) => (entry as { role?: string | null }).role === "server")
-    ?? hosts.find((entry) => entry.type === "persistent") ?? hosts[0]!;
+  const host = pickDistillHost(hosts);
   // A short text-only extraction with a fixed output schema: Sonnet 5.5 at
   // medium. Not Devin, whose weekly quota can run out mid-week.
   const thread = await bb.sdk.threads.spawn({
