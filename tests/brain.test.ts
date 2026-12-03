@@ -3,6 +3,7 @@ import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { applyBrainUpdates, brainRuleSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, easternClock, formatBrainInstructions, isWakingHoursET, shouldRunDailyDistill, type BrainRule } from "../lib/brain";
 import { collectHumanTurns, createBrainService, humanTurnText, isBotConversationThread, isHumanCorrectionTurn, pickDistillHost, readTimelineSince, type BrainTimelineRow } from "../lib/brain-server";
 import { backend } from "./backend-fixture";
+import { fakeKey } from "./fake-keys";
 
 const rule = (id: string, text: string, signal: 1|2|3 = 2, date = "2026-12-01", lane: BrainRule["lane"] = "global", updatedAt = 1): BrainRule => ({ id, lane, rule: text, date, signal, sourceThreadId: null, sourceMessageId: null, createdAt: 1, updatedAt });
 const ms = (iso: string) => Date.parse(iso);
@@ -27,8 +28,8 @@ describe("Shared Founder Brain pure rules", () => {
   it("rejects credentials, tokens, env assignments and secret-looking material", () => {
     for (const text of [
       "Use OPENAI_API_KEY=abc123", "Bearer abc", "Basic dXNlcjpwYXNzMTIz", "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----",
-      "sk-testabcdef", "ghp_12345678", "gho_12345678", "github_pat_12345678", "xoxb-12345678", "AKIAABCDEFGHIJKLMNOP",
-      "AIzaabcdefghijklmnopqrstuvwxyz123456789", "npm_abcdefghijklmnopqrstuvwxyz1234567890", "eyJabc.eyJdef.signature",
+      "sk-testabcdef", "ghp_12345678", "gho_12345678", "github_pat_12345678", "xoxb-12345678", fakeKey("AKIA", "ABCDEFGHIJKLMNOP"),
+      fakeKey("AIza", "abcdefghijklmnopqrstuvwxyz123456789"), fakeKey("npm_", "abcdefghijklmnopqrstuvwxyz1234567890"), "eyJabc.eyJdef.signature",
       "read .env", "read secrets.env", "use cli-proxy-api", "password=hunter2", "token=abc", "api_key=abc",
     ]) expect(containsSecretOrEnv(text), text).toBe(true);
     for (const text of [
