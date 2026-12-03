@@ -66,6 +66,7 @@ existing conversation histories and track legacy home project IDs for compatibil
   private exports, not a second write interface or runtime working directory.
 - Editing a bot must not rename or relocate linked projects. Native tools act
   only on the current bot and should not expose storage paths to the agent.
+- Shared Founder Brain state is private plugin SQLite state. `brain_rules` holds bounded single-line rules keyed by lane, `brain_bot_config` maps bots to injection/source lanes, and `brain_cursors` tracks scanned conversation segments. `bot_state.brain_status` is operational metadata only. Brain prompt text has its own 3500-character budget and is appended after the separate 4096-character SOUL/MEMORY/project instructions budget; never move Brain content into MEMORY.md or SOUL.md.
 - `bot_update_state` is the durable-write tool: always require target + action.
   Identity/set requires a fresh revision. Memory is at most 3000 characters on every
   write; append/forget operates on exact single-line facts. Memory overwrite requires

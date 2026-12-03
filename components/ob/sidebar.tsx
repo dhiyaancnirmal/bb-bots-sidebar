@@ -27,6 +27,7 @@ import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
 import { ViewMenu } from "./view-menu";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
+import { requestBrainDialog } from "../brain-dialog";
 import { useViewPrefs } from "../../hooks/use-view-prefs";
 import { useHiddenGroups } from "../../hooks/use-hidden-groups";
 import { useFlip } from "../../hooks/use-flip";
@@ -448,6 +449,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     onPointerEnter={(event) => { if (event.pointerType !== "touch") setPointerInside(true); }} onPointerLeave={() => setPointerInside(false)}>
     <div className="ob-view-bar">
       <ViewMenu prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }} />
+      <button type="button" className="ob-icon-button" aria-label="Brain" title="Brain" onClick={requestBrainDialog}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 .8.2 1.6.5 2.3A5.5 5.5 0 0 0 7 20a5.5 5.5 0 0 0 10.4-2.4A5.5 5.5 0 0 0 20 12a5.5 5.5 0 0 0-3.3-5A5.5 5.5 0 0 0 9.5 2Z" /></svg></button>
       {agentMode ? null : createMenu}
     </div>
     <nav ref={listRef} className="ob-scroll" aria-label="Bots and threads" onKeyDown={onKeyDown}>

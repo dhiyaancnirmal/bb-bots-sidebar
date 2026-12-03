@@ -19,7 +19,7 @@ import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
 import { botProjectContext } from "./lib/project-context";
-import { BOT_GUIDANCE, botInstructions } from "./lib/bot-instructions";
+import { BOT_GUIDANCE, composeBotInstructions } from "./lib/bot-instructions";
 import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
 import { createCompletion } from "./lib/completion-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
@@ -27,6 +27,8 @@ import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
 import { createColdCompaction, isCompactCommand } from "./lib/cold-compaction";
+import { createBrainService } from "./lib/brain-server";
+import { BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, formatBrainInstructions } from "./lib/brain";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -100,6 +102,10 @@ export default async function plugin(bb: BbPluginApi) {
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners);
   const botDirectory = createBotDirectorySearcher();
   const coldCompaction = createColdCompaction(bb);
+  const brain = createBrainService(bb, {
+    store, segmentsForBot: segments.forBot, personalProjectId, publish,
+    onDistillThread: (threadId) => { const status = store.brainStatus(); store.setBrainStatus({ ...status, activeThreadId: threadId }); publish(); },
+  });
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -466,8 +472,11 @@ export default async function plugin(bb: BbPluginApi) {
   }
   const contextOwner = (ctx: PluginAgentConfigurationContext) => owner(ctx.thread);
   // One source for the agent configuration and the Info tab's prompt preview.
-  const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state"], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
+  const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) => {
+    const brainConfig = store.brainBotConfig(bot.id);
+    const brainSection = brainConfig?.inject ? formatBrainInstructions(store.brainRules(), brainConfig.lane) : "";
+    return { tools: ["bot_read_skill", "bot_read_state", "bot_update_state"], skills: ["bots-sidebar"], instructions: composeBotInstructions(bot, botProjectContext(bot, project, store), brainSection) };
+  };
   bb.agents.configure((ctx) => {
     const botId = contextOwner(ctx);
     const bot = botId ? store.get(botId) : null;
@@ -531,8 +540,13 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread));
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, (thread) => coldCompaction.compactFirst(thread), () => brain.distillNow({ force: true }), () => brain.preview());
   registerBotMentions(bb, store);
+
+  const brainState = () => {
+    const rules = store.brainRules();
+    return { rules, botConfigs: store.brainBotConfigs(), cursors: store.brainCursors(), status: store.brainStatus(), maxRules: BRAIN_MAX_RULES, maxChars: BRAIN_INJECT_MAX_CHARS, usedChars: formatBrainInstructions(rules, "all").length } as const;
+  };
 
   bb.rpc.register(rpcContract, {
     bot_skill_catalog: async () => botSkillCatalog(bb.sdk.skills, await personalProjectId()),
@@ -776,6 +790,24 @@ export default async function plugin(bb: BbPluginApi) {
     state_read: ({ botId, file }) => serial(botId, async () => state.read(await state.prepare(botId), file)),
     state_update: ({ botId, file, content, expectedSha256 }) => serial(botId, async () => { await state.prepare(botId); return state.update(botId, file, content, expectedSha256); }),
     state_apply: ({ botId, change }) => applyBotState(botId, change),
+    brain_state: async () => brainState(),
+    brain_delete_rule: async ({ ruleId }) => {
+      if (!store.deleteBrainRule(ruleId)) throw new Error("Brain rule no longer exists");
+      publish();
+      return brainState();
+    },
+    brain_add_rule: async (input) => {
+      if (containsSecretOrEnv(input.rule)) throw new Error("Brain rules must not contain secrets, credentials, tokens, or environment values");
+      store.applyBrainUpdate({ add: [input], drop: [] });
+      publish();
+      return brainState();
+    },
+    brain_set_bot_config: async ({ botId, lane, isSource, inject }) => {
+      store.setBrainBotConfig(botId, lane === null ? null : { lane, isSource, inject });
+      publish();
+      return brainState();
+    },
+    brain_distill_now: async ({ force }) => brain.distillNow({ force: force ?? false }),
     sidebar_toggle: () => toggleThreadList(bb.sdk.system.uiPreferences),
   });
 }
