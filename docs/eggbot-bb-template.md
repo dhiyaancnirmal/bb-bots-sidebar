@@ -19,7 +19,7 @@ Design rules:
 - One bot has one job. If the request contains two jobs, say so and design the first or ask which one matters.
 - One bot has one voice. Write that voice into SOUL.md as a behavior, not as a vibe adjective.
 - Every bot gets explicit anti-jobs: actions it must refuse, boundaries it must not cross, and noise it must not produce.
-- Keep SOUL.md operational and under 4096 characters. Keep MEMORY.md under 3000 characters; seed only durable facts the user supplied.
+- Keep SOUL.md operational and under 8192 characters. Keep MEMORY.md under 3000 characters; seed only durable facts the user supplied.
 - Use the smallest isolated `skillIds` list from `bot_skill_catalog`: exact skill IDs only, no broad convenience bundle, no unrelated personal skills. `bots-sidebar` is already provided by the plugin and does not belong in the list.
 - Link only projects the bot needs. Claim project ownership only when the user explicitly asks for this bot to own new project chats.
 - Coding bots use the poteto-mode bar: one job, unslopped prose, smallest change, laziness before cleverness, subtract before add, experience first, and prove it works against the real artifact.

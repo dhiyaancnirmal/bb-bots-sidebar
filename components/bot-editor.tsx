@@ -12,7 +12,7 @@ import type { ProjectCreationActions } from "./project-create-form";
 import { randomAvatar } from "../lib/appearance";
 import { AvatarAppearance } from "./avatar-appearance";
 import { BotIcon } from "./bot-icon";
-import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
+import { MEMORY_MAX_CHARS, SOUL_MAX_CHARS } from "../lib/memory-limit";
 import { emptyLaunchPreset, launchPresetSchema, type LaunchPreset } from "../lib/launch-preset";
 import { LaunchPresetEditor } from "./launch-preset-editor";
 import { BotSkillsEditor } from "./bot-skills-editor";
@@ -228,9 +228,9 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
                     <option value="SOUL.md">Instructions · SOUL.md</option><option value="MEMORY.md">Memory · MEMORY.md</option><option value="settings.json">Settings · settings.json</option>
                   </select>
                 </div>
-                <span className="obf-count">{(stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText).length}/{stateFile === "SOUL.md" ? 4096 : stateFile === "MEMORY.md" ? MEMORY_MAX_CHARS : 16384}</span>
+                <span className="obf-count">{(stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText).length}/{stateFile === "SOUL.md" ? SOUL_MAX_CHARS : stateFile === "MEMORY.md" ? MEMORY_MAX_CHARS : 16384}</span>
               </div>
-              <textarea aria-label={stateFile} className="obf-context-textarea" value={stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText} maxLength={stateFile === "SOUL.md" ? 4096 : stateFile === "MEMORY.md" ? undefined : 16384} disabled={pending} spellCheck={stateFile === "SOUL.md"} onKeyDown={(event) => event.stopPropagation()} onKeyUp={(event) => event.stopPropagation()} onChange={(event) => stateFile === "SOUL.md" ? setSoul(event.target.value) : stateFile === "MEMORY.md" ? setMemory(event.target.value) : setSettingsText(event.target.value)} placeholder={stateFile === "SOUL.md" ? "Personality, perspective, and communication style." : undefined} />
+              <textarea aria-label={stateFile} className="obf-context-textarea" value={stateFile === "SOUL.md" ? soul : stateFile === "MEMORY.md" ? memory : settingsText} maxLength={stateFile === "SOUL.md" ? SOUL_MAX_CHARS : stateFile === "MEMORY.md" ? undefined : 16384} disabled={pending} spellCheck={stateFile === "SOUL.md"} onKeyDown={(event) => event.stopPropagation()} onKeyUp={(event) => event.stopPropagation()} onChange={(event) => stateFile === "SOUL.md" ? setSoul(event.target.value) : stateFile === "MEMORY.md" ? setMemory(event.target.value) : setSettingsText(event.target.value)} placeholder={stateFile === "SOUL.md" ? "Personality, perspective, and communication style." : undefined} />
               {stateFile === "MEMORY.md" && memory.length > MEMORY_MAX_CHARS ? <p role="status" className="obf-error">Memory exceeds 3000 characters. Shorten it before saving a memory change. Existing text is kept.</p> : null}
               <p className="obf-hint">Private to this bot. Saved together with the bot; don’t store credentials here.</p>
             </div> : null}

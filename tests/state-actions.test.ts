@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { backend, hash, PERSONAL_ID, project, request } from "./backend-fixture";
 import { memoryFacts, mutateStateDocument } from "../lib/state-actions";
-import { memoryPromptBudget } from "../lib/bot-instructions";
+import { DYNAMIC_MAX_CHARS, memoryPromptBudget } from "../lib/bot-instructions";
 import { applyState, stateContent } from "../lib/private-state";
 import type { BotStore } from "../lib/bot-store";
 import type { BotStateFile } from "../contract";
@@ -216,7 +216,7 @@ it("keeps oversized legacy memory readable until a compliant overwrite, without 
 it("rejects memory writes that would not fit beside SOUL.md in the prompt, naming how much to cut", async () => {
   const { host, bot, read, update } = await scope();
   const identity = await read("identity");
-  await update({ target: "identity", action: "set", expectedRevision: identity.revision, soul: "s".repeat(3000) });
+  await update({ target: "identity", action: "set", expectedRevision: identity.revision, soul: "s".repeat(7096) });
   const budget = memoryPromptBudget(host.store.require(bot.id));
   expect(budget).toBeLessThan(1000);
   const fits = "f".repeat(budget - 3);
@@ -225,4 +225,17 @@ it("rejects memory writes that would not fit beside SOUL.md in the prompt, namin
   const memory = await read("memory");
   await expect(update({ target: "memory", action: "overwrite", content: "o".repeat(budget + 10), expectedSha256: memory.state.sha256 })).rejects.toThrow(/Cut at least 10 characters/);
   expect((await update({ target: "memory", action: "forget", fact: fits })).changed).toBe(true);
+});
+
+it("fits a 1353-character memory beside a SOUL that left only 1277 under the old 4096-character prompt budget", async () => {
+  const { host, bot, read, update } = await scope();
+  const probe = 7000;
+  const identity = await read("identity");
+  await update({ target: "identity", action: "set", expectedRevision: identity.revision, soul: "s".repeat(probe) });
+  const overhead = DYNAMIC_MAX_CHARS - probe - memoryPromptBudget(host.store.require(bot.id));
+  const soul = "s".repeat(4096 - 1277 - overhead);
+  await update({ target: "identity", action: "set", expectedRevision: (await read("identity")).revision, soul });
+  expect(memoryPromptBudget(host.store.require(bot.id))).toBeGreaterThanOrEqual(1353);
+  const memory = await read("memory");
+  expect((await update({ target: "memory", action: "overwrite", content: "o".repeat(1353), expectedSha256: memory.state.sha256 })).changed).toBe(true);
 });

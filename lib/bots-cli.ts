@@ -6,18 +6,12 @@ import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
 import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
-import type { BrainBotLane } from "./brain";
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
 bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]
 bb bots directory [query] [--category <category>] [--limit 1-50] [--json]
 bb bots subagents [--json] [--unbind <thread-id>]
 bb bots segments [--json]
-bb bots brain list [--lane <lane>] [--json]
-bb bots brain delete <rule-id> [--json]
-bb bots brain config [<bot-id> <all|product|eng|design|growth|none>] [--json]
-bb bots brain distill [--json]
-bb bots brain preview [--json]
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
@@ -32,11 +26,11 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "brain"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; lane?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents" | "segments"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "brain") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments") throw new Error(`Unknown command: ${command}\n${USAGE}`);
   const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
@@ -47,11 +41,10 @@ function parse(argv: string[]): Options | null {
     if (seen.has(arg)) throw new Error(`Repeated option: ${arg}`);
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
-    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "brain" && arg === "--lane"))) throw new Error(`Unknown option: ${arg}`);
+    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind"))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
     if (arg === "--thread") options.threadId = value;
-    else if (arg === "--lane") options.lane = value;
     else if (arg === "--unbind") options.unbind = value;
     else if (arg === "--category") options.category = value;
     else {
@@ -111,7 +104,7 @@ export function frameBotMessage(sender: Sender, message: string): string {
 
 // The default recipient is the bot's conversation: its newest segment.
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false, distillBrain: () => Promise<{ status: string; added: number; replaced: number; dropped: number; scannedTurns: number }> = async () => ({ status: "unavailable", added: 0, replaced: 0, dropped: 0, scannedTurns: 0 }), previewBrain: () => Promise<{ scannedTurns: number; perThread: Record<string, number>; excerpts: { threadId: string; date: string; text: string }[] }> = async () => ({ scannedTurns: 0, perThread: {}, excerpts: [] })) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -120,7 +113,6 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       { name: "directory", summary: "Search read-only public community bot listings from grok-bot.directory", usage: "bb bots directory [query] [--category <category>] [--limit 1-50] [--json]" },
       { name: "subagents", summary: "List bound child threads that may be bots' subagents bound only by old parent inheritance; --unbind removes one such binding", usage: "bb bots subagents [--json] [--unbind <thread-id>]" },
       { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
-      { name: "brain", summary: "Inspect and manage Shared Founder Brain rules, bot lanes, and distillation", usage: "bb bots brain list|delete|config|preview|distill ..." },
     ],
     async run(argv, ctx) {
       try {
@@ -178,56 +170,6 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           }
           const value = { bots, writes: 0 };
           return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : formatSegmentListing(bots) };
-        }
-        if (options.command === "brain") {
-          const [action, ...args] = options.positional;
-          const rules = () => store.brainRules().filter((rule) => !options.lane || options.lane === "all" || rule.lane === options.lane);
-          if (!action || action === "list") {
-            if (args.length) throw new Error(`Unexpected brain list arguments\n${USAGE}`);
-            const rows = rules();
-            return { exitCode: 0, stdout: options.json ? JSON.stringify({ rules: rows, total: rows.length }) : [
-              "ID	DATE	LANE	SIGNAL	RULE",
-              ...rows.map((rule) => [rule.id, rule.date, rule.lane, String(rule.signal), printable(rule.rule)].join("	")),
-              `${rows.length} brain rules.`,
-            ].join("\n") };
-          }
-          if (action === "delete") {
-            if (args.length !== 1) throw new Error(`Supply one brain rule id\n${USAGE}`);
-            if (!store.deleteBrainRule(args[0]!)) throw new Error("Brain rule not found");
-            publish();
-            return { exitCode: 0, stdout: options.json ? JSON.stringify({ deleted: args[0] }) : `Deleted brain rule ${args[0]}.` };
-          }
-          if (action === "config") {
-            if (!args.length) {
-              const configs = store.brainBotConfigs().map((config) => ({ ...config, botName: store.get(config.botId)?.name ?? config.botId }));
-              return { exitCode: 0, stdout: options.json ? JSON.stringify({ botConfigs: configs }) : [
-                "BOT ID	NAME	LANE	SOURCE	INJECT",
-                ...configs.map((config) => [config.botId, printable(config.botName), config.lane, config.isSource ? "yes" : "no", config.inject ? "yes" : "no"].join("	")),
-              ].join("\n") };
-            }
-            if (args.length !== 2) throw new Error(`Supply a bot id and a lane or none\n${USAGE}`);
-            const bot = recipient(store.list(), args[0]!);
-            const lane = args[1]!;
-            if (lane === "none") store.setBrainBotConfig(bot.id, null);
-            else {
-              if (!["all", "product", "eng", "design", "growth"].includes(lane)) throw new Error("Lane must be all, product, eng, design, growth, or none");
-              store.setBrainBotConfig(bot.id, { lane: lane as BrainBotLane });
-            }
-            publish();
-            const config = store.brainBotConfig(bot.id);
-            return { exitCode: 0, stdout: options.json ? JSON.stringify({ botId: bot.id, config }) : config ? `${printable(bot.name)} brain lane: ${config.lane} (source ${config.isSource ? "yes" : "no"}, inject ${config.inject ? "yes" : "no"}).` : `${printable(bot.name)} removed from Brain.` };
-          }
-          if (action === "preview") {
-            if (args.length) throw new Error(`Unexpected brain preview arguments\n${USAGE}`);
-            const preview = await previewBrain();
-            return { exitCode: 0, stdout: options.json ? JSON.stringify(preview) : [`Brain preview: ${preview.scannedTurns} new human turns.`, ...Object.entries(preview.perThread).map(([threadId, count]) => `  ${threadId}\t${count}`), "", ...preview.excerpts.map((turn) => `  ${turn.date} ${turn.threadId}: ${printable(turn.text)}`)].join("\n") };
-          }
-          if (action === "distill") {
-            if (args.length) throw new Error(`Unexpected brain distill arguments\n${USAGE}`);
-            const summary = await distillBrain();
-            return { exitCode: 0, stdout: options.json ? JSON.stringify(summary) : `Brain distill ${summary.status}: ${summary.added} added, ${summary.replaced} replaced, ${summary.dropped} dropped from ${summary.scannedTurns} turns.` };
-          }
-          throw new Error(`Unknown brain command: ${action}\n${USAGE}`);
         }
         if (options.command === "directory") {
           ctx.signal?.throwIfAborted();

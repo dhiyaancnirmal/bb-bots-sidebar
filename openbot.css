@@ -469,13 +469,3 @@
   .ob-needs { animation: ob-needs-in var(--ob-duration-slow) var(--ob-ease-out) both; }
 }
 @keyframes ob-needs-in { from { opacity: 0; } }
-
-.ob-brain-summary { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; color: var(--ob-text-secondary); font-size: 12px; }
-.ob-brain-summary button { margin-left: auto; }
-.ob-brain-filters { display: flex; flex-wrap: wrap; gap: 6px; }
-.ob-brain-filters [data-active] { background: var(--ob-bg-control-hover); color: var(--ob-text-primary); }
-.ob-brain-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.ob-brain-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 7px 8px; border-radius: 7px; background: var(--ob-bg-control); font-size: 13px; }
-.ob-brain-date, .ob-brain-lane { color: var(--ob-text-dim); font-size: 11px; white-space: nowrap; }
-.ob-brain-lane { color: var(--ob-accent-text); }
-.ob-brain-text { overflow-wrap: anywhere; }

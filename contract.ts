@@ -4,9 +4,7 @@ import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAv
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
-import { brainBotConfigSchema, brainCursorSchema, brainLaneSchema, brainRuleSchema, brainStatusSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES } from "./lib/brain";
-
-import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR } from "./lib/memory-limit";
+import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
 
 const id = z.string().min(1);
 export const harnessSelectionSchema = z.object({
@@ -49,7 +47,7 @@ export const metadataSchema = z.object({
   sectionId: id.nullable(), order: z.number().int().nonnegative(),
   // agents and its hash are archived compatibility data, never injected or editable.
   // Keep the old read limit so oversized existing memory can be read and condensed.
-  soul: z.string().max(4096), agents: z.string().max(4096), memory: z.string().max(16384), settings: z.record(z.string(), z.json()),
+  soul: z.string().max(SOUL_MAX_CHARS), agents: z.string().max(4096), memory: z.string().max(16384), settings: z.record(z.string(), z.json()),
   stateHashes: stateHashesSchema, updatedAt: z.number(), legacyProjectId: id.nullable(),
 }).strict();
 export type BotMetadata = z.infer<typeof metadataSchema>;
@@ -96,17 +94,17 @@ export const projectOwnerSchema = z.object({ projectId: id, botId: id }).strict(
 export type ProjectOwner = z.infer<typeof projectOwnerSchema>;
 const settingsObjectSchema = z.record(z.string(), z.json()).refine((value) => `${JSON.stringify(value, null, 2)}\n`.length <= 16384, "settings.json is too large");
 const memoryInputSchema = z.string().max(MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR);
-const editFields = { ...botOptions, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(4096), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
+const editFields = { ...botOptions, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(SOUL_MAX_CHARS), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
 const stateOutput = z.object({ botId: id, file: stateFileSchema, content: z.string(), sha256: z.string() }).strict();
 export const stateUpdateSchema = z.object({ file: stateFileSchema, content: z.string(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().superRefine((value, ctx) => {
-  const limit = value.file === "MEMORY.md" ? MEMORY_MAX_CHARS : value.file === "SOUL.md" ? 4096 : 16384;
+  const limit = value.file === "MEMORY.md" ? MEMORY_MAX_CHARS : value.file === "SOUL.md" ? SOUL_MAX_CHARS : 16384;
   if (value.content.length > limit) ctx.addIssue({ code: "custom", path: ["content"], message: value.file === "MEMORY.md" ? MEMORY_LIMIT_ERROR : `${value.file} is too large` });
 });
 export const stateTargetSchema = z.enum(["identity", "memory", "settings", "project"]);
 export const stateReadSchema = z.object({ target: stateTargetSchema }).strict();
 const settingKey = z.string().min(1).max(120).refine((key) => !["__proto__", "prototype", "constructor"].includes(key), "Reserved setting key");
 export const stateMutationSchema = z.union([
-  z.object({ target: z.literal("identity"), action: z.literal("set"), expectedRevision: z.number().int().nonnegative(), name: z.string().trim().min(1).max(120).optional(), role: z.string().trim().max(80).optional(), soul: z.string().max(4096).optional() }).strict().refine((value) => [value.name, value.role, value.soul].some((field) => field !== undefined), "Provide at least one identity field"),
+  z.object({ target: z.literal("identity"), action: z.literal("set"), expectedRevision: z.number().int().nonnegative(), name: z.string().trim().min(1).max(120).optional(), role: z.string().trim().max(80).optional(), soul: z.string().max(SOUL_MAX_CHARS).optional() }).strict().refine((value) => [value.name, value.role, value.soul].some((field) => field !== undefined), "Provide at least one identity field"),
   z.object({ target: z.literal("memory"), action: z.literal("overwrite"), content: memoryInputSchema, expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   z.object({ target: z.literal("memory"), action: z.enum(["append", "forget"]), fact: z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "A fact must be a single line") }).strict(),
   z.object({ target: z.literal("settings"), action: z.literal("set"), values: z.record(settingKey, z.json()).refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 100, "Provide 1–100 settings") }).strict(),
@@ -123,7 +121,7 @@ export const stateMutationToolSchema = z.object({
   target: stateTargetSchema, action: z.enum(["set", "overwrite", "append", "forget", "unset", "join", "leave", "own", "release"]),
   expectedRevision: z.number().int().nonnegative().nullish().describe("Required for identity/set. Otherwise omit or null."),
   name: z.string().trim().min(1).max(120).nullish().describe("Identity/set only. Otherwise omit or null."), role: z.string().trim().max(80).nullish().describe("Identity/set only. Otherwise omit or null."),
-  soul: z.string().max(4096).nullish().describe("Identity/set only. Otherwise omit or null."),
+  soul: z.string().max(SOUL_MAX_CHARS).nullish().describe("Identity/set only. Otherwise omit or null."),
   content: memoryInputSchema.nullish().describe("Complete replacement memory for memory/overwrite; max 3000 characters. Otherwise omit or null."),
   expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).nullish().describe("Required for memory/overwrite; use sha256 from a fresh memory read. Otherwise omit or null."),
   fact: z.string().trim().min(1).max(2000).nullish().describe("Required for memory append/forget. Otherwise omit or null."),
@@ -133,19 +131,6 @@ export const stateMutationToolSchema = z.object({
   if (!result.success) ctx.addIssue({ code: "custom", message: result.error.issues.some((issue) => issue.message.includes("MEMORY.md exceeds")) ? MEMORY_LIMIT_ERROR : "Invalid target/action fields. Use identity/set with expectedRevision and fields; memory/append|forget with fact or memory/overwrite with content (max 3000 characters) and expectedSha256 from bot_read_state; settings/set with values or unset with keys; project/join|leave|own|release with projectId." });
 });
 export const stateMutationResultSchema = z.object({ botId: id, target: stateTargetSchema, changed: z.boolean(), revision: z.number(), state: z.json() }).strict();
-
-const brainRuleAddInputSchema = z.object({
-  lane: brainLaneSchema, rule: z.string().min(1).max(4000), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  signal: z.number().int().min(1).max(3).optional(), replaces: z.array(id).max(100).optional(),
-}).strict();
-const brainStateSchema = z.object({
-  rules: z.array(brainRuleSchema), botConfigs: z.array(brainBotConfigSchema), cursors: z.array(brainCursorSchema), status: brainStatusSchema,
-  maxRules: z.literal(BRAIN_MAX_RULES), maxChars: z.literal(BRAIN_INJECT_MAX_CHARS), usedChars: z.number().int().nonnegative(),
-}).strict();
-export type BrainState = z.infer<typeof brainStateSchema>;
-const brainDistillSummarySchema = z.object({
-  status: z.string(), added: z.number().int().nonnegative(), replaced: z.number().int().nonnegative(), dropped: z.number().int().nonnegative(), scannedTurns: z.number().int().nonnegative(),
-}).strict();
 
 const workflowStatusSchema = z.enum(["working", "waiting", "error", "idle"]);
 export const workflowRunSchema = z.object({
@@ -227,10 +212,5 @@ export const rpcContract = defineRpcContract({
   state_read: { input: z.object({ botId: id, file: stateFileSchema }).strict(), output: stateOutput },
   state_update: { input: stateUpdateSchema.safeExtend({ botId: id }), output: stateOutput },
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
-  brain_state: { input: z.null(), output: brainStateSchema },
-  brain_delete_rule: { input: z.object({ ruleId: id }).strict(), output: brainStateSchema },
-  brain_add_rule: { input: brainRuleAddInputSchema, output: brainStateSchema },
-  brain_set_bot_config: { input: z.object({ botId: id, lane: z.enum(["all", "product", "eng", "design", "growth"]).nullable(), isSource: z.boolean().optional(), inject: z.boolean().optional() }).strict(), output: brainStateSchema },
-  brain_distill_now: { input: z.object({ force: z.boolean().optional() }).strict(), output: brainDistillSummarySchema },
   sidebar_toggle: { input: z.null(), output: z.object({ threadList: z.string() }).strict() },
 });

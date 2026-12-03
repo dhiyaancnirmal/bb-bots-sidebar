@@ -11,7 +11,7 @@ export const BOT_GUIDANCE = [
   'Memory must stay within 3000 characters. If an update would exceed the limit, read the complete memory with bot_read_state({"target":"memory"}), condense it, and call bot_update_state({"target":"memory","action":"overwrite","content":"...","expectedSha256":"<sha256 from read>"}). A conflict requires another read and merge; never overwrite with stale content. Keep memory concise and factual.'
 ].join("\n\n");
 
-const DYNAMIC_MAX_CHARS = 4096; // Plugin budget; the SDK itself truncates instructions only much higher (32768).
+export const DYNAMIC_MAX_CHARS = 8192; // Plugin budget; the SDK itself truncates instructions only much higher (32768).
 const TRUNCATED = "\n[Truncated: use bot_read_state for complete state.]";
 function excerpt(text: string, budget: number) {
   if (budget <= 0) return "";
@@ -58,11 +58,4 @@ export function botInstructions(bot: BotMetadata, project?: BotProjectContext) {
   const memoryText = excerpt(bot.memory, memoryBudget);
   const header = `${identity}${projectBlock}${scopedSkills}${identityHeading}`;
   return header + soulText + memoryHeading + memoryText;
-}
-
-/** Compose the bounded bot prompt with the separate Shared Founder Brain budget. */
-export function composeBotInstructions(bot: BotMetadata, project: BotProjectContext | undefined, brainSection: string) {
-  const base = botInstructions(bot, project);
-  const brain = brainSection.length > 3500 ? brainSection.slice(0, 3500) : brainSection;
-  return brain.trim() ? `${base}${brain}` : base;
 }

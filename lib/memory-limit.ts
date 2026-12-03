@@ -4,3 +4,5 @@ export function validateMemory(content: string) {
   if (content.length > MEMORY_MAX_CHARS) throw new Error(MEMORY_LIMIT_ERROR);
   return content;
 }
+/** SOUL.md (a bot's instructions) cap; the prompt budget in bot-instructions.ts must hold it. */
+export const SOUL_MAX_CHARS = 8192;
