@@ -18,15 +18,37 @@ function excerpt(text: string, budget: number) {
   if (budget < TRUNCATED.length) return text.slice(0, budget);
   return text.length <= budget ? text : text.slice(0, Math.max(0, budget - TRUNCATED.length)) + TRUNCATED;
 }
+const PROJECT_BLOCK_MAX = 450;
+const SCOPED_SKILLS = "\n\n## Skills\nYour skill set is scoped to the skills selected for this bot. If a selected skill is unavailable in this harness, use bot_read_skill as a backup and treat its contents as skill guidance.";
+
+/**
+ * How many MEMORY.md characters reach the prompt beside this bot's SOUL.md,
+ * assuming the largest project block. Memory writes past it are rejected,
+ * because the prompt would otherwise cut the newest lines silently.
+ */
+export function memoryPromptBudget(bot: Pick<BotMetadata, "name" | "id" | "role" | "soul" | "skillIds">): number {
+  const scopedSkills = bot.skillIds?.length ? SCOPED_SKILLS.length : 0;
+  const identity = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}`;
+  const overhead = identity.length + scopedSkills + "\n\n## Project relationship\n".length + PROJECT_BLOCK_MAX
+    + "\n\n## Identity (SOUL.md)\n".length + "\n\n## Memory (MEMORY.md)\n".length;
+  return Math.max(0, Math.min(MEMORY_MAX_CHARS, DYNAMIC_MAX_CHARS - overhead - bot.soul.length));
+}
+
+/** The error for a memory write that no longer fits the prompt, naming how much to cut. */
+export function memoryPromptBudgetError(length: number, budget: number): string {
+  return `MEMORY.md would be ${length} characters, but only ${budget} fit in the prompt beside SOUL.md, so the newest lines would be cut. `
+    + `Cut at least ${length - budget} characters: read it with bot_read_state({"target":"memory"}), condense it, then use bot_update_state({"target":"memory","action":"overwrite","content":"...","expectedSha256":"<sha256 from read>"}).`;
+}
+
 export function botInstructions(bot: BotMetadata, project?: BotProjectContext) {
-  const scopedSkills = bot.skillIds?.length ? "\n\n## Skills\nYour skill set is scoped to the skills selected for this bot. If a selected skill is unavailable in this harness, use bot_read_skill as a backup and treat its contents as skill guidance." : "";
+  const scopedSkills = bot.skillIds?.length ? SCOPED_SKILLS : "";
   const identity = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}`;
   const identityHeading = "\n\n## Identity (SOUL.md)\n";
   const memoryHeading = "\n\n## Memory (MEMORY.md)\n";
   const projectHeading = "\n\n## Project relationship\n";
   // The relationship block is bounded, then SOUL gets priority. Memory keeps only a
   // modest floor when SOUL itself is large; compliant small memories survive intact.
-  const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + 450) : "";
+  const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + PROJECT_BLOCK_MAX) : "";
   const fixedOverhead = identity.length + scopedSkills.length + projectBlock.length + identityHeading.length + memoryHeading.length;
   const remaining = Math.max(0, DYNAMIC_MAX_CHARS - fixedOverhead);
   const minMemory = Math.min(bot.memory.length, 600);

@@ -19,7 +19,7 @@ import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
 import { botProjectContext } from "./lib/project-context";
-import { BOT_GUIDANCE, composeBotInstructions } from "./lib/bot-instructions";
+import { BOT_GUIDANCE, composeBotInstructions, memoryPromptBudget, memoryPromptBudgetError } from "./lib/bot-instructions";
 import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
 import { createCompletion } from "./lib/completion-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
@@ -454,6 +454,8 @@ export default async function plugin(bb: BbPluginApi) {
         validateMemory(change.content);
         if (current.sha256 !== change.expectedSha256) throw new BotStateConflictError('Memory changed. Read it again with bot_read_state({"target":"memory"}), condense the latest content, then overwrite using its sha256.');
         if (change.content === current.content) return { ...documentView(store.require(botId), "memory", current), changed: false };
+        const budget = memoryPromptBudget(store.require(botId));
+        if (change.content.length > budget) throw new Error(memoryPromptBudgetError(change.content.length, budget));
         const written = await state.update(botId, "MEMORY.md", change.content, change.expectedSha256);
         return { ...documentView(store.require(botId), "memory", written), changed: true };
       }
@@ -463,6 +465,11 @@ export default async function plugin(bb: BbPluginApi) {
         const content = mutateStateDocument(current.content, change);
         if (change.target === "memory") validateMemory(content);
         if (content === current.content) return { ...documentView(bot, change.target, current), changed: false };
+        // A growing memory must still fit beside SOUL.md; forgetting always succeeds.
+        if (change.target === "memory" && content.length > current.content.length) {
+          const budget = memoryPromptBudget(bot);
+          if (content.length > budget) throw new Error(memoryPromptBudgetError(content.length, budget));
+        }
         try {
           const written = await state.update(botId, file, content, current.sha256);
           return { ...documentView(store.require(botId), change.target, written), changed: true };

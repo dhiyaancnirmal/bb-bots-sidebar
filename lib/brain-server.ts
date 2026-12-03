@@ -37,6 +37,27 @@ export interface BrainHumanTurn {
 export interface BrainDistillPayload {
   rules: BrainRule[];
   turns: BrainHumanTurn[];
+  /** Instructions every bot already carries (source bots' SOULs, global AGENTS.md). */
+  standing?: string;
+}
+
+const STANDING_MAX_CHARS = 24_000;
+
+/**
+ * The source bots' SOULs plus the user's global agent rules when present, so
+ * the distiller never spends the Brain's small budget on rules already there.
+ */
+export function standingInstructions(souls: readonly { name: string; soul: string }[], globalRules: string | null): string {
+  const parts = souls.map((bot) => `### ${bot.name} SOUL\n${bot.soul.trim()}`);
+  if (globalRules?.trim()) parts.push(`### Global agent rules (AGENTS.md)\n${globalRules.trim()}`);
+  return redactBrainText(parts.join("\n\n")).slice(0, STANDING_MAX_CHARS);
+}
+
+async function readGlobalRules(): Promise<string | null> {
+  const { readFile } = await import("node:fs/promises");
+  const { homedir } = await import("node:os");
+  const { join } = await import("node:path");
+  return readFile(join(homedir(), ".claude", "rules", "AGENTS.md"), "utf8").catch(() => null);
 }
 
 export interface BrainDistillSummary {
@@ -171,6 +192,10 @@ export function buildBrainDistillPrompt(payload: BrainDistillPayload): string {
     "Output ONLY raw JSON, no markdown and no explanation, exactly in this shape:",
     '{ "add": [{ "lane": "global"|"product"|"eng"|"design"|"growth", "rule": "...", "date": "YYYY-MM-DD", "signal": 1|2|3, "replaces": [] }], "drop": [] }',
     "Use empty arrays when nothing is worth adding.",
+    "The standing instructions below already reach every bot's prompt. Never add a rule they already state, and put the id of any existing rule that only restates them in drop, so the Brain holds taste the standing instructions lack.",
+    "",
+    "## Standing instructions (already in every prompt)",
+    payload.standing?.trim() || "None.",
     "",
     "## Existing rules",
     rules,
@@ -195,6 +220,8 @@ export interface BrainServiceDeps {
   distill?: Distiller;
   now?: () => number;
   onDistillThread?: (threadId: string | null) => void;
+  /** The global AGENTS.md text; defaults to ~/.claude/rules/AGENTS.md on the server host. */
+  readGlobalRules?: () => Promise<string | null>;
 }
 
 /** The host that runs the daily distill. Hosts carry no role field, so match by name. */
@@ -314,7 +341,9 @@ export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
       deps.publish();
       return summarize("no-new-turns");
     }
-    const payload = { rules: deps.store.brainRules(), turns };
+    const souls = deps.store.brainBotConfigs().filter((entry) => entry.isSource).map((entry) => deps.store.get(entry.botId)).filter((bot): bot is NonNullable<typeof bot> => Boolean(bot)).map((bot) => ({ name: bot.name, soul: bot.soul }));
+    const globalRules = await (deps.readGlobalRules ?? readGlobalRules)().catch(() => null);
+    const payload = { rules: deps.store.brainRules(), turns, standing: standingInstructions(souls, globalRules) };
     try {
       const raw = await distill(payload);
       const parsed: BrainDistillOutput = brainDistillOutputSchema.parse(typeof raw === "string" ? jsonFromText(raw) : raw);
