@@ -19,6 +19,7 @@ export interface BrainTimelineRow {
   senderThreadId?: string | null;
   visibility?: string;
   initiator?: string;
+  systemMessageKind?: string;
   children?: BrainTimelineRow[] | null;
 }
 
@@ -66,9 +67,22 @@ export function humanTurnText(row: BrainTimelineRow): string | null {
   if (row.senderThreadId) return null;
   if (row.visibility === "agent-only") return null;
   if (row.initiator && row.initiator !== "user") return null;
+  if (row.systemMessageKind && row.systemMessageKind !== "unlabeled") return null;
   const text = stripHandoff(row.text?.trim() ?? "").trim();
   if (!text) return null;
   return MACHINE_PREFIXES.some((prefix) => text.startsWith(prefix)) ? null : text;
+}
+
+/**
+ * Whether a segment thread is the bot's own conversation, where Dhiyaan types.
+ * Older segment chains also hold task-worker threads (Tasks plugin briefs) and
+ * agent-spawned children, whose "user" rows are agent-written briefs; those
+ * never distill. Kept: threads this plugin created, and top-level native
+ * threads (BB's own handoffs).
+ */
+export function isBotConversationThread(thread: { originPluginId?: string | null; parentThreadId?: string | null }, pluginId: string): boolean {
+  if (thread.originPluginId) return thread.originPluginId === pluginId;
+  return !thread.parentThreadId;
 }
 
 /** Strictly accept a visible human-authored conversation row; agent, system and machine-framed rows never distill. */
@@ -231,6 +245,8 @@ export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
       if (!deps.store.get(config.botId)) continue;
       const segments = await deps.segmentsForBot(config.botId);
       for (const segment of segments) {
+        const thread = await bb.sdk.threads.get({ threadId: segment.threadId }).catch(() => null);
+        if (!thread || !isBotConversationThread(thread, bb.pluginId)) continue;
         const timeline = await bb.sdk.threads.timeline({ threadId: segment.threadId, includeNestedRows: "false" });
         const collected = collectHumanTurns(segment.threadId, timeline.rows as BrainTimelineRow[], deps.store.brainCursor(segment.threadId), config.lane);
         turns.push(...collected.turns);
@@ -292,7 +308,7 @@ export function createBrainService(bb: BbPluginApi, deps: BrainServiceDeps) {
       const { turns } = await collect();
       const perThread: Record<string, number> = {};
       for (const turn of turns) perThread[turn.threadId] = (perThread[turn.threadId] ?? 0) + 1;
-      return { scannedTurns: turns.length, perThread };
+      return { scannedTurns: turns.length, perThread, excerpts: turns.map((turn) => ({ threadId: turn.threadId, date: turn.date, text: turn.text.replace(/\s+/g, " ").slice(0, 100) })) };
     },
     distillNow: (options: { force?: boolean; respectWindow?: boolean } = {}) => run({ scheduled: false, ...options }),
   };

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { applyBrainUpdates, brainRuleSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES, containsSecretOrEnv, easternClock, formatBrainInstructions, isWakingHoursET, shouldRunDailyDistill, type BrainRule } from "../lib/brain";
-import { collectHumanTurns, createBrainService, humanTurnText, isHumanCorrectionTurn, type BrainTimelineRow } from "../lib/brain-server";
+import { collectHumanTurns, createBrainService, humanTurnText, isBotConversationThread, isHumanCorrectionTurn, type BrainTimelineRow } from "../lib/brain-server";
 import { backend } from "./backend-fixture";
 
 const rule = (id: string, text: string, signal: 1|2|3 = 2, date = "2026-12-01", lane: BrainRule["lane"] = "global", updatedAt = 1): BrainRule => ({ id, lane, rule: text, date, signal, sourceThreadId: null, sourceMessageId: null, createdAt: 1, updatedAt });
@@ -104,6 +104,14 @@ describe("human-turn extraction", () => {
       row("[bb message from thread:x] hello"), row("[bot message] hello"), row("**From Atlas**"), row("**From Atlas**\nhello"),
       row("Continue from @thread:abc"), row("Continue this conversation in a new harness."), row("You are continuing YOUR OWN work"), row("Handoff brief from x"), row("[bb-bot-start:abc]"),
     ]) expect(isHumanCorrectionTurn(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it("reads only bot conversation threads, never task workers or agent-spawned children", () => {
+    expect(isBotConversationThread({ originPluginId: "bots-sidebar", parentThreadId: "thr_parent" }, "bots-sidebar")).toBe(true);
+    expect(isBotConversationThread({ originPluginId: null, parentThreadId: null }, "bots-sidebar")).toBe(true);
+    expect(isBotConversationThread({ originPluginId: "tasks", parentThreadId: null }, "bots-sidebar")).toBe(false);
+    expect(isBotConversationThread({ originPluginId: null, parentThreadId: "thr_lead" }, "bots-sidebar")).toBe(false);
+    expect(isHumanCorrectionTurn(row("x", { systemMessageKind: "child-completed" }))).toBe(false);
   });
 
   it("keeps the human part of a handoff turn and human turns that quote machine markers", () => {
