@@ -164,13 +164,13 @@ describe("private SQLite bot state", () => {
     expect(f.store.require(current.id).stateHashes["settings.json"]).toBe(hash(canonical));
     const before = f.store.require(current.id);
     for (const [file, content] of [
-      ["SOUL.md", "x".repeat(4097)], ["MEMORY.md", "x".repeat(3001)],
+      ["SOUL.md", "x".repeat(8193)], ["MEMORY.md", "x".repeat(3001)],
       ["settings.json", "{"], ["settings.json", "[]"], ["settings.json", "null"], ["settings.json", "1"], ["settings.json", '{"v":1e999}'],
       ["settings.json", JSON.stringify({ x: "x".repeat(16385) })],
     ] as const) await expect(f.state.update(current.id, file, content, hash(stateContent(before, file)))).rejects.toThrow();
     expect(f.store.require(current.id)).toEqual(before);
     expectDocument(await f.state.read(current, "settings.json"), canonical);
-    expect(applyState(current, "SOUL.md", "x".repeat(4096)).soul).toHaveLength(4096);
+    expect(applyState(current, "SOUL.md", "x".repeat(8192)).soul).toHaveLength(8192);
     expect(applyState(current, "MEMORY.md", "x".repeat(3000)).memory).toHaveLength(3000);
   });
 

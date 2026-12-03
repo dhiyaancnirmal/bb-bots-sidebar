@@ -64,7 +64,7 @@ and are not execution workspaces. Agents do not need their physical locations.
 
 | Logical file | Purpose |
 | --- | --- |
-| `SOUL.md` | Identity and personality; up to 4,096 characters |
+| `SOUL.md` | Identity and personality; up to 8,192 characters |
 | `MEMORY.md` | Durable facts and preferences; at most 3,000 characters |
 | `settings.json` | Structured bot preferences; a JSON object up to 16,384 characters |
 
@@ -153,7 +153,7 @@ Memory reads include full content, sha256, characters, and maxCharacters. If mem
 is full, read it, condense it, then overwrite with that hash. Whole-memory overwrites
 never retry against a newer document; read and merge again after a conflict.
 Fixed guidance uses BB’s static tool-instructions field. Dynamic identity/memory
-stays within BB’s 4,096-character limit, retaining full compliant memory and
+stays within the plugin's 8,192-character budget, retaining full compliant memory and
 shortening the SOUL excerpt as needed.
 Unused optional tool fields may be omitted or null. Shared memory, routines,
 channels, and scheduled skills are deliberately out of scope. Never store secrets

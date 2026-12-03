@@ -9,7 +9,6 @@ import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
 import { HarnessSwitchOverlay, requestHarnessSwitch, useHarnessSwitchActionData } from "./components/harness-switch";
-import { BrainOverlay } from "./components/brain-dialog";
 import { switchBlockCopy } from "./lib/harness-copy";
 import { useCompactViewport } from "./hooks/use-compact";
 
@@ -83,7 +82,6 @@ export default definePluginApp((app) => {
   });
   app.slots.experimental_threadHeaderRow({ id: "harness-switch-marker", order: 0, component: HarnessSwitchMarker });
   app.slots.experimental_appOverlay({ id: "harness-switch-dialog", component: HarnessSwitchOverlay });
-  app.slots.experimental_appOverlay({ id: "brain-dialog", component: BrainOverlay });
   app.slots.experimental_threadInfoRow({ id: "thread-bot", group: experimental_THREAD_INFO_ROW_GROUPS.thread, component: ThreadBotInfoRow });
   // "0_bot" sorts before bb's own sections, so it sits right below the details rows.
   app.slots.experimental_threadInfoSection({ id: "thread-bot-prompt", group: "0_bot", component: ThreadBotPromptSection });

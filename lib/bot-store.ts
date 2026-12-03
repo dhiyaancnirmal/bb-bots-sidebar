@@ -2,7 +2,6 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
 import type { SegmentRule } from "./segments";
-import { applyBrainUpdates, brainBotConfigSchema, brainCursorSchema, brainRuleSchema, brainStatusSchema, brainUpdateSchema, EMPTY_BRAIN_STATUS, type BrainBotConfig, type BrainCursor, type BrainRule, type BrainStatus, type BrainUpdateInput, type BrainUpdateResult } from "./brain";
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -28,6 +27,8 @@ export function createBotStore(bb: BbPluginApi) {
     // When a thread joined its bot, recorded from BOT-17 on: a thread that joins after segments_since is the
     // bot's own thread, not history, however old it is.
     "CREATE TABLE IF NOT EXISTS thread_bound_at (thread_id TEXT PRIMARY KEY, bound_at INTEGER NOT NULL)",
+    // The Shared Founder Brain was removed. Its three tables stay: migrations are append-only by
+    // position, and stored rows are kept. Nothing reads or writes them.
     "CREATE TABLE IF NOT EXISTS brain_rules (id TEXT PRIMARY KEY, lane TEXT NOT NULL CHECK (lane IN ('global','product','eng','design','growth')), rule TEXT NOT NULL, date TEXT NOT NULL, signal INTEGER NOT NULL DEFAULT 2 CHECK (signal IN (1,2,3)), source_thread_id TEXT, source_message_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS brain_bot_config (bot_id TEXT PRIMARY KEY, lane TEXT NOT NULL CHECK (lane IN ('all','product','eng','design','growth')), is_source INTEGER NOT NULL DEFAULT 1, inject INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS brain_cursors (thread_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0, last_created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)",
@@ -117,62 +118,8 @@ export function createBotStore(bb: BbPluginApi) {
       return value;
     }).immediate();
   }
-  const brainRuleColumns = "id, lane, rule, date, signal, source_thread_id AS sourceThreadId, source_message_id AS sourceMessageId, created_at AS createdAt, updated_at AS updatedAt";
-  const decodeBrainRule = (row: unknown): BrainRule => brainRuleSchema.parse(row);
-  const brainRules = (): BrainRule[] => (db.prepare(`SELECT ${brainRuleColumns} FROM brain_rules ORDER BY date DESC, updated_at DESC, id`).all() as unknown[]).map(decodeBrainRule);
-  const writeBrainRules = (rules: readonly BrainRule[]) => {
-    db.prepare("DELETE FROM brain_rules").run();
-    const insertRule = db.prepare("INSERT INTO brain_rules(id,lane,rule,date,signal,source_thread_id,source_message_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)");
-    for (const rule of rules) insertRule.run(rule.id, rule.lane, rule.rule, rule.date, rule.signal, rule.sourceThreadId, rule.sourceMessageId, rule.createdAt, rule.updatedAt);
-  };
-  const brainStatus = (): BrainStatus => {
-    const stored = state<unknown>("brain_status");
-    const parsed = brainStatusSchema.safeParse(stored);
-    return parsed.success ? { ...EMPTY_BRAIN_STATUS, ...parsed.data } : { ...EMPTY_BRAIN_STATUS };
-  };
-  const setBrainStatus = (status: BrainStatus) => setState("brain_status", brainStatusSchema.parse(status));
-  const decodeBrainCursor = (row: unknown): BrainCursor => brainCursorSchema.parse(row);
-  const brainCursor = (threadId: string): BrainCursor | null => {
-    const row = db.prepare("SELECT thread_id AS threadId, last_seq AS lastSeq, last_created_at AS lastCreatedAt, updated_at AS updatedAt FROM brain_cursors WHERE thread_id = ?").get(threadId);
-    return row ? decodeBrainCursor(row) : null;
-  };
-  const upsertBrainCursor = (cursor: BrainCursor) => {
-    const value = brainCursorSchema.parse(cursor);
-    db.prepare("INSERT INTO brain_cursors(thread_id,last_seq,last_created_at,updated_at) VALUES (?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET last_seq=excluded.last_seq,last_created_at=excluded.last_created_at,updated_at=excluded.updated_at")
-      .run(value.threadId, value.lastSeq, value.lastCreatedAt, value.updatedAt);
-  };
   return {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
-    brainRules,
-    brainStatus,
-    setBrainStatus,
-    brainCursor,
-    brainCursors: (): BrainCursor[] => (db.prepare("SELECT thread_id AS threadId, last_seq AS lastSeq, last_created_at AS lastCreatedAt, updated_at AS updatedAt FROM brain_cursors ORDER BY thread_id").all() as unknown[]).map(decodeBrainCursor),
-    brainBotConfig(botId: string): BrainBotConfig | null {
-      const row = db.prepare("SELECT bot_id AS botId, lane, is_source AS isSource, inject, updated_at AS updatedAt FROM brain_bot_config WHERE bot_id = ?").get(botId) as (Omit<BrainBotConfig,"isSource"|"inject"> & { isSource: number; inject: number }) | undefined;
-      return row ? brainBotConfigSchema.parse({ ...row, isSource: Boolean(row.isSource), inject: Boolean(row.inject) }) : null;
-    },
-    brainBotConfigs(): BrainBotConfig[] {
-      return (db.prepare("SELECT bot_id AS botId, lane, is_source AS isSource, inject, updated_at AS updatedAt FROM brain_bot_config ORDER BY bot_id").all() as (Omit<BrainBotConfig,"isSource"|"inject"> & { isSource: number; inject: number })[])
-        .map((row) => brainBotConfigSchema.parse({ ...row, isSource: Boolean(row.isSource), inject: Boolean(row.inject) }));
-    },
-    setBrainBotConfig(botId: string, config: { lane: BrainBotConfig["lane"]; isSource?: boolean; inject?: boolean } | null) {
-      if (config === null) { db.prepare("DELETE FROM brain_bot_config WHERE bot_id = ?").run(botId); return; }
-      if (!get(botId)) throw new Error("Bot no longer exists");
-      const previous = this.brainBotConfig(botId);
-      db.prepare("INSERT INTO brain_bot_config(bot_id,lane,is_source,inject,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(bot_id) DO UPDATE SET lane=excluded.lane,is_source=excluded.is_source,inject=excluded.inject,updated_at=excluded.updated_at")
-        .run(botId, config.lane, Number(config.isSource ?? previous?.isSource ?? true), Number(config.inject ?? previous?.inject ?? true), Date.now());
-    },
-    deleteBrainRule(ruleId: string) { return db.prepare("DELETE FROM brain_rules WHERE id = ?").run(ruleId).changes > 0; },
-    applyBrainUpdate(update: BrainUpdateInput, cursors: readonly BrainCursor[] = [], status?: BrainStatus | ((result: BrainUpdateResult) => BrainStatus)): BrainUpdateResult {
-      return db.transaction(() => {
-        const result = applyBrainUpdates(brainRules(), brainUpdateSchema.parse(update));
-        writeBrainRules(result.rules);
-        for (const cursor of cursors) upsertBrainCursor(cursor);
-        if (status) setBrainStatus(typeof status === "function" ? status(result) : status);
-        return result;
-      }).immediate();
-    },
     setDetached(threadId: string, detachedNow: boolean) {
       if (detachedNow) db.prepare("INSERT INTO thread_detached(thread_id,detached_at) VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET detached_at=excluded.detached_at").run(threadId, Date.now());
       else db.prepare("DELETE FROM thread_detached WHERE thread_id = ?").run(threadId);
@@ -221,7 +168,6 @@ export function createBotStore(bb: BbPluginApi) {
         db.prepare("DELETE FROM bot_threads WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bot_project_owners WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bot_starts WHERE bot_id = ?").run(id);
-        db.prepare("DELETE FROM brain_bot_config WHERE bot_id = ?").run(id);
         for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
         // The legacy importer must not bring back a bot the user deleted.
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");

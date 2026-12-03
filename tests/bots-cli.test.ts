@@ -157,8 +157,8 @@ it("states current ownership/membership accurately without modifying membership"
 it("prioritizes SOUL over memory inside BB instruction budget with relationship",async () => {
   const {a}=await setup();
   const memory="m".repeat(3000);
-  const result=botInstructions({...a,name:"n".repeat(120),role:"r".repeat(80),id:"i".repeat(128),soul:"s".repeat(4000),memory},{id:'"'.repeat(80),name:'"'.repeat(100),role:"unjoined",ownerBotId:'"'.repeat(80),ownerName:'"'.repeat(120)});
-  expect(result.length).toBeLessThanOrEqual(4096);
+  const result=botInstructions({...a,name:"n".repeat(120),role:"r".repeat(80),id:"i".repeat(128),soul:"s".repeat(8000),memory},{id:'"'.repeat(80),name:'"'.repeat(100),role:"unjoined",ownerBotId:'"'.repeat(80),ownerName:'"'.repeat(120)});
+  expect(result.length).toBeLessThanOrEqual(8192);
   expect(result).not.toContain(memory);
   expect(result).toContain("[Truncated: use bot_read_state for complete state.]");
   expect(BOT_GUIDANCE.length).toBeLessThanOrEqual(4096);

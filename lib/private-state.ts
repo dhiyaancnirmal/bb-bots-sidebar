@@ -4,7 +4,7 @@ import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, isAbsolute, join, parse } from "node:path";
 import { z } from "zod";
 import { stateFileSchema, type BotMetadata, type BotStateFile } from "../contract";
-import { validateMemory } from "./memory-limit";
+import { SOUL_MAX_CHARS, validateMemory } from "./memory-limit";
 import { nextTimestamp, type BotStore, type LegacyBotStateSource } from "./bot-store";
 
 export class BotStateConflictError extends Error {
@@ -23,7 +23,7 @@ export function stateContent(bot: BotMetadata, file: StoredStateFile): string {
 export function applyState(bot: BotMetadata, file: StoredStateFile, content: string, legacyImport = false): BotMetadata {
   if (!legacyStateFiles.includes(file)) throw new Error("Unknown state file");
   if (file === "MEMORY.md" && !legacyImport) validateMemory(content);
-  if (content.length > (file === "SOUL.md" || file === "AGENTS.md" ? 4096 : 16384)) throw new Error(`${file} is too large`);
+  if (content.length > (file === "SOUL.md" ? SOUL_MAX_CHARS : file === "AGENTS.md" ? 4096 : 16384)) throw new Error(`${file} is too large`);
   if (file === "SOUL.md") return { ...bot, soul: content };
   if (file === "AGENTS.md") return { ...bot, agents: content };
   if (file === "MEMORY.md") return { ...bot, memory: content };
