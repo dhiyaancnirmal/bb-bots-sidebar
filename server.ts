@@ -400,6 +400,9 @@ export default async function plugin(bb: BbPluginApi) {
     if (thread.originPluginId === bb.pluginId || (!atCreation && thread.status !== "pending")) return null;
     // A bot's subagent stays a subagent even in a project that bot owns.
     if (thread.parentThreadId && await subagentOf(thread)) return null;
+    // A scheduled automation run is not a conversation with the owner bot:
+    // binding it would give every run the owner's identity and messaging.
+    if (thread.originPluginId === "automations") return null;
     const assigned = store.bindProjectDefault(thread.id, thread.projectId, thread.createdAt);
     if (assigned) publish();
     return assigned;

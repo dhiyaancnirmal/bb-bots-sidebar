@@ -37,9 +37,19 @@ it("routes newly created project conversations to its one owner before agent con
 
 it("dispatch supplies the default when the creation event has not run", async () => {
   const host = await setup(); const bot = await host.create(); await role(host, bot.id, "own");
-  const thread = fresh(host, "before-event", { originPluginId: "automations" });
+  const thread = fresh(host, "before-event");
   await dispatch(host, thread);
   expect(host.store.owner(thread.id)).toBe(bot.id);
+});
+
+it("scheduled automation runs in an owned project never take the owner's identity", async () => {
+  const host = await setup(); const bot = await host.create(); await role(host, bot.id, "own");
+  const created = fresh(host, "run-created", { originPluginId: "automations" });
+  expect((await host.harness.behavior.emitThreadEvent("thread.created", { thread: created })).errors).toEqual([]);
+  expect(host.store.owner(created.id)).toBeNull();
+  const dispatched = fresh(host, "run-dispatched", { originPluginId: "automations" });
+  await dispatch(host, dispatched);
+  expect(host.store.owner(dispatched.id)).toBeNull();
 });
 
 it("explicit bot starts beat the project default and join the member bot before spawning", async () => {
