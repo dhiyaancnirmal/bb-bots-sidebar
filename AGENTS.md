@@ -94,9 +94,9 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   bot's own thread, listed under it, with no history above it and no "Continued" marker. Segments sort by createdAt, then id, and are derived:
   nothing is moved, archived or rebound. The newest segment is the conversation: the row's
   click target, the protected main for completion, and the default `bb bots message`
-  recipient. Earlier segments render in full above the first message BB shows of the
-  newest one's first turn (`experimental_messageMetadata`, placement "above";
-  `anchorMessageIds`), each followed by a divider; harness links label dividers. Earlier
+  recipient. The newest segment shows nothing about earlier ones: no scrollback, no
+  divider, no harness label and no way back (Dhiyaan, 2026-12-02). Only an earlier
+  segment shows a header row, "Continued →" to the newest. Earlier
   segments may be completed but are never auto-archived. `bb bots segments` is the
   migration listing; apart from the one-time native-handoff link backfill it is read-only, and the offline
   dry run (no `segments_since`) treats every root as history.

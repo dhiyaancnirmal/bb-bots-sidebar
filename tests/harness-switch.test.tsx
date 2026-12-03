@@ -4,7 +4,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
 import { HarnessSwitch, type HarnessContext } from "../components/harness-switch";
-import { HarnessSwitchMarker, harnessSwitchCopy } from "../components/harness-switch-marker";
+import { HarnessSwitchMarker } from "../components/harness-switch-marker";
 import type { HarnessLink } from "../contract";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -32,33 +32,12 @@ describe("harness switch registration", () => {
 });
 
 describe("HarnessSwitchMarker", () => {
-  it("uses the exact OpenBot copy for manual and automatic reasons", () => {
-    expect(harnessSwitchCopy(link())).toBe("Codex to Claude Code");
-    expect(harnessSwitchCopy(link({ reason: "usage-limit" }))).toBe("Usage limit reached. Codex to Claude Code.");
-    expect(harnessSwitchCopy(link({ reason: "model-removed" }))).toBe("Model unavailable. Codex to Claude Code.");
-    expect(harnessSwitchCopy(link({ reason: "provider-error" }))).toBe("Provider error. Codex to Claude Code.");
-  });
-
-  it.each([
-    ["manual", "Codex to Claude Code"],
-    ["usage-limit", "Usage limit reached. Codex to Claude Code."],
-    ["model-removed", "Model unavailable. Codex to Claude Code."],
-    ["provider-error", "Provider error. Codex to Claude Code."],
-  ] as const)("renders exact marker copy for %s", async (reason, copy) => {
-    const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(context({ previous: link({ reason }) })) });
-    expect(await slot.findByText(copy)).toBeTruthy();
-    expect(slot.container.querySelector("time")?.getAttribute("datetime")).toBe(new Date(switchedAt).toISOString());
-    cleanup();
-  });
-
-  it("renders a compact centered marker with a tabular timestamp for a switched thread", async () => {
-    const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(context({ previous: link() })) });
-    const label = await slot.findByText("Codex to Claude Code");
-    expect(label.className).toBe("ob-switch-marker-label");
-    const marker = label.closest(".ob-switch-marker")!;
-    expect(marker).toBeTruthy();
-    expect(marker.querySelector("time")?.getAttribute("datetime")).toBe(new Date(switchedAt).toISOString());
-    expect(marker.querySelector("time")?.className).toContain("ob-switch-marker-time");
+  it("shows nothing on the live segment: no route label, no Previous button", async () => {
+    const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(context({ previous: link({ threadId: "thread", sourceThreadId: "previous-thread" }) })) });
+    await waitFor(() => expect(slot.inspection.rpcCalls.some((entry) => entry.method === "harness_context")).toBe(true));
+    expect(slot.container.querySelector(".ob-switch-marker")).toBeNull();
+    expect(slot.queryByText("Codex to Claude Code")).toBeNull();
+    expect(slot.queryByRole("button", { name: /previous/i })).toBeNull();
   });
 
   it("returns null for an ordinary unswitched thread", async () => {
@@ -67,18 +46,24 @@ describe("HarnessSwitchMarker", () => {
     expect(slot.container.querySelector(".ob-switch-marker")).toBeNull();
   });
 
-  it("navigates to previous and continued threads and marks the superseded continuation clearly", async () => {
+  it("links an older harness segment forward to the live thread only", async () => {
     const value = context({
       previous: link({ threadId: "thread", sourceThreadId: "previous-thread" }),
       next: link({ threadId: "next-thread", sourceThreadId: "thread" }),
     });
     const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(value) });
-    fireEvent.click(await slot.findByRole("button", { name: "Open the previous harness thread" }));
-    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "previous-thread" });
-    const continued = await slot.findByRole("button", { name: /continued in a newer harness thread/i });
+    const continued = await slot.findByRole("button", { name: /continued in a newer thread/i });
     expect(continued.textContent).toBe("Continued →");
+    expect(slot.queryByRole("button", { name: /previous/i })).toBeNull();
     fireEvent.click(continued);
     expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "next-thread" });
+  });
+
+  it("links an older native-handoff segment to the newest thread", async () => {
+    const segments = { conversation_segments: () => ({ newestThreadId: "newest-thread", earlier: [], anchorMessageIds: [], anchorFinal: true }) };
+    const slot = renderSlot({ component: HarnessSwitchMarker }, markerProps, { rpc: rpcFor(context(), segments) });
+    fireEvent.click(await slot.findByRole("button", { name: /continued in a newer thread/i }));
+    expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "newest-thread" });
   });
 });
 
