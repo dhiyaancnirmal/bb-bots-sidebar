@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adaptTimeline, buildHandoffPrompt, excerpt, HANDOFF_CHARACTERS, redactSecrets, renderHandoffPacket, stripHandoff, type HandoffMessage } from "../lib/handoff-packet";
+import { fakeKey } from "./fake-keys";
 
 const message = (patch: Partial<HandoffMessage>): HandoffMessage => ({
   threadId: "thr_source", ref: "1", createdAt: "2026-01-01T00:00:00.000Z", author: "user", text: "hello", ...patch,
@@ -9,22 +10,23 @@ describe("redactSecrets", () => {
   it("redacts every common credential shape", () => {
     const pem = `-----BEGIN RSA PRIVATE KEY-----\nabc123\n-----END RSA PRIVATE KEY-----`;
     const jwt = `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart`;
+    const awsKey = fakeKey("AKIA", "IOSFODNN7EXAMPLE");
     const input = [
       pem,
       `Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456`,
       `curl -H 'Authorization: Basic abcdefghijklmnopqrstuvwxyz123456'`,
       `Bearer abcdefghijklmnopqrstuvwxyz123456`,
-      `OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz`,
+      `OPENAI_API_KEY=${fakeKey("sk-proj-", "abcdefghijklmnopqrstuvwxyz")}`,
       `export GITHUB_TOKEN="ghp_abcdefghijklmnopqrstuvwxyz123456"`,
-      `STRIPE_SECRET=sk_live_abcdefghijklmnop`,
-      `tokens: sk-ant-abcdefghijklmnopqrstuvwxyz gho_abcdefghijklmnopqrstuvwxyz123456 github_pat_abcdefghijklmnopqrstuvwxyz`,
-      `glpat-abcdefghijklmnopqrstuvwxyz xoxb-123456789012-abcdefghijkl AKIAIOSFODNN7EXAMPLE`,
-      `AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ1234567 npm_${"a".repeat(36)}`,
+      `STRIPE_SECRET=${fakeKey("sk_live_", "abcdefghijklmnop")}`,
+      `tokens: ${fakeKey("sk-ant-", "abcdefghijklmnopqrstuvwxyz")} gho_abcdefghijklmnopqrstuvwxyz123456 ${fakeKey("github_pat_", "abcdefghijklmnopqrstuvwxyz")}`,
+      `${fakeKey("glpat-", "abcdefghijklmnopqrstuvwxyz")} ${fakeKey("xoxb-", "123456789012-abcdefghijkl")} ${awsKey}`,
+      `${fakeKey("AIza", "SyABCDEFGHIJKLMNOPQRSTUVWXYZ1234567")} npm_${"a".repeat(36)}`,
       jwt,
     ].join("\n");
     const output = redactSecrets(input);
     expect(output).toContain("[REDACTED]");
-    for (const secret of ["abc123", "abcdefghijklmnopqrstuvwxyz123456", "sk-proj-", "ghp_", "sk_live_", "sk-ant-", "gho_", "github_pat_", "glpat-", "xoxb-", "AKIAIOSFODNN7EXAMPLE", "AIza", "npm_", "eyJhbGci"]) {
+    for (const secret of ["abc123", "abcdefghijklmnopqrstuvwxyz123456", "sk-proj-", "ghp_", "sk_live_", "sk-ant-", "gho_", "github_pat_", "glpat-", "xoxb-", awsKey, "AIza", "npm_", "eyJhbGci"]) {
       expect(output).not.toContain(secret);
     }
     expect(output).toContain("Authorization: Bearer [REDACTED]");
@@ -56,7 +58,7 @@ describe("redactSecrets", () => {
 describe("handoff packet", () => {
   it("redacts transcript text and work steps while preserving pointer labels", () => {
     const packet = renderHandoffPacket([
-      message({ text: "Use OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz please", steps: "- ran command: Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456" }),
+      message({ text: `Use OPENAI_API_KEY=${fakeKey("sk-proj-", "abcdefghijklmnopqrstuvwxyz")} please`, steps: "- ran command: Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456" }),
       message({ ref: "2", author: "assistant", text: "Done. Token was ghp_abcdefghijklmnopqrstuvwxyz123456" }),
     ], { sourceThreadId: "thr_source", from: "codex", to: "claude-code", reason: "usage-limit" })!;
     expect(packet).toContain("[@thread:thr_source#msg=1]");
