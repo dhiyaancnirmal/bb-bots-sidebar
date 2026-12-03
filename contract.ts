@@ -4,6 +4,7 @@ import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAv
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
+import { brainBotConfigSchema, brainCursorSchema, brainLaneSchema, brainRuleSchema, brainStatusSchema, BRAIN_INJECT_MAX_CHARS, BRAIN_MAX_RULES } from "./lib/brain";
 
 import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR } from "./lib/memory-limit";
 
@@ -133,6 +134,19 @@ export const stateMutationToolSchema = z.object({
 });
 export const stateMutationResultSchema = z.object({ botId: id, target: stateTargetSchema, changed: z.boolean(), revision: z.number(), state: z.json() }).strict();
 
+const brainRuleAddInputSchema = z.object({
+  lane: brainLaneSchema, rule: z.string().min(1).max(4000), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  signal: z.number().int().min(1).max(3).optional(), replaces: z.array(id).max(100).optional(),
+}).strict();
+const brainStateSchema = z.object({
+  rules: z.array(brainRuleSchema), botConfigs: z.array(brainBotConfigSchema), cursors: z.array(brainCursorSchema), status: brainStatusSchema,
+  maxRules: z.literal(BRAIN_MAX_RULES), maxChars: z.literal(BRAIN_INJECT_MAX_CHARS), usedChars: z.number().int().nonnegative(),
+}).strict();
+export type BrainState = z.infer<typeof brainStateSchema>;
+const brainDistillSummarySchema = z.object({
+  status: z.string(), added: z.number().int().nonnegative(), replaced: z.number().int().nonnegative(), dropped: z.number().int().nonnegative(), scannedTurns: z.number().int().nonnegative(),
+}).strict();
+
 const workflowStatusSchema = z.enum(["working", "waiting", "error", "idle"]);
 export const workflowRunSchema = z.object({
   key: z.string().min(1), ownerThreadId: id, name: z.string(), runId: z.string().nullable(), status: workflowStatusSchema, startedAt: z.number(),
@@ -213,5 +227,10 @@ export const rpcContract = defineRpcContract({
   state_read: { input: z.object({ botId: id, file: stateFileSchema }).strict(), output: stateOutput },
   state_update: { input: stateUpdateSchema.safeExtend({ botId: id }), output: stateOutput },
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
+  brain_state: { input: z.null(), output: brainStateSchema },
+  brain_delete_rule: { input: z.object({ ruleId: id }).strict(), output: brainStateSchema },
+  brain_add_rule: { input: brainRuleAddInputSchema, output: brainStateSchema },
+  brain_set_bot_config: { input: z.object({ botId: id, lane: z.enum(["all", "product", "eng", "design", "growth"]).nullable(), isSource: z.boolean().optional(), inject: z.boolean().optional() }).strict(), output: brainStateSchema },
+  brain_distill_now: { input: z.object({ force: z.boolean().optional() }).strict(), output: brainDistillSummarySchema },
   sidebar_toggle: { input: z.null(), output: z.object({ threadList: z.string() }).strict() },
 });

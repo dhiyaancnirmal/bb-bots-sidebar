@@ -37,3 +37,10 @@ export function botInstructions(bot: BotMetadata, project?: BotProjectContext) {
   const header = `${identity}${projectBlock}${scopedSkills}${identityHeading}`;
   return header + soulText + memoryHeading + memoryText;
 }
+
+/** Compose the bounded bot prompt with the separate Shared Founder Brain budget. */
+export function composeBotInstructions(bot: BotMetadata, project: BotProjectContext | undefined, brainSection: string) {
+  const base = botInstructions(bot, project);
+  const brain = brainSection.length > 3500 ? brainSection.slice(0, 3500) : brainSection;
+  return brain.trim() ? `${base}${brain}` : base;
+}
