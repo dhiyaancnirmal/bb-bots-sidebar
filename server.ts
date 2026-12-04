@@ -997,5 +997,6 @@ export default async function plugin(bb: BbPluginApi) {
     state_apply: ({ botId, change }) => applyBotState(botId, change),
     sidebar_toggle: () => toggleThreadList(bb.sdk.system.uiPreferences),
     raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
+    raises_conversation_opened: ({ threadId }) => raises.conversationOpened(threadId),
   });
 }

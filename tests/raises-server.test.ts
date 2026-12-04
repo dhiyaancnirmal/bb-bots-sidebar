@@ -296,6 +296,19 @@ describe("clearing", () => {
     expect((await review(chief.id, { action: "list" })).total).toBe(1);
   });
 
+  it("opening the bot's conversation clears its unseen greens only, and leaves them in the Chief's queue", async () => {
+    const { host, setPr, done, raise, lead, chief, review, counts, message } = await setup();
+    setPr("merged");
+    const item = await done(lead.id);
+    await message(lead.id, chief.id, "OPS-2: blocked on DNS");
+    await raise(lead.id, { action: "stuck", taskKey: "OPS-2", tried: "Two registrars", needed: "Registrar login" });
+    expect((await counts())[lead.id]).toEqual([1, 1]);
+    expect(await host.harness.behavior.callRpc("raises_conversation_opened", { threadId: lead.id })).toEqual({ cleared: 1 });
+    expect((await counts())[lead.id]).toEqual([0, 1]);
+    expect(host.bb.storage.database().prepare("SELECT reviewed_at AS reviewedAt FROM bot_raises WHERE id = ?").get(item.id)).toEqual({ reviewedAt: null });
+    expect((await review(chief.id, { action: "list" })).total).toBe(1);
+  });
+
   it("clears red when Dhiyaan replies in that bot's conversation, not for agent or plugin sends or other bots", async () => {
     const { raise, lead, design, chief, counts, message, dispatch } = await setup();
     await message(lead.id, chief.id, "OPS-2: blocked on DNS");
