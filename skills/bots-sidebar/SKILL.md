@@ -50,6 +50,37 @@ message as coming from one of the listed workers; the sweep wrote it, and that
 worker may already be archived (a reply to it is refused). Turn the sweep
 off with the `workerBoardSweep` plugin setting.
 
+## Done and stuck
+
+A bot reports a task's outcome with `bot_raise`. Its agents never do; they
+report to the bot.
+
+- `done` (green on the bot's sidebar row): `taskKey`, a one-line `summary`,
+  `proof` (PR link, recording or screenshot path) and `leftOut`. Mark done only
+  when the task is finished end to end. A non-empty `leftOut` is refused: finish
+  that work or ask Dhiyaan. Done is also refused while the worker board shows
+  the task's PR open, or cannot read it. `outOfScope` is an optional note for
+  things that were never in scope. One green per task.
+- `stuck` (red): `taskKey`, `tried`, `needed`. Refused until the bot has asked
+  the Chief of Staff about the task since its first agent started, with
+  `bb bots message <chief-id> "<TASK-KEY>: …"` naming the key. The Chief may
+  mark stuck directly. His reply in the bot's conversation clears the red.
+
+The sidebar shows each bot's green (done), orange (open questions in its own
+threads and its agents') and red (stuck, or its own conversation failed)
+counts together, and lifts it into Needs you: red first, then orange, then
+green. "Mark seen" on the row clears its green and red counts; greens stay in
+the review queue.
+
+The reviewer is the one bot whose settings set `reviewQueue: true`, else the
+one bot named "Chief of Staff". Every green waits in its review queue. Every
+10 minutes the plugin checks the queue and sends the Chief one message listing
+new items when no worker-board agent is running, or once the oldest has waited
+two hours. It never sends more often than every two hours and queues the
+message while the Chief is busy. The Chief uses `bot_review_queue` to list the
+queue and record Dhiyaan's decision on each item, one at a time: `accepted`,
+or `sent_back` with his note, which goes to the bot.
+
 ## Route messages
 
 | Recipient | Command |
