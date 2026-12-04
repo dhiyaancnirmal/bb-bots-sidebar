@@ -148,6 +148,27 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
 - Portaled menu and dialog content needs `usePortalScopeProps()` so scoped plugin CSS
   applies.
 
+## Worker board
+
+- `lib/worker-board.ts` decides, `lib/worker-board-server.ts` reads and writes. The sweep
+  (`worker-board`, every 30 minutes, setting `workerBoardSweep`) makes no model calls. It tracks
+  only threads attached to open BB Tasks, one `worker_stages` row per (task, thread), and reads
+  the Tasks, `bb--github-pr-status` and `bb--git` plugins through `bb.sdk.plugins.callRpc`. A PR
+  named only in a title is read with the host's `gh`. Reads are three-valued: an unreadable PR
+  holds the stage and is never "no PR".
+- Done means a merged PR (several named PRs: all merged, ignoring rounds merged before the worker).
+  Done and Cancelled archive the worker, unless it is pinned, busy, a bot conversation, the lead of
+  another open row, or the parent of a busy or tracked subagent (BB archives children with it).
+  The sweep never removes worktrees or deletes branches; it tells the lead whether one is safe to
+  remove.
+- A lead is the first live one of: the worker's parent, the newest "Report to thr_…" in its turn
+  log, its bot's (or its project owner's) conversation. A lead gets at most one queued message per
+  sweep, only when a row reaches Ready, Holding, Blocked, Done or Cancelled that it was not told
+  about. A row that leaves its reported stage forgets it. Mark rows notified only after the send.
+- `bb bots board` is read-only: it never counts a clean tick or writes a row.
+- Idle-time auto-complete and auto-archive skip tracked workers (`exempt`, not `busy`); workers
+  with no task keep the idle rule.
+
 ## Screenshot privacy
 
 - Tracked screenshots must use synthetic bots, projects, machines, and conversations.

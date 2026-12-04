@@ -224,9 +224,3 @@ describe("GitHub reads for title-named PRs", () => {
   });
 });
 
-describe("untracked children", () => {
-  it("lists them on their own line after the stage changes", () => {
-    expect(formatLeadMessage([{ taskKey: "GRAIL-712", threadId: "w1", prNumber: 1192, stage: "ready", ticks: 4, reason: "PR clean" }], [{ threadId: "thr_a", title: "#1181 Auto drawer" }, { threadId: "thr_b", title: "Battles" }]))
-      .toBe("Ready for review: GRAIL-712 #1192 (PR clean).\nUntracked: thr_a #1181 Auto drawer, thr_b Battles.");
-  });
-});

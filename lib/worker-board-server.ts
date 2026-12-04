@@ -80,8 +80,6 @@ export interface WorkerBoardDeps {
   botName: (botId: string) => string | null;
   /** A bot's segment or main conversation: never archived by the sweep. */
   isBotConversation: (threadId: string) => Promise<boolean>;
-  /** Reads a PR named only in a title from GitHub. Defaults to the host's gh. */
-  githubPullRequest?: (repo: string, number: number) => Promise<GithubPullRequest | "missing" | null>;
 }
 
 export interface SweepRow extends BoardRow {
@@ -205,7 +203,6 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     return live(botId ? await deps.botConversation(botId).catch(() => null) : null, thread.id);
   }
 
-  const readGithub = deps.githubPullRequest ?? readGithubPullRequest;
   async function projectRepo(projectId: string, cache: Map<string, Promise<string | null>>) {
     let repo = cache.get(projectId);
     if (!repo) cache.set(projectId, repo = bb.sdk.projects.get({ projectId }).then((project) => githubRepo(project.gitRemoteUrl), () => null));
@@ -222,7 +219,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     const named = prNumbersFromText(thread.title, thread.titleFallback, task.title);
     if (named.length) {
       const repo = await projectRepo(thread.projectId, repos);
-      const reads = repo ? await Promise.all(named.map((number) => readGithub(repo, number).catch(() => null))) : named.map(() => null);
+      const reads = repo ? await Promise.all(named.map((number) => readGithubPullRequest(repo, number).catch(() => null))) : named.map(() => null);
       // One unreadable PR makes the whole read unknown: never close work on a partial view.
       if (reads.some((read) => read === null)) return { read: { kind: "unknown", number: named[0]! }, lastCommitAt: null };
       const found = reads.filter((read): read is GithubPullRequest => read !== "missing" && read !== null);
