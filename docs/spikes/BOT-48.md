@@ -32,6 +32,17 @@ Evidence from a dev BB on Doji (bb-app 0.50.1, port 47481, own data dir, `spikes
 
 Orange stays until the question is answered (Atlas and Orion above).
 
+## An agent's question reaches its lead's row with nobody touching the sidebar
+
+Orange counts the questions in a bot's threads, its subagents and the agents it leads on the worker board. The last group comes from the board's stored rows (`agentLeads` in `bots_list`), which the sidebar reads again only when the plugin publishes. Each run below opened the sidebar once in headless Chromium (`spikes/BOT-48/watch.cjs`) and never touched it. A worker attached to a DEMO task, with no parent and no bot binding, says "Report to <Lyra's conversation>" and asks a question with AskUserQuestion (Claude Code, Haiku 5.5).
+
+| Before the fix: 17:30 sweep | After the fix: before the 18:00 sweep | After the fix: after the 18:00 sweep |
+|---|---|---|
+| ![](BOT-48/agent-question-before.png) | ![](BOT-48/agent-question-after-0.png) | ![](BOT-48/agent-question-after.png) |
+
+- **Before the fix:** the 17:30 sweep tracked DEMO-1's worker with Lyra as its lead, and `bots_list` mapped it to Lyra. The open sidebar still showed DEMO-1 as its own strip row and no orange on Lyra, through 17:34. The sweep never published.
+- **After the fix:** a sweep whose open (agent, lead) pairs change publishes. With the page open since 17:36, the 18:00 sweep tracked DEMO-2's worker. At 18:00:08 Lyra went from 1 to 2 questions, and DEMO-2 folded into Lyra's strip row, with no interaction. Test: "is told to refresh when a sweep starts tracking an agent it leads".
+
 ## Migration
 
 `bot_raises` is migration 24, last in the list, after main's memory journal (BOT-40, bcbce32, migrations 22 and 23). The first version of this branch put it at 22, which main already uses; the BOT-54 review caught it.
