@@ -4,7 +4,7 @@ import { usePortalScopeProps } from "../../lib/portal-scope";
 import { Check, SlidersHorizontal } from "./icons";
 
 const SHOW: readonly { key: "showNeedsYou" | "showCompleted" | "showHidden"; label: string }[] = [
-  { key: "showNeedsYou", label: "Needs you" }, { key: "showCompleted", label: "Completed" }, { key: "showHidden", label: "Hidden groups" },
+  { key: "showNeedsYou", label: "Needs you" }, { key: "showCompleted", label: "Completed" }, { key: "showHidden", label: "Hidden bots and groups" },
 ];
 
 /** The sidebar's View menu: how conversations are grouped, how they are ordered, and which extras show. */

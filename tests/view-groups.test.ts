@@ -57,6 +57,30 @@ describe("Group by Agent", () => {
   });
 });
 
+describe("hidden bots", () => {
+  // Retired bots are hidden with visibility_set and have no live conversation; they showed under Personal.
+  const retired = bot("retired", { hiddenUntilActivity: true });
+  const all: ViewGroupBy[] = ["agent", "project", "machine", "status", "none"];
+
+  it("leave a hidden bot with no live conversation out of every grouping", () => {
+    for (const groupBy of all) {
+      const view = build(groupBy, { bots: [orion, lyra, retired], bindings, threads });
+      const listed = [...view.agent.rows.map((row) => row.bot.id), ...view.groups.flatMap((group) => group.items.flatMap((item) => item.type === "bot" ? [item.row.bot.id] : []))];
+      expect(listed).not.toContain("retired");
+    }
+  });
+
+  it("show a hidden bot again once it has a live conversation", () => {
+    const view = build("agent", { bots: [orion, retired], bindings: [...bindings, { threadId: "loose", botId: "retired" }], threads });
+    expect(view.agent.rows.map((row) => row.bot.id)).toContain("retired");
+  });
+
+  it("show a hidden bot when the view shows hidden items", () => {
+    const view = build("project", { bots: [orion, retired], bindings, threads }, { showHidden: true });
+    expect(view.groups.flatMap((group) => group.items.flatMap((item) => item.type === "bot" ? [item.row.bot.id] : []))).toContain("retired");
+  });
+});
+
 describe("Group by Project", () => {
   it("lists one group per project with its bots and unassigned chats in one list, Personal last", () => {
     const view = build("project", { ...seat, threads });
