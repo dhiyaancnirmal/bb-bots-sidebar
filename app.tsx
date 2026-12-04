@@ -7,6 +7,7 @@ import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { BotsList } from "./components/ob/sidebar";
 import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
+import { PluginMessageLabelLine } from "./components/plugin-message-label";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
 import { HarnessSwitchOverlay, requestHarnessSwitch, useHarnessSwitchActionData } from "./components/harness-switch";
 import { switchBlockCopy } from "./lib/harness-copy";
@@ -80,6 +81,7 @@ export default definePluginApp((app) => {
       };
     },
   });
+  app.slots.experimental_messageMetadata({ id: "plugin-message-label", placement: "above", component: PluginMessageLabelLine });
   app.slots.experimental_threadHeaderRow({ id: "harness-switch-marker", order: 0, component: HarnessSwitchMarker });
   app.slots.experimental_appOverlay({ id: "harness-switch-dialog", component: HarnessSwitchOverlay });
   app.slots.experimental_threadInfoRow({ id: "thread-bot", group: experimental_THREAD_INFO_ROW_GROUPS.thread, component: ThreadBotInfoRow });

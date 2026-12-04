@@ -1,0 +1,15 @@
+{
+  "name": "bb-plugin-bot39-probe",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bb": {
+    "name": "BOT-39 probe (spike)",
+    "description": "Throwaway: sends plugin messages in several shapes and labels each user message with its initiator.",
+    "branding": { "icon": "Bug" },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "dependencies": { "@get-bb/plugin-sdk": "0.6.157" },
+  "devDependencies": { "@types/react": "^19.0.0", "typescript": "^5.9.0" }
+}
