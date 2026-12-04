@@ -10,7 +10,10 @@
  * When the provider fails (on the dev instance: the project's repo had moved), the call still resolves, the
  * thread settles in `error`, and the reason is a new `system/error` event (`data.detail`) in its event log.
  * A removed worktree's branch is usually gone too: at teardown BB deletes it when it holds no unpushed work and
- * keeps it when it does, so the restore re-creates it from base with nothing lost and needs no warning.
+ * keeps it when it does, so the restore re-creates it from base with nothing lost. Work is lost only if someone
+ * deletes a kept branch by hand later, and BB's records can't show that: the environment keeps no head SHA, no
+ * branch-cleanup result (teardown_message stays null) and no pull request state once it is removed. So nothing
+ * here warns about a deleted branch (docs/spikes/BOT-63.md).
  */
 
 type Thread = { canRestoreEnvironment: boolean; environmentId: string | null; status: string };

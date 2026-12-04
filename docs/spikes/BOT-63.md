@@ -32,7 +32,12 @@ BB's own thread list has no reusable archived view for a plugin sidebar, so the 
 
   ![](BOT-63/archived-continue-dark.png)
 
-- No warning before restoring a worktree whose branch is gone. At teardown BB's git-worktree provider deletes the branch itself when it holds no unpushed work, and keeps it when it does, so a missing branch is the ordinary case. A one-line warning (tried in this PR) showed on every removed-worktree row on the dev instance, so it was taken out.
+- No warning before restoring a worktree whose branch is gone. The rule is to ask only when the branch held work that isn't on the default branch, and BB's records can't tell that.
+  - At teardown, BB's git-worktree provider deletes a branch with no unpushed work (empty or merged) and keeps a branch with work.
+  - A gone branch therefore means either BB deleted it as empty or merged, or BB kept it and someone deleted it by hand later.
+  - The stored record is the same in both cases. It has no head SHA and no cleanup result (`teardown_message` is null), and once the workspace is removed its pull request field reads only "Environment is not ready".
+  - Commands that show this on a dev BB: `bb thread show <id> --json` (`environment.branchName`, `lifecycle.teardown`, `pullRequest`), `bb environment show <env> --json`, and `sqlite3 bb.db "select branch_name, teardown_status, teardown_message, pending_log from environments where id='<env>'"`.
+  - A one-line warning for every gone branch (tried earlier in this PR) showed on every removed-worktree row.
 - A real failed restore ("Icon sprite cleanup", its repo folder moved after the worktree was removed): the restore call resolved, the thread settled in `error`, and the reason came as a `system/error` event ("Path is not a git repository: …"). That row now switches to Continue in a new thread.
 
 ## Worst-case data (break-ui)
@@ -78,8 +83,8 @@ Each row was run on the dev instance unless it says otherwise.
 | `thread update` / SDK `threads.update` | **Does not work.** No environment, directory or project field (title, parent, section, model, reasoning, visibility, notifications only). |
 | `update_environment_directory` (the agent's "move to another directory" tool) on a *live* personal thread, to the `orbit-api` checkout | **Works for the directory only.** The thread moved to a new environment at that path, but its project stayed `proj_personal`. It is an agent tool, so it needs a turn, and a dead thread can't run one. |
 | Change a thread's project | **Does not work.** Nothing found: no field in update, fork has no project, and the directory move keeps the project. Forking a personal thread into a project path is refused ("Personal project threads must use a personal workspace"). |
-| Worktree whose branch is gone, no commits on it | **Works.** This is the usual state: at teardown BB deletes an owned branch with no unpushed work. Restore re-creates it from base. |
-| Worktree whose branch had a commit on it | **BB keeps the branch** at teardown ("Kept branch … because it has commits that are on no remote or tag"), so restore can use it. Work is lost only if someone deletes that branch by hand afterwards: then restore reports success, attaches a fresh `bb/onboarding-copy-pass-…` at `main`'s first commit, and commit `5bc70e6` does not come back. |
+| Worktree whose branch is gone, no commits on it ("Empty spike"), or merged into main ("Merged footer fix") | **Works.** This is the usual state: at teardown BB deletes an owned branch with no unpushed work. Restore re-creates it from base, which already has the merged commit. Unarchive asked nothing. |
+| Worktree whose branch had a commit on it | **BB keeps the branch** at teardown ("Kept branch … because it has commits that are on no remote or tag"), so restore uses it. "Pricing page copy" came back with commit `8282493` and asked nothing. Work is lost only if someone deletes that branch by hand afterwards. For "Checkout copy rewrite", the branch was deleted by hand after BB kept it for commit `062c95c`; its environment record matched the empty branch's field for field, Unarchive asked nothing, and the restore rebuilt the branch from `main` without `062c95c`. That commit survives only as an unreferenced object in the repository. |
 | Machine gone | **Not tested.** The dev instance has one machine. BB's guide says restore is refused. |
 | Reading a dead thread's history | **Works.** `bb thread output <id>` returns its transcript. |
 
