@@ -487,7 +487,8 @@ export default async function plugin(bb: BbPluginApi) {
         // its next segment. A handoff of any side thread remains a side thread, and a second
         // handoff from an already-switched segment cannot enter the unique-source chain.
         const segmentRows = await segments.forBot(source).catch(() => []);
-        if (segmentRows.some((segment) => segment.threadId === handoffFrom) && !store.harnessLinkBySource(handoffFrom)) {
+        const fromProjectDefault = await boundByProjectDefault(handoffFrom, source);
+        if (!fromProjectDefault && segmentRows.some((segment) => segment.threadId === handoffFrom) && !store.harnessLinkBySource(handoffFrom)) {
           const sourceThread = await bb.sdk.threads.get({ threadId: handoffFrom }).catch(() => null);
           try {
             const projectToJoin = await projectToJoinFor(thread, atCreation);
@@ -507,7 +508,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (!store.owner(thread.id)) {
           const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
           // A handoff of a thread bound only by project ownership is still nobody's agent (BOT-52).
-          if (adopted.changed && adopted.botId === source && await boundByProjectDefault(handoffFrom, source)) store.markProjectDefault(thread.id);
+          if (adopted.changed && adopted.botId === source && fromProjectDefault) store.markProjectDefault(thread.id);
           if (adopted.joined) await state.mirror(store.require(adopted.botId));
           if (adopted.changed) publish();
           return adopted.botId;

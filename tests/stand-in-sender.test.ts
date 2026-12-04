@@ -1,4 +1,4 @@
-// BOT-55 review of BOT-50: the bare `bb bots message` stand-in sender, kept as its reviewer wrote it.
+// BOT-55 review of BOT-50: the bare `bb bots message` stand-in sender. The reviewer's tests, minus their debug logging.
 import { afterEach, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, request } from "./backend-fixture";

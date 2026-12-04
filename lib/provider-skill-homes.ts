@@ -166,7 +166,8 @@ export function createProviderSkillHomes({
     if (existing) {
       if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId) return [];
       const bot = store.get(botId);
-      if (!bot) return [];
+      // Like its new threads, a bot with no selected skills runs a thread moved to it in the normal home.
+      if (!bot || (existing.botId !== botId && !bot.skillIds?.length)) return [];
       const thread = ctx.projectId ? null : await bb.sdk.threads.get({ threadId });
       const projectId = ctx.projectId ?? thread?.projectId;
       if (!projectId) return [];
