@@ -41,6 +41,11 @@ export interface RaiseDeps {
   resolveOwner: (threadId: string) => Promise<string | null>;
   /** A bot's conversation: its newest segment. */
   botConversation: (botId: string) => Promise<string | null>;
+  /**
+   * Whether a thread is one of the bot's conversation segments. An agent that the owned-project
+   * default bound to the bot is the bot's thread, but it is not the bot's conversation.
+   */
+  isConversation: (botId: string, threadId: string) => Promise<boolean>;
   taskPullRequests: (taskKey: string) => Promise<TaskPullRequest[]>;
   agentsRunning: () => Promise<boolean>;
   workStartedAt: (taskKey: string) => Promise<number | null>;
@@ -85,7 +90,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
 
   async function raise(threadId: string, input: z.infer<typeof raiseToolSchema>, now = Date.now()) {
     const botId = await deps.resolveOwner(threadId);
-    if (!botId) throw new Error("Only a bot's own conversation can mark tasks done or stuck; an agent reports to its bot instead.");
+    if (!botId || !await deps.isConversation(botId, threadId)) throw new Error("Only a bot's own conversation can mark tasks done or stuck; an agent reports to its bot instead.");
     const taskKey = normalizeTaskKey(input.taskKey);
     if (!taskKey) throw new Error("taskKey must be a BB Task key such as GRAIL-712.");
     if (input.action === "done") {
@@ -143,7 +148,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
       const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'stuck' AND cleared_at IS NULL LIMIT 1").get();
       if (!open) return;
       const botId = await deps.resolveOwner(ctx.thread.id);
-      if (!botId) return;
+      if (!botId || !await deps.isConversation(botId, ctx.thread.id)) return;
       const changed = db.prepare("UPDATE bot_raises SET cleared_at = ? WHERE bot_id = ? AND kind = 'stuck' AND cleared_at IS NULL AND raised_at <= ?").run(now, botId, now).changes;
       if (changed) deps.publish();
     } catch (error) {
@@ -156,7 +161,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   async function review(threadId: string, input: z.infer<typeof reviewToolSchema>, now = Date.now()) {
     const botId = await deps.resolveOwner(threadId);
     const chief = reviewer();
-    if (!botId || !chief || botId !== chief.id) throw new Error(`Only the ${REVIEW_BOT_NAME}'s own conversation reviews finished tasks.`);
+    if (!botId || !chief || botId !== chief.id || !await deps.isConversation(botId, threadId)) throw new Error(`Only the ${REVIEW_BOT_NAME}'s own conversation reviews finished tasks.`);
     if (input.action === "list") {
       const items = pendingReview();
       return { total: items.length, items: items.slice(0, 50).map((item) => reviewItem(item, botName)) };

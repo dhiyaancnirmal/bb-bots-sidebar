@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend } from "./backend-fixture";
+import { REVIEW_BATCH_CONTEXT } from "../lib/raises";
 
 vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof import("../lib/github-pr")>(), readGithubPullRequest: vi.fn(async () => null) }));
 
@@ -77,6 +78,25 @@ describe("who may raise", () => {
     setPr("merged");
     await expect(done("agent-712")).rejects.toThrow(/agent reports to its bot/);
     await expect(review(lead.id, { action: "list" })).rejects.toThrow(/Only the Chief of Staff/);
+  });
+});
+
+describe("an agent bound to its bot by the owned-project default", () => {
+  it("is the bot's thread but not its conversation: it cannot raise, and a user message there clears no red", async () => {
+    const { host, setPr, done, raise, message, dispatch, lead, chief, counts } = await setup();
+    const since = Date.now();
+    host.store.setState("segments_since", since);
+    // An agent started without --parent-thread in a project its bot owns: routing binds it to the bot.
+    host.threads.set("routed-agent", makeThreadResponse({ id: "routed-agent", projectId: "project", status: "idle", createdAt: since + 10 }));
+    host.store.bind("routed-agent", lead.id);
+    setPr("merged");
+    await expect(done("routed-agent")).rejects.toThrow(/agent reports to its bot/);
+    await message(lead.id, chief.id, "OPS-2: blocked on DNS");
+    await raise(lead.id, { action: "stuck", taskKey: "OPS-2", tried: "Two registrars", needed: "Registrar login" });
+    await dispatch("routed-agent");
+    expect((await counts())[lead.id]).toEqual([0, 1]);
+    // The bot's conversation still raises.
+    expect(await done(lead.id)).toMatchObject({ marked: "done" });
   });
 });
 
@@ -223,6 +243,8 @@ describe("clearing", () => {
     await raise(lead.id, { action: "stuck", taskKey: "OPS-2", tried: "Two registrars", needed: "Registrar login" });
     await dispatch(lead.id, { senderThreadId: chief.id, initiator: "agent" });
     await dispatch(lead.id, { originPluginId: "bots-sidebar" });
+    // A drained re-send carries no origin: the batch's own words still mark it as the plugin's.
+    await dispatch(lead.id, { originPluginId: null, input: { blocks: [{ type: "text", text: "**Review queue**", mentions: [] }, { type: "text", text: REVIEW_BATCH_CONTEXT, mentions: [], visibility: "agent-only" }], text: "**Review queue**" } });
     await dispatch(design.id);
     expect((await counts())[lead.id]).toEqual([0, 1]);
     await dispatch(lead.id);

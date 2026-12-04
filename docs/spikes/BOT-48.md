@@ -20,7 +20,7 @@ Evidence from a dev BB on Doji (bb-app 0.50.1, port 47481, own data dir, `spikes
 - "I'm back. Let's review the finished tasks, one at a time." The Chief listed the queue with `bot_review_queue` and showed DEMO-8 with its proof. "Accepted." recorded it. DEMO-7 was sent back with a note, and the note reached Lyra's conversation as a message from the Chief (`senderThreadId` set, so BB draws "Message from").
 - Database afterwards: `DEMO-8|done|accepted`, `DEMO-7|done|sent_back|The Android changelog is in scope after all. Please write it.`
 
-![The Chief's review, after the reviews and clearing: only questions remain in Needs you](BOT-48/chief-review-light.png)
+![The end of the Chief's review: DEMO-8 accepted, DEMO-7 sent back to Lyra](BOT-48/chief-review-light.png)
 
 ## Clearing
 

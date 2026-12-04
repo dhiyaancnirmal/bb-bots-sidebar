@@ -213,6 +213,7 @@ export default async function plugin(bb: BbPluginApi) {
       const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
       return mainConversationId(rows, store.segmentRule());
     },
+    isConversation: async (botId, threadId) => (await segments.forBot(botId)).some((segment) => segment.threadId === threadId),
     taskPullRequests: workerBoard.taskPullRequests,
     agentsRunning: workerBoard.agentsRunning,
     workStartedAt: workerBoard.workStartedAt,
