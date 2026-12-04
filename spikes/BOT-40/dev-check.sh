@@ -29,7 +29,7 @@ setup)
   git -C "$ROOT/repo" log --oneline -1
   mkdir -p "$ROOT/tmp"
   TMPDIR="$ROOT/tmp" setsid nohup bash -c "cd $ROOT/repo && nice -n 10 npm ci --no-audit --no-fund > $ROOT/npm.log 2>&1; echo EXIT=\$? >> $ROOT/npm.log" > /dev/null 2>&1 < /dev/null &
-  echo "npm ci started"
+  sleep 2; echo "npm ci started"
   ;;
 up)
   $DEV up
