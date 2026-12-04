@@ -1,5 +1,6 @@
 // BOT-63 break-ui: frames of the Archived section on a dev BB seeded with worst-case threads (spikes/BOT-63/seed-worst.sh).
-//   node break.cjs <base url> <out dir> <name> [--narrow] [--zoom2] [--light] [--all-pages] [--hover <title>] [--restore <title>]
+//   node break.cjs <base url> <out dir> <name> [--narrow] [--zoom2] [--light] [--full] [--all-pages] [--hover <title>] [--restore <title>]
+// --full frames the whole sidebar list instead of only the Archived section.
 // --narrow drags BB's sidebar resize handle to its minimum. --zoom2 is 200% browser zoom (half the CSS viewport at twice the DPR).
 const { chromium } = require(process.env.PLAYWRIGHT ?? "/home/dhiyaan/.npm-global/lib/node_modules/playwright");
 const [base, out, name, ...flags] = process.argv.slice(2);
@@ -60,7 +61,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         .map((el) => `${row.querySelector(".ob-archived-title")?.textContent?.slice(0, 30)} :: ${el.className || el.tagName}`);
     }));
     console.log("overflowing", overflow.length, overflow.slice(0, 8));
-    const section = page.locator(".ob-archived").first();
+    const section = has("--full") ? page.locator(".ob-list").first() : page.locator(".ob-archived").first();
     await section.scrollIntoViewIfNeeded();
     const shot = async (suffix) => {
       const box = await section.boundingBox();

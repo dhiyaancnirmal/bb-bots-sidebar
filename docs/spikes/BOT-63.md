@@ -28,12 +28,43 @@ BB's own thread list has no reusable archived view for a plugin sidebar, so the 
 - One click on Unarchive for "Cache warmup job" (worktree removed): the row showed "Restoring workspace…". The thread came back with a ready worktree and opened. "Add rate-limit headers", "Onboarding copy pass" and "Retry webhook deliveries" behaved the same.
 - Paging: with 74 archived threads the first page showed 50. "Show more" loaded the other 24.
 - Unarchiving inside the grace window ("Cache warmup job", archived and unarchived 30 s later): retirement is cancelled (`phase=active`, `retireAt=null`). After the original retire time the worktree was still `ready`, so no restore is needed or attempted.
-- A row BB can't rebuild (a removed personal workspace, a gone machine, or a restore that failed) shows **Continue in a new thread** instead of Unarchive; the reason is only in its tooltip. It starts a new thread in Personal, on the old thread's harness and model, whose first message is BB's handoff line `Continue from @thread:<old>`, opens it, and unarchives the old thread so it leaves the list.
+- A row BB can't rebuild (a removed personal workspace, a gone machine, or a restore that failed) shows **Continue in a new thread** instead of Unarchive; the reason is only in its tooltip. It starts a new thread in Personal, on the old thread's harness and model, whose first message is BB's handoff line `Continue from @thread:<old>`, and opens it. The old thread stays archived, so Chats shows only the new one, and its plugin metadata (`continuedIn`) names the new thread: pressing Continue again opens that thread instead of starting a second copy. On the dev instance, two presses on "Q" opened `thr_m59ujuwxys` both times, leaving one continuation and the old thread still archived. If the old thread was unarchived by a restore that failed in that same session, Continue archives it again.
 
   ![](BOT-63/archived-continue-dark.png)
 
 - No warning before restoring a worktree whose branch is gone. At teardown BB's git-worktree provider deletes the branch itself when it holds no unpushed work, and keeps it when it does, so a missing branch is the ordinary case. A one-line warning (tried in this PR) showed on every removed-worktree row on the dev instance, so it was taken out.
 - A real failed restore ("Icon sprite cleanup", its repo folder moved after the worktree was removed): the restore call resolved, the thread settled in `error`, and the reason came as a `system/error` event ("Path is not a git repository: …"). That row now switches to Continue in a new thread.
+
+## Worst-case data (break-ui)
+
+Run on the dev BB only. `spikes/BOT-63/seed-worst.sh` seeds the threads (synthetic) and `spikes/BOT-63/break.cjs` takes the frames. The section's data comes from BB's server, so the worst case enters as real archived threads, not a fixture toggle. The seeded threads have:
+
+- a long title (151 characters; BB accepts 300), a pasted URL with no spaces, one-letter titles (`x`, `Q`), Arabic, Chinese and Vietnamese titles, emoji with a skin tone and a ZWJ, and an untitled thread;
+- a long project name (`Northwind Industries Holdings · Customer Data Platform Migration (EMEA, phase 2)`; BB accepts 200) and an Arabic project name;
+- rows BB can't rebuild (personal workspaces), and 500 more archived threads for paging.
+
+Each was checked at the default sidebar (261 px), the narrowest (181 px, after dragging BB's resize handle), 200% zoom (BB's mobile shelf), and in dark and light.
+
+The "after" frame and the sidebar frame are from the build merged with main (Split View row and the #53 bot-row changes).
+
+| Before, narrowest sidebar | After |
+|---|---|
+| ![](BOT-63/break-before-narrow-dark.png) | ![](BOT-63/break-after-narrow-dark.png) |
+
+![](BOT-63/archived-merged-dark.png)
+
+What broke, and the fix:
+
+1. **Broken.** At the narrowest sidebar, "Continue in a new thread" ran past the sidebar's edge, clipping its label. The button now stays inside the row and wraps its label (`openbot.css`, `.ob-archived .obf-button.ob-archived-button`).
+2. **Broken.** An Arabic project name reordered the meta line around it ("2:41 · واجهة المتجر PM"). The project name is now isolated in `<bdi>`.
+3. **Broken.** A long project name truncated the archive time off the row. The project name now gives way, and the time always shows.
+4. **Ugly.** Titles cut to one line, about 13 characters at the default width and 9 at the narrowest, so "Investigate why the…" and "https://github.com/…" can't be told apart. Titles now get two lines, then truncate, breaking anywhere so a URL wraps. The full title stays in the `title` tooltip.
+5. **Fragile.** An archive from another year showed no year ("Mar 14"). The year is now added when the archive isn't from this year.
+6. **Fragile.** A row whose project isn't in the sidebar's project list said "Personal". It now shows only the time. BB deletes a project's threads with it, so this needed the jsdom fixture to reproduce.
+
+What held: zero archived threads ("No archived threads."), one-letter titles, emoji and ZWJ sequences, Vietnamese diacritics (no clipping under the two-line clamp), Chinese, Arabic titles (`dir="auto"`), the untitled thread (BB titles it from the reply), 500 more archived threads (515 in all: 11 pages of 50 with Show more, loaded in about 5 s, no row overflowing), a row mid-restore at the narrowest sidebar ("Restoring workspace…" with the spinner in place of the label), the Continue tooltip (one line, above the row), 200% zoom, and light mode.
+
+The deleted-branch confirmation is no longer part of this PR (see Part 1), so it wasn't tested.
 
 ## Part 2: threads BB cannot restore
 
