@@ -38,9 +38,18 @@ export function ArchivedSection({ onOpen }: { onOpen: (threadId: string) => void
   </section>;
 }
 
+/** The row's project, "Personal" for the personal project, or null when the sidebar doesn't know it. */
 function projectName(projects: readonly PluginSidebarProject[], id: string) {
   const project = projects.find((candidate) => candidate.id === id);
-  return !project || project.isPersonal ? "Personal" : project.name;
+  return !project ? null : project.isPersonal ? "Personal" : project.name;
+}
+
+/** When it was archived: the time today, else the date, with the year once it isn't this year's. */
+function archivedTime(timestamp: number, now = new Date()) {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  if (date.toDateString() === now.toDateString()) return sidebarTime(timestamp, now);
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
 
 function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
@@ -111,13 +120,18 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
         const busy = isBusy(run?.state);
         const title = thread.displayTitle;
         const reason = blocked.get(thread.id);
+        const project = projectName(sidebar.projects, thread.projectId);
         const line = run?.state === "failed" ? "Couldn’t unarchive. Try again." : busy ? STEP_TEXT[run!.state as BusyState] : null;
         return <li key={thread.id} className="ob-archived-item" aria-busy={busy || undefined}>
           <div className="ob-archived-copy">
             <span className="ob-archived-title" dir="auto" title={title}>{title}</span>
             {line
               ? <span className="ob-archived-meta" role={run?.state === "failed" ? "alert" : "status"} data-kind={run?.state}>{line}</span>
-              : <span className="ob-archived-meta">{projectName(sidebar.projects, thread.projectId)} · {sidebarTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived</span></span>}
+              : <span className="ob-archived-meta ob-archived-facts">
+                {/* The project yields to the time, and <bdi> keeps a right-to-left name from reordering it. */}
+                {project ? <><bdi className="ob-archived-project">{project}</bdi><span className="ob-archived-dot" aria-hidden="true">·</span><span className="ob-sr-only">, </span></> : null}
+                <span className="ob-archived-time">{archivedTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived</span></span>
+              </span>}
           </div>
           {reason ? <Tooltip>
             <TooltipTrigger asChild>

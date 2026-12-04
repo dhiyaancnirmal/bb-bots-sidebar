@@ -90,3 +90,12 @@ it("unarchives and restores a removed worktree whose branch BB already cleaned u
   expect(calls).toEqual(["unarchive", "restoreEnvironment"]);
   expect(slot.queryByRole("alert")).toBeNull();
 });
+
+it("a row whose project the sidebar doesn't list shows only when it was archived, with the year once it isn't this year's", async () => {
+  const lastYear = new Date(new Date().getFullYear() - 1, 2, 14, 9, 30).getTime();
+  const row = thread("thr_gone", lastYear, { title: "Migrate billing exports", projectId: "proj_deleted", isArchived: true, archivedAt: lastYear, host: { id: "host_home", name: "Studio" } });
+  const { slot } = mount(row, { workspaceProvisionType: "managed-worktree", status: "ready", lifecycle: { phase: "active" } });
+  const item = (await slot.findByRole("button", { name: "Unarchive Migrate billing exports" })).closest("li")!;
+  expect(item.textContent).not.toMatch(/Personal/);
+  expect(item.textContent).toContain(String(new Date(lastYear).getFullYear()));
+});
