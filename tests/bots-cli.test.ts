@@ -77,6 +77,10 @@ describe("bots CLI", () => {
     expect(host.queuedMessages.get(standIn.id)).toEqual([]);
     expect(host.spawnInputs.map((row) => row.threadId)).not.toContain(standIn.id);
     expect(host.store.owner(standIn.id)).toBeNull();
+    // An unarchived stand-in would take replies: the next send archives it again.
+    host.threads.set(standIn.id, { ...standIn, archivedAt: null });
+    expect((await run(["message",b.id,"Hello"])).exitCode).toBe(0);
+    expect(host.threads.get(standIn.id)?.archivedAt).not.toBeNull();
     // A deleted stand-in is replaced on the next send.
     host.threads.delete(standIn.id);
     expect((await run(["message",b.id,"Hello"])).exitCode).toBe(0);

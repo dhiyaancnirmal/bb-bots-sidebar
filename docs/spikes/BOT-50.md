@@ -40,9 +40,13 @@ On the dev instance (`thr_zi6mdiqkt8`): `pending (archived)`, no queued messages
   - DEMO-1 (cancelled) archived its worker `thr_z2ziaxc784`, then sent Cancelled to `thr_u94zbqncep` from it. In the frame, the BOT-39 label stays on the earlier Holding bubble and the new message is BB's own "Message from Agent" row. (This lead's Claude session was lost when the dev checkout was recreated, so it errors; the row is drawn before the turn.)
 - `bb bots message Fixer … --thread <a Fixer chat>` from a bare CLI: `initiator: "agent"`, `senderThreadId` the stand-in, and Fixer replied "received".
 
-![The real sweep: the earlier labelled bubble, then a Cancelled line from the archived worker](BOT-50/sweep-archived-worker.png)
+| | Frame |
+|---|---|
+| Sweep, live worker (Holding) | ![](BOT-50/sweep-live-worker.png) |
+| Sweep, archived worker (Cancelled), below an older labelled bubble | ![](BOT-50/sweep-archived-worker.png) |
+| Bare `bb bots message`, stand-in sender, real reply | ![](BOT-50/bare-cli-message.png) |
 
-One thing the run showed: the probe lead, a bare Haiku thread with no lead brief, declined to run `bb bots board`, because the message "came from a thread, not from you". The agent-only block now also says the sweep is the user's own tooling reporting on work the lead leads, so checking it is expected. It still says it is not user approval.
+One thing the run showed: the probe lead, a bare Haiku thread with no lead brief, declined to run `bb bots board`, because the message "came from a thread, not from you". The agent-only block now also says the sweep is the user's own tooling reporting on work the lead leads, so checking it is expected. It still says it is not user approval. Being named as sender gave the worker no turn and no queued message.
 
 ## Reproduce
 

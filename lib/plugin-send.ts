@@ -52,7 +52,11 @@ export function createStandInSender(bb: BbPluginApi, state: StandInState) {
     const saved = state.get();
     if (saved) {
       const thread = await bb.sdk.threads.get({ threadId: saved }).catch(() => null);
-      if (thread && !thread.deletedAt) return saved;
+      if (thread && !thread.deletedAt) {
+        // An earlier creation that failed after the spawn, or a stand-in someone unarchived, could take replies.
+        if (!thread.archivedAt) await bb.sdk.threads.archive({ threadId: saved });
+        return saved;
+      }
     }
     creating ??= create(near).finally(() => { creating = null; });
     return creating;

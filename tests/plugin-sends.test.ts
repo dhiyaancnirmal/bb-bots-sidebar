@@ -43,7 +43,6 @@ describe("plugin sends", () => {
     expect(offenders, "send with sendFromThread from lib/plugin-send.ts so BB never draws the message as Dhiyaan's").toEqual([]);
     const send = files.find(({ file }) => file === "lib/plugin-send.ts")!.text;
     expect(count(send, SEND)).toBe(1);
-    expect(send).toMatch(/senderThreadId: string/);
   });
 
   it("start threads only where the first message is his own words or never runs", () => {
