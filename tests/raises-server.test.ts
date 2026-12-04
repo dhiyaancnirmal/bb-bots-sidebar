@@ -37,8 +37,8 @@ async function setup() {
   rpc.set("bb--github-pr-status/pullRequests", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, prState === null ? { outcome: "absent" } : prState === "unknown" ? { outcome: "unavailable" } : { outcome: "available", pullRequest: {
     number: 1192, url: "https://github.com/o/r/pull/1192", state: prState, checks: { state: "passing" }, review: { state: "none" }, mergeability: { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
   } }])));
-  host.harness.inspection.sdk.stub("threads.list", async ({ threadIds, parentThreadId }: { threadIds?: string[]; parentThreadId?: string }) =>
-    [...host.threads.values()].filter((thread) => !thread.archivedAt && (!threadIds || threadIds.includes(thread.id)) && (!parentThreadId || thread.parentThreadId === parentThreadId)));
+  host.harness.inspection.sdk.stub("threads.list", async ({ threadIds, parentThreadId, archived = false }: { threadIds?: string[]; parentThreadId?: string; archived?: boolean }) =>
+    [...host.threads.values()].filter((thread) => !!thread.archivedAt === archived && (!threadIds || threadIds.includes(thread.id)) && (!parentThreadId || thread.parentThreadId === parentThreadId)));
   host.harness.inspection.sdk.stub("threads.output", async () => ({ output: "Pushed the fix." }));
   const sent: Sent[] = [];
   host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; mode: string; senderThreadId?: string; input: { text: string; visibility?: string }[] }) => {
@@ -134,6 +134,14 @@ describe("marking a task done", () => {
     const { items } = await review(chief.id, { action: "list" });
     await review(chief.id, { action: "review", itemId: items[0].id, outcome: "accepted" });
     await expect(done(lead.id)).rejects.toThrow(/accepted in review/);
+  });
+
+  it("still refuses an open pull request after its worker is archived", async () => {
+    const { host, lead, done } = await setup();
+    await expect(done(lead.id)).rejects.toThrow(/#1192 for this task is still open/);
+    const agent = host.threads.get("agent-712")!;
+    host.threads.set(agent.id, { ...agent, archivedAt: Date.now() });
+    await expect(done(lead.id)).rejects.toThrow(/#1192 for this task is still open/);
   });
 });
 
@@ -231,6 +239,7 @@ describe("the Chief's review queue", () => {
     // Reviewed items leave the bots' green counts.
     expect(await counts()).toEqual({});
   });
+
   it("keeps a sent-back item reviewable when the note cannot be delivered, so the note can be retried", async () => {
     const { host, setPr, done, lead, chief, review, counts } = await setup();
     setPr("merged");

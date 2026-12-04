@@ -177,11 +177,17 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     return tasks;
   }
 
-  async function liveThreads(ids: readonly string[]): Promise<Map<string, SdkThread>> {
+  /** The threads among ids that are not archived or deleted; with includeArchived, archived ones too. */
+  async function liveThreads(ids: readonly string[], { includeArchived = false } = {}): Promise<Map<string, SdkThread>> {
     const result = new Map<string, SdkThread>();
     for (const batch of chunks(ids, 200)) {
       for (const thread of await bb.sdk.threads.list({ threadIds: batch, archived: false, includeHidden: true, limit: 200 })) {
         if (thread.archivedAt === null && thread.deletedAt === null) result.set(thread.id, thread);
+      }
+    }
+    if (includeArchived) for (const batch of chunks(ids.filter((id) => !result.has(id)), 200)) {
+      for (const thread of await bb.sdk.threads.list({ threadIds: batch, archived: true, includeHidden: true, limit: 200 })) {
+        if (thread.deletedAt === null) result.set(thread.id, thread);
       }
     }
     return result;
@@ -271,7 +277,11 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   }
 
   /** Reads everything and decides every stage. Writes nothing. */
-  async function plan(now = Date.now(), { countTicks = true, taskKey }: { countTicks?: boolean; taskKey?: string } = {}): Promise<SweepPlan> {
+  /**
+   * withArchived keeps archived workers in the read: archiving a worker does not merge its pull request,
+   * so a bot's done check must still see it. Sweeps leave it off: archived workers leave the board.
+   */
+  async function plan(now = Date.now(), { countTicks = true, taskKey, withArchived = false }: { countTicks?: boolean; taskKey?: string; withArchived?: boolean } = {}): Promise<SweepPlan> {
     const stored = readRows();
     const previous = new Map(stored.map((row) => [`${row.taskId}:${row.threadId}`, row]));
     const tasks = (await openTasks(stored)).filter((task) => !taskKey || task.key === taskKey);
@@ -280,7 +290,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       const { taskThreads } = await rpc(TASKS_PLUGIN_ID, "listTaskThreads", { taskId: task.id }, taskThreadsOutput);
       for (const { threadId } of taskThreads) attached.push({ task, threadId });
     }
-    const threads = await liveThreads([...new Set(attached.map((row) => row.threadId))]);
+    const threads = await liveThreads([...new Set(attached.map((row) => row.threadId))], { includeArchived: withArchived });
     const projectIds = [...new Set(tasks.map((task) => task.projectId))];
     const labels = new Map<string, string>();
     if (projectIds.length) for (const batch of chunks(projectIds, 500)) {
@@ -297,7 +307,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     const repos = new Map<string, Promise<string | null>>();
     for (const { task, threadId } of attached) {
       const thread = threads.get(threadId);
-      if (!thread) continue; // Archived or deleted workers leave the board.
+      if (!thread) continue; // Archived (outside a done check) or deleted workers leave the board.
       const prior = previous.get(`${task.id}:${threadId}`) ?? null;
       // A closed row stays until its lead has heard about it.
       if (prior?.closedAt != null && prior.notifiedStage === prior.stage) continue;
@@ -459,7 +469,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     plan,
     stored: readRows,
     /** One task's pull requests as the board reads them now (a bot's `done` is refused while one is open). */
-    taskPullRequests: async (taskKey: string) => (await plan(Date.now(), { countTicks: false, taskKey })).rows
+    taskPullRequests: async (taskKey: string) => (await plan(Date.now(), { countTicks: false, taskKey, withArchived: true })).rows
       .filter((row) => row.prState !== null).map((row) => ({ number: row.prNumber, state: row.prState! })),
     /** Whether any agent the board tracks is running a turn or background work now (a question alone is not running). */
     agentsRunning: async () => {
