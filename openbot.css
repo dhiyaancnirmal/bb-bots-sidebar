@@ -499,7 +499,7 @@
 .ob-archived-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
 .ob-archived-title { overflow: hidden; color: var(--ob-text-secondary); font-size: var(--ob-text-md); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .ob-archived-meta { overflow: hidden; color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-.ob-archived-reason { color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-wrap: pretty; }
+.ob-archived-reason { color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-wrap: pretty; overflow-wrap: anywhere; }
 .ob-archived-reason[data-kind="failed"] { color: var(--ob-danger-text); }
 .ob-archived-item .ob-small-button { position: relative; }
 /* Busy: the spinner takes the label's place, so the button keeps its width and the row does not reflow. */

@@ -14,6 +14,7 @@ Yes. Archiving retires the environment; after the 5-minute grace window the git-
 | Unarchive | `threads.unarchive` |
 | Can BB rebuild it? | `threads.get` → `canRestoreEnvironment`; `environments.get` → `lifecycle.phase`, `workspaceProvisionType`, `hostLifecycle` |
 | Rebuild it | `threads.restoreEnvironment`. It returns in about 0.5 s with the thread still `starting`; the new worktree (new environment id, `<thread>-2` folder) is attached a moment later. |
+| Why a rebuild failed | `threads.events.list({ types: ["system/error"] })`. A provider failure does not reject `restoreEnvironment`: the call resolves, the thread settles in `error`, and the reason is a new `system/error` event (`data.detail`). |
 
 BB's own thread list has no reusable archived view for a plugin sidebar, so the section draws its own rows from that hook.
 
@@ -26,6 +27,8 @@ BB's own thread list has no reusable archived view for a plugin sidebar, so the 
 
 - One click on Unarchive for "Cache warmup job" (worktree removed): the row showed "Restoring workspace…". The thread came back with a ready worktree and opened. "Add rate-limit headers", "Onboarding copy pass" and "Retry webhook deliveries" behaved the same.
 - Paging: with 74 archived threads the first page showed 50. "Show more" loaded the other 24.
+- Unarchiving inside the grace window ("Cache warmup job", archived and unarchived 30 s later): retirement is cancelled (`phase=active`, `retireAt=null`). After the original retire time the worktree was still `ready`, so no restore is needed or attempted.
+- A real failed restore ("Icon sprite cleanup", with its project's repo folder moved away after the worktree was removed): the row reads "Its workspace could not be rebuilt: Path is not a git repository: <path>" and offers Open. That frame is not committed because it shows a real home path.
 - A personal-workspace thread ("Sprint planning notes"): it is unarchived, and the row says why its workspace can't come back. It offers Open.
 
   ![](BOT-63/archived-lost-dark.png)
