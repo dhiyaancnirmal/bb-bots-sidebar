@@ -61,8 +61,8 @@ describe("stage transitions", () => {
     expect(decide(at("ready", READY_TICKS), facts({ pr: { kind: "available", pr: pr({ state: "merged" }) } }))).toEqual({ stage: "done", ticks: 0, close: true });
     // A finished turn with an open PR is not Done.
     expect(decide(at("working"), facts({ thread: { busy: false } })).stage).toBe("watching");
-    // A task closed by hand without a merge leaves the board without archive or worktree effects.
-    expect(decide(at("watching", 2), facts({ taskStatus: "done", pr: { kind: "absent" } }))).toEqual({ stage: "done", ticks: 0, close: false });
+    // A task closed by hand is finished too: its worker closes even when no merged PR was read.
+    expect(decide(at("watching", 2), facts({ taskStatus: "done", pr: { kind: "absent" } }))).toEqual({ stage: "done", ticks: 0, close: true });
   });
 
   it("is Cancelled when the task is canceled, whatever else holds", () => {

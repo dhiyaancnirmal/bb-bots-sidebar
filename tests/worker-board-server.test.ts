@@ -121,12 +121,40 @@ describe("worker board sweep", () => {
     const sent: string[] = [];
     host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; input: { text: string; visibility?: string }[] }) => { if (args.threadId === "thr_lead0001") sent.push(args.input[0]!.text); return { ok: true, delivery: "queued" }; });
     await sweep();
-    expect(sent).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    expect(sent).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR).\nUnparented: w2 CONF-38 Media Viewer baseline."]);
     sent.length = 0;
     tasks[1]!.status = "canceled";
     await sweep();
     expect(archived).toContain("w2");
     expect(sent).toEqual(["**Worker board**\n\nCancelled: CONF-38 w2 (task canceled; worktree kept: commits not in the base branch)."]);
+  });
+
+  it("lists an unparented task worker to its lead once", async () => {
+    const { host, sent, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    const now = Date.now();
+    host.threads.set("w2", { ...host.threads.get("w2")!, updatedAt: now, latestAttentionAt: now });
+
+    await sweep();
+    expect(sent.map((message) => [message.threadId, message.text])).toEqual([["thr_lead0001", "**Worker board**\n\nUnparented: w2 CONF-38 Media Viewer baseline."]]);
+
+    sent.length = 0;
+    await sweep();
+    expect(sent).toEqual([]);
+  });
+
+  it("archives a done task's idle worker again when it is unarchived", async () => {
+    const { host, tasks, archived, sweep } = await setup();
+    await sweep();
+    tasks[1]!.status = "done";
+
+    await sweep();
+    expect(archived).toEqual(["w2"]);
+
+    host.threads.set("w2", { ...host.threads.get("w2")!, archivedAt: null });
+    archived.length = 0;
+    await sweep();
+    expect(archived).toEqual(["w2"]);
   });
 
   it("does nothing when the sweep is turned off", async () => {
@@ -162,7 +190,7 @@ describe("worker board sweep", () => {
     const { host, tasks, sent, archived, sweep, setPr } = await setup();
     host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
     await sweep();
-    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR).\nUnparented: w2 CONF-38 Media Viewer baseline."]);
     sent.length = 0;
     const w2 = host.threads.get("w2")!;
     host.threads.set("w2", { ...w2, updatedAt: Date.now() });

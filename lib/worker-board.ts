@@ -52,7 +52,7 @@ export interface StageRecord {
 
 export interface StageDecision extends StageRecord {
   reason: string;
-  /** Done through a merged PR, or Cancelled: archive the worker and consider its worktree. */
+  /** Done or Cancelled: archive the worker and consider its worktree. */
   close: boolean;
 }
 
@@ -117,8 +117,7 @@ export function decideStage(previous: StageRecord | null, facts: StageFacts, now
   const { thread, pr } = facts;
   if (facts.taskStatus === "canceled") return { stage: "cancelled", ticks: 0, reason: "task canceled", close: true };
   if (pr.kind === "available" && pr.pr.state === "merged") return { stage: "done", ticks: 0, reason: `#${pr.pr.number} merged`, close: true };
-  // Done means merged. A task closed without a merged PR leaves the board with no archive or worktree effects.
-  if (facts.taskStatus === "done") return { stage: "done", ticks: 0, reason: "task marked done without a merged PR", close: false };
+  if (facts.taskStatus === "done") return { stage: "done", ticks: 0, reason: "task marked done without a merged PR", close: true };
   if (thread.status === "error") return { stage: "blocked", ticks: 0, reason: "thread in error", close: false };
   if (thread.pendingInteraction) return { stage: "blocked", ticks: 0, reason: "waiting on an approval or question", close: false };
   if (!thread.busy) {
@@ -260,7 +259,7 @@ export interface StageChange {
 /** The order a lead message lists stages in. */
 export const LEAD_MESSAGE_ORDER: readonly Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
 
-export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = []): string {
+export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = [], unparented: readonly { threadId: string; taskKey: string; taskTitle: string }[] = []): string {
   const order = LEAD_MESSAGE_ORDER;
   const lines: string[] = [];
   for (const stage of order) {
@@ -273,6 +272,7 @@ export function formatLeadMessage(changes: readonly StageChange[], untracked: re
       return detail ? `${subject} (${printable(detail)})` : subject;
     }).join(", ")}.`);
   }
+  if (unparented.length) lines.push(`Unparented: ${unparented.map((worker) => `${worker.threadId} ${worker.taskKey} ${printable(worker.taskTitle)}`).join(", ")}.`);
   // Idle children of the lead attached to no task, listed once so the lead attaches or archives them.
   if (untracked.length) lines.push(`Untracked: ${untracked.map((child) => `${child.threadId} ${printable(child.title)}`).join(", ")}.`);
   return lines.join("\n");
