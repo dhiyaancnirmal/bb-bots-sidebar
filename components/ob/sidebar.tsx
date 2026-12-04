@@ -7,6 +7,7 @@ import {
   experimental_useSidebarThreads,
   useBbNavigate,
   useSdk,
+  useSettings,
 } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata } from "../../contract";
@@ -253,6 +254,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
   const data = useBotData();
+  const { values: pluginSettings } = useSettings();
   const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, loaded, error, warnings } = data;
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
@@ -373,7 +375,15 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     }
   };
   const newChatIn = (group: ViewGroup | null) => {
-    if (!group) { setChat({ where: "", projectId: activeProjectId ?? data.personalProjectId ?? undefined }); return; }
+    if (!group) {
+      const projectId = activeProjectId ?? data.personalProjectId ?? undefined;
+      const preference = typeof pluginSettings?.newChatMachine === "string" ? pluginSettings.newChatMachine.trim() : "";
+      const host = preference && projectId === data.personalProjectId
+        ? data.hosts.find((candidate) => candidate.connected && (candidate.id === preference || candidate.name === preference))
+        : undefined;
+      setChat({ where: "", projectId, ...(host ? { environment: { type: "host" as const, hostId: host.id, workspace: { type: "personal" as const } } } : {}) });
+      return;
+    }
     if (group.kind === "project") { setChat({ where: group.label, projectId: group.id ?? data.personalProjectId ?? undefined }); return; }
     // A machine: the personal project runs anywhere, so seed its host.
     setChat({ where: group.label, projectId: data.personalProjectId ?? undefined, environment: group.id ? { type: "host", hostId: group.id, workspace: { type: "personal" } } : undefined });

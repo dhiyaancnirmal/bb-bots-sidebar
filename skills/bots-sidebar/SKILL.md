@@ -25,6 +25,12 @@ operations.
   `thread.parentThreadId`. `bb bots subagents` reports obsolete inherited bot
   bindings. Inspect the children themselves with BB's thread commands.
 
+## New chats
+
+Set the `newChatMachine` plugin setting to a machine name or host ID to preselect
+that machine for projectless new chats. Empty uses BB's default machine. Chats
+opened for a project or machine group keep that group's own target.
+
 ## Worker board
 
 `bb bots board [--bot <bot-id>] [--json]` lists every worker attached to an

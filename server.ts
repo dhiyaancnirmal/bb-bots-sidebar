@@ -75,6 +75,9 @@ function registerPlushAssets(bb: BbPluginApi) {
 
 export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
+  bb.settings.define({
+    newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
+  });
   const store = createBotStore(bb);
   const segments = createConversationSegments(bb, {
     bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentRule: () => store.segmentRule(), resolveOwner: (threadId) => resolveOwner(threadId, false),
