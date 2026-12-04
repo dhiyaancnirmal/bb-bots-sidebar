@@ -2,17 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_useSidebarThreads, useSdk } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarProject, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { sidebarTime } from "../../lib/bot-view";
-import { cannotRebuild, continueInNewThread, unarchiveThread, type UnarchiveStep } from "../../lib/unarchive";
+import { cannotRebuild, continueInNewThread, RESTORE_FAILED, unarchiveThread, type ContinueSdk, type UnarchiveStep } from "../../lib/unarchive";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { ChevronDown } from "./icons";
 import "../../openbot-forms.css";
 
 /** A row's action in flight, or the one line left when nothing worked. The row stays after its thread leaves the list. */
-type Run = { thread: PluginSidebarThread; state: UnarchiveStep | "continuing" | "failed" | "lost" };
+type Run = { thread: PluginSidebarThread; state: UnarchiveStep | "continuing" | "failed" };
 type BusyState = UnarchiveStep | "continuing";
 
 const STEP_TEXT: Record<BusyState, string> = { unarchiving: "Unarchiving…", restoring: "Restoring workspace…", continuing: "Starting a new thread…" };
+/**
+ * Rows whose restore failed on this page, kept beside the list until they come back archived: a sidebar that
+ * remounts (or an SDK that couldn't re-archive) still offers the way forward.
+ */
+const failedRestores = new Map<string, { thread: PluginSidebarThread; reason: string }>();
+
 const isBusy = (state: Run["state"] | undefined): state is BusyState => state === "unarchiving" || state === "restoring" || state === "continuing";
 
 /**
@@ -20,8 +26,8 @@ const isBusy = (state: Run["state"] | undefined): state is BusyState => state ==
  * only once it is opened, newest archived first, a page at a time. Each row has one action. Unarchive
  * unarchives, rebuilds a removed workspace and opens the thread. A row whose workspace BB can't rebuild
  * offers Continue in a new thread instead, which starts a linked thread in Personal and opens it; the old
- * thread stays archived, and pressing it again opens that same thread. Nothing here archives a thread,
- * except putting back one whose restore this row just tried and failed, when it is continued.
+ * thread stays archived, and pressing it again opens that same thread. A restore that fails puts the thread
+ * back here with Continue and a second Unarchive. Nothing else here archives a thread.
  */
 export function ArchivedSection({ onOpen }: { onOpen: (threadId: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -59,6 +65,13 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   const sidebar = experimental_useSidebarThreads({ experimental_lifecycles: ["archived"] });
   const pages = sidebar.experimental_archived;
   const [runs, setRuns] = useState<ReadonlyMap<string, Run>>(() => new Map());
+  // Rows whose last restore failed, with why: from this page, and from the thread's metadata after a reload.
+  const [failed, setFailed] = useState<ReadonlyMap<string, string>>(() => new Map([...failedRestores].map(([id, entry]) => [id, entry.reason])));
+  const markFailed = useCallback((id: string, reason: string | null) => setFailed((current) => {
+    const next = new Map(current);
+    if (reason) next.set(id, reason); else next.delete(id);
+    return next;
+  }), []);
   const setRun = useCallback((id: string, run: Run | null) => setRuns((current) => {
     const next = new Map(current);
     if (run) next.set(id, run); else next.delete(id);
@@ -68,12 +81,12 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   const rows = useMemo(() => {
     const listed = sidebar.threads.filter((thread) => thread.isArchived && !thread.isHidden);
     const ids = new Set(listed.map((thread) => thread.id));
-    const left = [...runs.values()].filter((run) => !ids.has(run.thread.id)).map((run) => run.thread);
+    const left = [...runs.values(), ...failedRestores.values()].map((entry) => entry.thread)
+      .filter((thread) => !ids.has(thread.id) && (ids.add(thread.id), true));
     return [...listed, ...left].sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
-  }, [sidebar.threads, runs]);
+  }, [sidebar.threads, runs, failed]);
 
-  // Which rows BB can't rebuild. Only a personal workspace or a gone machine qualifies, so only those rows are
-  // looked up; a restore that fails after the click joins them too.
+  // Which rows BB can't rebuild. Only a personal workspace or a gone machine qualifies, so only those rows are looked up.
   const [blocked, setBlocked] = useState<ReadonlyMap<string, string>>(() => new Map());
   const block = useCallback((id: string, reason: string) => setBlocked((current) => new Map([...current, [id, reason]])), []);
   const looked = useRef(new Set<string>());
@@ -87,14 +100,27 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
     }
   }, [rows, sdk, block]);
 
+  // A restore that failed before a reload: the thread's metadata says so.
+  const read = useRef(new Set<string>());
+  useEffect(() => {
+    const ids = rows.map((thread) => thread.id).filter((id) => !read.current.has(id));
+    if (!ids.length) return;
+    ids.forEach((id) => read.current.add(id));
+    const threads = sdk.threads as unknown as ContinueSdk["threads"];
+    for (let at = 0; at < ids.length; at += 200) {
+      void (async () => {
+        const { threads: found } = await threads.experimental_listPluginMetadata({ threadIds: ids.slice(at, at + 200) });
+        for (const { threadId, metadata } of found) if (typeof metadata[RESTORE_FAILED] === "string") markFailed(threadId, metadata[RESTORE_FAILED]);
+      })().catch(() => { /* no metadata to go on: rows show their plain action */ });
+    }
+  }, [rows, sdk, markFailed]);
+
   const personal = useMemo(() => sidebar.projects.find((project) => project.isPersonal)?.id ?? null, [sidebar.projects]);
   const continueThread = async (thread: PluginSidebarThread) => {
     if (!personal) { setRun(thread.id, { thread, state: "failed" }); return; }
-    // This row unarchived it for a restore that failed: continuing puts it back, so Chats doesn't show it twice.
-    const rearchive = runs.get(thread.id)?.state === "lost";
     setRun(thread.id, { thread, state: "continuing" });
     try {
-      const next = await continueInNewThread(sdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null }, { rearchive });
+      const next = await continueInNewThread(sdk as unknown as ContinueSdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
       setRun(thread.id, null);
       onOpen(next);
     } catch {
@@ -105,7 +131,17 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
     setRun(thread.id, { thread, state: "unarchiving" });
     try {
       const result = await unarchiveThread(sdk, thread.id, (state) => setRun(thread.id, { thread, state }));
-      if (result.workspace === "lost") { block(thread.id, result.reason); setRun(thread.id, { thread, state: "lost" }); return; }
+      if (result.workspace === "lost") {
+        failedRestores.set(thread.id, { thread, reason: result.reason });
+        markFailed(thread.id, result.reason);
+        setRun(thread.id, null);
+        return;
+      }
+      if (failed.has(thread.id)) {
+        failedRestores.delete(thread.id);
+        markFailed(thread.id, null);
+        void sdk.threads.updatePluginMetadata({ threadId: thread.id, remove: [RESTORE_FAILED] }).catch(() => {});
+      }
       setRun(thread.id, null);
       onOpen(thread.id);
     } catch {
@@ -123,7 +159,13 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
         const run = runs.get(thread.id);
         const busy = isBusy(run?.state);
         const title = thread.displayTitle;
-        const reason = blocked.get(thread.id);
+        const reason = blocked.get(thread.id) ?? failed.get(thread.id);
+        // A restore that failed may work on a second try, unless BB can't rebuild this kind of workspace at all.
+        const retry = failed.has(thread.id) && !blocked.has(thread.id);
+        // After a failed restore the same action reads "Try again", beside Continue.
+        const unarchiveButton = <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={retry ? `Try again: unarchive ${title}` : `Unarchive ${title}`} onClick={() => void unarchive(thread)}>
+          <span className="ob-archived-label">{retry ? "Try again" : "Unarchive"}</span>{busy && run?.state !== "continuing" ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
+        </Button>;
         const project = projectName(sidebar.projects, thread.projectId);
         const line = run?.state === "failed" ? "Couldn’t unarchive. Try again." : busy ? STEP_TEXT[run!.state as BusyState] : null;
         return <li key={thread.id} className="ob-archived-item" aria-busy={busy || undefined}>
@@ -137,17 +179,17 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
                 <span className="ob-archived-time">{archivedTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived</span></span>
               </span>}
           </div>
-          {reason ? <Tooltip>
-            <TooltipTrigger asChild>
-              <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={`Continue ${title} in a new thread`} onClick={() => void continueThread(thread)}>
-                <span className="ob-archived-label">Continue in a new thread</span>{busy ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{reason}</TooltipContent>
-          </Tooltip>
-            : <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={`Unarchive ${title}`} onClick={() => void unarchive(thread)}>
-                <span className="ob-archived-label">Unarchive</span>{busy ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
-              </Button>}
+          {reason ? <span className="ob-archived-actions">
+            {retry ? unarchiveButton : null}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={`Continue ${title} in a new thread`} onClick={() => void continueThread(thread)}>
+                  <span className="ob-archived-label">Continue in a new thread</span>{run?.state === "continuing" ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{reason}</TooltipContent>
+            </Tooltip>
+          </span> : unarchiveButton}
         </li>;
       })}
     </ul>

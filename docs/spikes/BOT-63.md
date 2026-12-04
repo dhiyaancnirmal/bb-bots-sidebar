@@ -38,6 +38,11 @@ BB's own thread list has no reusable archived view for a plugin sidebar, so the 
   - The stored record is the same in both cases. It has no head SHA and no cleanup result (`teardown_message` is null), and once the workspace is removed its pull request field reads only "Environment is not ready".
   - Commands that show this on a dev BB: `bb thread show <id> --json` (`environment.branchName`, `lifecycle.teardown`, `pullRequest`), `bb environment show <env> --json`, and `sqlite3 bb.db "select branch_name, teardown_status, teardown_message, pending_log from environments where id='<env>'"`.
   - A one-line warning for every gone branch (tried earlier in this PR) showed on every removed-worktree row.
+- After a failed restore, the row offers **Try again** and **Continue in a new thread**, with no sentence. The thread goes back to Archived, and its plugin metadata (`restoreFailed`) brings both buttons back after a reload. On the dev BB, "Release checklist" was restored with its repo folder moved, and the page reloaded. Both buttons were there, and the thread was still archived.
+- Continue never makes a second thread for the same archived thread (BOT-67):
+  - The new thread is tagged at spawn with the thread it continues (`continues`).
+  - A press first looks for an existing continuation: one this page started, the old thread's `continuedIn`, or a Personal thread tagged with it. That covers a failed `continuedIn` write, after a reload too.
+  - Presses that find nothing share one spawn. On the dev BB, two presses opened `thr_ynywvvhrts` both times.
 - A real failed restore ("Icon sprite cleanup", its repo folder moved after the worktree was removed): the restore call resolved, the thread settled in `error`, and the reason came as a `system/error` event ("Path is not a git repository: …"). That row now switches to Continue in a new thread.
 
 ## Worst-case data (break-ui)

@@ -534,6 +534,9 @@
 .ob-archived-dot, .ob-archived-time { flex: none; }
 .ob-archived-meta[data-kind="failed"] { color: var(--ob-danger-text); }
 .ob-archived-button { position: relative; flex: none; margin-inline-start: auto; }
+/* After a failed restore: Unarchive again beside Continue, wrapping as one group. */
+.ob-archived-actions { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-inline-start: auto; }
+.ob-archived-actions .ob-archived-button { margin-inline-start: 0; }
 /* At the narrowest sidebar "Continue in a new thread" is wider than the row: it keeps BB's button and wraps its label instead of running off the edge. */
 .ob-archived .obf-button.ob-archived-button { max-width: 100%; height: auto; min-height: 32px; padding-block: 6px; white-space: normal; text-align: center; }
 /* Busy: the spinner takes the label's place, so the button keeps its width and the row does not reflow. */

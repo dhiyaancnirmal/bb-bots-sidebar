@@ -35,6 +35,8 @@ export interface UnarchiveSdk {
     get(args: { threadId: string }): Promise<Thread>;
     restoreEnvironment(args: { threadId: string }): Promise<unknown>;
     events: { list(args: { threadId: string; types: readonly ["system/error"]; order: "desc"; limit: string }): Promise<readonly ErrorEvent[]> };
+    archive(args: { threadId: string }): Promise<unknown>;
+    updatePluginMetadata(args: { threadId: string; set?: Record<string, string>; remove?: string[] }): Promise<unknown>;
   };
   environments: { get(args: { environmentId: string }): Promise<Environment> };
 }
@@ -42,16 +44,34 @@ export interface UnarchiveSdk {
 /** What `continueInNewThread` also needs. Plugin metadata is this plugin's own, per thread. */
 export interface ContinueSdk extends UnarchiveSdk {
   threads: UnarchiveSdk["threads"] & {
-    archive(args: { threadId: string }): Promise<unknown>;
     defaultExecutionOptions(args: { threadId: string }): Promise<{ model: string; reasoningLevel: string; permissionMode: string } | null>;
     spawn(args: ContinueSpawn): Promise<{ id: string }>;
     getPluginMetadata(args: { threadId: string }): Promise<Record<string, unknown>>;
-    updatePluginMetadata(args: { threadId: string; set: Record<string, string> }): Promise<unknown>;
+    list(args: { projectId: string; archived?: boolean; limit?: number }): Promise<readonly { id: string; createdAt?: number }[]>;
+    experimental_listPluginMetadata(args: { threadIds: readonly string[] }): Promise<{ threads: readonly { threadId: string; metadata: Record<string, unknown> }[] }>;
   };
 }
 
-/** The old thread's metadata key naming the thread that continues it. */
+/** This plugin's metadata keys: on the old thread, the thread continuing it and why its last restore failed; on the new one, the thread it continues. */
 const CONTINUED_IN = "continuedIn";
+const CONTINUES = "continues";
+export const RESTORE_FAILED = "restoreFailed";
+
+/** Runs an SDK call whose failure must not stop the flow (and an SDK that lacks the call). */
+async function quietly(call: () => Promise<unknown>) {
+  try { await call(); } catch { /* best effort */ }
+}
+
+/**
+ * Nothing worked: put the thread back in Archived, where its row offers Continue in a new thread (and Unarchive
+ * again), and record why, so the row still offers both after a reload. A thread left unarchived with no workspace
+ * would sit in Chats where it can't take a message, and the Archived list would no longer show it.
+ */
+async function shelve(sdk: UnarchiveSdk, threadId: string, reason: string): Promise<UnarchiveResult> {
+  await quietly(() => sdk.threads.archive({ threadId }));
+  await quietly(() => sdk.threads.updatePluginMetadata({ threadId, set: { [RESTORE_FAILED]: reason } }));
+  return { workspace: "lost", reason };
+}
 
 type ContinueSpawn = {
   projectId: string;
@@ -62,6 +82,7 @@ type ContinueSpawn = {
   reasoningLevel?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
   environment: { type: "project-default" } | { type: "host"; hostId: string; workspace: { type: "personal" } };
+  pluginMetadata?: Record<string, string>;
 };
 
 export type UnarchiveStep = "unarchiving" | "restoring";
@@ -69,7 +90,7 @@ export type UnarchiveStep = "unarchiving" | "restoring";
 export type UnarchiveResult =
   /** The workspace was still there, or BB rebuilt it: the thread is ready to open. */
   | { workspace: "kept" | "restored" }
-  /** The thread is unarchived, but it has no workspace and BB could not give it one. */
+  /** BB could not give it a workspace: the thread is back in Archived, recorded as failed. */
   | { workspace: "lost"; reason: string };
 
 function removed(environment: Environment) {
@@ -130,7 +151,7 @@ export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onSte
     onStep("restoring");
     const before = await latestError(sdk, threadId);
     try { await sdk.threads.restoreEnvironment({ threadId }); }
-    catch (error) { return { workspace: "lost", reason: `Its workspace could not be rebuilt: ${plain(error)}` }; }
+    catch (error) { return shelve(sdk, threadId, `Its workspace could not be rebuilt: ${plain(error)}`); }
     const after = await settled(sdk, threadId);
     // Still starting after a minute: BB is still working on it, and the open thread shows its progress.
     if (!after) return { workspace: "restored" };
@@ -138,11 +159,11 @@ export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onSte
     if (after.status !== "error" && rebuilt?.status === "ready") return { workspace: "restored" };
     const failure = await latestError(sdk, threadId);
     const why = failure && failure.seq !== before?.seq && failure.text ? failure.text : "BB did not say why. Open the thread to see its error.";
-    return { workspace: "lost", reason: `Its workspace could not be rebuilt: ${why}` };
+    return shelve(sdk, threadId, `Its workspace could not be rebuilt: ${why}`);
   }
   if (!thread.environmentId) return { workspace: "kept" };
   const environment = await sdk.environments.get({ environmentId: thread.environmentId });
-  return removed(environment) ? { workspace: "lost", reason: unrestorableReason(environment) } : { workspace: "kept" };
+  return removed(environment) ? shelve(sdk, threadId, unrestorableReason(environment)) : { workspace: "kept" };
 }
 
 /**
@@ -153,26 +174,62 @@ export function continuePrompt(threadId: string) {
   return `Continue from @thread:${threadId}\n\nThat thread's workspace was removed and BB can't rebuild it. Read that conversation first (bb thread log ${threadId}), then carry on from where it stopped.`;
 }
 
-/** The thread that already continues this one, if it still exists. */
-async function continuation(sdk: ContinueSdk, threadId: string) {
-  const metadata = await sdk.threads.getPluginMetadata({ threadId }).catch(() => null);
-  const next = metadata?.[CONTINUED_IN];
-  if (typeof next !== "string" || !next) return null;
-  return sdk.threads.get({ threadId: next }).then(() => next, () => null);
+/** Continuations this page started, by old thread, and spawns still in flight: two presses never spawn twice. */
+const started = new Map<string, string>();
+const spawning = new Map<string, Promise<string>>();
+
+async function exists(sdk: ContinueSdk, threadId: string | undefined) {
+  if (!threadId) return null;
+  return sdk.threads.get({ threadId }).then(() => threadId, () => null);
 }
 
+/**
+ * The thread that already continues this one, if it still exists: the one this page started, the one the old
+ * thread's metadata names, or else a Personal thread whose own metadata (written with it at spawn) names the old
+ * one. The last covers a continuation whose record on the old thread failed to write, after a reload too.
+ */
+async function continuation(sdk: ContinueSdk, threadId: string, projectId: string) {
+  const remembered = await exists(sdk, started.get(threadId));
+  if (remembered) return { id: remembered, recorded: false };
+  const metadata = await sdk.threads.getPluginMetadata({ threadId }).catch(() => null);
+  const named = metadata?.[CONTINUED_IN];
+  const recorded = await exists(sdk, typeof named === "string" ? named : undefined);
+  if (recorded) return { id: recorded, recorded: true };
+  try {
+    const candidates = (await Promise.all([false, true].map((archived) => sdk.threads.list({ projectId, archived, limit: 200 })))).flat();
+    const byAge = [...candidates].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)).map((thread) => thread.id);
+    for (let at = 0; at < byAge.length; at += 200) {
+      const { threads } = await sdk.threads.experimental_listPluginMetadata({ threadIds: byAge.slice(at, at + 200) });
+      const found = byAge.find((id) => threads.some((entry) => entry.threadId === id && entry.metadata[CONTINUES] === threadId));
+      if (found) return { id: found, recorded: false };
+    }
+  } catch { /* an SDK without these calls: the two records above are all there is */ }
+  return null;
+}
 /**
  * When BB can't give a thread a workspace back, nothing can: a thread with no workspace takes no message,
  * can't be forked, and no call gives it a new environment (docs/spikes/BOT-63.md). So start a new thread in
  * the Personal project (always, even for a project thread), on the old thread's harness and model, whose first
  * message links the old one. The old thread stays archived, so only the new one shows in Chats, and its
  * metadata names the new one: pressing Continue again opens that thread instead of starting a second copy.
- * `rearchive` puts back a thread this row unarchived for a restore that then failed.
  */
-export async function continueInNewThread(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }, options: { rearchive?: boolean } = {}) {
-  const existing = await continuation(sdk, threadId);
-  if (existing) return existing;
-  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null; archivedAt?: number | null };
+export async function continueInNewThread(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }) {
+  const existing = await continuation(sdk, threadId, personal.projectId);
+  if (existing) {
+    started.set(threadId, existing.id);
+    if (!existing.recorded) await quietly(() => sdk.threads.updatePluginMetadata({ threadId, set: { [CONTINUED_IN]: existing.id } }));
+    return existing.id;
+  }
+  // A press that found nothing while another's spawn is under way joins it (checked after the lookup, with no await between).
+  const inFlight = spawning.get(threadId);
+  if (inFlight) return inFlight;
+  const spawn = spawnContinuation(sdk, threadId, personal).finally(() => spawning.delete(threadId));
+  spawning.set(threadId, spawn);
+  return spawn;
+}
+
+async function spawnContinuation(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }) {
+  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null };
   const environment = old.environmentId ? await sdk.environments.get({ environmentId: old.environmentId }).catch(() => null) : null;
   const hostId = environment?.hostLifecycle === "active" ? environment.hostId : personal.hostId;
   const execution = await sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
@@ -184,8 +241,9 @@ export async function continueInNewThread(sdk: ContinueSdk, threadId: string, pe
     ...(old.providerId ? { providerId: old.providerId } : {}),
     ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, permissionMode: execution.permissionMode as ContinueSpawn["permissionMode"] } : {}),
     environment: hostId ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
+    pluginMetadata: { [CONTINUES]: threadId },
   });
-  await sdk.threads.updatePluginMetadata({ threadId, set: { [CONTINUED_IN]: created.id } }).catch(() => {});
-  if (options.rearchive && !old.archivedAt) await sdk.threads.archive({ threadId }).catch(() => {});
+  started.set(threadId, created.id);
+  await quietly(() => sdk.threads.updatePluginMetadata({ threadId, set: { [CONTINUED_IN]: created.id } }));
   return created.id;
 }
