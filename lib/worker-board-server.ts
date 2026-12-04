@@ -84,6 +84,8 @@ export interface WorkerBoardDeps {
   isBotConversation: (threadId: string) => Promise<boolean>;
   /** The hidden stand-in sender (lib/plugin-send.ts), for a message whose only worker is its own lead. */
   standInSender: (near: { projectId: string; environmentId: string | null }) => Promise<string>;
+  /** Tells open sidebars to read the bots again: a sweep tracked, closed or re-led an agent. */
+  publish?: () => void;
 }
 
 /**
@@ -406,13 +408,15 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     return "worktree clean and merged, safe to remove";
   }
 
+  const openLeads = (rows: readonly WorkerStageRow[]) => JSON.stringify(rows.filter((row) => row.closedAt === null).map((row) => [row.threadId, row.leadThreadId]).sort());
   let running: Promise<SweepResult> | null = null;
   function sweep(now = Date.now()): Promise<SweepResult> {
     running ??= (async () => {
       try {
         const planned = await plan(now);
         const result: SweepResult = { ...planned, archived: [], worktrees: [], sent: [], errors: [] };
-        const stored = new Map(readRows().map((row) => [`${row.taskId}:${row.threadId}`, row]));
+        const storedRows = readRows();
+        const stored = new Map(storedRows.map((row) => [`${row.taskId}:${row.threadId}`, row]));
         db.transaction(() => {
           for (const row of planned.rows) {
             const before = stored.get(`${row.taskId}:${row.threadId}`);
@@ -424,6 +428,9 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
             });
           }
         })();
+        // A bot's row counts the questions of the agents it leads, read from these rows: without a
+        // publish, a newly tracked agent's question would wait for some unrelated sidebar change.
+        if (openLeads(storedRows) !== openLeads(readRows())) deps.publish?.();
         for (const update of planned.taskUpdates) {
           try { await rpc(TASKS_PLUGIN_ID, "updateTask", { taskId: update.taskId, status: update.to, authorName: AUTHOR }, z.unknown()); }
           catch (error) { result.errors.push(`status ${update.taskKey}: ${errorText(error)}`); }

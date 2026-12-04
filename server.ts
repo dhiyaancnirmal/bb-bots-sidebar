@@ -193,6 +193,7 @@ export default async function plugin(bb: BbPluginApi) {
   const standInSender = createStandInSender(bb, store.standInSender);
   const workerBoard = createWorkerBoard(bb, {
     standInSender,
+    publish: () => publish(),
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
     botName: (botId) => store.get(botId)?.name ?? null,

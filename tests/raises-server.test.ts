@@ -291,3 +291,18 @@ describe("clearing", () => {
     expect((await counts())[lead.id]).toEqual([1, 0]);
   });
 });
+
+describe("the bot's row", () => {
+  it("is told to refresh when a sweep starts tracking an agent it leads, so its questions count without a sidebar change", async () => {
+    const { host, lead } = await setup();
+    const publish = vi.spyOn(host.bb.realtime, "publish");
+    await host.harness.behavior.runSchedule("worker-board");
+    expect(publish).not.toHaveBeenCalled();
+    host.threads.set("agent-713", makeThreadResponse({ id: "agent-713", projectId: "project", parentThreadId: lead.id, status: "idle", createdAt: Date.now() }));
+    host.pluginRpcHandlers.set("tasks/listTaskThreads", (input) => ({ taskThreads: (input as { taskId: string }).taskId === "t712" ? [{ threadId: "agent-712" }, { threadId: "agent-713" }] : [] }));
+    await host.harness.behavior.runSchedule("worker-board");
+    expect(publish).toHaveBeenCalled();
+    const { agentLeads } = await host.harness.behavior.callRpc("bots_list", null) as { agentLeads: { threadId: string; botId: string }[] };
+    expect(agentLeads).toContainEqual({ threadId: "agent-713", botId: lead.id });
+  });
+});
