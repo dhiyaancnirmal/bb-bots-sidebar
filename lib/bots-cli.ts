@@ -4,6 +4,8 @@ import type { BotStore } from "./bot-store";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
+import { formatBoard } from "./worker-board";
+import type { SweepRow } from "./worker-board-server";
 import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
 
@@ -12,6 +14,7 @@ bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [-
 bb bots directory [query] [--category <category>] [--limit 1-50] [--json]
 bb bots subagents [--json] [--unbind <thread-id>]
 bb bots segments [--json]
+bb bots board [--bot <bot-id>] [--json]
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
@@ -26,11 +29,11 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory" | "subagents" | "segments"; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board"; botId?: string; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board") throw new Error(`Unknown command: ${command}\n${USAGE}`);
   const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
@@ -41,11 +44,12 @@ function parse(argv: string[]): Options | null {
     if (seen.has(arg)) throw new Error(`Repeated option: ${arg}`);
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
-    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind"))) throw new Error(`Unknown option: ${arg}`);
+    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "board" && arg === "--bot"))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
     if (arg === "--thread") options.threadId = value;
     else if (arg === "--unbind") options.unbind = value;
+    else if (arg === "--bot") options.botId = value;
     else if (arg === "--category") options.category = value;
     else {
       if (!/^\d+$/.test(value)) throw new Error(`${arg} must be an integer`);
@@ -55,7 +59,7 @@ function parse(argv: string[]): Options | null {
       if (arg === "--limit") options.limit = number; else options.offset = number;
     }
   }
-  if ((command === "list" || command === "subagents" || command === "segments") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
+  if ((command === "list" || command === "subagents" || command === "segments" || command === "board") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
   if (command === "message" && options.positional.length !== 2) throw new Error(`Supply one bot and one quoted message\n${USAGE}`);
   if (command === "directory" && options.positional.length > 1) throw new Error(`Supply at most one directory query; quote queries containing spaces\n${USAGE}`);
   return options;
@@ -104,7 +108,7 @@ export function frameBotMessage(sender: Sender, message: string): string {
 
 // The default recipient is the bot's conversation: its newest segment.
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => []) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => []) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -112,6 +116,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       { name: "message", summary: "Message a bot's conversation, or reply in one of its threads; queues while busy", usage: "bb bots message <bot-id-or-exact-name> <message> [--thread <conversation-id>] [--json]" },
       { name: "directory", summary: "Search read-only public community bot listings from grok-bot.directory", usage: "bb bots directory [query] [--category <category>] [--limit 1-50] [--json]" },
       { name: "subagents", summary: "List bound child threads that may be bots' subagents bound only by old parent inheritance; --unbind removes one such binding", usage: "bb bots subagents [--json] [--unbind <thread-id>]" },
+      { name: "board", summary: "List every worker on an open BB Task with its stage, PR, thread and last commit, as the 30-minute sweep sees it now. Read-only", usage: "bb bots board [--bot <bot-id>] [--json]" },
       { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
     ],
     async run(argv, ctx) {
@@ -142,6 +147,15 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             `${bots.length} shown; ${all.length} total.`,
             'Message: bb bots message <bot-id> "Your message"',
          ].join("\n") };
+        }
+        if (options.command === "board") {
+          if (options.botId && !store.get(options.botId)) throw new Error("Bot not found. Use bb bots list for IDs.");
+          const rows = (await board()).filter((row) => !options.botId || row.ownerBotId === options.botId);
+          const value = rows.map(({ taskKey, taskTitle, owner, ownerBotId, stage, ticks, reason, prNumber, prUrl, threadId, leadThreadId, lastCommitAt }) => ({
+            task: taskKey, title: taskTitle, owner, ownerBotId, stage, ticks, reason, pr: prNumber, prUrl, thread: threadId, lead: leadThreadId,
+            lastCommitAt: lastCommitAt === null ? null : new Date(lastCommitAt).toISOString(),
+          }));
+          return { exitCode: 0, stdout: options.json ? JSON.stringify({ rows: value }) : formatBoard(rows) };
         }
         if (options.command === "subagents") {
           const { candidates, memberships } = await subagentCandidates(ctx);

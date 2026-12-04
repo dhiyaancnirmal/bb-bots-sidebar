@@ -16,6 +16,15 @@ describe("auto-complete", () => {
     expect(decideCompletion({ threads, records: new Map(), mainId: "main", now, settings }).complete).toEqual(["old"]);
   });
 
+  it("leaves workers on open BB Tasks to the worker board, but still completes workers with no task", () => {
+    const threads = [row("main", 1), row("worker", 48), row("parent", 48), row("task-child", 48, { parentThreadId: "parent" }), row("loose", 48)];
+    const decision = decideCompletion({ threads, records: new Map(), mainId: "main", now, settings, exempt: new Set(["worker", "task-child"]) });
+    // A parent never completes over an exempt child, so the worker stays visible under it.
+    expect(decision.complete).toEqual(["loose"]);
+    const done = records([["worker", now - 9 * DAY_MS]]);
+    expect(decideCompletion({ threads, records: done, mainId: "main", now, settings: { ...settings, autoComplete: false, autoArchive: true }, exempt: new Set(["worker"]) }).archive).toEqual([]);
+  });
+
   it("keeps pinned, working, and waiting conversations", () => {
     const threads = [row("main", 1), row("pinned", 48, { pinned: true }), row("busy", 48, { busy: true })];
     expect(decideCompletion({ threads, records: new Map(), mainId: "main", now, settings }).complete).toEqual([]);

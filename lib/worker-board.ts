@@ -1,0 +1,266 @@
+// The worker board: one stage per (BB Task, attached worker thread), moved by a
+// deterministic sweep every 30 minutes. Pure decisions live here; reads, writes and
+// sends live in worker-board-server.ts. No model calls anywhere.
+
+export const SWEEP_CRON = "*/30 * * * *";
+export const STALL_MS = 2 * 60 * 60 * 1000;
+/** Clean sweeps from Working to Ready: Watching 1/3, 2/3, 3/3, then Ready. */
+export const READY_TICKS = 4;
+
+export type Stage = "working" | "watching" | "ready" | "holding" | "blocked" | "done" | "cancelled";
+export type TaskStatus = "backlog" | "todo" | "in_progress" | "in_review" | "done" | "canceled";
+
+export interface PullRequestFacts {
+  number: number;
+  url: string | null;
+  state: "draft" | "open" | "merged" | "closed";
+  checks: "passing" | "failing" | "pending" | "no_checks" | "unknown";
+  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
+  mergeStateStatus: string | null;
+  review: "approved" | "changes_requested" | "review_required" | "review_requested" | "none";
+}
+
+/**
+ * Three-valued PR read. `unknown` (machine offline, read failed, or a PR named only in a
+ * title) holds the previous stage: it is never read as "no PR", so it never raises Stalled.
+ */
+export type PullRequestRead =
+  | { kind: "available"; pr: PullRequestFacts }
+  | { kind: "absent" }
+  | { kind: "unknown"; number: number | null };
+
+export interface StageFacts {
+  taskStatus: TaskStatus;
+  labels: readonly string[];
+  thread: {
+    status: string;
+    /** A turn in flight, queued input or live background work. */
+    busy: boolean;
+    pendingInteraction: boolean;
+    lastActivityAt: number;
+    /** The worker's last reply asks Dhiyaan for a decision or sign-off. */
+    askedSignOff: boolean;
+  };
+  pr: PullRequestRead;
+}
+
+export interface StageRecord {
+  stage: Stage;
+  /** Consecutive clean sweeps; Watching shows min(ticks, 3)/3 and READY_TICKS means Ready. */
+  ticks: number;
+}
+
+export interface StageDecision extends StageRecord {
+  reason: string;
+  /** Done through a merged PR, or Cancelled: archive the worker and consider its worktree. */
+  close: boolean;
+}
+
+const HOLD_LABELS = new Set(["ask", "his-call"]);
+const SIGN_OFF = /\b(sign[- ]?off|your call|your decision|need(?:s)? (?:your|dhiyaan'?s?) (?:go|approval|decision|input)|waiting (?:on|for) (?:you|dhiyaan)|ok(?:ay)? to (?:merge|ship|proceed)\?|should i (?:merge|ship|proceed)|approve (?:this|it)\?)/i;
+
+/** Whether a worker's final reply hands a decision to Dhiyaan. */
+export function asksForSignOff(text: string | null | undefined): boolean {
+  if (!text) return false;
+  // Only the closing paragraph: a report that quotes "sign-off" in its body is not a question.
+  const tail = text.trim().split(/\n\s*\n/).slice(-2).join("\n");
+  return SIGN_OFF.test(tail);
+}
+
+/** A PR named in a title or branch ("#1192", "bb/1192-..."), used only when BB finds none for the worktree. */
+export function prNumberFromText(...texts: (string | null | undefined)[]): number | null {
+  for (const text of texts) {
+    const match = text?.match(/#(\d{2,6})\b/) ?? text?.match(/^bb\/(\d{3,6})-/);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+type PrHealth = { kind: "clean" } | { kind: "pending" } | { kind: "dirty"; reason: string };
+export function prHealth(pr: PullRequestFacts): PrHealth {
+  if (pr.checks === "failing") return { kind: "dirty", reason: "checks failing" };
+  if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") return { kind: "dirty", reason: "merge conflicts" };
+  if (pr.review === "changes_requested") return { kind: "dirty", reason: "changes requested" };
+  if (pr.checks === "pending" || pr.checks === "unknown" || pr.mergeable === "UNKNOWN" || pr.mergeable === null) return { kind: "pending" };
+  // Drafts report mergeStateStatus DRAFT and BEHIND/BLOCKED/UNSTABLE need no worker action, so only
+  // checks, conflicts and requested changes decide cleanliness.
+  return { kind: "clean" };
+}
+
+const watching = (ticks: number, reason: string): StageDecision =>
+  ticks >= READY_TICKS ? { stage: "ready", ticks: READY_TICKS, reason, close: false } : { stage: "watching", ticks, reason, close: false };
+
+/**
+ * One sweep's stage for one worker. First match wins:
+ * canceled task, merged PR, task marked done, thread error, pending question, Holding (idle),
+ * turn running, then the PR ladder or, with no PR, Stalled after STALL_MS idle.
+ */
+export function decideStage(previous: StageRecord | null, facts: StageFacts, now: number): StageDecision {
+  const prior = previous ?? { stage: "working" as Stage, ticks: 0 };
+  const { thread, pr } = facts;
+  if (facts.taskStatus === "canceled") return { stage: "cancelled", ticks: 0, reason: "task canceled", close: true };
+  if (pr.kind === "available" && pr.pr.state === "merged") return { stage: "done", ticks: 0, reason: `#${pr.pr.number} merged`, close: true };
+  // Done means merged. A task closed without a merged PR leaves the board with no archive or worktree effects.
+  if (facts.taskStatus === "done") return { stage: "done", ticks: 0, reason: "task marked done without a merged PR", close: false };
+  if (thread.status === "error") return { stage: "blocked", ticks: 0, reason: "thread in error", close: false };
+  if (thread.pendingInteraction) return { stage: "blocked", ticks: 0, reason: "waiting on an approval or question", close: false };
+  if (!thread.busy) {
+    const label = facts.labels.find((name) => HOLD_LABELS.has(name));
+    if (label) return { stage: "holding", ticks: prior.ticks, reason: `task labelled ${label}`, close: false };
+    if (thread.askedSignOff) return { stage: "holding", ticks: prior.ticks, reason: "asked Dhiyaan for sign-off", close: false };
+  }
+  if (thread.busy) return { stage: "working", ticks: 0, reason: "turn running", close: false };
+  if (pr.kind === "unknown") {
+    const held = prior.stage === "watching" || prior.stage === "ready" ? watching(prior.ticks, "") : null;
+    const reason = pr.number ? `#${pr.number} state unknown` : "PR state unknown";
+    return held ? { ...held, reason } : { stage: "working", ticks: 0, reason, close: false };
+  }
+  if (pr.kind === "available" && pr.pr.state !== "closed") {
+    const health = prHealth(pr.pr);
+    if (health.kind === "dirty") return { stage: "working", ticks: 0, reason: health.reason, close: false };
+    // Waiting on CI is Watching, but a pending tick never counts toward the ladder.
+    if (health.kind === "pending") return watching(prior.stage === "watching" || prior.stage === "ready" ? prior.ticks : 0, "checks pending");
+    return watching(Math.min(prior.ticks + 1, READY_TICKS), "PR clean");
+  }
+  if (now - thread.lastActivityAt >= STALL_MS) {
+    const hours = Math.floor((now - thread.lastActivityAt) / (60 * 60 * 1000));
+    return { stage: "blocked", ticks: 0, reason: `stalled ${hours}h, no PR`, close: false };
+  }
+  return { stage: "working", ticks: 0, reason: "no PR yet", close: false };
+}
+
+export function stageLabel(record: StageRecord): string {
+  switch (record.stage) {
+    case "working": return "Working";
+    case "watching": return `Watching ${Math.min(Math.max(record.ticks, 1), 3)}/3`;
+    case "ready": return "Ready for review";
+    case "holding": return "Holding";
+    case "blocked": return "Blocked";
+    case "done": return "Done";
+    case "cancelled": return "Cancelled";
+  }
+}
+
+/** Stages that wake a lead. Working and Watching steps ride along with the next wake. */
+export function wakesLead(stage: Stage): boolean {
+  return stage === "ready" || stage === "blocked" || stage === "holding" || stage === "done" || stage === "cancelled";
+}
+
+/**
+ * The task status the workers imply, or null to keep the current one. Any Working or Watching
+ * worker means in_progress; else any Ready means in_review; Holding and Blocked keep the status;
+ * else merged work means done and cancelled work means canceled.
+ */
+export function taskStatusFor(stages: readonly Stage[], current: TaskStatus): TaskStatus | null {
+  let next: TaskStatus | null = null;
+  if (stages.some((stage) => stage === "working" || stage === "watching")) next = "in_progress";
+  else if (stages.includes("ready")) next = "in_review";
+  else if (stages.some((stage) => stage === "holding" || stage === "blocked")) next = null;
+  else if (stages.includes("done")) next = "done";
+  else if (stages.length && stages.every((stage) => stage === "cancelled")) next = "canceled";
+  // A task closed by hand stays closed: the sweep only reads it.
+  if (current === "done" || current === "canceled") return null;
+  return next !== null && next !== current ? next : null;
+}
+
+export interface WorktreeFacts {
+  /** Only BB's git-worktree environments are ever considered. */
+  isWorktree: boolean;
+  /** Another unarchived thread still runs in this environment. */
+  sharedWithLiveThread: boolean;
+  git:
+    | { kind: "available"; hasUncommittedChanges: boolean; hasCommittedUnmergedChanges: boolean; squashMergeCheckComplete: boolean }
+    | { kind: "unknown" };
+}
+
+export type WorktreeDecision = { remove: true } | { remove: false; reason: string };
+
+/**
+ * A worktree is removable only when nothing in it can be lost: a clean tree, and every commit
+ * already in the base branch (merged or squash-merged). Pushed but unmerged commits keep it,
+ * because the read cannot see the remote.
+ */
+export function worktreeDecision(facts: WorktreeFacts): WorktreeDecision {
+  if (!facts.isWorktree) return { remove: false, reason: "not a worktree" };
+  if (facts.sharedWithLiveThread) return { remove: false, reason: "another thread uses it" };
+  if (facts.git.kind !== "available") return { remove: false, reason: "git status unavailable" };
+  if (facts.git.hasUncommittedChanges) return { remove: false, reason: "uncommitted changes" };
+  if (facts.git.hasCommittedUnmergedChanges || !facts.git.squashMergeCheckComplete) return { remove: false, reason: "commits not in the base branch" };
+  return { remove: true };
+}
+
+export interface BoardRow {
+  taskKey: string;
+  taskTitle: string;
+  owner: string;
+  stage: Stage;
+  ticks: number;
+  reason: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  threadId: string;
+  leadThreadId: string | null;
+  lastCommitAt: number | null;
+}
+
+const printable = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+const utc = (at: number | null) => at === null ? "-" : new Date(at).toISOString().slice(0, 16).replace("T", " ") + "Z";
+
+export function formatBoard(rows: readonly BoardRow[]): string {
+  if (!rows.length) return "No workers on open tasks.";
+  const header = ["TASK", "OWNER", "STAGE", "PR", "THREAD", "LAST COMMIT (UTC)", "WHY"];
+  const body = rows.map((row) => [
+    row.taskKey, printable(row.owner), stageLabel(row), row.prNumber ? `#${row.prNumber}` : "-", row.threadId, utc(row.lastCommitAt), printable(row.reason),
+  ]);
+  const widths = header.map((title, index) => Math.max(title.length, ...body.map((cells) => cells[index]!.length)));
+  const line = (cells: string[]) => cells.map((cell, index) => index === cells.length - 1 ? cell : cell.padEnd(widths[index]!)).join("  ").trimEnd();
+  return [line(header), ...body.map(line)].join("\n");
+}
+
+export interface StageChange {
+  taskKey: string;
+  threadId: string;
+  prNumber: number | null;
+  stage: Stage;
+  ticks: number;
+  reason: string;
+  /** Extra note, for example why a worktree was kept. */
+  note?: string;
+}
+
+/**
+ * The batched lead message: one line per stage, in a fixed order, listing every change.
+ * "Ready for review: GRAIL-712 #1192. Blocked: CONF-38 thr_x4y2i73uwg (stalled 2h, no PR)".
+ */
+export function formatLeadMessage(changes: readonly StageChange[]): string {
+  const order: Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
+  const lines: string[] = [];
+  for (const stage of order) {
+    const items = changes.filter((change) => change.stage === stage);
+    if (!items.length) continue;
+    const label = stage === "watching" ? "Watching" : stageLabel({ stage, ticks: 0 });
+    lines.push(`${label}: ${items.map((change) => {
+      const subject = `${change.taskKey} ${change.prNumber ? `#${change.prNumber}` : change.threadId}`;
+      const detail = [stage === "watching" ? stageLabel(change).slice("Watching ".length) : null, change.reason, change.note].filter(Boolean).join("; ");
+      return detail ? `${subject} (${printable(detail)})` : subject;
+    }).join(", ")}.`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Who hears about which rows this sweep: a lead is woken only when one of its rows reached a
+ * waking stage it has not been told about, and then every unreported change rides along.
+ */
+export function planLeadMessages<T extends StageChange & { leadThreadId: string | null; notifiedStage: string | null; notifiedTicks: number }>(rows: readonly T[]): Map<string, T[]> {
+  const unreported = (row: T) => row.notifiedStage !== row.stage || (row.stage === "watching" && row.notifiedTicks !== row.ticks);
+  const byLead = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!row.leadThreadId || !unreported(row)) continue;
+    const list = byLead.get(row.leadThreadId) ?? [];
+    list.push(row);
+    byLead.set(row.leadThreadId, list);
+  }
+  for (const [lead, list] of byLead) if (!list.some((row) => wakesLead(row.stage) && row.notifiedStage !== row.stage)) byLead.delete(lead);
+  return byLead;
+}

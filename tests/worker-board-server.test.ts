@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { backend, PERSONAL_ID } from "./backend-fixture";
+
+const HOUR = 60 * 60 * 1000;
+const instances: Awaited<ReturnType<typeof backend>>[] = [];
+afterEach(async () => { await Promise.all(instances.splice(0).map((host) => host.harness.lifecycle.dispose())); });
+
+type Task = { id: string; projectId: string; key: string; title: string; status: string; labelIds: string[] };
+
+async function setup() {
+  const host = await backend(); instances.push(host);
+  const now = Date.now();
+  const tasks: Task[] = [
+    { id: "task-712", projectId: "tp", key: "GRAIL-712", title: "Gifting", status: "in_progress", labelIds: [] },
+    { id: "task-38", projectId: "tp", key: "CONF-38", title: "Media Viewer baseline", status: "in_progress", labelIds: [] },
+  ];
+  const attached: Record<string, string[]> = { "task-712": ["w1"], "task-38": ["w2"] };
+  host.threads.set("lead", makeThreadResponse({ id: "lead", projectId: PERSONAL_ID, createdAt: now, updatedAt: now, latestAttentionAt: now }));
+  host.threads.set("w1", Object.assign(makeThreadResponse({ id: "w1", projectId: "project", parentThreadId: "lead", environmentId: "env-1", status: "idle", createdAt: now, updatedAt: now, latestAttentionAt: now }), { environmentProviderId: "git-worktree" }));
+  host.threads.set("w2", Object.assign(makeThreadResponse({ id: "w2", projectId: "project", environmentId: "env-2", status: "idle", createdAt: now - 5 * HOUR, updatedAt: now - 3 * HOUR, latestAttentionAt: now - 3 * HOUR }), { environmentProviderId: "git-worktree" }));
+  let pr: Record<string, unknown> = { number: 1192, title: "Gifting", state: "open", url: "https://github.com/o/r/pull/1192", checks: { state: "passing" }, review: { state: "none" }, mergeability: { state: "mergeable", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" }, attention: "ready_to_merge" };
+  const statusUpdates: { taskId: string; status: string }[] = [];
+  const rpc = host.pluginRpcHandlers;
+  rpc.set("tasks/listAllTasks", () => ({ tasks: tasks.filter((task) => !["done", "canceled"].includes(task.status)) }));
+  rpc.set("tasks/getTask", (input) => ({ task: tasks.find((task) => task.id === (input as { taskId: string }).taskId) ?? null }));
+  rpc.set("tasks/listTaskThreads", (input) => ({ taskThreads: (attached[(input as { taskId: string }).taskId] ?? []).map((threadId) => ({ threadId })) }));
+  rpc.set("tasks/labelsByProject", () => ({ tp: [] }));
+  rpc.set("tasks/updateTask", (input) => {
+    const { taskId, status } = input as { taskId: string; status: string };
+    statusUpdates.push({ taskId, status }); tasks.find((task) => task.id === taskId)!.status = status; return {};
+  });
+  rpc.set("bb--github-pr-status/pullRequests", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, key === "env-1" ? { outcome: "available", pullRequest: pr } : { outcome: "absent" }])));
+  rpc.set("bb--git/status", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "available", workspace: {
+    workingTree: { hasUncommittedChanges: false },
+    mergeBase: { hasCommittedUnmergedChanges: key === "env-2", squashMergeCheckComplete: true, commits: [{ authoredAt: "2026-12-03T17:00:00Z" }] },
+  } }])));
+  const sent: { threadId: string; mode: string; text: string }[] = [];
+  host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; mode: string; input: { text: string; visibility?: string }[] }) => {
+    sent.push({ threadId: args.threadId, mode: args.mode, text: args.input.filter((part) => part.visibility !== "agent-only").map((part) => part.text).join("\n") });
+    return { ok: true, delivery: "queued" };
+  });
+  host.harness.inspection.sdk.stub("threads.output", async () => ({ output: "Pushed the fix; CI is running." }));
+  host.harness.inspection.sdk.stub("threads.promptHistory", async ({ threadId }: { threadId: string }) => threadId === "w2"
+    ? [{ id: "p1", createdAt: now - 5 * HOUR, input: [{ type: "text", text: "## Additional instructions\n\nReport to thr_lead0001.", mentions: [] }] }]
+    : []);
+  const archived: string[] = [];
+  host.harness.inspection.sdk.stub("threads.archive", async ({ threadId }: { threadId: string }) => {
+    archived.push(threadId); const row = host.threads.get(threadId)!; host.threads.set(threadId, { ...row, archivedAt: Date.now() }); return row;
+  });
+  const deleted: string[] = [];
+  host.harness.inspection.sdk.stub("environments.delete", async ({ environmentId }: { environmentId: string }) => { deleted.push(environmentId); return { ok: true }; });
+  // The fixture's list ignores environmentId; the worktree check asks who else uses the environment.
+  host.harness.inspection.sdk.stub("threads.list", async ({ environmentId, threadIds }: { environmentId?: string; threadIds?: string[] }) =>
+    [...host.threads.values()].filter((thread) => !thread.archivedAt && (!environmentId || thread.environmentId === environmentId) && (!threadIds || threadIds.includes(thread.id))));
+  const sweep = () => host.harness.behavior.runSchedule("worker-board");
+  const board = async () => JSON.parse((await host.harness.behavior.runCli(["board", "--json"])).stdout) as { rows: { task: string; stage: string; ticks: number; reason: string; pr: number | null; lead: string | null; lastCommitAt: string | null }[] };
+  return { host, tasks, sent, archived, deleted, statusUpdates, sweep, board, setPr: (next: Record<string, unknown>) => { pr = { ...pr, ...next }; } };
+}
+
+describe("worker board sweep", () => {
+  it("wakes each lead once per sweep, only for changes that need it, and closes merged work", async () => {
+    const { sent, archived, deleted, statusUpdates, sweep, setPr, board } = await setup();
+
+    // w1's lead is its parent; w2's comes from "Report to" in its dispatch. That lead thread is gone,
+    // so its Blocked row waits, and Watching steps alone wake nobody.
+    await sweep();
+    expect((await board()).rows.find((row) => row.task === "CONF-38")).toMatchObject({ stage: "blocked", lead: "thr_lead0001", reason: "stalled 3h, no PR", lastCommitAt: "2026-12-03T17:00:00.000Z" });
+    await sweep();
+    await sweep();
+    expect(sent).toEqual([]);
+    expect(statusUpdates).toEqual([]);
+
+    await sweep();
+    // Ready wakes the lead once, in queue mode; the Watching steps it never heard ride along as one line.
+    expect(sent.map((message) => [message.threadId, message.mode])).toEqual([["lead", "queue-if-active"]]);
+    expect(sent[0]!.text).toBe("**Worker board**\n\nReady for review: GRAIL-712 #1192 (PR clean).");
+    expect(statusUpdates).toEqual([{ taskId: "task-712", status: "in_review" }]);
+
+    sent.length = 0;
+    setPr({ state: "merged" });
+    await sweep();
+    expect(archived).toEqual(["w1"]);
+    expect(deleted).toEqual([]);
+    expect(statusUpdates.at(-1)).toEqual({ taskId: "task-712", status: "done" });
+    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nDone: GRAIL-712 #1192 (#1192 merged; worktree clean and merged, safe to remove)."]);
+
+    // Closed and reported: the row leaves the board and later sweeps stay quiet.
+    sent.length = 0;
+    await sweep();
+    expect(sent).toEqual([]);
+    expect((await board()).rows.map((row) => row.task)).toEqual(["CONF-38"]);
+  });
+
+  it("drops back to Working on a failing check and climbs again from 1/3", async () => {
+    const { sweep, setPr, board } = await setup();
+    await sweep(); await sweep();
+    expect((await board()).rows[0]).toMatchObject({ task: "GRAIL-712", stage: "watching", ticks: 3 });
+    setPr({ checks: { state: "failing" } });
+    await sweep();
+    expect((await board()).rows[0]).toMatchObject({ stage: "working", reason: "checks failing" });
+    setPr({ checks: { state: "passing" } });
+    expect((await board()).rows[0]).toMatchObject({ stage: "watching", ticks: 1 });
+  });
+
+  it("closes a canceled task's worker and keeps a worktree with unmerged commits", async () => {
+    const { host, tasks, archived, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    const sent: string[] = [];
+    host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; input: { text: string; visibility?: string }[] }) => { if (args.threadId === "thr_lead0001") sent.push(args.input[0]!.text); return { ok: true, delivery: "queued" }; });
+    await sweep();
+    expect(sent).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    sent.length = 0;
+    tasks[1]!.status = "canceled";
+    await sweep();
+    expect(archived).toContain("w2");
+    expect(sent).toEqual(["**Worker board**\n\nCancelled: CONF-38 w2 (task canceled; worktree kept: commits not in the base branch)."]);
+  });
+
+  it("does nothing when the sweep is turned off", async () => {
+    const { host, sent, sweep } = await setup();
+    await host.harness.behavior.setSettings({ workerBoardSweep: false });
+    await sweep();
+    expect(sent).toEqual([]);
+  });
+});

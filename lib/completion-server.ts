@@ -58,7 +58,7 @@ export function mainConversationId<T extends CompletionThread & { createdAt: num
   return conversationSegments(threads, (id) => ids.has(id) ? "bot" : null, "bot", rule).at(-1)?.id ?? null;
 }
 
-export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () => void, liveWorkflowOwners: () => Promise<ReadonlySet<string>> = async () => new Set()) {
+export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () => void, liveWorkflowOwners: () => Promise<ReadonlySet<string>> = async () => new Set(), boardThreads: () => ReadonlySet<string> = () => new Set()) {
   const db = bb.storage.database();
   // thread_completion is created by the bot store's append-only migrations.
   const settingsHandle = bb.settings.define({
@@ -116,6 +116,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
         const current = records();
         const completed: string[] = [];
         const archived: string[] = [];
+        const exempt = boardThreads();
         for (const [botId, list] of byBot) {
           const bot = store.get(botId);
           if (!bot) continue;
@@ -123,7 +124,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
           const view = list.map((thread) => { const row = toCompletionThread(thread); return workflowOwners.has(row.id) ? { ...row, busy: true } : row; });
           const rule = store.segmentRule();
           const mainId = mainConversationId(view, rule);
-          const decision = decideCompletion({ threads: view, records: current, mainId, now, settings });
+          const decision = decideCompletion({ threads: view, records: current, mainId, now, settings, exempt });
           completed.push(...decision.complete);
           // Earlier segments are the conversation's history: never archive them, so retention never deletes it.
           const ids = new Set(view.map((thread) => thread.id));
