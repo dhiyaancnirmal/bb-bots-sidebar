@@ -46,7 +46,7 @@ On the dev instance (`thr_zi6mdiqkt8`): `pending (archived)`, no queued messages
 | Sweep, archived worker (Cancelled), below an older labelled bubble | ![](BOT-50/sweep-archived-worker.png) |
 | Bare `bb bots message`, stand-in sender, real reply | ![](BOT-50/bare-cli-message.png) |
 
-One thing the run showed: the probe lead, a bare Haiku thread with no lead brief, declined to run `bb bots board`, because the message "came from a thread, not from you". The agent-only block now also says the sweep is the user's own tooling reporting on work the lead leads, so checking it is expected. It still says it is not user approval. Being named as sender gave the worker no turn and no queued message.
+One thing the run showed: the probe lead, a bare Haiku thread with no lead brief, declined to run `bb bots board`, because the message "came from a thread, not from you". The agent-only block now also says the sweep is the user's own tooling reporting on work the lead leads, so checking it is expected. It still says it is not user approval. Being named as sender gave the worker no turn and no queued message. At the 11:00 sweep, with the final build and a fresh lead (`thr_7p29rjgwt6`), the lead got Holding from its live worker, ran `bb bots board` straight away and did not reply to the worker. On the dev box the command could not reach BB, the same as for BOT-39's lead.
 
 ## Reproduce
 
