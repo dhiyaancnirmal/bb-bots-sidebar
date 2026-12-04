@@ -161,6 +161,20 @@ describe("marking a task stuck", () => {
     expect((await counts())[lead.id]).toEqual([0, 1]);
   });
 
+  it("refuses a pre-work escalation before the first board sweep for a task", async () => {
+    const { host, lead, chief, message, raise } = await setup();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now - HOUR);
+    const receipt = await message(lead.id, chief.id, "GRAIL-713: can we scope the receipt feature?");
+    clock.mockRestore();
+    expect(receipt.exitCode).toBe(0);
+    host.threads.set("agent-713", makeThreadResponse({ id: "agent-713", projectId: "project", parentThreadId: lead.id, status: "idle", createdAt: now - 60000 }));
+    host.pluginRpcHandlers.set("tasks/listAllTasks", () => ({ tasks: [{ id: "t713", projectId: "tp", key: "GRAIL-713", title: "Receipt feature", status: "in_progress", labelIds: [] }] }));
+    host.pluginRpcHandlers.set("tasks/listTaskThreads", () => ({ taskThreads: [{ threadId: "agent-713" }] }));
+    const outcome = await raise(lead.id, { action: "stuck", taskKey: "GRAIL-713", tried: "Two receipt implementations", needed: "Decide which template to use" }).catch((error: Error) => error.message);
+    expect(outcome).toEqual(expect.stringMatching(/ask Chief of Staff about GRAIL-713 first/));
+  });
+
   it("lets the Chief mark stuck without asking anyone", async () => {
     const { raise, chief } = await setup();
     expect(await raise(chief.id, { action: "stuck", taskKey: "OPS-1", tried: "Asked every lead", needed: "A decision on the budget" })).toMatchObject({ marked: "stuck" });

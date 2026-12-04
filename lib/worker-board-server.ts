@@ -484,9 +484,13 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       const threads = await liveThreads(ids);
       return [...threads.values()].some((thread) => sdkThreadBusy({ ...thread, hasPendingInteraction: false }));
     },
-    /** When the work on a task began: its earliest tracked agent's creation, or null when the board never saw one. */
+    /**
+     * When the work on a task began: its earliest agent's creation, tracked or attached since the last
+     * sweep (a worker the board has not swept yet still started the work), or null when it has none.
+     */
     workStartedAt: async (taskKey: string) => {
-      const ids = [...new Set(readRows().filter((row) => row.taskKey === taskKey).map((row) => row.threadId))];
+      const attached = (await plan(Date.now(), { countTicks: false, taskKey, withArchived: true })).rows.filter((row) => row.taskKey === taskKey);
+      const ids = [...new Set([...readRows().filter((row) => row.taskKey === taskKey), ...attached].map((row) => row.threadId))];
       const created = await Promise.all(ids.map((threadId) => bb.sdk.threads.get({ threadId }).then((thread) => thread.createdAt, () => null)));
       const times = created.filter((at): at is number => typeof at === "number");
       return times.length ? Math.min(...times) : null;
