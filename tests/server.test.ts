@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
+import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
+import { memoryEntry } from "../lib/memory/notes";
 import { avatar, backend, hash, PERSONAL_ID, request, project } from "./backend-fixture";
 
 const instances: Awaited<ReturnType<typeof backend>>[] = [];
@@ -10,6 +12,7 @@ async function setup(projects = [project()]) { const host = await backend(projec
 afterEach(async () => { await Promise.all(instances.splice(0).map((host) => host.harness.lifecycle.dispose())); });
 const editable = (bot: BotMetadata) => ({ botId: bot.id, name: bot.name, role: bot.role, avatar: bot.avatar, sectionId: bot.sectionId, linkedProjectIds: bot.linkedProjectIds, soul: bot.soul, expectedUpdatedAt: bot.updatedAt, expectedStateHashes: bot.stateHashes });
 const asJSON = (value: unknown) => JSON.parse(value as string);
+const memoryFile = (host: Awaited<ReturnType<typeof backend>>, botId: string) => readFile(join(host.stateDirectory(botId), "MEMORY.md"), "utf8");
 
 function legacyRecord() {
   return { id: "bot_legacy", name: "Legacy bot", role: "Research", avatar, hostId: "host-project", homePath: "/legacy/bot-home", homeProjectId: "old-home", linkedProjectIds: ["project"], mainThreadId: "old-main", hiddenUntilActivity: false, hiddenAt: null, sectionId: null, order: 0, soul: "Cached identity", agents: "Cached rules", memory: "Cached memory", settings: { cached: true }, stateHashes: { "SOUL.md": hash("Cached identity"), "AGENTS.md": hash("Cached rules"), "MEMORY.md": hash("Cached memory"), "settings.json": hash('{"cached":true}') }, updatedAt: 1, legacyProjectId: "project" };
@@ -124,7 +127,7 @@ describe("private bot identities", () => {
     expect(host.initialConfigurations[0]?.instructions).not.toContain("You are Nova.");
     expect(host.initialConfigurations[1]?.instructions).toContain("You are Nova.");
     expect(host.initialConfigurations[0]?.instructions).not.toContain(host.stateDirectory(first.id));
-    expect(host.initialConfigurations[0]?.tools).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+    expect(host.initialConfigurations[0]?.tools).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "memory_update", "memory_read", "memory_log", "memory_search"]);
     const bindings = (await host.harness.behavior.callRpc("bots_list", null) as { threadBindings: unknown[] }).threadBindings;
     expect(bindings).toEqual(expect.arrayContaining([{ threadId: a.threadId, botId: first.id }, { threadId: b.threadId, botId: second.id }]));
     const submitted = host.harness.inspection.sdk.callsTo("threads.spawn")[0]![0] as { input: unknown[]; environment: unknown; executionInputSources: unknown };
@@ -253,9 +256,11 @@ describe("private state data", () => {
     const before = asJSON(await host.harness.behavior.callAgentTool("bot_read_state", { target: "memory" }, ctx));
     expect(before.state.sha256).toBe(hash("")); expect(before.state).not.toHaveProperty("path");
     const result = asJSON(await host.harness.behavior.callAgentTool("bot_update_state", { target: "memory", action: "append", fact: "Prefer focused changes." }, ctx));
-    expect(result.state.sha256).toBe(hash("- Prefer focused changes.\n"));
+    const entry = `${memoryEntry("Prefer focused changes.", { source: `thread ${created.threadId}` })}\n`;
+    expect(result.state.sha256).toBe(hash(entry));
+    expect(result.state.facts).toEqual(["Prefer focused changes."]);
     expect(result.state).not.toHaveProperty("path");
-    expect(await readFile(join(host.stateDirectory(bot.id), "MEMORY.md"), "utf8")).toBe("- Prefer focused changes.\n");
+    expect(await memoryFile(host, bot.id)).toBe(entry);
     expect(host.harness.inspection.sdk.callsTo("files.write")).toEqual([]);
     expect(host.harness.inspection.sdk.callsTo("hosts.directory")).toEqual([]);
     const identity = asJSON(await host.harness.behavior.callAgentTool("bot_read_state", { target: "identity" }, ctx));
@@ -267,7 +272,7 @@ describe("private state data", () => {
     const before = await host.harness.behavior.callRpc("state_read", { botId: bot.id, file: "MEMORY.md" }) as { sha256: string };
     await host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: "New state", expectedSha256: before.sha256 });
     await expect(host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: "Stale state", expectedSha256: before.sha256 })).rejects.toThrow(/changed/);
-    expect(host.store.require(bot.id).memory).toBe("New state");
+    expect(await memoryFile(host, bot.id)).toBe("New state");
   });
 
   it("saves identity atomically and rejects incorrect hashes before changing any fields", async () => {
@@ -365,12 +370,13 @@ describe("private state data", () => {
     const identity = asJSON(await host.harness.behavior.callAgentTool("bot_read_state", { target: "identity" }, ctx));
     const result = asJSON(await host.harness.behavior.callAgentTool("bot_update_state", { target: "identity", action: "set", expectedRevision: identity.revision, name: "Native" }, ctx));
     expect(result.state.name).toBe("Native");
-    expect(host.store.require(bot.id)).toMatchObject({ name: "Native", memory: "- Keep me.\n", settings: { keep: true } });
+    expect(host.store.require(bot.id)).toMatchObject({ name: "Native", settings: { keep: true } });
+    expect(await memoryFile(host, bot.id)).toBe("- Keep me.\n");
   });
 
   it("rejects oversized or invalid memory/settings without changing existing files", async () => {
     const host = await setup(); const bot = await host.create();
-    const oversizedMemory = "x".repeat(16385);
+    const oversizedMemory = "x".repeat(MEMORY_MAX_CHARS + 1);
     const oversizedSettings = { note: "x".repeat(16384) };
     await expect(host.harness.behavior.callRpc("bot_create", {
       name: "Too big", role: "", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: [], soul: "", memory: oversizedMemory,
@@ -417,21 +423,24 @@ describe("v2 state import", () => {
     await host.harness.behavior.callRpc("state_update", { botId: old.id, file: "MEMORY.md", content: "New private state", expectedSha256: bot.stateHashes["MEMORY.md"] });
     host.offline.delete(old.hostId); host.put(old.hostId, `${old.homePath}/MEMORY.md`, "Old remote state");
     await host.harness.behavior.callRpc("bot_prepare", { botId: old.id });
-    expect(host.store.require(old.id).memory).toBe("New private state");
+    expect(await memoryFile(host, old.id)).toBe("New private state");
   });
 });
 
-it("injects fixed guidance, SOUL and all compliant memory, without archived bot AGENTS", async () => {
+it("injects fixed guidance, SOUL and MEMORY.md from its file, without archived bot AGENTS", async () => {
   const host = await setup(); const bot = await host.create();
-  host.store.save({ ...bot, name: "N".repeat(120), role: "R".repeat(80), soul: "Unique soul " + "s".repeat(8180), agents: "Archived instructions must not run", memory: "m".repeat(3000) });
+  host.store.save({ ...bot, name: "N".repeat(120), role: "R".repeat(80), soul: "Unique soul " + "s".repeat(8180), agents: "Archived instructions must not run", memory: "Frozen row memory" });
+  const memory = "- " + "m".repeat(MEMORY_MAX_CHARS - 3) + "\n";
+  const read = await host.harness.behavior.callRpc("state_read", { botId: bot.id, file: "MEMORY.md" }) as { sha256: string };
+  await host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: memory, expectedSha256: read.sha256 });
   host.store.bind("configured", bot.id);
   const configuration = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "configured" } }));
   expect(configuration.instructions).toContain("Unique soul");
-  expect(configuration.instructions).not.toContain("m".repeat(3000));
-  expect(configuration.instructions!.length).toBeLessThanOrEqual(8192);
-  expect(configuration.instructions).toContain("[Truncated: use bot_read_state for complete state.]");
+  expect(configuration.instructions).toContain(memory);
+  expect(configuration.instructions).not.toContain("Frozen row memory");
+  expect(configuration.instructions!.length).toBeLessThanOrEqual(32_768);
   const guidance = host.harness.inspection.registrations.agentTools.find(tool => tool.name === "bot_read_state")!.instructions!;
-  expect(guidance).toContain('"action":"overwrite"');
+  expect(guidance).toContain("memory_update");
   expect(configuration.instructions).not.toContain("Archived instructions must not run");
   expect(configuration.instructions).not.toContain("## Bot operating instructions");
   expect(guidance).toContain("Current workspace/project AGENTS.md still applies");
@@ -440,12 +449,15 @@ it("injects fixed guidance, SOUL and all compliant memory, without archived bot 
   expect(host.store.require(bot.id)).toEqual(before);
 });
 
-it("rejects memory above 3000 through editor and raw-state RPCs without partial writes", async () => {
+it("rejects memory over what loads through editor and raw-state RPCs without partial writes", async () => {
   const host = await setup(); const bot = await host.create();
-  await expect(host.harness.behavior.callRpc("bot_create", { name: "Too long", role: "", avatar, hostId: "host-home", sectionId: null, soul: "", linkedProjectIds: [], memory: "x".repeat(3001) })).rejects.toThrow();
-  await expect(host.harness.behavior.callRpc("bot_update", { ...editable(bot), name: "Must not save", memory: "x".repeat(3001) })).rejects.toThrow();
-  await expect(host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: "x".repeat(3001), expectedSha256: hash("") })).rejects.toThrow();
-  expect(host.store.require(bot.id)).toEqual(bot);
+  const row = host.store.require(bot.id);
+  const tooLong = "x".repeat(MEMORY_MAX_CHARS + 1);
+  await expect(host.harness.behavior.callRpc("bot_create", { name: "Too long", role: "", avatar, hostId: "host-home", sectionId: null, soul: "", linkedProjectIds: [], memory: tooLong })).rejects.toThrow();
+  await expect(host.harness.behavior.callRpc("bot_update", { ...editable(bot), name: "Must not save", memory: tooLong })).rejects.toThrow();
+  await expect(host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: tooLong, expectedSha256: hash("") })).rejects.toThrow();
+  expect(host.store.require(bot.id)).toEqual(row);
+  expect(await memoryFile(host, bot.id)).toBe("");
   expect(host.store.list()).toHaveLength(1);
 });
 

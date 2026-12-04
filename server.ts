@@ -7,7 +7,7 @@ import type { z } from "zod";
 import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation, type HarnessSelection } from "./contract";
 import { createBotStore, EMPTY_HASHES, nextTimestamp } from "./lib/bot-store";
 import { applyState, BotStateConflictError, createPrivateBotState, stateContent } from "./lib/private-state";
-import { memoryFacts, mutateStateDocument } from "./lib/state-actions";
+import { memoryFacts, mutateSettings } from "./lib/state-actions";
 import { createLegacyImporter } from "./lib/migrate-bots";
 import { browseProjectDirectory, createWorkProject } from "./lib/project-creation";
 import { registerBotsCli } from "./lib/bots-cli";
@@ -490,7 +490,7 @@ export default async function plugin(bb: BbPluginApi) {
           return { ...documentView(store.require(botId), "memory", written), changed: true };
         }
         if (change.action === "append") {
-          if (memoryFacts(current.content).includes(change.fact) || current.content.split("\n").some((line) => line.endsWith(` · ${change.fact}`))) return { ...documentView(store.require(botId), "memory", current), changed: false };
+          if (memoryFacts(current.content).includes(change.fact)) return { ...documentView(store.require(botId), "memory", current), changed: false };
           state.memory.update(botId, { action: "append", text: change.fact }, { ...who, ...(threadId ? { source: `thread ${threadId}` } : {}) });
         } else if (!state.memory.forget(botId, change.fact, who).changed) return { ...documentView(store.require(botId), "memory", current), changed: false };
         publish();
@@ -500,7 +500,7 @@ export default async function plugin(bb: BbPluginApi) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const bot = store.require(botId);
         const current = await state.read(bot, file);
-        const content = mutateStateDocument(current.content, change);
+        const content = mutateSettings(current.content, change);
         if (content === current.content) return { ...documentView(bot, change.target, current), changed: false };
         try {
           const written = await state.update(botId, file, content, current.sha256);

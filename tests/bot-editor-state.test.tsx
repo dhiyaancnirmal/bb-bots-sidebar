@@ -8,6 +8,7 @@ import { renderSlot } from "./sidebar-host";
 import type { z } from "zod";
 import { rpcContract, type BotMetadata } from "../contract";
 import { bot, personalProjectId, thread } from "./fixtures";
+import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
 import { selectOption } from "./select-helper";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -267,17 +268,17 @@ it("removes bot AGENTS controls and retains an oversized memory draft without pa
   file(dialog, "SOUL.md");
   expect(within(dialog).queryByText("AGENTS.md")).toBeNull();
   const memory = file(dialog, "MEMORY.md");
-  fireEvent.change(memory, { target: { value: "x".repeat(3001) } });
-  expect(memory.value).toHaveLength(3001);
-  expect(within(dialog).getByText("3001/3000")).toBeTruthy();
+  fireEvent.change(memory, { target: { value: "x".repeat(MEMORY_MAX_CHARS + 1) } });
+  expect(memory.value).toHaveLength(MEMORY_MAX_CHARS + 1);
+  expect(within(dialog).getByText(`${MEMORY_MAX_CHARS + 1}/${MEMORY_MAX_CHARS}`)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
-  expect((await within(dialog).findByRole("alert")).textContent).toContain("3000 characters");
+  expect((await within(dialog).findByRole("alert")).textContent).toContain(`${MEMORY_MAX_CHARS.toLocaleString("en-US")} characters`);
   expect(slot.inspection.rpcCalls.some(call => call.method === "bot_update")).toBe(false);
-  expect(file(dialog, "MEMORY.md").value).toHaveLength(3001);
-  fireEvent.change(file(dialog, "MEMORY.md"), { target: { value: "x".repeat(3000) } });
+  expect(file(dialog, "MEMORY.md").value).toHaveLength(MEMORY_MAX_CHARS + 1);
+  fireEvent.change(file(dialog, "MEMORY.md"), { target: { value: "x".repeat(MEMORY_MAX_CHARS) } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
   await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
-  expect(slot.inspection.rpcCalls.find(call => call.method === "bot_update")?.input).toMatchObject({ memory: "x".repeat(3000) });
+  expect(slot.inspection.rpcCalls.find(call => call.method === "bot_update")?.input).toMatchObject({ memory: "x".repeat(MEMORY_MAX_CHARS) });
   expect(slot.inspection.rpcCalls.find(call => call.method === "bot_update")?.input).not.toHaveProperty("agents");
 });
 

@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { backend, hash, PERSONAL_ID, project, request } from "./backend-fixture";
-import { memoryFacts, mutateStateDocument } from "../lib/state-actions";
-import { DYNAMIC_MAX_CHARS, memoryPromptBudget } from "../lib/bot-instructions";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { memoryFacts } from "../lib/state-actions";
 import { applyState, stateContent } from "../lib/private-state";
+import { MEMORY_LIMIT_ERROR, MEMORY_MAX_CHARS } from "../lib/memory-limit";
 import type { BotStore } from "../lib/bot-store";
 import type { BotStateFile } from "../contract";
 
@@ -27,6 +29,7 @@ function concurrentState(store: BotStore, id: string, file: BotStateFile, conten
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { racing.update = null; await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
+const memoryFile = (host: Awaited<ReturnType<typeof backend>>, botId: string) => readFileSync(join(host.stateDirectory(botId), "MEMORY.md"), "utf8");
 async function scope() {
   const host = await backend([project(), project("other")]); hosts.push(host);
   const bot = await host.create();
@@ -40,7 +43,7 @@ async function scope() {
 it("exposes object-root native schemas with target/action required", async () => {
   const { host } = await scope();
   const tools = host.harness.inspection.registrations.agentTools;
-  expect(tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+  expect(tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "memory_update", "memory_read", "memory_log", "memory_search"]);
   for (const tool of tools) expect((tool.inputSchema as { type: string }).type).toBe("object");
   expect((tools[2]!.inputSchema as { required: string[] }).required).toEqual(expect.arrayContaining(["target", "action"]));
   expect((tools[1]!.inputSchema as { properties: object }).properties).not.toHaveProperty("file");
@@ -50,10 +53,10 @@ it("always exposes bot_read_skill in agent configuration, including an all-skill
   const { host, bot, threadId } = await scope();
   const context = makePluginAgentConfigurationContext({ thread: { id: threadId }, project: { id: "project" } });
   const withoutSkills = await host.harness.behavior.resolveAgentConfiguration(context);
-  expect(withoutSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+  expect(withoutSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "memory_update", "memory_read", "memory_log", "memory_search"]);
   host.store.mutate(bot.id, (current) => ({ ...current, skillIds: ["user:review"] }));
   const withSkills = await host.harness.behavior.resolveAgentConfiguration(context);
-  expect(withSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state"]);
+  expect(withSkills.tools.map((tool) => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "memory_update", "memory_read", "memory_log", "memory_search"]);
 });
 
 
@@ -79,26 +82,9 @@ it("appends, deduplicates, and forgets exact memory facts", async () => {
   expect((await update({ target: "memory", action: "forget", fact: "Missing fact." })).changed).toBe(false);
 });
 
-it("preserves freeform notes and original line endings when forgetting facts", () => {
-  const text = "# Memory\r\n\r\nA freeform note.\r\n- One fact.\r\n- One fact. More detail.\r\n";
-  const next = mutateStateDocument(text, { target: "memory", action: "forget", fact: "One fact." });
-  expect(next).toBe("# Memory\r\n\r\nA freeform note.\r\n- One fact. More detail.\r\n");
-  expect(memoryFacts(next)).toEqual(["One fact. More detail."]);
-});
-
-it("retries semantic memory edits against newer bytes without losing unrelated facts", async () => {
-  const { host, bot, update } = await scope(); let raced = false;
-  racing.update = (store, id, file) => { if (!raced && file === "MEMORY.md") { raced = true; concurrentState(store, id, file, "- Concurrent fact.\n"); } };
-  const result = await update({ target: "memory", action: "append", fact: "My fact." });
-  expect(result.state.facts).toEqual(["Concurrent fact.", "My fact."]);
-  expect(host.store.require(bot.id).memory).toBe("- Concurrent fact.\n- My fact.\n");
-});
-
-it("bounds retries when an external writer keeps changing state", async () => {
-  const { host, update } = await scope(); let writes = 0;
-  racing.update = (store, id, file) => { if (file === "MEMORY.md") concurrentState(store, id, file, `- Concurrent ${++writes}.\n`); };
-  await expect(update({ target: "memory", action: "append", fact: "My fact." })).rejects.toThrow(/changed/);
-  expect(writes).toBe(3);
+it("lists hand-written bullets as written and dated entries by their text, leaving struck ones out", () => {
+  const text = "# Memory\r\n\r\nA freeform note.\r\n- One fact.\r\n- 2026-12-01 · from thread t · Dated fact · until 2026-12-31\r\n- 2026-11-01 · ~~Old fact~~ · superseded 2026-12-01\r\n";
+  expect(memoryFacts(text)).toEqual(["One fact.", "Dated fact"]);
 });
 
 it("sets/unsets only selected settings and preserves concurrent keys", async () => {
@@ -161,21 +147,24 @@ it("limits mutations to the current bot and rejects invalid target/action shapes
     { target: "memory", action: "append", fact: "x", botId: other.id },
   ]) await expect(update(change)).rejects.toThrow();
   await update({ target: "memory", action: "append", fact: "Only Atlas knows this." });
-  expect(host.store.require(bot.id).memory).toContain("Only Atlas knows this.");
-  expect(host.store.require(other.id).memory).toBe("");
+  expect(memoryFile(host, bot.id)).toContain("Only Atlas knows this.");
+  expect(memoryFile(host, other.id)).toBe("");
 });
 
-it("allows exactly 3000 memory characters and rejects overflow with compaction instructions", async () => {
+it("overwrites up to what loads and refuses more, while append makes room by archiving the oldest dated entries", async () => {
   const { bot, host, read, update } = await scope();
-  const first = await update({ target: "memory", action: "overwrite", content: "x".repeat(2995), expectedSha256: (await read("memory")).state.sha256 });
-  expect(first.state.characters).toBe(2995);
-  const full = await update({ target: "memory", action: "append", fact: "a" }); // newline + '- a\n'
-  expect(full.state).toMatchObject({ characters: 3000, maxCharacters: 3000 });
-  const before = host.store.require(bot.id);
-  await expect(update({ target: "memory", action: "append", fact: "b" })).rejects.toThrow(/3000.*bot_read_state.*overwrite.*expectedSha256/);
-  expect(host.store.require(bot.id)).toEqual(before);
-  await expect(update({ target: "memory", action: "overwrite", content: "x".repeat(3001), expectedSha256: full.state.sha256 })).rejects.toThrow(/3000.*bot_read_state.*overwrite/);
-  expect(host.store.require(bot.id)).toEqual(before);
+  const entry = (day: number) => `- 2026-11-${String(day).padStart(2, "0")} · ${"x".repeat(MEMORY_MAX_CHARS / 10 - 17)}`;
+  const full = Array.from({ length: 10 }, (_, index) => entry(index + 1)).join("\n") + "\n";
+  expect(full.length).toBeLessThanOrEqual(MEMORY_MAX_CHARS);
+  const first = await update({ target: "memory", action: "overwrite", content: full, expectedSha256: (await read("memory")).state.sha256 });
+  expect(first.state).toMatchObject({ characters: full.length, maxCharacters: MEMORY_MAX_CHARS });
+  await expect(update({ target: "memory", action: "overwrite", content: "x".repeat(MEMORY_MAX_CHARS + 1), expectedSha256: first.state.sha256 })).rejects.toThrow(MEMORY_LIMIT_ERROR);
+  expect(memoryFile(host, bot.id)).toBe(full);
+  const appended = await update({ target: "memory", action: "append", fact: "The newest fact." });
+  expect(appended.state.characters).toBeLessThanOrEqual(MEMORY_MAX_CHARS);
+  expect(appended.state.facts.at(-1)).toBe("The newest fact.");
+  expect(memoryFile(host, bot.id)).not.toContain(entry(1));
+  expect(readFileSync(join(host.stateDirectory(bot.id), "memory", "archive.md"), "utf8")).toMatch(/^- 2026-11-01 · x+ · moved \d{4}-\d{2}-\d{2}\n$/);
 });
 
 it("overwrites only the memory read, supports clearing, and requires a fresh hash", async () => {
@@ -193,49 +182,25 @@ it("overwrites only the memory read, supports clearing, and requires a fresh has
 it("never retries a whole-memory overwrite after a concurrent write", async () => {
   const { bot, host, read, update } = await scope();
   const old = await read("memory");
-  const competing = vi.fn((store, id, file) => concurrentState(store, id, file, "- Concurrent fact.\n"));
+  // Another writer reaches the file between the tool's read and its write.
+  const competing = vi.fn(() => writeFileSync(join(host.stateDirectory(bot.id), "MEMORY.md"), "- Concurrent fact.\n"));
   racing.update = competing;
   await expect(update({ target: "memory", action: "overwrite", content: "Stale condensed text", expectedSha256: old.state.sha256 })).rejects.toThrow(/changed/);
   expect(competing).toHaveBeenCalledOnce();
-  expect(host.store.require(bot.id).memory).toBe("- Concurrent fact.\n");
+  expect(memoryFile(host, bot.id)).toBe("- Concurrent fact.\n");
 });
 
-it("keeps oversized legacy memory readable until a compliant overwrite, without losing archived instructions", async () => {
+it("keeps an oversized MEMORY.md readable until a compliant overwrite, without losing archived instructions", async () => {
   const { bot, host, read, update } = await scope();
-  host.store.save({ ...host.store.require(bot.id), memory: "L".repeat(9000), agents: "Archived custom operating rules" });
+  host.store.save({ ...host.store.require(bot.id), agents: "Archived custom operating rules" });
+  const oversized = "L".repeat(MEMORY_MAX_CHARS + 500);
+  writeFileSync(join(host.stateDirectory(bot.id), "MEMORY.md"), oversized);
   await host.reload();
   const legacy = await read("memory");
-  expect(legacy.state).toMatchObject({ characters: 9000, maxCharacters: 3000, content: "L".repeat(9000) });
+  expect(legacy.state).toMatchObject({ characters: oversized.length, maxCharacters: MEMORY_MAX_CHARS, content: oversized });
   expect((await read("identity")).state).not.toHaveProperty("agents");
-  await expect(update({ target: "memory", action: "append", fact: "New fact" })).rejects.toThrow(/3000.*overwrite/);
   await update({ target: "memory", action: "overwrite", content: "- Condensed legacy memory.\n", expectedSha256: legacy.state.sha256 });
-  expect(host.store.require(bot.id)).toMatchObject({ agents: "Archived custom operating rules", memory: "- Condensed legacy memory.\n" });
+  expect(memoryFile(host, bot.id)).toBe("- Condensed legacy memory.\n");
+  expect(host.store.require(bot.id)).toMatchObject({ agents: "Archived custom operating rules" });
   await expect(update({ target: "identity", action: "set", expectedRevision: host.store.require(bot.id).updatedAt, agents: "Retired edit" })).rejects.toThrow();
-});
-
-it("rejects memory writes that would not fit beside SOUL.md in the prompt, naming how much to cut", async () => {
-  const { host, bot, read, update } = await scope();
-  const identity = await read("identity");
-  await update({ target: "identity", action: "set", expectedRevision: identity.revision, soul: "s".repeat(7096) });
-  const budget = memoryPromptBudget(host.store.require(bot.id));
-  expect(budget).toBeLessThan(1000);
-  const fits = "f".repeat(budget - 3);
-  expect((await update({ target: "memory", action: "append", fact: fits })).changed).toBe(true);
-  await expect(update({ target: "memory", action: "append", fact: "One more line." })).rejects.toThrow(/fit in the prompt beside SOUL\.md.*Cut at least \d+ characters/s);
-  const memory = await read("memory");
-  await expect(update({ target: "memory", action: "overwrite", content: "o".repeat(budget + 10), expectedSha256: memory.state.sha256 })).rejects.toThrow(/Cut at least 10 characters/);
-  expect((await update({ target: "memory", action: "forget", fact: fits })).changed).toBe(true);
-});
-
-it("fits a 1353-character memory beside a SOUL that left only 1277 under the old 4096-character prompt budget", async () => {
-  const { host, bot, read, update } = await scope();
-  const probe = 7000;
-  const identity = await read("identity");
-  await update({ target: "identity", action: "set", expectedRevision: identity.revision, soul: "s".repeat(probe) });
-  const overhead = DYNAMIC_MAX_CHARS - probe - memoryPromptBudget(host.store.require(bot.id));
-  const soul = "s".repeat(4096 - 1277 - overhead);
-  await update({ target: "identity", action: "set", expectedRevision: (await read("identity")).revision, soul });
-  expect(memoryPromptBudget(host.store.require(bot.id))).toBeGreaterThanOrEqual(1353);
-  const memory = await read("memory");
-  expect((await update({ target: "memory", action: "overwrite", content: "o".repeat(1353), expectedSha256: memory.state.sha256 })).changed).toBe(true);
 });

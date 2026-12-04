@@ -58,9 +58,10 @@ it("does not change ordering when ordinary dialog assignment omits placeFirst", 
 
 it("rejects promoting an archived chat without binding, joining, or ordering", async () => {
   const host = await setup(); const bot = await host.create("Target", []); const chat = addThread(host, "chat");
+  const row = host.store.require(bot.id);
   host.threads.set(chat.id, { ...chat, archivedAt: 1 });
   await expect(host.harness.behavior.callRpc("conversation_assign", { botId: bot.id, threadId: chat.id, placeFirst: true })).rejects.toThrow(/Restore/);
-  expect(host.store.require(bot.id)).toEqual(bot); expect(host.store.owner(chat.id)).toBeNull();
+  expect(host.store.require(bot.id)).toEqual(row); expect(host.store.owner(chat.id)).toBeNull();
 });
 
 it("assigns an unlinked work-project chat, joins the chosen bot as Member, and changes no conversation data", async () => {
@@ -94,9 +95,10 @@ it("assigns personal chats without creating a project membership", async () => {
 it("does not steal an existing association, or change membership on a rejected request", async () => {
   const host = await setup(); const first = await host.create("First"); const second = await host.create("Second", []);
   const root = addThread(host, "root"); host.store.bind(root.id, first.id);
+  const row = host.store.require(second.id);
   await expect(host.harness.behavior.callRpc("conversation_assign", { botId: second.id, threadId: root.id })).rejects.toThrow(/another bot/);
   expect(host.store.owner(root.id)).toBe(first.id);
-  expect(host.store.require(second.id)).toEqual(second);
+  expect(host.store.require(second.id)).toEqual(row);
 });
 
 it("a subagent belongs to no bot, so an explicit assignment can make it one's conversation", async () => {
@@ -120,10 +122,11 @@ it("keeps binding and membership atomic if another owner appears during validati
     if (args?.includePersonal) return [...host.projects, { ...project(PERSONAL_ID), kind: "personal", sources: [] }];
     arrived(); await gate; return host.projects;
   });
+  const row = host.store.require(second.id);
   const assigning = host.harness.behavior.callRpc("conversation_assign", { botId: second.id, threadId: "chat", placeFirst: true });
   await started; host.store.bind("chat", first.id); release();
   await expect(assigning).rejects.toThrow(/another bot/);
-  expect(host.store.owner("chat")).toBe(first.id); expect(host.store.require(second.id)).toEqual(second);
+  expect(host.store.owner("chat")).toBe(first.id); expect(host.store.require(second.id)).toEqual(row);
 });
 
 it("serializes competing assignments without joining the losing bot", async () => {
