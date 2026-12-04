@@ -145,7 +145,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           </span>
           <span className="agent-row-copy">
             <span className="agent-row-heading">
-              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto">{bot.name}</strong></span></span>
+              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto" title={bot.name}>{bot.name}</strong></span></span>
               {counted ? <CountMarkers counts={row.counts} /> : row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
             </span>
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
@@ -208,7 +208,7 @@ function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, on
     <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-chat-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
-        <span className="ob-thread-title">{thread.displayTitle}</span>
+        <span className="ob-thread-title" dir="auto">{thread.displayTitle}</span>
         <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>

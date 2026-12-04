@@ -119,7 +119,7 @@
 .ob .agent-row {
   --agent-row-avatar-size: 46px;
   --agent-avatar-outline: var(--ob-bg-sidebar);
-  display: flex; width: 100%; height: 62px; min-height: 62px; align-items: center; gap: 8px;
+  display: flex; width: 100%; min-height: 62px; align-items: center; gap: 8px;
   border-radius: var(--ob-radius-md); padding: 8px; text-align: start; color: inherit;
   transition: background-color var(--ob-duration-hover) ease, transform var(--ob-duration-normal) ease;
 }
@@ -167,9 +167,13 @@
 }
 .agent-row-agent-status-working .agent-row-thinking-dots i:nth-child(2) { background: radial-gradient(circle at 34% 28%, #e9fff5 0 18%, #8fe4bb 42%, #329965 100%); }
 .agent-row-agent-status-working .agent-row-thinking-dots i:nth-child(3) { background: radial-gradient(circle at 34% 28%, #fff0f6 0 18%, #f3a2c4 42%, #a94376 100%); }
-.agent-row-copy { min-width: 0; flex: 1; opacity: 1; transform: translateX(0); transition: opacity var(--ob-duration-fast) ease, transform var(--ob-duration-slow) var(--ob-drawer); }
-.agent-row-heading { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 8px; }
-.agent-row-title { display: flex; min-width: 0; align-items: center; gap: 5px; overflow: hidden; }
+.agent-row-copy { container-type: inline-size; min-width: 0; flex: 1; opacity: 1; transform: translateX(0); transition: opacity var(--ob-duration-fast) ease, transform var(--ob-duration-slow) var(--ob-drawer); }
+.agent-row-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+/* What yields when the name, its count markers or its time share a line: the name keeps four
+   characters, then the markers or time wrap below it; at the narrowest width the time is dropped. */
+.agent-row-title { display: flex; min-width: 4em; flex: 1 1 0; align-items: center; gap: 5px; overflow: hidden; }
+.agent-row-heading > .ob-counts { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; margin-inline-start: auto; }
+@container (max-width: 140px) { .agent-row-time { display: none; } }
 .agent-row-name { display: flex; min-width: 0; align-items: center; gap: 3px; overflow: hidden; }
 .agent-row-title strong { min-width: 0; overflow: hidden; color: var(--ob-text-primary); font-size: var(--ob-text-lg); line-height: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row-time { min-width: 0; flex: 0 0 auto; color: var(--ob-text-readable); font-size: var(--ob-text-sm); line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -213,6 +217,9 @@
 .ob-thread-icon { display: inline-flex; width: 16px; flex: none; justify-content: center; color: var(--ob-text-muted); }
 .ob-thread-icon svg { width: 14px; height: 14px; }
 .ob-thread-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name in another script reads in its own direction but lines up with the row, not against the markers. */
+.ob-thread-title[dir="auto"] { text-align: left; }
+[dir="rtl"] .ob-thread-title[dir="auto"] { text-align: right; }
 .ob-thread-time { flex: none; color: var(--ob-text-muted); font-size: var(--ob-text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ob-thread-more { color: var(--ob-text-muted); }
 .ob-thread-more[aria-expanded="true"] .ob-thread-more-icon { transform: rotate(180deg); }
@@ -436,7 +443,7 @@
 
 /* ---- View bar, View menu and the grouped lists ---- */
 .ob-view-bar { flex: none; padding: 6px 4px 2px; }
-.ob-view-row { display: flex; min-height: 32px; align-items: center; justify-content: space-between; gap: 4px; }
+.ob-view-row { container-type: inline-size; display: flex; min-height: 32px; align-items: center; justify-content: space-between; gap: 4px; }
 .ob-view-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; }
 /* BB's own sidebar buttons: 28px, 6px corners, BB's hover fill, no press scale. */
 .ob-view-trigger, .ob-bb-icon-button { border-radius: 6px; transition: background-color 150ms ease, color 150ms ease; }
@@ -445,8 +452,9 @@
   display: inline-flex; min-width: 0; height: 28px; align-items: center; gap: 4px; padding: 0 7px;
   color: var(--ob-text-readable); font-size: var(--ob-text-sm); line-height: 16px; white-space: nowrap;
 }
-.ob-view-key { flex: none; }
-.ob-view-value { min-width: 0; overflow: hidden; color: var(--ob-text-secondary); font-weight: 500; text-overflow: ellipsis; }
+.ob-view-key { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 200px) { .ob-view-key { display: none; } }
+.ob-view-value { min-width: 0; flex: 0 0 auto; overflow: hidden; color: var(--ob-text-secondary); font-weight: 500; text-overflow: ellipsis; }
 .ob-view-caret { width: 12px; height: 12px; flex: none; opacity: 0.7; }
 .ob-view-trigger:hover, .ob-view-trigger[data-state="open"] { background: var(--state-hover, var(--ob-hover)); }
 .ob-view-trigger:hover .ob-view-value, .ob-view-trigger[data-state="open"] .ob-view-value { color: var(--ob-text-primary); }
@@ -487,6 +495,10 @@
 .ob-needs-head { display: flex; height: 28px; align-items: center; justify-content: space-between; margin: 0; padding: 0 8px 0 9px; color: var(--ob-warning-text); font-size: 12px; font-weight: 500; line-height: 16px; }
 .ob-needs-count { font-variant-numeric: tabular-nums; }
 .ob-flat-row { gap: 8px; }
+.ob-needs-bot { height: auto; min-height: 30px; flex-wrap: wrap; row-gap: 0; padding-block: 3px; }
+.ob-needs-bot > .ob-thread-title { min-width: 4em; flex: 1 1 0; line-height: 24px; }
+.ob-needs-bot-end { display: inline-flex; max-width: 100%; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 8px; margin-inline-start: auto; }
+.ob-needs-bot-end > .ob-counts { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 .ob-flat-lead { display: inline-flex; width: 22px; flex: none; align-items: center; justify-content: center; }
 .ob-flat-lead .bot-avatar { width: 22px; height: 22px; }
 .ob-flat-state { margin-inline-start: -2px; }

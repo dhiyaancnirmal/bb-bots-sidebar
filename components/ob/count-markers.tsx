@@ -39,11 +39,10 @@ export function NeedsBotRow({ item, flipKey, current, onOpen, onMarkSeen }: {
   const { row } = item;
   const label = countsLabel(row.counts);
   const menu = markSeenItems(row, onMarkSeen);
-  const button = <button type="button" className="ob-chat-row ob-flat-row" aria-current={current ? "page" : undefined} aria-label={`${row.bot.name}. ${label}`} onClick={() => onOpen(row)}>
+  const button = <button type="button" className="ob-chat-row ob-flat-row ob-needs-bot" aria-current={current ? "page" : undefined} aria-label={`${row.bot.name}. ${label}`} onClick={() => onOpen(row)}>
     <span className="ob-flat-lead"><BotIcon avatar={row.bot.avatar} size={22} mood={row.counts.stuck ? "failed" : row.counts.questions ? "waiting" : "idle"} idleVariant={0} selected={false} /></span>
-    <span className="ob-thread-title">{row.bot.name}</span>
-    <CountMarkers counts={row.counts} />
-    <span className="ob-thread-time">{sidebarTime(item.activity)}</span>
+    <span className="ob-thread-title" dir="auto" title={row.bot.name}>{row.bot.name}</span>
+    <span className="ob-needs-bot-end"><CountMarkers counts={row.counts} /><span className="ob-thread-time">{sidebarTime(item.activity)}</span></span>
   </button>;
   return <li className="ob-flat-item" data-flip-key={flipKey}>
     {menu.length ? <ContextMenu.Root>
