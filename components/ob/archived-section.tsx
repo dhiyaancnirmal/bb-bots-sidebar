@@ -18,8 +18,10 @@ const isBusy = (state: Run["state"] | undefined): state is BusyState => state ==
 /**
  * The Archived section at the bottom of the sidebar. Collapsed by default; the archived threads load
  * only once it is opened, newest archived first, a page at a time. Each row has one action. Unarchive
- * unarchives, rebuilds a removed workspace and opens the thread. A row whose workspace BB can't rebuild offers Continue in a new thread instead,
- * which starts a linked thread in Personal and opens it. Nothing here archives.
+ * unarchives, rebuilds a removed workspace and opens the thread. A row whose workspace BB can't rebuild
+ * offers Continue in a new thread instead, which starts a linked thread in Personal and opens it; the old
+ * thread stays archived, and pressing it again opens that same thread. Nothing here archives a thread,
+ * except putting back one whose restore this row just tried and failed, when it is continued.
  */
 export function ArchivedSection({ onOpen }: { onOpen: (threadId: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -88,9 +90,11 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   const personal = useMemo(() => sidebar.projects.find((project) => project.isPersonal)?.id ?? null, [sidebar.projects]);
   const continueThread = async (thread: PluginSidebarThread) => {
     if (!personal) { setRun(thread.id, { thread, state: "failed" }); return; }
+    // This row unarchived it for a restore that failed: continuing puts it back, so Chats doesn't show it twice.
+    const rearchive = runs.get(thread.id)?.state === "lost";
     setRun(thread.id, { thread, state: "continuing" });
     try {
-      const next = await continueInNewThread(sdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
+      const next = await continueInNewThread(sdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null }, { rearchive });
       setRun(thread.id, null);
       onOpen(next);
     } catch {

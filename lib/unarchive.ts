@@ -36,13 +36,19 @@ export interface UnarchiveSdk {
   environments: { get(args: { environmentId: string }): Promise<Environment> };
 }
 
-/** What `continueInNewThread` also needs. */
+/** What `continueInNewThread` also needs. Plugin metadata is this plugin's own, per thread. */
 export interface ContinueSdk extends UnarchiveSdk {
   threads: UnarchiveSdk["threads"] & {
+    archive(args: { threadId: string }): Promise<unknown>;
     defaultExecutionOptions(args: { threadId: string }): Promise<{ model: string; reasoningLevel: string; permissionMode: string } | null>;
     spawn(args: ContinueSpawn): Promise<{ id: string }>;
+    getPluginMetadata(args: { threadId: string }): Promise<Record<string, unknown>>;
+    updatePluginMetadata(args: { threadId: string; set: Record<string, string> }): Promise<unknown>;
   };
 }
+
+/** The old thread's metadata key naming the thread that continues it. */
+const CONTINUED_IN = "continuedIn";
 
 type ContinueSpawn = {
   projectId: string;
@@ -144,14 +150,26 @@ export function continuePrompt(threadId: string) {
   return `Continue from @thread:${threadId}\n\nThat thread's workspace was removed and BB can't rebuild it. Read that conversation first (bb thread log ${threadId}), then carry on from where it stopped.`;
 }
 
+/** The thread that already continues this one, if it still exists. */
+async function continuation(sdk: ContinueSdk, threadId: string) {
+  const metadata = await sdk.threads.getPluginMetadata({ threadId }).catch(() => null);
+  const next = metadata?.[CONTINUED_IN];
+  if (typeof next !== "string" || !next) return null;
+  return sdk.threads.get({ threadId: next }).then(() => next, () => null);
+}
+
 /**
  * When BB can't give a thread a workspace back, nothing can: a thread with no workspace takes no message,
  * can't be forked, and no call gives it a new environment (docs/spikes/BOT-63.md). So start a new thread in
  * the Personal project (always, even for a project thread), on the old thread's harness and model, whose first
- * message links the old one, then unarchive the old one so it leaves the Archived list as readable history.
+ * message links the old one. The old thread stays archived, so only the new one shows in Chats, and its
+ * metadata names the new one: pressing Continue again opens that thread instead of starting a second copy.
+ * `rearchive` puts back a thread this row unarchived for a restore that then failed.
  */
-export async function continueInNewThread(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }) {
-  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null };
+export async function continueInNewThread(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }, options: { rearchive?: boolean } = {}) {
+  const existing = await continuation(sdk, threadId);
+  if (existing) return existing;
+  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null; archivedAt?: number | null };
   const environment = old.environmentId ? await sdk.environments.get({ environmentId: old.environmentId }).catch(() => null) : null;
   const hostId = environment?.hostLifecycle === "active" ? environment.hostId : personal.hostId;
   const execution = await sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
@@ -164,6 +182,7 @@ export async function continueInNewThread(sdk: ContinueSdk, threadId: string, pe
     ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, permissionMode: execution.permissionMode as ContinueSpawn["permissionMode"] } : {}),
     environment: hostId ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
   });
-  await sdk.threads.unarchive({ threadId }).catch(() => {});
+  await sdk.threads.updatePluginMetadata({ threadId, set: { [CONTINUED_IN]: created.id } }).catch(() => {});
+  if (options.rearchive && !old.archivedAt) await sdk.threads.archive({ threadId }).catch(() => {});
   return created.id;
 }

@@ -24,6 +24,7 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
   const live = new Map<string, ReturnType<typeof makeThreadResponse>>();
   let archived = true;
   let restored = false;
+  const metadata = new Map<string, Record<string, string>>();
   const onOpen = vi.fn();
   const slot = renderSlot({ component: ArchivedSection }, { onOpen }, {
     sidebarThreads: {
@@ -33,6 +34,13 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
     sdk: {
       threads: {
         unarchive: async () => { calls.push("unarchive"); archived = false; return { ok: true as const }; },
+        archive: async () => { calls.push("archive"); archived = true; return { ok: true as const }; },
+        getPluginMetadata: async ({ threadId }: { threadId: string }) => metadata.get(threadId) ?? {},
+        updatePluginMetadata: async ({ threadId, set }: { threadId: string; set: Record<string, string> }) => {
+          calls.push("updatePluginMetadata");
+          metadata.set(threadId, { ...metadata.get(threadId), ...set });
+          return metadata.get(threadId);
+        },
         get: async ({ threadId }: { threadId: string }) => live.get(threadId) ?? makeThreadResponse({
           id: row.id, projectId: row.projectId, providerId: "claude-code", title: row.title, environmentId: restored ? "env_rebuilt" : "env_old", archivedAt: archived ? 100 : null,
           canRestoreEnvironment: !archived && !restored && environment.workspaceProvisionType === "managed-worktree",
@@ -41,7 +49,7 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
         defaultExecutionOptions: async () => ({ model: "claude-haiku-5-5", reasoningLevel: "low", serviceTier: "default", permissionMode: "accept-edits", source: "client/thread/start" }),
         spawn: async (args: Record<string, unknown>) => {
           calls.push("spawn"); spawned.push(args);
-          const created = makeThreadResponse({ id: "thr_next", projectId: args.projectId as string, status: "starting", environmentId: "env_new" });
+          const created = makeThreadResponse({ id: `thr_next${spawned.length > 1 ? spawned.length : ""}`, projectId: args.projectId as string, status: "starting", environmentId: "env_new" });
           live.set(created.id, created);
           return created;
         },
@@ -56,16 +64,17 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
     } as never,
   });
   fireEvent.click(slot.getByRole("button", { name: "Archived" }));
-  return { slot, calls, spawned, live, onOpen };
+  return { slot, calls, spawned, live, onOpen, isArchived: () => archived };
 }
 
-it("a row BB can't rebuild offers Continue in a new thread, which opens a new thread in Personal linking the old one, with no explanation on the row", async () => {
+it("a row BB can't rebuild offers Continue in a new thread, which opens a new thread in Personal linking the old one, with no explanation on the row; the old thread stays archived and a second press opens the same thread", async () => {
   const row = thread("thr_notes", 100, {
     title: "Sprint planning notes", projectId: "proj_personal", isArchived: true, archivedAt: 100, host: { id: "host_home", name: "Studio" },
     environment: { id: "env_old", name: null, branchName: null, path: null, isWorktree: false, providerId: "personal-workspace", workspaceDisplayKind: null },
   });
-  const { slot, calls, spawned, live, onOpen } = mount(row, { workspaceProvisionType: "personal", branchName: null });
-  fireEvent.click(await slot.findByRole("button", { name: "Continue Sprint planning notes in a new thread" }));
+  const { slot, calls, spawned, live, onOpen, isArchived } = mount(row, { workspaceProvisionType: "personal", branchName: null });
+  const button = await slot.findByRole("button", { name: "Continue Sprint planning notes in a new thread" });
+  fireEvent.click(button);
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith("thr_next"));
   expect(slot.queryByRole("button", { name: "Unarchive Sprint planning notes" })).toBeNull();
   expect(spawned).toEqual([expect.objectContaining({
@@ -74,10 +83,17 @@ it("a row BB can't rebuild offers Continue in a new thread, which opens a new th
     prompt: expect.stringMatching(/^Continue from @thread:thr_notes\b/),
   })]);
   expect(live.get("thr_next")).toMatchObject({ projectId: "proj_personal", environmentId: "env_new" });
-  // The old thread leaves the Archived list; it never got a restore.
-  expect(calls).toEqual(["spawn", "unarchive"]);
+  // The old thread stays archived, so Chats shows only the new one; it never got a restore.
+  expect(calls).toEqual(["spawn", "updatePluginMetadata"]);
+  expect(isArchived()).toBe(true);
   expect(slot.queryByRole("alert")).toBeNull();
   expect(slot.queryByText(/removed|can.t be rebuilt|rebuild/i)).toBeNull();
+  // Pressing it again opens that continuation instead of starting a second copy.
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(2));
+  expect(onOpen).toHaveBeenLastCalledWith("thr_next");
+  expect(spawned).toHaveLength(1);
 });
 
 // BB's git-worktree provider deletes a removed worktree's branch itself when it holds no unpushed work (and keeps
