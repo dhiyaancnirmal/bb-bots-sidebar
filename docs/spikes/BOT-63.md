@@ -1,0 +1,52 @@
+# BOT-63 · Archived section; Unarchive also restores the workspace
+
+Evidence from a dev BB on Doji (bb-app 0.50.1, port 47631, its own data dir, `spikes/BOT-39/dev.sh` with `BOT37_ROOT=~/scratch/bot63/dev`). Every project, thread and repo is synthetic (`acme-web`, `orbit-api`, local repos with one commit). Frames come from `spikes/BOT-63/shot.cjs` in headless Chromium on Doji's GPU.
+
+## Is the error true?
+
+Yes. Archiving retires the environment; after the 5-minute grace window the git-worktree provider removes the worktree (`lifecycle.phase` and `status` go to `destroyed`). Unarchive does not rebuild it. While the thread is archived, `canRestoreEnvironment` is false. Right after unarchive it turns true for a removed worktree.
+
+## What the SDK gives (no gaps)
+
+| Need | SDK |
+|---|---|
+| Archived threads, newest first, paged | `experimental_useSidebarThreads({ experimental_lifecycles: ["archived"] })`, with `experimental_archived.fetchNextPage()`. 50 per page on the dev instance. |
+| Unarchive | `threads.unarchive` |
+| Can BB rebuild it? | `threads.get` → `canRestoreEnvironment`; `environments.get` → `lifecycle.phase`, `workspaceProvisionType`, `hostLifecycle` |
+| Rebuild it | `threads.restoreEnvironment`. It returns in about 0.5 s with the thread still `starting`; the new worktree (new environment id, `<thread>-2` folder) is attached a moment later. |
+
+BB's own thread list has no reusable archived view for a plugin sidebar, so the section draws its own rows from that hook.
+
+## Part 1, on the dev instance
+
+| | Dark | Light |
+|---|---|---|
+| Section open | ![](BOT-63/archived-open-dark.png) | ![](BOT-63/archived-open-light.png) |
+| Mid-unarchive (restoring) | ![](BOT-63/archived-restoring-dark.png) | ![](BOT-63/archived-restoring-light.png) |
+
+- One click on Unarchive for "Cache warmup job" (worktree removed): the row showed "Restoring workspace…". The thread came back with a ready worktree and opened. "Add rate-limit headers", "Onboarding copy pass" and "Retry webhook deliveries" behaved the same.
+- Paging: with 74 archived threads the first page showed 50. "Show more" loaded the other 24.
+- A personal-workspace thread ("Sprint planning notes"): it is unarchived, and the row says why its workspace can't come back. It offers Open.
+
+  ![](BOT-63/archived-lost-dark.png)
+
+## Part 2: threads BB cannot restore
+
+Each row was run on the dev instance unless it says otherwise.
+
+| Tried | Result |
+|---|---|
+| `restore-environment` on a personal-workspace thread | **Does not work.** 409 "Thread environment is unavailable". |
+| Sending to that thread after unarchive | **Does not work.** Refused: "Its workspace was removed and its environment provider cannot restore it. Start a new thread to continue." The thread can't run a turn, so it can't move itself. |
+| `thread fork` of that thread, into a new personal workspace, a project checkout path, or another environment id | **Does not work.** "Source thread must have a ready environment to fork". |
+| `thread update` / SDK `threads.update` | **Does not work.** No environment, directory or project field (title, parent, section, model, reasoning, visibility, notifications only). |
+| `update_environment_directory` (the agent's "move to another directory" tool) on a *live* personal thread, to the `orbit-api` checkout | **Works for the directory only.** The thread moved to a new environment at that path, but its project stayed `proj_personal`. It is an agent tool, so it needs a turn, and a dead thread can't run one. |
+| Change a thread's project | **Does not work.** Nothing found: no field in update, fork has no project, and the directory move keeps the project. Forking a personal thread into a project path is refused ("Personal project threads must use a personal workspace"). |
+| Worktree whose branch was deleted, no commits on it | **Works.** Restore re-creates the branch from base. |
+| Worktree whose branch was deleted **with a commit on it** | **Restores, but the work is lost.** Restore reports success and attaches a fresh `bb/onboarding-copy-pass-…` at `main`'s first commit. Commit `5bc70e6` is not brought back, and nothing says so. |
+| Machine gone | **Not tested.** The dev instance has one machine. BB's guide says restore is refused. |
+| Reading a dead thread's history | **Works.** `bb thread output <id>` returns its transcript. |
+
+**Dhiyaan's idea** (open it under Personal and let it move itself) does not work: a thread whose workspace is gone can't run a turn, and no call gives it a new one.
+
+**Recommended fallback:** "Continue in a new thread". Spawn a fresh thread in the right project (a new worktree on the old branch if it still exists), with a first message that links the old thread (`@thread:<id>`). The agent reads the old transcript with `bb thread output`. The old thread stays as read-only history. This uses only `threads.spawn`, which exists today. In the dev run, the handoff agent's sandbox blocked its own call to the dev server, which is a dev-instance quirk; the same read from the CLI worked.
