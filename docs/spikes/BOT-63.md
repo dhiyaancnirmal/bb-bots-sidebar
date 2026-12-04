@@ -28,10 +28,12 @@ BB's own thread list has no reusable archived view for a plugin sidebar, so the 
 - One click on Unarchive for "Cache warmup job" (worktree removed): the row showed "Restoring workspace…". The thread came back with a ready worktree and opened. "Add rate-limit headers", "Onboarding copy pass" and "Retry webhook deliveries" behaved the same.
 - Paging: with 74 archived threads the first page showed 50. "Show more" loaded the other 24.
 - Unarchiving inside the grace window ("Cache warmup job", archived and unarchived 30 s later): retirement is cancelled (`phase=active`, `retireAt=null`). After the original retire time the worktree was still `ready`, so no restore is needed or attempted.
-- A real failed restore ("Icon sprite cleanup", with its project's repo folder moved away after the worktree was removed): the row reads "Its workspace could not be rebuilt: Path is not a git repository: <path>" and offers Open. That frame is not committed because it shows a real home path.
-- A personal-workspace thread ("Sprint planning notes"): it is unarchived, and the row says why its workspace can't come back. It offers Open.
+- A row BB can't rebuild (a removed personal workspace, a gone machine, or a restore that failed) shows **Continue in a new thread** instead of Unarchive; the reason is only in its tooltip. It starts a new thread in Personal, on the old thread's harness and model, whose first message is BB's handoff line `Continue from @thread:<old>`, opens it, and unarchives the old thread so it leaves the list.
 
-  ![](BOT-63/archived-lost-dark.png)
+  ![](BOT-63/archived-continue-dark.png)
+
+- A removed worktree whose branch was deleted asks once, in one line ("Its branch was deleted. The rebuilt copy starts empty."), with **Restore anyway**; nothing changes until then.
+- A real failed restore ("Icon sprite cleanup", its repo folder moved after the worktree was removed): the restore call resolved, the thread settled in `error`, and the reason came as a `system/error` event ("Path is not a git repository: …"). That row now switches to Continue in a new thread.
 
 ## Part 2: threads BB cannot restore
 
