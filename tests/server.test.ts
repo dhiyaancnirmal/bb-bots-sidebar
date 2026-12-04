@@ -234,7 +234,7 @@ describe("private bot identities", () => {
     const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: worker.id, parentThreadId: created.threadId }, project: { id: "other-project" } }));
     expect(config).toMatchObject({ tools: [], skills: [] }); expect(config.instructions ?? "").toBe("");
     // An agent below the bot: its preview shows the skill tool and no bot prompt (BOT-52).
-    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: worker.id })).toEqual({ botId: bot.id, tools: ["bot_read_skill"], skills: [], sections: [] });
+    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: worker.id })).toEqual({ botId: bot.id, agentOf: bot.name, tools: ["bot_read_skill"], skills: [], sections: [] });
     expect(await host.harness.behavior.callRpc("thread_bot", { threadId: worker.id })).toMatchObject({ botId: null });
     expect(host.store.owner(worker.id)).toBeNull();
     expect(host.store.require(bot.id).linkedProjectIds).not.toContain("other-project");

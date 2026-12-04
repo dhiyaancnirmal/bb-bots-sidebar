@@ -102,7 +102,7 @@ export default async function plugin(bb: BbPluginApi) {
     const role = roles.get(threadId);
     if (!role) return null;
     const bound = store.owner(threadId);
-    return bound === role.botId || (role.kind === "agent" && bound === null) ? role : null;
+    return bound === role.botId || (role.kind === "agent" && bound === null && !store.detached(threadId)) ? role : null;
   }
   async function isSegment(threadId: string, botId: string) {
     if (startingSegments.has(threadId)) return true;
@@ -113,23 +113,28 @@ export default async function plugin(bb: BbPluginApi) {
       return false;
     }
   }
-  /** A binding from before project defaults were recorded: the same test bindProjectDefault applies. */
-  function inferredProjectDefault(thread: { parentThreadId: string | null; sourceThreadId: string | null; originPluginId: string | null; projectId: string; createdAt: number; titleFallback?: string | null; id: string }, botId: string) {
+  /**
+   * A binding from before project defaults were recorded: the test routeNewThread applies before
+   * bindProjectDefault. A parent that is not under the bot (the 2026-12-04 Grailstreet agent) does not count.
+   */
+  async function inferredProjectDefault(thread: { parentThreadId: string | null; sourceThreadId: string | null; originPluginId: string | null; projectId: string; createdAt: number; titleFallback?: string | null; id: string }, botId: string, seen: Set<string>) {
     const claim = store.projectOwner(thread.projectId);
-    return claim?.botId === botId && thread.createdAt > claim.assignedAt && !thread.parentThreadId && !thread.sourceThreadId
-      && thread.originPluginId !== bb.pluginId && thread.originPluginId !== "automations"
-      && !store.harnessLink(thread.id, "previous") && !handoffSourceFromText(thread.titleFallback);
+    if (claim?.botId !== botId || thread.createdAt <= claim.assignedAt || thread.sourceThreadId) return false;
+    if (thread.originPluginId === bb.pluginId || thread.originPluginId === "automations") return false;
+    if (store.harnessLink(thread.id, "previous") || handoffSourceFromText(thread.titleFallback)) return false;
+    return !thread.parentThreadId || (await readRole(thread.parentThreadId, seen))?.botId !== botId;
   }
   async function readRole(threadId: string, seen: Set<string>): Promise<BotRole | null> {
     if (seen.has(threadId) || seen.size > 16) return null;
     seen.add(threadId);
     const botId = store.owner(threadId);
+    if (botId && store.boundByProjectDefault(threadId) === true) return null;
     if (botId && await isSegment(threadId, botId)) return { botId, kind: "conversation" };
     if (!botId && store.detached(threadId)) return null;
     const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
     if (!thread) return botId ? { botId, kind: "agent" } : null;
     if (botId) {
-      if (store.boundByProjectDefault(threadId) ?? inferredProjectDefault(thread, botId)) return null;
+      if (store.boundByProjectDefault(threadId) ?? await inferredProjectDefault(thread, botId, seen)) return null;
       // A fork of the bot's thread is what that thread is; anything else bound on purpose is an agent.
       if (thread.sourceThreadId && store.owner(thread.sourceThreadId) === botId) return (await readRole(thread.sourceThreadId, seen)) ? { botId, kind: "agent" } : null;
       return { botId, kind: "agent" };
@@ -489,6 +494,8 @@ export default async function plugin(bb: BbPluginApi) {
         }
         if (!store.owner(thread.id)) {
           const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
+          // A handoff of a thread bound only by project ownership is still nobody's agent (BOT-52).
+          if (adopted.changed && adopted.botId === source && store.boundByProjectDefault(handoffFrom) === true) store.markProjectDefault(thread.id);
           if (adopted.joined) await state.mirror(store.require(adopted.botId));
           if (adopted.changed) publish();
           return adopted.botId;
@@ -670,7 +677,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender);
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
-    for (const segment of await segments.forBot(bot.id)) if (store.owner(segment.threadId) === bot.id) roles.set(segment.threadId, { botId: bot.id, kind: "conversation" });
+    for (const segment of await segments.forBot(bot.id)) await refreshRole(segment.threadId);
   }))).catch((error) => bb.log.warn(`Could not read bot conversations at start: ${error instanceof Error ? error.message : String(error)}`));
   registerBotMentions(bb, store);
 
@@ -865,7 +872,7 @@ export default async function plugin(bb: BbPluginApi) {
       const role = await roleOf(threadId);
       const bot = role ? store.get(role.botId) : undefined;
       if (!role || !bot) return { botId: null, tools: [], skills: [], sections: [] };
-      if (role.kind === "agent") return { botId: bot.id, tools: [...AGENT_CONFIGURATION.tools], skills: [], sections: [] };
+      if (role.kind === "agent") return { botId: bot.id, agentOf: bot.name, tools: [...AGENT_CONFIGURATION.tools], skills: [], sections: [] };
       const thread = await bb.sdk.threads.get({ threadId });
       const project = (await bb.sdk.projects.list({ includePersonal: true })).find((entry) => entry.id === thread.projectId);
       if (!project) throw new Error("This conversation's project is unavailable.");

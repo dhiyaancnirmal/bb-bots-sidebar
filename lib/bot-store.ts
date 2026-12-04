@@ -158,7 +158,10 @@ export function createBotStore(bb: BbPluginApi) {
     /** Threads that joined their bot at or after segments_since. */
     lateBoundIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?").all(state<number>(segmentsSinceKey) ?? 0) as { id: string }[]).map((row) => row.id),
     /** The inputs of conversationSegments for this store (lib/segments.ts). */
-    segmentRule(): SegmentRule { return { links: this.harnessLinks(), since: this.segmentsSince(), lateJoins: this.lateBoundIds() }; },
+    segmentRule(): SegmentRule { return { links: this.harnessLinks(), since: this.segmentsSince(), lateJoins: this.lateBoundIds(), projectDefaults: this.projectDefaultIds() }; },
+    projectDefaultIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_project_default").all() as { id: string }[]).map((row) => row.id),
+    /** A thread continuing a project-default thread (a handoff of it) is one too. */
+    markProjectDefault(threadId: string) { db.prepare("INSERT OR REPLACE INTO thread_project_default(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now()); },
     harnessLink(threadId: string, direction: "previous" | "next") {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
       return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;

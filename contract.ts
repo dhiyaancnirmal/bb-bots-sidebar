@@ -66,6 +66,8 @@ export type ThreadBot = z.infer<typeof threadBotSchema>;
 /** What the thread's bot adds to the agent's system prompt, exactly as configured. */
 export const threadBotPromptSchema = z.object({
   botId: id.nullable(),
+  /** Set for an agent below the bot (BOT-52): it reads the bot's skills and gets no bot prompt. */
+  agentOf: z.string().max(240).optional(),
   tools: z.array(z.string()),
   skills: z.array(z.string()),
   /** Dynamic per-conversation instructions, then the static guidance BB appends with the bot's tools. */

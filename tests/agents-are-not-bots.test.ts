@@ -64,7 +64,7 @@ it("case 2: an agent below the bot keeps its skills (bot_read_skill, the Devin s
   expect(host.store.owner(child.id)).toBeNull();
   for (const thread of [child, grandchild, fork, picked]) {
     skillsOnly(await host.turn(thread.id));
-    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: thread.id })).toEqual({ botId: bot.id, tools: ["bot_read_skill"], skills: [], sections: [] });
+    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: thread.id })).toEqual({ botId: bot.id, agentOf: bot.name, tools: ["bot_read_skill"], skills: [], sections: [] });
     expect(await devin(host, thread.id)).toEqual([expect.objectContaining({ name: "HOME", value: `/skill-homes/${bot.id}/home` })]);
     expect(JSON.parse(String(await host.harness.behavior.callAgentTool("bot_read_skill", {}, { threadId: thread.id, projectId: "project" })))).toBeTruthy();
     // A session configured before BOT-52 may still hold the state tools; they refuse an agent.
@@ -113,4 +113,42 @@ it("a harness switch's new segment is the bot's conversation from its first turn
   const { threadId } = await host.harness.behavior.callRpc("harness_switch", { sourceThreadId: conversation, execution: { providerId: "codex", model: "gpt", reasoningLevel: "medium" } }) as { threadId: string };
   expect(host.initialConfigurations.find((entry) => entry.threadId === threadId)?.instructions).toContain("CHIEF-SOUL-MARK");
   expect((await host.turn(threadId)).instructions).toContain("CHIEF-SOUL-MARK");
+});
+
+it("case 3 before the bot has a conversation: the first project-default thread does not become the bot", async () => {
+  const host = await backend([project()]);
+  hosts.push(host);
+  host.store.setState("segments_since", 1);
+  const bot = await host.harness.behavior.callRpc("bot_create", { name: "Chief", role: "Chief of Staff", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: ["project"], soul: SOUL }) as BotMetadata;
+  await host.harness.behavior.callRpc("state_apply", { botId: bot.id, change: { target: "project", action: "own", projectId: "project" } });
+  const first = makeThreadResponse({ id: "first-agent", projectId: "project", status: "pending", originPluginId: null, createdAt: Date.now() + 1 });
+  host.threads.set(first.id, first);
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: first });
+  expect(host.store.owner(first.id)).toBe(bot.id);
+  nothing(await host.turn(first.id));
+  // The bot's real conversation, started later, is still its conversation.
+  const { threadId } = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request() }) as { threadId: string };
+  expect((await host.turn(threadId)).instructions).toContain("CHIEF-SOUL-MARK");
+  nothing(await host.turn(first.id));
+});
+
+it("case 3 survives a legacy binding under a parent outside the bot, and a handoff", async () => {
+  const { host, bot } = await chief();
+  host.store.setState("project_defaults_since", Number.MAX_SAFE_INTEGER);
+  // The reported shape: started in the owned project by a thread that is not a bot.
+  const lead = makeThreadResponse({ id: "outside-lead", projectId: "project", status: "idle", createdAt: 1 });
+  const agent = makeThreadResponse({ id: "legacy-agent", projectId: "project", parentThreadId: lead.id, status: "idle", originPluginId: null, createdAt: Date.now() + 1 });
+  for (const thread of [lead, agent]) host.threads.set(thread.id, thread);
+  host.store.bind(agent.id, bot.id);
+  nothing(await host.turn(agent.id));
+  host.store.setState("project_defaults_since", 1);
+  // A handoff of a recorded project-default thread stays nobody's agent.
+  const recorded = makeThreadResponse({ id: "recorded-agent", projectId: "project", status: "pending", originPluginId: null, createdAt: Date.now() + 1 });
+  host.threads.set(recorded.id, recorded);
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: recorded });
+  const handoff = makeThreadResponse({ id: "handoff-agent", projectId: "project", status: "pending", originPluginId: null, createdAt: Date.now() + 2, titleFallback: `Continue from @thread:${recorded.id}` });
+  host.threads.set(handoff.id, handoff);
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: handoff });
+  expect(host.store.owner(handoff.id)).toBe(bot.id);
+  nothing(await host.turn(handoff.id));
 });

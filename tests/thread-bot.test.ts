@@ -87,7 +87,7 @@ describe("choosing a thread's bot", () => {
     expect(await call(host, "thread_bot_prompt", { threadId: "loose" })).toEqual({ botId: null, tools: [], skills: [], sections: [] });
     // The bot conversation's subagent keeps only the bot's skills, matching its configuration (BOT-52).
     const child = await host.turn("child");
-    expect(await call(host, "thread_bot_prompt", { threadId: "child" })).toEqual({ botId: atlas.id, tools: child.tools.map((tool: { name: string }) => tool.name), skills: child.skills, sections: [] });
+    expect(await call(host, "thread_bot_prompt", { threadId: "child" })).toEqual({ botId: atlas.id, agentOf: "Atlas", tools: child.tools.map((tool: { name: string }) => tool.name), skills: child.skills, sections: [] });
     expect(child.instructions ?? "").toBe("");
   });
 });
