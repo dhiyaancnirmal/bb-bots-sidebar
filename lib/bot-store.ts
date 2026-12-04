@@ -41,6 +41,9 @@ export function createBotStore(bb: BbPluginApi) {
     // bot's folder so the bot cannot rewrite its own audit trail.
     "CREATE TABLE IF NOT EXISTS memory_journal (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, actor TEXT NOT NULL, via TEXT NOT NULL, thread_id TEXT, kind TEXT NOT NULL, before_hash TEXT, after_hash TEXT, before_text TEXT, after_text TEXT, diff TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER NOT NULL, can_revert INTEGER NOT NULL, revert_reason TEXT)",
     "CREATE INDEX IF NOT EXISTS memory_journal_by_bot_path ON memory_journal(bot_id, path)",
+    // Threads bound to a bot only because it owns their project (BOT-52): nobody under the bot started them,
+    // so they get nothing from it. Recorded from project_defaults_since on; a later explicit binding clears it.
+    "CREATE TABLE IF NOT EXISTS thread_project_default (thread_id TEXT PRIMARY KEY, bound_at INTEGER NOT NULL)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
@@ -89,13 +92,18 @@ export function createBotStore(bb: BbPluginApi) {
   // harness switches add segments. Set once, at the first start of a version that knows segments.
   const segmentsSinceKey = "segments_since";
   if (state<number>(segmentsSinceKey) === null) setState(segmentsSinceKey, Date.now());
+  const projectDefaultsSinceKey = "project_defaults_since";
+  if (state<number>(projectDefaultsSinceKey) === null) setState(projectDefaultsSinceKey, Date.now());
   const owner = (threadId: string): string | null => (db.prepare("SELECT bot_id FROM bot_threads WHERE thread_id = ?").get(threadId) as { bot_id: string } | undefined)?.bot_id ?? null;
   const bind = (threadId: string, botId: string) => {
     if (!get(botId)) throw new Error("Bot no longer exists");
     const existing = owner(threadId);
     if (existing && existing !== botId) throw new Error("Conversation already belongs to another bot");
     const inserted = db.prepare("INSERT OR IGNORE INTO bot_threads(thread_id,bot_id) VALUES (?,?)").run(threadId, botId).changes > 0;
-    if (inserted) db.prepare("INSERT OR REPLACE INTO thread_bound_at(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now());
+    if (inserted) {
+      db.prepare("INSERT OR REPLACE INTO thread_bound_at(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now());
+      db.prepare("DELETE FROM thread_project_default WHERE thread_id = ?").run(threadId);
+    }
     db.prepare("DELETE FROM thread_detached WHERE thread_id = ?").run(threadId);
   };
   const detached = (threadId: string) => db.prepare("SELECT 1 FROM thread_detached WHERE thread_id = ?").get(threadId) !== undefined;
@@ -138,10 +146,22 @@ export function createBotStore(bb: BbPluginApi) {
     segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
     /** The hidden thread `bb bots message` names as sender when run from a bare command line (lib/plugin-send.ts). */
     standInSender: { get: () => state<string>("cli_sender_thread"), set: (threadId: string) => setState("cli_sender_thread", threadId) },
+    /**
+     * Whether the thread's binding is only its project owner's default: true or false when recorded,
+     * null for a binding from before project_defaults_since (the caller infers it).
+     */
+    boundByProjectDefault(threadId: string): boolean | null {
+      if (db.prepare("SELECT 1 FROM thread_project_default WHERE thread_id = ?").get(threadId)) return true;
+      const boundAt = (db.prepare("SELECT bound_at AS boundAt FROM thread_bound_at WHERE thread_id = ?").get(threadId) as { boundAt: number } | undefined)?.boundAt;
+      return boundAt !== undefined && boundAt >= (state<number>(projectDefaultsSinceKey) ?? 0) ? false : null;
+    },
     /** Threads that joined their bot at or after segments_since. */
     lateBoundIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?").all(state<number>(segmentsSinceKey) ?? 0) as { id: string }[]).map((row) => row.id),
     /** The inputs of conversationSegments for this store (lib/segments.ts). */
-    segmentRule(): SegmentRule { return { links: this.harnessLinks(), since: this.segmentsSince(), lateJoins: this.lateBoundIds() }; },
+    segmentRule(): SegmentRule { return { links: this.harnessLinks(), since: this.segmentsSince(), lateJoins: this.lateBoundIds(), projectDefaults: this.projectDefaultIds() }; },
+    projectDefaultIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_project_default").all() as { id: string }[]).map((row) => row.id),
+    /** A thread continuing a project-default thread (a handoff of it) is one too. */
+    markProjectDefault(threadId: string) { db.prepare("INSERT OR REPLACE INTO thread_project_default(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now()); },
     harnessLink(threadId: string, direction: "previous" | "next") {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
       return (db.prepare(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
@@ -270,6 +290,7 @@ export function createBotStore(bb: BbPluginApi) {
         // pending thread can share its timestamp with the ownership change.
         if (!project || createdAt <= project.assignedAt) return null;
         bind(threadId, project.botId);
+        db.prepare("INSERT OR REPLACE INTO thread_project_default(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now());
         return project.botId;
       }).immediate();
     },

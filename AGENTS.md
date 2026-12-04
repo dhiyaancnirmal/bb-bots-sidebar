@@ -45,9 +45,21 @@ existing conversation histories and track legacy home project IDs for compatibil
   before a claim. Explicit bot starts and new continuations join that bot to the
   work project without changing its owner. Personal/legacy-home projects cannot be
   owned. Unassigned conversations still belong in Chats. Preserve all main pointers.
+- What a thread gets from its bot (BOT-52) has three cases; ownership, routing and bindings
+  are the same in all of them. (1) The bot's own conversation, its segments (`lib/segments.ts`),
+  gets everything: instructions, state tools, the `bots-sidebar` skill and the skill home.
+  (2) An agent below the bot (a subagent or fork of its conversation or of another agent, or a
+  thread bound on purpose: start token, picker, handoff) keeps only the bot's skills:
+  `bot_read_skill`, and on Devin the skill home. No instructions, SOUL, memory or state tools;
+  the state tools refuse it. (3) A thread bound only because the bot owns its project
+  (`thread_project_default`; bindings older than `project_defaults_since` are inferred with
+  `bindProjectDefault`'s test) gets nothing and the normal home, even if pinned before.
+  `configure` is synchronous, so the dispatch hook records each thread's case (a harness
+  switch's new segment is a conversation from its first turn) and a plugin start records
+  every conversation; a thread not recorded gets nothing. `thread_bot_prompt` reads the same.
 - A child (`parentThreadId`) of a bot conversation, spawned by the bot or adopted
-  later, is a subagent and never becomes the bot. It gets nothing from
-  `bb.agents.configure` (no identity, memory, skills, tools or skill home), is never
+  later, is a subagent and never becomes the bot. It gets only the bot's skills (case 2
+  above: no identity, memory or state tools), is never
   bound, never takes a project-owner default, and never joins the bot to a project.
   The test is `sourceThreadId`, not the absence of a parent: BB sets both on forks.
   The sidebar hides subagents and shows them as the bot's background threads (subtitle,

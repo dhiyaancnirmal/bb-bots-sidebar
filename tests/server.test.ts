@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
 import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
@@ -147,9 +147,12 @@ describe("private bot identities", () => {
     expect(host.initialConfigurations).toEqual([]);
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({ sendAt: when, projectId: PERSONAL_ID });
     await host.reload();
-    const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: created.threadId }, project: { id: PERSONAL_ID } }));
-    expect(config.instructions).toContain("You are Atlas.");
-    expect(config.skills).toEqual(["bots-sidebar"]);
+    // A resumed session can be configured before its next dispatch: the reload reads the conversations.
+    await vi.waitFor(async () => {
+      const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: created.threadId }, project: { id: PERSONAL_ID } }));
+      expect(config.instructions).toContain("You are Atlas.");
+      expect(config.skills).toEqual(["bots-sidebar"]);
+    });
     expect(host.store.require(bot.id).mainThreadId).toBe(created.threadId);
   });
 
@@ -184,19 +187,20 @@ describe("private bot identities", () => {
     expect(config.tools).toEqual([]);
   });
 
-  it("a child of a bot conversation is a subagent: no bot configuration, tools or binding; a fork still continues the bot", async () => {
+  it("a child of a bot conversation is a subagent: no bot instructions, state tools or binding; a fork is an agent too", async () => {
     const host = await setup(); const bot = await host.create();
     const created = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request(PERSONAL_ID) }) as { threadId: string };
     const child = makeThreadResponse({ id: "child", parentThreadId: created.threadId, projectId: "other-project" }); host.threads.set(child.id, child);
     await host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
     const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: child.id, parentThreadId: created.threadId }, project: { id: "other-project" } }));
     expect(config).toMatchObject({ tools: [], skills: [] }); expect(config.instructions ?? "").toBe("");
-    await expect(host.harness.behavior.callAgentTool("bot_read_state", { target: "identity" }, { threadId: child.id, projectId: "other-project" })).rejects.toThrow(/not assigned to a bot/);
+    await expect(host.harness.behavior.callAgentTool("bot_read_state", { target: "identity" }, { threadId: child.id, projectId: "other-project" })).rejects.toThrow(/own conversation/);
     expect(host.store.owner(child.id)).toBeNull();
     expect(host.store.require(bot.id).linkedProjectIds).not.toContain("other-project");
-    // BB sets parentThreadId on forks too; sourceThreadId is what makes it a continuation.
+    // BB sets parentThreadId on forks too. A fork continues the bot's ownership but is not its conversation:
+    // it never gets the bot's instructions (BOT-52).
     const fork = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "fork", parentThreadId: created.threadId, sourceThreadId: created.threadId }, project: { id: "project" } }));
-    expect(fork.instructions).toContain("You are Atlas.");
+    expect(fork.instructions ?? "").toBe("");
     const childFork = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "child-fork", sourceThreadId: child.id }, project: { id: "project" } }));
     expect(childFork).toMatchObject({ tools: [], skills: [] }); expect(childFork.instructions ?? "").toBe("");
   });
@@ -229,7 +233,8 @@ describe("private bot identities", () => {
     host.threads.set(worker.id, { ...worker, parentThreadId: created.threadId });
     const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: worker.id, parentThreadId: created.threadId }, project: { id: "other-project" } }));
     expect(config).toMatchObject({ tools: [], skills: [] }); expect(config.instructions ?? "").toBe("");
-    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: worker.id })).toMatchObject({ botId: null, sections: [] });
+    // An agent below the bot: its preview shows the skill tool and no bot prompt (BOT-52).
+    expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: worker.id })).toEqual({ botId: bot.id, agentOf: bot.name, tools: ["bot_read_skill"], skills: [], sections: [] });
     expect(await host.harness.behavior.callRpc("thread_bot", { threadId: worker.id })).toMatchObject({ botId: null });
     expect(host.store.owner(worker.id)).toBeNull();
     expect(host.store.require(bot.id).linkedProjectIds).not.toContain("other-project");
@@ -433,8 +438,9 @@ it("injects fixed guidance, SOUL and MEMORY.md from its file, without archived b
   const memory = "- " + "m".repeat(MEMORY_MAX_CHARS - 3) + "\n";
   const read = await host.harness.behavior.callRpc("state_read", { botId: bot.id, file: "MEMORY.md" }) as { sha256: string };
   await host.harness.behavior.callRpc("state_update", { botId: bot.id, file: "MEMORY.md", content: memory, expectedSha256: read.sha256 });
+  host.threads.set("configured", makeThreadResponse({ id: "configured", projectId: "project" }));
   host.store.bind("configured", bot.id);
-  const configuration = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "configured" } }));
+  const configuration = await host.turn("configured");
   expect(configuration.instructions).toContain("Unique soul");
   expect(configuration.instructions).toContain(memory);
   expect(configuration.instructions).not.toContain("Frozen row memory");

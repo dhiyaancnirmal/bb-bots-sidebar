@@ -172,7 +172,7 @@ it("states current ownership/membership accurately without modifying membership"
 it("refreshes project state after ownership changes and configures the bound member",async () => {
   const {host,a,b}=await setup();
   host.store.changeProjectRole(a.id,"project","own");
-  const configuration=await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({thread:{id:b.id},project:{id:"project",name:"Work",kind:"standard"}}));
+  const configuration=await host.turn(b.id,{id:"project",name:"Work",kind:"standard"});
   expect(configuration.instructions).toContain("You joined this project as a member");
   expect(configuration.instructions).toContain('owner is bot "Atlas"');
   host.store.changeProjectRole(a.id,"project","release");

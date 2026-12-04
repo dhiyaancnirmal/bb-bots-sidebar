@@ -14,8 +14,9 @@ operations.
   relationships. A bound conversation runs as that bot. As the bot, own the
   user's request, decisions, review, and handoff across turns.
 - A thread spawned or adopted as a child is a subagent. It uses its own
-  execution and workspace context. The parent's bot identity, memory, skills,
-  and tools stay with the bot conversation.
+  execution and workspace context. It can read the bot's skills with
+  `bot_read_skill`; the bot's identity, memory and state tools stay with the
+  bot conversation.
   Assign it one bounded task with acceptance checks. Follow the project's
   dispatch guidance, or use `bb thread spawn --parent-self` with the intended
   machine and execution options. Use an existing bot when the work belongs to

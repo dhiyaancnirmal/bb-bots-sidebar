@@ -65,14 +65,15 @@ async function selectedSkillNames(bb: BbPluginApi, bot: BotMetadata, projectId: 
 export function createProviderSkillHomes({
   bb,
   store,
-  resolveOwner,
+  skillBot,
   now = () => Date.now(),
   refreshMs = REFRESH_MS,
   hostClient,
 }: {
   bb: BbPluginApi;
   store: BotStore;
-  resolveOwner: (threadId: string) => Promise<string | null>;
+  /** The bot whose skills this thread has: its own conversation or an agent below it. Else null: the normal home. */
+  skillBot: (threadId: string) => Promise<string | null>;
   now?: () => number;
   refreshMs?: number;
   hostClient?: HostClient;
@@ -156,9 +157,14 @@ export function createProviderSkillHomes({
     if (!spec) return [];
     const threadId = ctx.threadId;
 
+    // The bot's conversation and the agents below it share its skill home (BOT-52). A thread bound only
+    // by project ownership runs with the normal home, even one pinned to the bot's home before; Devin's
+    // sessions live outside the shadow home's skills, so it resumes either way.
+    const botId = await skillBot(threadId);
+    if (!botId) return [];
     const existing = store.skillHomePin(threadId);
     if (existing) {
-      if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId) return [];
+      if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId || existing.botId !== botId) return [];
       const bot = store.get(existing.botId);
       if (!bot) return [];
       const thread = ctx.projectId ? null : await bb.sdk.threads.get({ threadId });
@@ -168,8 +174,6 @@ export function createProviderSkillHomes({
       return [entry(spec, existing.homePath, existing.botId)];
     }
 
-    const botId = await resolveOwner(threadId);
-    if (!botId) return [];
     const bot = store.get(botId);
     if (!bot?.skillIds?.length) return [];
     const thread = await bb.sdk.threads.get({ threadId });
