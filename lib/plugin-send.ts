@@ -31,13 +31,19 @@ export interface StandInState { get(): string | null; set(threadId: string): voi
  * starts a turn nobody reads. It carries this plugin's origin, so routing never binds it to a bot.
  * A deleted stand-in is replaced on the next send.
  */
+// BB answers a thread that no longer exists with HTTP 404 ("HTTP 404: Thread not found").
+function isNotFound(error: unknown) {
+  return (error as { status?: unknown } | null)?.status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message));
+}
+
 export function createStandInSender(bb: BbPluginApi, state: StandInState) {
   let creating: Promise<string> | null = null;
   async function create(near: { projectId: string; environmentId: string | null }): Promise<string> {
-    if (!near.environmentId) throw new Error("The target conversation has no environment to start the message's sender thread in.");
     const thread = await bb.sdk.threads.spawn({
       projectId: near.projectId, title: STAND_IN_SENDER_TITLE, visibility: "hidden",
-      environment: { type: "reuse", environmentId: near.environmentId },
+      // A scheduled conversation has no environment until its first turn. The stand-in never runs a
+      // turn either, so the project's default is never built for it.
+      environment: near.environmentId ? { type: "reuse", environmentId: near.environmentId } : { type: "project-default" },
       sendAt: Date.now() + NEVER_MS,
       input: [{ type: "text", text: STAND_IN_PROMPT, mentions: [], visibility: "agent-only" }],
     });
@@ -51,7 +57,12 @@ export function createStandInSender(bb: BbPluginApi, state: StandInState) {
   return async function standInSender(near: { projectId: string; environmentId: string | null }): Promise<string> {
     const saved = state.get();
     if (saved) {
-      const thread = await bb.sdk.threads.get({ threadId: saved }).catch(() => null);
+      const thread = await bb.sdk.threads.get({ threadId: saved }).catch((error: unknown) => {
+        if (isNotFound(error)) return null;
+        // A temporary BB error says nothing about the stand-in: keep it rather than create another.
+        return undefined;
+      });
+      if (thread === undefined) return saved;
       if (thread && !thread.deletedAt) {
         // An earlier creation that failed after the spawn, or a stand-in someone unarchived, could take replies.
         if (!thread.archivedAt) await bb.sdk.threads.archive({ threadId: saved });

@@ -124,6 +124,13 @@ export default async function plugin(bb: BbPluginApi) {
     if (store.harnessLink(thread.id, "previous") || handoffSourceFromText(thread.titleFallback)) return false;
     return !thread.parentThreadId || (await readRole(thread.parentThreadId, seen))?.botId !== botId;
   }
+  /** Whether the bot holds the thread only as its project's default, inferred for a binding from before that was recorded. */
+  async function boundByProjectDefault(threadId: string, botId: string) {
+    const recorded = store.boundByProjectDefault(threadId);
+    if (recorded !== null) return recorded;
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    return thread !== null && await inferredProjectDefault(thread, botId, new Set());
+  }
   async function readRole(threadId: string, seen: Set<string>): Promise<BotRole | null> {
     if (seen.has(threadId) || seen.size > 16) return null;
     seen.add(threadId);
@@ -500,7 +507,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (!store.owner(thread.id)) {
           const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
           // A handoff of a thread bound only by project ownership is still nobody's agent (BOT-52).
-          if (adopted.changed && adopted.botId === source && store.boundByProjectDefault(handoffFrom) === true) store.markProjectDefault(thread.id);
+          if (adopted.changed && adopted.botId === source && await boundByProjectDefault(handoffFrom, source)) store.markProjectDefault(thread.id);
           if (adopted.joined) await state.mirror(store.require(adopted.botId));
           if (adopted.changed) publish();
           return adopted.botId;

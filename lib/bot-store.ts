@@ -118,6 +118,9 @@ export function createBotStore(bb: BbPluginApi) {
       .run(pin.threadId, pin.botId, pin.hostId, pin.providerId, pin.homePath, pin.createdAt ?? Date.now());
     return skillHomePin(pin.threadId)!;
   };
+  const moveSkillHome = (threadId: string, botId: string, homePath: string) => {
+    db.prepare("UPDATE thread_skill_homes SET bot_id = ?, home_path = ? WHERE thread_id = ?").run(botId, homePath, threadId);
+  };
   function saveWithProjects(bot: BotMetadata, desiredOwners?: string[]) {
     return db.transaction(() => {
       const previous = db.prepare("SELECT project_id AS projectId, assigned_at AS assignedAt FROM bot_project_owners WHERE bot_id = ?").all(bot.id) as { projectId: string; assignedAt: number }[];
@@ -141,7 +144,7 @@ export function createBotStore(bb: BbPluginApi) {
       if (detachedNow) db.prepare("INSERT INTO thread_detached(thread_id,detached_at) VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET detached_at=excluded.detached_at").run(threadId, Date.now());
       else db.prepare("DELETE FROM thread_detached WHERE thread_id = ?").run(threadId);
     },
-    skillHomePin, pinSkillHome,
+    skillHomePin, pinSkillHome, moveSkillHome,
     skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
     segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
     /** The hidden thread `bb bots message` names as sender when run from a bare command line (lib/plugin-send.ts). */

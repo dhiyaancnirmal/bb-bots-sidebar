@@ -95,7 +95,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
         },
       },
       archive: async ({ threadId }: { threadId: string }) => { const found = threads.get(threadId)!; const archived = { ...found, archivedAt: Date.now() }; threads.set(threadId, archived); return archived; },
-      get: async ({ threadId }) => { const found = threads.get(threadId); if (!found) throw new Error("Thread missing"); return found; },
+      get: async ({ threadId }) => { const found = threads.get(threadId); if (!found) throw new Error("HTTP 404: Thread not found"); return found; },
       spawn: async (args) => {
         if (failSpawn) throw new Error("Spawn failed");
         const value = makeThreadResponse({
