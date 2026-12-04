@@ -128,17 +128,22 @@ export default async function plugin(bb: BbPluginApi) {
     if (seen.has(threadId) || seen.size > 16) return null;
     seen.add(threadId);
     const botId = store.owner(threadId);
-    if (botId && store.boundByProjectDefault(threadId) === true) return null;
-    if (botId && await isSegment(threadId, botId)) return { botId, kind: "conversation" };
     if (!botId && store.detached(threadId)) return null;
+    const recordedDefault = botId ? store.boundByProjectDefault(threadId) : null;
+    if (recordedDefault === true) return null;
     const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
-    if (!thread) return botId ? { botId, kind: "agent" } : null;
     if (botId) {
-      if (store.boundByProjectDefault(threadId) ?? await inferredProjectDefault(thread, botId, seen)) return null;
+      // A thread bound only by project ownership gets nothing, even when it is the bot's first thread.
+      if (recordedDefault === null && thread && await inferredProjectDefault(thread, botId, seen)) return null;
+      // The bot's own conversations: its segments, and any conversation started for it (a bot-start token).
+      const started = thread !== null && thread.originPluginId === bb.pluginId && !thread.parentThreadId && !thread.sourceThreadId;
+      if (started || await isSegment(threadId, botId)) return { botId, kind: "conversation" };
+      if (!thread) return { botId, kind: "agent" };
       // A fork of the bot's thread is what that thread is; anything else bound on purpose is an agent.
       if (thread.sourceThreadId && store.owner(thread.sourceThreadId) === botId) return (await readRole(thread.sourceThreadId, seen)) ? { botId, kind: "agent" } : null;
       return { botId, kind: "agent" };
     }
+    if (!thread) return null;
     // Unbound: a subagent or an unrouted fork is an agent of the bot above it.
     for (const above of [thread.sourceThreadId, thread.parentThreadId]) {
       if (!above) continue;
