@@ -73,16 +73,18 @@ it("registers only BB's Home thread list, with no Bots nav panel", () => {
   expect(app.navPanels).toEqual([]);
 });
 
-it("has no New bot or New thread row above the lists, and creates a bot from the Bots header plus", async () => {
+it("has no New bot or New thread row above the lists, and the Bots header plus opens Create bot with no menu in between", async () => {
   const { slot } = await mount();
   const nav = slot.getByRole("navigation", { name: "Bots and threads" });
-  expect(slot.queryByRole("button", { name: "New bot" })).toBeNull();
   expect(slot.queryByRole("button", { name: "New thread" })).toBeNull();
   expect(nav.querySelector(".ob-new-bot")).toBeNull();
   expect(nav.firstElementChild?.className).not.toContain("ob-new-bot");
-  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
+  const plus = slot.getByRole("button", { name: "New bot" });
+  expect(plus.closest(".ob-section-head")?.textContent).toContain("Bots");
+  expect(plus.getAttribute("aria-haspopup")).toBeNull();
+  fireEvent.click(plus);
   expect(await slot.findByRole("dialog", { name: "Create bot" })).toBeTruthy();
+  expect(slot.queryByRole("menu")).toBeNull();
 });
 
 it("opens the first-message composer for a bot with no conversation instead of an empty inline list", async () => {
@@ -228,8 +230,7 @@ it("has no New conversation in the bot context menu: a bot has one conversation"
 
 it("opens the first-message composer immediately after creating a bot", async () => {
   const { slot } = await mount();
-  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
+  fireEvent.click(slot.getByRole("button", { name: "New bot" }));
   const editor = await slot.findByRole("dialog", { name: "Create bot" });
   fireEvent.change(within(editor).getByLabelText("Bot name"), { target: { value: "Nova" } });
   fireEvent.click(within(editor).getByRole("button", { name: "Create bot" }));
@@ -270,10 +271,17 @@ it("reveals the active chat child's ancestor path", async () => {
   expect(slot.getByRole("button", { name: /^Nested worker/ }).getAttribute("aria-current")).toBe("page");
 });
 
-it("creates a section explicitly from the one header plus menu", async () => {
+it("creates a section and a project from the View menu", async () => {
   const { slot } = await mount();
-  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
+  const openView = () => fireEvent.keyDown(slot.getByRole("button", { name: /^View/ }), { key: "ArrowDown" });
+  openView();
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Project…" }));
+  expect(await slot.findByRole("dialog", { name: "Create project" })).toBeTruthy();
+  fireEvent.keyDown(slot.getByRole("dialog", { name: "Create project" }), { key: "Escape" });
+  await waitFor(() => expect(slot.queryByRole("dialog", { name: "Create project" })).toBeNull());
+  openView();
   fireEvent.click(await slot.findByRole("menuitem", { name: "Section" }));
+  await waitFor(() => expect(document.activeElement).toBe(slot.getByRole("textbox", { name: "New section name" })));
   fireEvent.change(slot.getByRole("textbox", { name: "New section name" }), { target: { value: "Operations" } });
   fireEvent.click(slot.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(slot.inspection.rpcCalls.some((call) => call.method === "section_create" && (call.input as { name?: string }).name === "Operations")).toBe(true));

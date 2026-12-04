@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import {
   experimental_useSidebarThreads,
@@ -416,15 +415,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />)}</ul>;
 
-  const createMenu = <DropdownMenu.Root>
-    <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content {...portalScope} align="end" sideOffset={4} aria-label="Create" className="ob-menu"
-      onCloseAutoFocus={(event) => { if (!focusSectionInput.current) return; focusSectionInput.current = false; event.preventDefault(); sectionInput.current?.focus(); }}>
-      <DropdownMenu.Item className="ob-menu-item" onSelect={editor.create}>Bot</DropdownMenu.Item>
-      <DropdownMenu.Item className="ob-menu-item" onSelect={() => { focusSectionInput.current = true; setSectionDraft(""); }}>Section</DropdownMenu.Item>
-      <DropdownMenu.Item className="ob-menu-item" onSelect={() => setCreatingProject(true)}>Project</DropdownMenu.Item>
-    </DropdownMenu.Content></DropdownMenu.Portal>
-  </DropdownMenu.Root>;
+  const newBot = <button type="button" className="ob-icon-button" aria-label="New bot" title="New bot" onClick={editor.create}><Plus /></button>;
   const sectionForm = sectionDraft !== null ? <div className="ob-section-create">
     <input ref={sectionInput} className="ob-input" aria-label="New section name" placeholder="Section name" value={sectionDraft} maxLength={80} autoFocus disabled={sectionPending}
       onChange={(event) => setSectionDraft(event.target.value)}
@@ -458,8 +449,10 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined}
     onPointerEnter={(event) => { if (event.pointerType !== "touch") setPointerInside(true); }} onPointerLeave={() => setPointerInside(false)}>
     <div className="ob-view-bar">
-      <ViewMenu prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }} />
-      {agentMode ? null : createMenu}
+      <ViewMenu prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }}
+        onCreateSection={() => { focusSectionInput.current = true; setSectionDraft(""); }} onCreateProject={() => setCreatingProject(true)}
+        onCloseAutoFocus={(event) => { if (!focusSectionInput.current) return; focusSectionInput.current = false; event.preventDefault(); sectionInput.current?.focus(); }} />
+      {agentMode ? null : newBot}
     </div>
     <nav ref={listRef} className="ob-scroll" aria-label="Bots and threads" onKeyDown={onKeyDown}>
       {loading ? <p className="ob-note">Loading…</p> : null}
@@ -483,7 +476,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
             <span className="ob-section-name">Bots</span><SectionCount count={view.rows.length} collapsed={botsCollapsed} noun="bots" />
             <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} /></span>
           </button>
-          {createMenu}
+          {newBot}
         </div>
         {sectionForm}
         <div className="ob-collapse" data-collapsed={botsCollapsed ? "" : undefined} inert={botsCollapsed}><div>

@@ -375,8 +375,7 @@ it("does not reroll an existing bot when opening edit or switching tabs", async 
 
 it("rolls a draft once and keeps it while switching editor tabs", async () => {
   const slot = await mountSidebar();
-  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
+  fireEvent.click(slot.getByRole("button", { name: "New bot" }));
   const dialog = await slot.findByRole("dialog", { name: "Create bot" });
   const preview = () => within(dialog).getByRole("img", { name: "Bot preview" });
   const first = {
