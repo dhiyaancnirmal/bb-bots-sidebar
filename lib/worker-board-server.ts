@@ -168,18 +168,21 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     return result;
   }
 
+  /**
+   * The newest "Report to thr_..." in the worker's user turns (its dispatch prompt, then any later
+   * redirect): a lead can hand a worker to another lead mid-task.
+   */
   async function reportTo(threadId: string): Promise<string | null> {
     try {
-      const history = await bb.sdk.threads.promptHistory({ threadId });
-      // The newest instruction wins: a lead can hand a worker to another lead mid-task.
-      const prompts = [...history].sort((a, b) => b.createdAt - a.createdAt);
-      for (const prompt of prompts) {
-        for (const part of prompt.input) {
-          const match = "text" in part && typeof part.text === "string" ? part.text.match(REPORT_TO) : null;
+      const requests = await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "100" });
+      for (const request of requests) {
+        if (request.type !== "client/turn/requested") continue;
+        for (const part of request.data.input ?? []) {
+          const match = part.type === "text" ? part.text.match(REPORT_TO) : null;
           if (match) return match[1]!;
         }
       }
-    } catch { /* No history: fall through to the bot. */ }
+    } catch { /* No readable log: fall through to the bot. */ }
     return null;
   }
 

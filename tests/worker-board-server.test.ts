@@ -44,9 +44,11 @@ async function setup() {
     return { ok: true, delivery: "queued" };
   });
   host.harness.inspection.sdk.stub("threads.output", async () => ({ output: "Pushed the fix; CI is running." }));
-  host.harness.inspection.sdk.stub("threads.promptHistory", async ({ threadId }: { threadId: string }) => threadId === "w2"
-    ? [{ id: "p1", createdAt: now - 5 * HOUR, input: [{ type: "text", text: "## Additional instructions\n\nReport to thr_lead0001.", mentions: [] }] }]
-    : []);
+  // w2's dispatch said "Report to thr_lead0000"; a later message moved it to thr_lead0001 (newest wins).
+  host.turnEvents.set("w2", [
+    { type: "client/turn/requested", seq: 1, data: { requestId: "r1", input: [{ type: "text", text: "## Additional instructions\n\nReport to thr_lead0000.", mentions: [] }] } },
+    { type: "client/turn/requested", seq: 2, data: { requestId: "r2", input: [{ type: "text", text: "Correction: report to thr_lead0001 instead.", mentions: [] }] } },
+  ]);
   const archived: string[] = [];
   host.harness.inspection.sdk.stub("threads.archive", async ({ threadId }: { threadId: string }) => {
     archived.push(threadId); const row = host.threads.get(threadId)!; host.threads.set(threadId, { ...row, archivedAt: Date.now() }); return row;
