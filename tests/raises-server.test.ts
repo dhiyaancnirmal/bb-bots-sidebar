@@ -231,6 +231,19 @@ describe("the Chief's review queue", () => {
     // Reviewed items leave the bots' green counts.
     expect(await counts()).toEqual({});
   });
+  it("keeps a sent-back item reviewable when the note cannot be delivered, so the note can be retried", async () => {
+    const { host, setPr, done, lead, chief, review, counts } = await setup();
+    setPr("merged");
+    const item = await done(lead.id);
+    const sendBack = () => review(chief.id, { action: "review", outcome: "sent_back", itemId: item.id, note: "Add the missing receipt email" });
+    host.harness.inspection.sdk.stub("threads.send", async () => { throw new Error("temporary send failure"); });
+    await expect(sendBack()).rejects.toThrow(/temporary send failure/);
+    expect((await review(chief.id, { action: "list" })).total).toBe(1);
+    expect((await counts())[lead.id]).toEqual([1, 0]);
+    host.harness.inspection.sdk.stub("threads.send", async () => ({ ok: true, delivery: "queued", queuedMessage: { id: "retry", waitingOn: null } }));
+    expect(await sendBack()).toMatchObject({ sentTo: lead.id, remaining: 0 });
+    expect(await counts()).toEqual({});
+  });
 });
 
 describe("clearing", () => {

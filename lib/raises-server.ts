@@ -173,14 +173,21 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     if (!item) throw new Error("No unreviewed item has that id. List the queue again.");
     const changed = db.prepare("UPDATE bot_raises SET reviewed_at = ?, review_outcome = ?, review_note = ? WHERE id = ? AND reviewed_at IS NULL").run(now, input.outcome, note, item.id).changes;
     if (!changed) throw new Error("That item was reviewed meanwhile. List the queue again.");
-    deps.publish();
     let delivered: string | null = null;
     if (input.outcome === "sent_back" && item.botId !== chief.id) {
-      const target = await deps.botConversation(item.botId).catch(() => null) ?? item.threadId;
-      const message = `Dhiyaan sent ${item.taskKey} back in review: ${note}\n\nFinish it and mark it done again with bot_raise when it is finished end to end.`;
-      await sendToBot(bb, { threadId: target, senderThreadId: threadId, sender: chief, text: message });
-      delivered = target;
+      // The claim above keeps a second review from sending the note twice; a failed send releases it,
+      // so the item stays in the queue and the note can be sent again.
+      try {
+        const target = await deps.botConversation(item.botId).catch(() => null) ?? item.threadId;
+        const message = `Dhiyaan sent ${item.taskKey} back in review: ${note}\n\nFinish it and mark it done again with bot_raise when it is finished end to end.`;
+        await sendToBot(bb, { threadId: target, senderThreadId: threadId, sender: chief, text: message });
+        delivered = target;
+      } catch (error) {
+        db.prepare("UPDATE bot_raises SET reviewed_at = NULL, review_outcome = NULL, review_note = NULL WHERE id = ? AND reviewed_at = ?").run(item.id, now);
+        throw new Error(`The note did not reach ${botName(item.botId)}, so ${item.taskKey} is still in the queue. Try the review again. (${error instanceof Error ? error.message : String(error)})`);
+      }
     }
+    deps.publish();
     return { reviewed: item.id, taskKey: item.taskKey, outcome: input.outcome, ...(delivered ? { sentTo: delivered } : {}), remaining: pendingReview().length };
   }
 
