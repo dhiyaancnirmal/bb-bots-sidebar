@@ -1,83 +1,51 @@
 import { expect, it } from "vitest";
-import { botInstructions, DYNAMIC_MAX_CHARS, memoryPromptBudget } from "../lib/bot-instructions";
-import { MEMORY_MAX_CHARS, SOUL_MAX_CHARS } from "../lib/memory-limit";
+import { botInstructions, BOT_GUIDANCE, DYNAMIC_MAX_CHARS } from "../lib/bot-instructions";
+import { MEMORY_MAX_CHARS, MEMORY_MAX_LINES, SOUL_MAX_CHARS } from "../lib/memory-limit";
+import { loadedMemory } from "../lib/memory/notes";
+import { renderTopicIndex } from "../lib/memory/topics";
+import type { PromptMemory } from "../lib/memory/bot-memory";
 import { bot } from "./fixtures";
 
-it("never exceeds the instruction cap with maximum identity, skills, project, soul, and memory content", () => {
-  const input = {
-    ...bot,
-    id: "i".repeat(128),
-    name: "n".repeat(120),
-    role: "r".repeat(80),
-    soul: "s".repeat(SOUL_MAX_CHARS),
-    memory: "m".repeat(16384),
-    skillIds: ["user:review"],
-  };
-  const context = {
-    id: '"'.repeat(80),
-    name: '"'.repeat(100),
-    role: "unjoined" as const,
-    ownerBotId: '"'.repeat(80),
-    ownerName: '"'.repeat(120),
-  };
+const empty: PromptMemory = { memory: null, topicIndex: "", logDays: [], today: "2026-12-04" };
+const largestContext = { id: '"'.repeat(80), name: '"'.repeat(100), role: "unjoined" as const, ownerBotId: '"'.repeat(80), ownerName: '"'.repeat(120) };
+const largestBot = { ...bot, id: "i".repeat(128), name: "n".repeat(120), role: "r".repeat(80), soul: "s".repeat(SOUL_MAX_CHARS), skillIds: ["user:review"] };
+/** MEMORY.md at both limits at once: MEMORY_MAX_LINES lines making exactly MEMORY_MAX_CHARS characters. */
+const fullMemory = Array.from({ length: MEMORY_MAX_LINES }, (_, index) => `${String(index).padStart(3, "0")} ${"m".repeat(MEMORY_MAX_CHARS / MEMORY_MAX_LINES - 5)}`).join("\n") + "\n";
+/** Far more topics than the index lists, each with the longest title, description and aliases. */
+const largestIndex = renderTopicIndex(Array.from({ length: 200 }, (_, index) => ({ name: `${"t".repeat(190)}${index}.md`, header: { title: "T".repeat(160), description: "D".repeat(160), aliases: Array.from({ length: 12 }, () => "a".repeat(40)) } })));
 
-  const result = botInstructions(input, context);
+it("fits the largest identity, project block, SOUL.md, MEMORY.md, topic index and log list whole inside BB's cap", () => {
+  expect(fullMemory.length).toBe(MEMORY_MAX_CHARS);
+  const memory: PromptMemory = { memory: loadedMemory(fullMemory), topicIndex: largestIndex, logDays: Array.from({ length: 30 }, (_, day) => `2026-11-${String(30 - day).padStart(2, "0")}`), today: "2026-12-04" };
+  expect(memory.memory?.truncated).toBe(false);
+  const result = botInstructions(largestBot, largestContext, memory);
   expect(result.length).toBeLessThanOrEqual(DYNAMIC_MAX_CHARS);
-  expect(botInstructions(input, context)).toBe(result);
-  expect(result).toContain("## Skills");
-  expect(result).toContain("## Identity (SOUL.md)");
-  expect(result).toContain("m".repeat(400));
-  expect(result).toContain("[Truncated: use bot_read_state for complete state.]");
+  // Only the project block has its own cap (450 characters); nothing after it is cut.
+  expect(result.slice(result.indexOf("## Identity (SOUL.md)"))).not.toContain("[Truncated");
+  expect(result).toContain(largestBot.soul);
+  expect(result).toContain(fullMemory);
+  expect(result).toContain(largestIndex);
+  expect(result).toContain("2026-11-30, 2026-11-29");
+  expect(result).not.toContain("2026-11-23");
+  expect(result.indexOf("## Identity (SOUL.md)")).toBeLessThan(result.indexOf("## Memory (MEMORY.md)"));
 });
 
-
-it("preserves a 2000-character SOUL completely when memory is empty", () => {
-  const soul = "s".repeat(2000);
-  const result = botInstructions({ ...bot, soul, memory: "" });
-  expect(result).toContain(soul);
-  expect(result.length).toBeLessThanOrEqual(DYNAMIC_MAX_CHARS);
+it("says when MEMORY.md is over what loads, and loads only its first lines", () => {
+  const long = Array.from({ length: MEMORY_MAX_LINES + 5 }, (_, index) => `- line ${index}`).join("\n");
+  const result = botInstructions(bot, undefined, { ...empty, memory: loadedMemory(long) });
+  expect(result).toContain(`- line ${MEMORY_MAX_LINES - 1}`);
+  expect(result).not.toContain(`- line ${MEMORY_MAX_LINES}\n`);
+  expect(result).toContain(`[MEMORY.md is ${MEMORY_MAX_LINES + 5} lines`);
 });
 
-it("preserves a 6300-character SOUL completely and truncates oversized memory cleanly", () => {
-  const soul = "s".repeat(6300);
-  const result = botInstructions({ ...bot, soul, memory: "m".repeat(2900) });
-  expect(result).toContain(soul);
-  expect(result).not.toContain("m".repeat(2900));
-  expect(result).toContain("[Truncated: use bot_read_state for complete state.]");
-  expect(result.length).toBeLessThanOrEqual(DYNAMIC_MAX_CHARS);
+it("tells a bot with no memory, topics or logs how to start, and that the block is a session-start snapshot", () => {
+  const result = botInstructions(bot, undefined, empty);
+  expect(result).toContain("MEMORY.md is empty.");
+  expect(result).toContain("## Memory topics\nNone yet.");
+  expect(result).toContain("No log days yet.");
+  expect(result).toContain("snapshot taken when this session started; memory_read gives the current text");
 });
 
-it("preserves a small SOUL and a compliant 3000-character memory completely", () => {
-  const soul = "s".repeat(400);
-  const memory = "m".repeat(3000);
-  const result = botInstructions({ ...bot, soul, memory });
-  expect(result).toContain(soul);
-  expect(result).toContain(memory);
-  expect(result.length).toBeLessThanOrEqual(DYNAMIC_MAX_CHARS);
-});
-
-it("prioritizes a huge SOUL while leaving memory its reserved floor", () => {
-  const soul = "s".repeat(8000);
-  const memory = "m".repeat(3000);
-  const result = botInstructions({ ...bot, soul, memory });
-  expect(result.length).toBeLessThanOrEqual(DYNAMIC_MAX_CHARS);
-  expect(result).toContain("s".repeat(1000));
-  expect(result.indexOf("s".repeat(100))).toBeLessThan(result.indexOf("## Memory (MEMORY.md)"));
-  const memorySection = result.split("## Memory (MEMORY.md)")[1] ?? "";
-  expect(memorySection.length).toBeGreaterThanOrEqual(600);
-  expect(memorySection).toContain("[Truncated: use bot_read_state for complete state.]");
-});
-
-it("memoryPromptBudget is exact: memory at the budget survives whole beside SOUL and the largest project block", () => {
-  const input = { ...bot, id: "i".repeat(128), name: "n".repeat(120), role: "r".repeat(80), soul: "s".repeat(6300), skillIds: ["user:review"] };
-  const context = { id: '"'.repeat(80), name: '"'.repeat(100), role: "unjoined" as const, ownerBotId: '"'.repeat(80), ownerName: '"'.repeat(120) };
-  const budget = memoryPromptBudget(input);
-  // The SOUL must be large enough that the prompt budget, not the 3000-character memory cap, binds.
-  expect(budget).toBeLessThan(MEMORY_MAX_CHARS);
-  expect(budget).toBeGreaterThan(0);
-  const memory = "m".repeat(budget);
-  const result = botInstructions({ ...input, memory }, context);
-  expect(result).toContain(input.soul);
-  expect(result.endsWith(memory)).toBe(true);
-  expect(result.length).toBeLessThanOrEqual(DYNAMIC_MAX_CHARS);
+it("keeps the static tool guidance under BB's 4096-character snippet limit", () => {
+  expect(BOT_GUIDANCE.length).toBeLessThanOrEqual(4096);
 });

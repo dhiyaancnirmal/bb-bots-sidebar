@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, project } from "./backend-fixture";
 import { botProjectContext } from "../lib/project-context";
-import { botInstructions, BOT_GUIDANCE } from "../lib/bot-instructions";
+import { BOT_GUIDANCE } from "../lib/bot-instructions";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); });
@@ -145,16 +145,6 @@ it("states current ownership/membership accurately without modifying membership"
   host.store.changeProjectRole(a.id,"project","release");
   expect(botProjectContext(b,project(),host.store).ownerBotId).toBeNull();
 });
-it("prioritizes SOUL over memory inside BB instruction budget with relationship",async () => {
-  const {a}=await setup();
-  const memory="m".repeat(3000);
-  const result=botInstructions({...a,name:"n".repeat(120),role:"r".repeat(80),id:"i".repeat(128),soul:"s".repeat(8000),memory},{id:'"'.repeat(80),name:'"'.repeat(100),role:"unjoined",ownerBotId:'"'.repeat(80),ownerName:'"'.repeat(120)});
-  expect(result.length).toBeLessThanOrEqual(8192);
-  expect(result).not.toContain(memory);
-  expect(result).toContain("[Truncated: use bot_read_state for complete state.]");
-  expect(BOT_GUIDANCE.length).toBeLessThanOrEqual(4096);
-});
-
 it("refreshes project state after ownership changes and configures the bound member",async () => {
   const {host,a,b}=await setup();
   host.store.changeProjectRole(a.id,"project","own");
