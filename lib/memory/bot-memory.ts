@@ -9,7 +9,7 @@ import { foldForMatch } from "./entries";
 import { redactSecretsInText } from "./redact";
 import {
   ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, ensureMemoryFolder, hashMemoryText, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
-  memoryOverview, readMemoryDoc, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
+  memoryOverview, readMemoryDoc, resolveMemoryPath, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
 } from "./store";
 import { mergeTopicText, parseTopicHeader, readTopicHead, renderTopicIndex } from "./topics";
 import { join } from "node:path";
@@ -102,6 +102,16 @@ export function createBotMemory(deps: BotMemoryDeps) {
     requireMigrated(botId);
     validateMemory(content);
     return journal.write(folder(botId), MEMORY_INDEX, content, { ...who, ...(expectedHash !== undefined ? { expectedHash } : {}) });
+  }
+
+  /** Throws now what overwrite() would throw for reasons other than a disk error, so a caller that saves other state
+   * first (the editor's bot_update) can refuse before writing anything. */
+  function assertWritable(botId: string, content: string) {
+    requireMigrated(botId);
+    validateMemory(content);
+    const where = folder(botId);
+    ensureMemoryFolder(where);
+    resolveMemoryPath(where, MEMORY_INDEX);
   }
 
   type UpdateResult = { path: string; entry?: string; moved: string[]; truncated: boolean; undated?: string[]; journal: (MemoryJournalEntry | null)[] };
@@ -218,7 +228,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
   }
 
   return {
-    migrate, migrated, read, index, overwrite, update, forget, appendLog, search, forPrompt, overview,
+    migrate, migrated, read, index, overwrite, assertWritable, update, forget, appendLog, search, forPrompt, overview,
     journal: (botId: string, limit = 50) => journal.list(botId, limit),
     undo: (botId: string, entryId: string, who: { actor?: MemoryActor; threadId?: string } = {}) => {
       requireMigrated(botId);

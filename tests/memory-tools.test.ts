@@ -178,6 +178,32 @@ describe("the files are the source of truth", () => {
   });
 });
 
+describe("saving memory with other fields", () => {
+  it("refuses a bot_update whose memory cannot be written before saving any other field", async () => {
+    const { host, bot, dir, file } = await setup();
+    const row = host.store.require(bot.id);
+    const listed = await host.harness.behavior.callRpc("bot_prepare", { botId: bot.id }) as BotMetadata;
+    // A folder without its ownership marker stays unsafe: prepare's mirror refuses to adopt it.
+    rmSync(join(dir(), "bot.json"));
+    await expect(host.harness.behavior.callRpc("bot_update", { botId: bot.id, name: "Must not save", role: bot.role, avatar: bot.avatar, sectionId: bot.sectionId, linkedProjectIds: bot.linkedProjectIds, soul: "Must not save", memory: "- New memory\n", expectedUpdatedAt: listed.updatedAt, expectedStateHashes: listed.stateHashes })).rejects.toThrow(/not ready or not safe/);
+    expect(host.store.require(bot.id)).toMatchObject({ name: row.name, soul: row.soul });
+    expect(file("MEMORY.md")).toBe("");
+  });
+
+  it("deletes a bot's whole folder, topics and logs included, with its journal and marker", async () => {
+    const { host, bot, dir, tool, other } = await setup();
+    await tool("memory_update", { action: "append", topic: "clients", text: "Acme" });
+    await tool("memory_log", { text: "did a thing" });
+    await tool("memory_update", { action: "append", text: "Beryl's own" }, other.id);
+    await host.harness.behavior.callRpc("bot_delete", { botId: bot.id });
+    expect(existsSync(dir())).toBe(false);
+    expect(host.store.memoryJournal.list(bot.id, 10)).toEqual([]);
+    expect(host.store.state(memoryMarkerKey(bot.id))).toBeNull();
+    expect(host.store.memoryJournal.list(other.id, 10)).toHaveLength(1);
+    expect(existsSync(join(dir(other.id), "MEMORY.md"))).toBe(true);
+  });
+});
+
 describe("migration", () => {
   it("moves each bot's row memory into MEMORY.md once, journaled, without changing the row; a second start changes nothing", async () => {
     const { host, bot, other, file, dir } = await setup();

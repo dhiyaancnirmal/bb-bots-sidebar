@@ -219,6 +219,8 @@ export default async function plugin(bb: BbPluginApi) {
         const live = state.memory.index(bot);
         if (memory !== live.text) {
           if (live.hash !== expectedStateHashes["MEMORY.md"]) throw new BotStateConflictError("MEMORY.md changed while editing. Read the current state before saving.");
+          // Refuse before the row write, so a memory that cannot be saved never leaves the other fields saved alone.
+          state.memory.assertWritable(botId, memory);
           memoryChange = memory;
         }
       }
@@ -641,7 +643,13 @@ export default async function plugin(bb: BbPluginApi) {
       if (settings !== undefined) created = applyState(created, "settings.json", stateContent({ ...created, settings }, "settings.json"));
       store.saveWithProjects(created, ownedProjectIds);
       const ready = await state.prepare(id);
-      if (memory) state.memory.overwrite(id, memory, undefined, { actor: "person", via: "editor" });
+      if (memory) {
+        try { state.memory.overwrite(id, memory, undefined, { actor: "person", via: "editor" }); } catch (error) {
+          // A bot without the memory it was created with is a partial create: take it back, so a retry makes one bot.
+          store.deleteBot(id); state.remove(id);
+          throw error;
+        }
+      }
       publish(); return present(ready);
     }),
     bot_prepare: ({ botId }) => serial(botId, async () => present(await state.prepare(botId))),
