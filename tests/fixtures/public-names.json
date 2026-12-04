@@ -1,0 +1,77 @@
+{
+ "rpc": [
+  "bot_create",
+  "bot_delete",
+  "bot_directory_search",
+  "bot_prepare",
+  "bot_skill_catalog",
+  "bot_update",
+  "bots_list",
+  "bots_reorder",
+  "conversation_assign",
+  "conversation_complete",
+  "conversation_create",
+  "conversation_fork",
+  "conversation_nest",
+  "conversation_reorder",
+  "conversation_segments",
+  "conversation_set_bot",
+  "harness_context",
+  "harness_switch",
+  "main_set",
+  "project_browse",
+  "project_create",
+  "section_create",
+  "section_delete",
+  "section_update",
+  "sidebar_toggle",
+  "state_apply",
+  "state_read",
+  "state_update",
+  "subagent_visibility_set",
+  "thread_bot",
+  "thread_bot_prompt",
+  "thread_last_messages",
+  "visibility_set",
+  "workflow_runs",
+  "plugin_message_labels"
+ ],
+ "agentTools": [
+  "bot_read_skill",
+  "bot_read_state",
+  "bot_update_state",
+  "memory_update",
+  "memory_read",
+  "memory_log",
+  "memory_search"
+ ],
+ "schedules": [
+  "auto-complete",
+  "worker-board"
+ ],
+ "cliCommands": [
+  "board",
+  "directory",
+  "list",
+  "message",
+  "segments",
+  "subagents",
+  "memory"
+ ],
+ "settings": [
+  "autoArchive",
+  "autoArchiveAfterDays",
+  "autoComplete",
+  "autoCompleteAfterHours",
+  "workerBoardSweep"
+ ],
+ "mentionProviders": [
+  "bots"
+ ],
+ "clientKeys": [
+  "bots:chats-collapsed",
+  "bots:chats-height",
+  "bots:view-prefs",
+  "bots:new-chat:"
+ ]
+}

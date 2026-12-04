@@ -1,6 +1,6 @@
 /* BOT-3 spike: OpenBot's thread look, written from the measured values in
    docs/plan/openbot-design.md and the computed styles of OpenBot's own CSS
-   (docs/spikes/BOT-3.md lists them). Dark scheme only. Scoped to .ob-root so
+   (docs/spikes/BOT-3.md listed them until BOT-41; see git history). Dark scheme only. Scoped to .ob-root so
    it can't leak into BB. */
 .ob-root {
   --ob-canvas: #1a1a1a;
