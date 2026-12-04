@@ -228,6 +228,15 @@ describe("the review batch to the Chief", () => {
     expect(sent[1]!.visible).toContain("1 finished task is waiting");
   });
 
+  it("treats an agent waiting on a question as quiet, though its turn is still active", async () => {
+    const { host, setPr, done, lead, batch, sent } = await setup();
+    setPr("merged");
+    await done(lead.id);
+    host.threads.set("agent-712", { ...host.threads.get("agent-712")!, status: "active", hasPendingInteraction: true });
+    await batch();
+    expect(sent).toHaveLength(1);
+  });
+
   it("still sends new work after a sweep that found nothing to send", async () => {
     const { setPr, done, lead, batch, sent } = await setup();
     await batch();

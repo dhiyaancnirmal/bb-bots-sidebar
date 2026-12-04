@@ -482,7 +482,8 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     agentsRunning: async () => {
       const ids = [...new Set(readRows().filter((row) => row.closedAt === null).map((row) => row.threadId))];
       const threads = await liveThreads(ids);
-      return [...threads.values()].some((thread) => sdkThreadBusy({ ...thread, hasPendingInteraction: false }));
+      // BB keeps a turn active while it waits on a question; waiting for Dhiyaan is not working.
+      return [...threads.values()].some((thread) => !thread.hasPendingInteraction && sdkThreadBusy(thread));
     },
     /**
      * When the work on a task began: its earliest agent's creation, tracked or attached since the last
