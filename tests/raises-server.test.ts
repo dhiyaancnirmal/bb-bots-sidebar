@@ -232,7 +232,7 @@ describe("the review batch to the Chief", () => {
     const { host, setPr, done, lead, batch, sent } = await setup();
     setPr("merged");
     await done(lead.id);
-    host.threads.set("agent-712", { ...host.threads.get("agent-712")!, status: "active", hasPendingInteraction: true });
+    host.threads.set("agent-712", Object.assign({ ...host.threads.get("agent-712")!, status: "active" as const }, { hasPendingInteraction: true }));
     await batch();
     expect(sent).toHaveLength(1);
   });
