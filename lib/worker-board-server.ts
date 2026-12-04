@@ -87,14 +87,15 @@ export interface WorkerBoardDeps {
 }
 
 /**
- * The thread a lead message comes from: its first listed worker, so BB draws "Message from <that
- * worker>". A live worker wins over one this sweep archives (BB then names it only "Agent"). One
- * message per lead per sweep, never one per worker: a second message to an idle lead is a second turn.
+ * Who a lead message may come from, in the order the message lists them: BB draws "Message from
+ * <that worker>". The caller takes the first that still exists, preferring one not archived (BB names
+ * an archived sender only "Agent"; it refuses a deleted one). Never the lead itself. One message per
+ * lead per sweep, never one per worker: a second message to an idle lead is a second turn.
  */
-export function leadMessageSender(rows: readonly Pick<SweepRow, "threadId" | "stage">[], leadThreadId: string, archived: ReadonlySet<string>): string | null {
-  const listed = [...rows].filter((row) => row.threadId !== leadThreadId)
-    .sort((a, b) => LEAD_MESSAGE_ORDER.indexOf(a.stage) - LEAD_MESSAGE_ORDER.indexOf(b.stage));
-  return (listed.find((row) => !archived.has(row.threadId)) ?? listed[0])?.threadId ?? null;
+export function leadMessageSenders(rows: readonly Pick<SweepRow, "threadId" | "stage">[], leadThreadId: string): string[] {
+  return [...rows].filter((row) => row.threadId !== leadThreadId)
+    .sort((a, b) => LEAD_MESSAGE_ORDER.indexOf(a.stage) - LEAD_MESSAGE_ORDER.indexOf(b.stage))
+    .map((row) => row.threadId);
 }
 
 export interface SweepRow extends BoardRow {
@@ -330,6 +331,22 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         pinned: thread.pinnedAt !== null, busy,
       });
     }
+    // A closed row whose message never got through (the send failed, or its worker was archived or
+    // deleted since) is gone from the live board: keep it, from what was stored, until its lead hears.
+    const planned = new Set(rows.map((row) => `${row.taskId}:${row.threadId}`));
+    for (const prior of stored) {
+      if (prior.closedAt === null || prior.notifiedStage === prior.stage || planned.has(`${prior.taskId}:${prior.threadId}`) || !prior.leadThreadId) continue;
+      // A lead that is gone will never hear: let the row leave the board.
+      const lead = await bb.sdk.threads.get({ threadId: prior.leadThreadId }).catch(() => null);
+      if (!lead || lead.archivedAt || lead.deletedAt) continue;
+      rows.push({
+        taskId: prior.taskId, taskKey: prior.taskKey, taskTitle: "", threadId: prior.threadId, owner: "-", ownerBotId: null,
+        stage: prior.stage, ticks: prior.ticks, reason: prior.reason, close: false, prNumber: prior.prNumber, prUrl: null,
+        leadThreadId: prior.leadThreadId, lastCommitAt: null, previous: { stage: prior.stage, ticks: prior.ticks },
+        notifiedStage: prior.notifiedStage, notifiedTicks: prior.notifiedTicks,
+        environmentId: null, environmentIsWorktree: false, pinned: false, busy: false,
+      });
+    }
     const taskUpdates: SweepPlan["taskUpdates"] = [];
     for (const task of tasks) {
       const stages = rows.filter((row) => row.taskId === task.id).map((row) => row.stage);
@@ -408,7 +425,12 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
           if (!lead || lead.archivedAt || lead.deletedAt) continue;
           const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked);
           try {
-            const senderThreadId = leadMessageSender(message.rows, message.leadThreadId, new Set(result.archived)) ?? await deps.standInSender({ projectId: lead.projectId, environmentId: lead.environmentId });
+            // BB refuses a sender that no longer exists: take a listed worker that still does, live first.
+            const candidates = await Promise.all(leadMessageSenders(message.rows, message.leadThreadId)
+              .map((threadId) => bb.sdk.threads.get({ threadId }).catch(() => null)));
+            const existing = candidates.filter((thread) => thread !== null && !thread.deletedAt);
+            let senderThreadId = (existing.find((thread) => !thread!.archivedAt) ?? existing[0])?.id ?? null;
+            senderThreadId ??= await deps.standInSender({ projectId: lead.projectId, environmentId: lead.environmentId });
             await sendFromThread(bb, { threadId: message.leadThreadId, mode: "queue-if-active", senderThreadId, input: frameWorkerBoardMessage(text) });
             for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
             for (const child of message.untracked) markUntracked.run(child.threadId, now);
