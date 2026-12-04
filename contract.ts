@@ -4,7 +4,7 @@ import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAv
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
-import { MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
+import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
 
 const id = z.string().min(1);
 export const harnessSelectionSchema = z.object({
@@ -46,8 +46,8 @@ export const metadataSchema = z.object({
   launchPreset: launchPresetSchema.nullable().optional(),
   sectionId: id.nullable(), order: z.number().int().nonnegative(),
   // agents and its hash are archived compatibility data, never injected or editable.
-  // Keep the old read limit so oversized existing memory can be read and condensed.
-  soul: z.string().max(SOUL_MAX_CHARS), agents: z.string().max(4096), memory: z.string().max(16384), settings: z.record(z.string(), z.json()),
+  // memory in a stored row is the frozen pre-BOT-40 copy; RPC outputs carry MEMORY.md's file text here instead.
+  soul: z.string().max(SOUL_MAX_CHARS), agents: z.string().max(4096), memory: z.string().max(MEMORY_FILE_MAX_BYTES), settings: z.record(z.string(), z.json()),
   stateHashes: stateHashesSchema, updatedAt: z.number(), legacyProjectId: id.nullable(),
 }).strict();
 export type BotMetadata = z.infer<typeof metadataSchema>;
@@ -122,13 +122,13 @@ export const stateMutationToolSchema = z.object({
   expectedRevision: z.number().int().nonnegative().nullish().describe("Required for identity/set. Otherwise omit or null."),
   name: z.string().trim().min(1).max(120).nullish().describe("Identity/set only. Otherwise omit or null."), role: z.string().trim().max(80).nullish().describe("Identity/set only. Otherwise omit or null."),
   soul: z.string().max(SOUL_MAX_CHARS).nullish().describe("Identity/set only. Otherwise omit or null."),
-  content: memoryInputSchema.nullish().describe("Complete replacement memory for memory/overwrite; max 3000 characters. Otherwise omit or null."),
+  content: memoryInputSchema.nullish().describe(`Complete replacement MEMORY.md for memory/overwrite; at most ${MEMORY_MAX_LINES} lines and ${MEMORY_MAX_CHARS} characters. Prefer memory_update for one entry. Otherwise omit or null.`),
   expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).nullish().describe("Required for memory/overwrite; use sha256 from a fresh memory read. Otherwise omit or null."),
   fact: z.string().trim().min(1).max(2000).nullish().describe("Required for memory append/forget. Otherwise omit or null."),
   values: z.record(settingKey, z.unknown()).nullish().describe("Required for settings/set. Otherwise omit or null."), keys: z.array(settingKey).min(1).max(100).nullish().describe("Required for settings/unset. Otherwise omit or null."), projectId: id.nullish().describe("Required for project join/leave/own/release. Otherwise omit or null."),
 }).strict().superRefine((value, ctx) => {
   const result = stateMutationSchema.safeParse(normalizeStateMutation(value));
-  if (!result.success) ctx.addIssue({ code: "custom", message: result.error.issues.some((issue) => issue.message.includes("MEMORY.md exceeds")) ? MEMORY_LIMIT_ERROR : "Invalid target/action fields. Use identity/set with expectedRevision and fields; memory/append|forget with fact or memory/overwrite with content (max 3000 characters) and expectedSha256 from bot_read_state; settings/set with values or unset with keys; project/join|leave|own|release with projectId." });
+  if (!result.success) ctx.addIssue({ code: "custom", message: result.error.issues.some((issue) => issue.message === MEMORY_LIMIT_ERROR) ? MEMORY_LIMIT_ERROR : "Invalid target/action fields. Use identity/set with expectedRevision and fields; memory/append|forget with fact or memory/overwrite with content and expectedSha256 from bot_read_state; settings/set with values or unset with keys; project/join|leave|own|release with projectId." });
 });
 export const stateMutationResultSchema = z.object({ botId: id, target: stateTargetSchema, changed: z.boolean(), revision: z.number(), state: z.json() }).strict();
 
@@ -187,6 +187,11 @@ export const rpcContract = defineRpcContract({
   },
   thread_bot: { input: z.object({ threadId: id }).strict(), output: threadBotSchema },
   thread_bot_prompt: { input: z.object({ threadId: id }).strict(), output: threadBotPromptSchema },
+  /** Keyed by BB message id: a label for each user message this plugin sent without a sender (BOT-39), else null. */
+  plugin_message_labels: {
+    input: z.object({ keys: z.array(z.string().max(200)).max(100) }).strict(),
+    output: z.record(z.string(), z.object({ kind: z.enum(["worker-board", "bot-message"]), label: z.string() }).strict().nullable()),
+  },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
   bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional() }).strict() },

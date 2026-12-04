@@ -25,7 +25,7 @@ it("keeps the plugin database migrations append-only", async () => {
   const shipped = json<string[]>("tests/fixtures/migrations.json");
   const edited = shipped.findIndex((hash, index) => applied[index] !== hash);
   expect(edited, `Migration ${edited} in lib/bot-store.ts changed or moved. Shipped migrations are never edited, removed or reordered: append a new statement instead.`).toBe(-1);
-  expect(applied.length, "A migration was appended. Add its hash to tests/fixtures/migrations.json, and say in the PR that the live data.db must be backed up before this deploys.").toBe(shipped.length);
+  expect(applied.length, "A migration was appended. Add its hash to tests/fixtures/migrations.json, and say in the PR that the live data.db and state/ must be backed up before this deploys.").toBe(shipped.length);
 });
 
 it("keeps the retired Shared Founder Brain tables", async () => {
@@ -64,4 +64,14 @@ it("keeps the Bloub MIT attribution for the avatars", () => {
   const notice = read("THIRD_PARTY_NOTICES.md");
   expect(notice).toMatch(/## bloub[\s\S]*MIT License[\s\S]*Jérémy Perret/);
   expect(json<{ dependencies: Record<string, string> }>("package.json").dependencies).toHaveProperty("@norbert_bodziony/bloub");
+});
+
+it("keeps the OpenMausBot notice and the copyright header on every file ported from it", () => {
+  const notice = read("THIRD_PARTY_NOTICES.md");
+  const section = notice.split("## OpenMausBot")[1] ?? "";
+  expect(section, "THIRD_PARTY_NOTICES.md must keep its OpenMausBot section with the NOTICE and the Apache License.").toMatch(/Copyright 2026 Milind Soni and OpenMausBot contributors[\s\S]*Apache License/);
+  const ported = section.split("\n").filter((line) => line.startsWith("| `")).flatMap((line) => [...line.split("|")[1]!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!));
+  expect(ported.length).toBeGreaterThan(0);
+  const missing = ported.filter((path) => !/OpenMausBot[\s\S]*Copyright 2026 Milind Soni and OpenMausBot contributors[\s\S]*Apache License, Version 2\.0/.test(read(path).slice(0, 600)));
+  expect(missing, "Each file in the OpenMausBot table of THIRD_PARTY_NOTICES.md keeps its header: source file, commit, copyright and license.").toEqual([]);
 });

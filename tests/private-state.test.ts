@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotMetadata, BotStateFile } from "../contract";
 import { createBotStore, EMPTY_HASHES } from "../lib/bot-store";
-import { applyState, BotStateConflictError, createPrivateBotState, stateContent, stateFiles, legacyStateFiles } from "../lib/private-state";
+import { applyState, BotStateConflictError, createPrivateBotState, exportedStateFiles, stateContent, stateFiles, legacyStateFiles } from "../lib/private-state";
+import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
 
 const hash = (content: string) => createHash("sha256").update(content).digest("hex");
 function bot(overrides: Partial<BotMetadata> = {}): BotMetadata {
@@ -60,6 +61,9 @@ function fixture() {
   };
 }
 
+/** MEMORY.md as the bot's file holds it: the source of truth since BOT-40. */
+const memoryFile = (f: { state: { directory(id: string): string } }, id: string) => readFileSync(join(f.state.directory(id), "MEMORY.md"), "utf8");
+
 function expectDocument(result: { botId: string; file: BotStateFile; content: string; sha256: string }, content: string) {
   expect(result).toEqual({ botId: "bot_atlas", file: result.file, content, sha256: hash(content) });
   expect(Object.keys(result).sort()).toEqual(["botId", "content", "file", "sha256"]);
@@ -88,21 +92,21 @@ describe("private SQLite bot state", () => {
       const content = stateContent(prepared, file);
       expect(readFileSync(join(directory, file), "utf8")).toBe(content);
       expectDocument(await f.state.read(prepared, file), content);
-      expect(prepared.stateHashes[file]).toBe(hash(content));
     }
+    for (const file of exportedStateFiles) expect(prepared.stateHashes[file]).toBe(hash(stateContent(prepared, file)));
     const written = await f.state.update(prepared.id, "MEMORY.md", "- Works offline\n", hash(prepared.memory));
     expectDocument(written, "- Works offline\n");
     expect(f.harness.inspection.sdk.calls).toEqual([]);
     expect(f.state.warnings()).toEqual([]);
     expect(f.publish).toHaveBeenCalled();
-    expect(readdirSync(directory).sort()).toEqual(["bot.json", ...stateFiles].sort());
+    expect(readdirSync(directory).sort()).toEqual(["bot.json", "memory", ...stateFiles].sort());
   });
 
   it("repairs every null/stale hash on ready rows, then keeps an unchanged revision stable", async () => {
     const f = fixture();
     const current = f.store.save(bot({ stateHashes: { "SOUL.md": hash("obsolete"), "AGENTS.md": null, "MEMORY.md": hash("obsolete"), "settings.json": null } }));
     const prepared = await f.state.prepare(current.id);
-    for (const file of stateFiles) expect(prepared.stateHashes[file]).toBe(hash(stateContent(prepared, file)));
+    for (const file of exportedStateFiles) expect(prepared.stateHashes[file]).toBe(hash(stateContent(prepared, file)));
     expect(prepared.updatedAt).toBeGreaterThan(current.updatedAt);
     f.publish.mockClear();
     expect(await f.state.prepare(current.id)).toEqual(prepared);
@@ -114,21 +118,40 @@ describe("private SQLite bot state", () => {
     const f = fixture();
     const stale = f.store.save(bot());
     await f.state.prepare(stale.id);
-    const path = join(f.state.directory(stale.id), "MEMORY.md");
+    const path = join(f.state.directory(stale.id), "SOUL.md");
     writeFileSync(path, "manual export edit");
-    expectDocument(await f.state.read(stale, "MEMORY.md"), stale.memory);
-    await f.state.update(stale.id, "MEMORY.md", "- Canonical DB write\n", hash(stale.memory));
-    expectDocument(await f.state.read(stale, "MEMORY.md"), "- Canonical DB write\n");
+    expectDocument(await f.state.read(stale, "SOUL.md"), stale.soul);
+    await f.state.update(stale.id, "SOUL.md", "Canonical DB write\n", hash(stale.soul));
+    expectDocument(await f.state.read(stale, "SOUL.md"), "Canonical DB write\n");
     f.bb.storage.database().close();
     const reopened = createBotStore(f.bb);
     const state = createPrivateBotState(f.bb, reopened, f.publish);
     writeFileSync(path, "another manual edit");
     await state.refresh(stale.id);
     await state.mirror(stale);
-    expect(reopened.require(stale.id).memory).toBe("- Canonical DB write\n");
-    expect(readFileSync(path, "utf8")).toBe("- Canonical DB write\n");
-    expectDocument(await state.read(stale, "MEMORY.md"), "- Canonical DB write\n");
+    expect(reopened.require(stale.id).soul).toBe("Canonical DB write\n");
+    expect(readFileSync(path, "utf8")).toBe("Canonical DB write\n");
+    expectDocument(await state.read(stale, "SOUL.md"), "Canonical DB write\n");
     expect(f.harness.inspection.sdk.calls).toEqual([]);
+  });
+
+  it("keeps MEMORY.md's file as the truth: a refresh, a mirror or a reopened SQLite never rewrites it from the row", async () => {
+    const f = fixture();
+    const stale = f.store.save(bot());
+    await f.state.prepare(stale.id);
+    await f.state.update(stale.id, "MEMORY.md", "- Written to the file\n", hash(stale.memory));
+    f.bb.storage.database().close();
+    const reopened = createBotStore(f.bb);
+    const state = createPrivateBotState(f.bb, reopened, f.publish);
+    await state.refresh(stale.id);
+    await state.mirror(stale);
+    expect(memoryFile(f, stale.id)).toBe("- Written to the file\n");
+    expectDocument(await state.read(stale, "MEMORY.md"), "- Written to the file\n");
+    // The row keeps its pre-file copy untouched, as the migration's backup.
+    expect(reopened.require(stale.id).memory).toBe(stale.memory);
+    // A hand edit on the server is the file's text from then on.
+    writeFileSync(join(f.state.directory(stale.id), "MEMORY.md"), "- Edited by hand\n");
+    expectDocument(await state.read(stale, "MEMORY.md"), "- Edited by hand\n");
   });
 
   it("CASes canonical bytes atomically across state instances and preserves fresh unrelated fields", async () => {
@@ -144,8 +167,8 @@ describe("private SQLite bot state", () => {
     expect(results[0].status).toBe("fulfilled");
     expect(results[1].status).toBe("rejected");
     if (results[1].status === "rejected") expect(results[1].reason).toBeInstanceOf(BotStateConflictError);
-    expect(f.store.require(stale.id)).toMatchObject({ name: "New name", mainThreadId: "main-new", linkedProjectIds: ["project-new"], soul: "Current identity", memory: "first writer" });
-    expect(f.store.require(stale.id).updatedAt).toBeGreaterThan(stale.updatedAt);
+    expect(f.store.require(stale.id)).toMatchObject({ name: "New name", mainThreadId: "main-new", linkedProjectIds: ["project-new"], soul: "Current identity" });
+    expect(memoryFile(f, stale.id)).toBe("first writer");
     await expect(f.state.update(stale.id, "SOUL.md", "stale identity", hash(stale.soul))).rejects.toThrow(BotStateConflictError);
     expectDocument(await f.state.read(stale, "SOUL.md"), "Current identity");
     // A stale stored hash must not authorize stale whole-file bytes either.
@@ -164,14 +187,14 @@ describe("private SQLite bot state", () => {
     expect(f.store.require(current.id).stateHashes["settings.json"]).toBe(hash(canonical));
     const before = f.store.require(current.id);
     for (const [file, content] of [
-      ["SOUL.md", "x".repeat(8193)], ["MEMORY.md", "x".repeat(3001)],
+      ["SOUL.md", "x".repeat(8193)], ["MEMORY.md", "x".repeat(MEMORY_MAX_CHARS + 1)], ["MEMORY.md", "x\n".repeat(201)],
       ["settings.json", "{"], ["settings.json", "[]"], ["settings.json", "null"], ["settings.json", "1"], ["settings.json", '{"v":1e999}'],
       ["settings.json", JSON.stringify({ x: "x".repeat(16385) })],
     ] as const) await expect(f.state.update(current.id, file, content, hash(stateContent(before, file)))).rejects.toThrow();
     expect(f.store.require(current.id)).toEqual(before);
     expectDocument(await f.state.read(current, "settings.json"), canonical);
     expect(applyState(current, "SOUL.md", "x".repeat(8192)).soul).toHaveLength(8192);
-    expect(applyState(current, "MEMORY.md", "x".repeat(3000)).memory).toHaveLength(3000);
+    expect(memoryFile(f, current.id)).toBe(current.memory);
   });
 
 
@@ -203,11 +226,12 @@ describe("one-time read-only v2 import", () => {
     expect(calls).toHaveLength(6);
     expect(calls[0][0]).toEqual({ hostId: cached.hostId, rootPath: "/legacy/atlas", path: "/legacy/atlas/bot.json" });
     expect(f.harness.inspection.sdk.calls).toHaveLength(calls.length);
+    expect(memoryFile(f, cached.id)).toBe("- Latest legacy memory\n");
     await f.state.update(cached.id, "MEMORY.md", "- New private fact\n", hash(prepared.memory));
     f.source(bot({ memory: "Do not reimport this" }));
     const recreated = createPrivateBotState(f.bb, f.store, f.publish);
     await recreated.prepare(cached.id);
-    expect(f.store.require(cached.id).memory).toBe("- New private fact\n");
+    expect(memoryFile(f, cached.id)).toBe("- New private fact\n");
     expect(f.harness.inspection.sdk.callsTo("files.read")).toHaveLength(6);
     expect(recreated.warnings()).toEqual([]);
   });
@@ -247,7 +271,7 @@ describe("one-time read-only v2 import", () => {
     const recreated = createPrivateBotState(f.bb, f.store, f.publish);
     await recreated.refresh(cached.id);
     expect(f.harness.inspection.sdk.callsTo("files.read")).toHaveLength(calls.length);
-    expect(f.store.require(cached.id).memory).toBe("- Private after fallback\n");
+    expect(memoryFile(f, cached.id)).toBe("- Private after fallback\n");
     expect(recreated.warnings()).toHaveLength(1);
   });
 
@@ -299,16 +323,18 @@ describe("best-effort confined private exports", () => {
       if (kind === "bot-symlink") symlinkSync(outside, directory);
       else writeFileSync(directory, "not a directory");
     }
-    const result = await f.state.update(current.id, "MEMORY.md", "Durable despite blocked exports", hash(current.memory));
+    const result = await f.state.update(current.id, "SOUL.md", "Durable despite blocked exports", hash(current.soul));
     expectDocument(result, "Durable despite blocked exports");
-    expectDocument(await f.state.read(current, "MEMORY.md"), result.content);
-    expect(f.store.require(current.id).memory).toBe(result.content);
-    expect(f.state.warnings()).toHaveLength(1);
+    expectDocument(await f.state.read(current, "SOUL.md"), result.content);
+    expect(f.store.require(current.id).soul).toBe(result.content);
+    // Memory lives only in the folder, so an unsafe folder refuses a memory write instead of storing it anywhere else.
+    await expect(f.state.update(current.id, "MEMORY.md", "Nowhere safe to keep this", hash(current.memory))).rejects.toThrow(/has not moved to its files/);
+    expect(f.state.warnings()).toHaveLength(2);
     expect(f.state.warnings()[0]).toContain("State remains saved in SQLite");
     expect(f.state.warnings()[0]).not.toContain(dirname(f.store.databasePath));
     expect(readdirSync(outside)).toEqual(["sentinel"]);
     expect(readFileSync(join(outside, "sentinel"), "utf8")).toBe("not bot state");
-    await expect(f.state.prepare(current.id)).resolves.toMatchObject({ stateReady: true, memory: result.content });
+    await expect(f.state.prepare(current.id)).resolves.toMatchObject({ stateReady: true, soul: result.content });
     expect(f.harness.inspection.sdk.calls).toEqual([]);
     expect(f.publish).toHaveBeenCalled();
   });
@@ -334,15 +360,24 @@ describe("best-effort confined private exports", () => {
       if (kind === "state-directory") mkdirSync(soul);
     }
     if (kind === "unmarked") rmSync(marker);
-    const result = await f.state.update(current.id, "MEMORY.md", "Committed without exports", hash(current.memory));
-    expectDocument(result, "Committed without exports");
-    expect(readFileSync(memory, "utf8")).toBe(originalMemory);
+    const result = await f.state.update(current.id, "settings.json", '{"committed":true}', hash(stateContent(current, "settings.json")));
+    expectDocument(result, '{\n  "committed": true\n}\n');
     expect(readFileSync(join(outside, "sentinel"), "utf8")).toBe("not bot state");
     expect(readdirSync(outside)).toEqual(["sentinel"]);
     expect(f.state.warnings()).toHaveLength(1);
     const recreated = createPrivateBotState(f.bb, f.store, f.publish);
     expect(recreated.warnings()).toEqual(f.state.warnings());
-    expectDocument(await recreated.read(current, "MEMORY.md"), "Committed without exports");
+    expectDocument(await recreated.read(current, "settings.json"), result.content);
+    // A folder whose marker does not name this bot refuses memory writes; a broken SOUL.md export does not.
+    const markerBroken = !kind.startsWith("state-");
+    const memoryWrite = f.state.update(current.id, "MEMORY.md", "- Memory write\n", hash(originalMemory));
+    if (markerBroken) {
+      await expect(memoryWrite).rejects.toThrow(/not ready or not safe/);
+      expect(readFileSync(memory, "utf8")).toBe(originalMemory);
+    } else {
+      expectDocument(await memoryWrite, "- Memory write\n");
+    }
+    expect(readFileSync(join(outside, "sentinel"), "utf8")).toBe("not bot state");
     expect(readdirSync(directory).some((entry) => entry.endsWith(".tmp"))).toBe(false);
   });
 
@@ -353,13 +388,15 @@ describe("best-effort confined private exports", () => {
     mkdirSync(root, { mode: 0o700 });
     chmodSync(root, 0o000);
     try {
-      const result = await f.state.update(current.id, "MEMORY.md", "Saved despite EACCES", hash(current.memory));
+      const result = await f.state.update(current.id, "SOUL.md", "Saved despite EACCES", hash(current.soul));
       expectDocument(result, "Saved despite EACCES");
-      expect(f.store.require(current.id).memory).toBe(result.content);
+      expect(f.store.require(current.id).soul).toBe(result.content);
       expect(f.state.warnings()).toHaveLength(1);
     } finally { chmodSync(root, 0o700); }
     await f.state.prepare(current.id);
-    expect(readFileSync(join(f.state.directory(current.id), "MEMORY.md"), "utf8")).toBe("Saved despite EACCES");
+    expect(readFileSync(join(f.state.directory(current.id), "SOUL.md"), "utf8")).toBe("Saved despite EACCES");
+    // Once the folder is writable, the first prepare moves the memory in and clears both warnings.
+    expect(memoryFile(f, current.id)).toBe(current.memory);
     expect(f.state.warnings()).toEqual([]);
   });
 
@@ -370,18 +407,19 @@ describe("best-effort confined private exports", () => {
     const root = dirname(directory);
     writeFileSync(root, "blocked exports");
     await f.state.prepare(current.id);
-    expect(f.state.warnings()).toHaveLength(2);
-    await f.state.update(current.id, "MEMORY.md", "Committed while blocked", hash(current.memory));
+    expect(f.state.warnings()).toHaveLength(3);
+    await f.state.update(current.id, "SOUL.md", "Committed while blocked", hash(current.soul));
     rmSync(root);
     await f.state.prepare(current.id);
-    expect(readFileSync(join(directory, "MEMORY.md"), "utf8")).toBe("Committed while blocked");
+    expect(readFileSync(join(directory, "SOUL.md"), "utf8")).toBe("Committed while blocked");
+    expect(memoryFile(f, current.id)).toBe(current.memory);
     expect(f.state.warnings()).toHaveLength(1);
     expect(f.state.warnings()[0]).toContain("cached SQLite state");
     chmodSync(directory, 0o755);
-    chmodSync(join(directory, "MEMORY.md"), 0o644);
+    chmodSync(join(directory, "SOUL.md"), 0o644);
     await f.state.mirror(current);
     expect(lstatSync(directory).mode & 0o777).toBe(0o700);
-    expect(lstatSync(join(directory, "MEMORY.md")).mode & 0o777).toBe(0o600);
+    expect(lstatSync(join(directory, "SOUL.md")).mode & 0o777).toBe(0o600);
   });
 });
 

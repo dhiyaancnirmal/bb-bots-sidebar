@@ -7,10 +7,11 @@ import type { z } from "zod";
 import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation, type HarnessSelection } from "./contract";
 import { createBotStore, EMPTY_HASHES, nextTimestamp } from "./lib/bot-store";
 import { applyState, BotStateConflictError, createPrivateBotState, stateContent } from "./lib/private-state";
-import { memoryFacts, mutateStateDocument } from "./lib/state-actions";
+import { memoryFacts, mutateSettings } from "./lib/state-actions";
 import { createLegacyImporter } from "./lib/migrate-bots";
 import { browseProjectDirectory, createWorkProject } from "./lib/project-creation";
 import { registerBotsCli } from "./lib/bots-cli";
+import { createPluginMessageLabels } from "./lib/plugin-messages";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
 import { adaptTimeline, redactSecrets, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
@@ -19,10 +20,12 @@ import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
 import { botProjectContext } from "./lib/project-context";
-import { BOT_GUIDANCE, botInstructions, memoryPromptBudget, memoryPromptBudgetError } from "./lib/bot-instructions";
-import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
+import { BOT_GUIDANCE, botInstructions } from "./lib/bot-instructions";
+import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
+import { MEMORY_TOOL_NAMES, registerMemoryTools } from "./lib/memory/tools";
 import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
+import { createStandInSender } from "./lib/plugin-send";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
@@ -86,6 +89,17 @@ export default async function plugin(bb: BbPluginApi) {
   // Every published change can move a segment boundary (a binding, a switch, an assignment).
   const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
   const state = createPrivateBotState(bb, store, publish);
+  /** A bot as the UI sees it: MEMORY.md and its hash from the file, never saved into the row. */
+  function present(bot: BotMetadata): BotMetadata {
+    let live: { text: string; hash: string | null };
+    try { live = state.memory.index(bot); } catch { live = { text: bot.memory, hash: null }; }
+    // A file over the cap (edited by hand on the server) shows empty, with no hash, so a save over it conflicts.
+    if (live.text.length > MEMORY_FILE_MAX_BYTES) live = { text: "", hash: null };
+    return { ...bot, memory: live.text, stateHashes: { ...bot.stateHashes, "MEMORY.md": live.hash } };
+  }
+  // Move every ready bot's memory into its files at start, so sessions load the files. A bot not ready yet (a
+  // legacy import still pending) keeps loading the row's copy until its first prepare moves it.
+  await Promise.allSettled(store.list().filter((bot) => bot.stateReady).map((bot) => state.prepare(bot.id)));
   const nativeHandoffBackfillScanned = new Set<string>();
   async function backfillNativeHandoffsOnce() {
     await Promise.all(store.list().map((bot) => serial(bot.id, async () => {
@@ -99,7 +113,9 @@ export default async function plugin(bb: BbPluginApi) {
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
   // Late-bound: idle-time auto-complete leaves workers on open BB Tasks to the worker board's sweep.
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners, () => workerBoard.trackedThreadIds());
+  const standInSender = createStandInSender(bb, store.standInSender);
   const workerBoard = createWorkerBoard(bb, {
+    standInSender,
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
     botName: (botId) => store.get(botId)?.name ?? null,
@@ -115,6 +131,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
   const botDirectory = createBotDirectorySearcher();
+  const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -200,28 +217,44 @@ export default async function plugin(bb: BbPluginApi) {
       }
       if (fields.hostId !== undefined && fields.hostId !== bot.hostId && !(await bb.sdk.hosts.list()).some((host) => host.id === fields.hostId)) throw new Error("Choose an enrolled execution machine");
       validateSection(fields.sectionId);
-      const next = store.mutateWithProjects(botId, (current) => {
-        if (current.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Read the current identity before saving.");
-        let next = { ...current, ...fields };
-        if (memory !== undefined) next = applyState(next, "MEMORY.md", memory);
-        if (settings !== undefined) next = applyState(next, "settings.json", stateContent({ ...next, settings }, "settings.json"));
-        for (const file of ["SOUL.md", "MEMORY.md", "settings.json"] as const) {
-          if (stateContent(next, file) === stateContent(current, file)) continue;
-          if (current.stateHashes[file] !== expectedStateHashes[file]) throw new BotStateConflictError(`${file} changed while editing. Read the current state before saving.`);
+      // MEMORY.md is its file, not the row: check it against the hash the editor read before either write.
+      let memoryChange: string | null = null;
+      if (memory !== undefined) {
+        validateMemory(memory);
+        const live = state.memory.index(bot);
+        if (memory !== live.text) {
+          if (live.hash !== expectedStateHashes["MEMORY.md"]) throw new BotStateConflictError("MEMORY.md changed while editing. Read the current state before saving.");
+          // Refuse before the row write, so a memory that cannot be saved never leaves the other fields saved alone.
+          state.memory.assertWritable(botId, memory);
+          memoryChange = memory;
         }
-        return {
-          ...next,
-          stateHashes: {
-            ...current.stateHashes,
-            "SOUL.md": sha256(next.soul),
-            ...(memory !== undefined ? { "MEMORY.md": sha256(next.memory) } : {}),
-            ...(settings !== undefined ? { "settings.json": sha256(stateContent(next, "settings.json")) } : {}),
-          },
-          updatedAt: nextTimestamp(current.updatedAt),
-        };
-      }, ownedProjectIds);
+      }
+      // One transaction for the row and MEMORY.md: a failed file write rolls the row back, so Save is all or nothing.
+      const next = bb.storage.database().transaction(() => {
+        const saved = store.mutateWithProjects(botId, (current) => {
+          if (current.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Read the current identity before saving.");
+          let next = { ...current, ...fields };
+          if (settings !== undefined) next = applyState(next, "settings.json", stateContent({ ...next, settings }, "settings.json"));
+          for (const file of ["SOUL.md", "settings.json"] as const) {
+            if (stateContent(next, file) === stateContent(current, file)) continue;
+            if (current.stateHashes[file] !== expectedStateHashes[file]) throw new BotStateConflictError(`${file} changed while editing. Read the current state before saving.`);
+          }
+          return {
+            ...next,
+            stateHashes: {
+              ...current.stateHashes,
+              "SOUL.md": sha256(next.soul),
+              ...(settings !== undefined ? { "settings.json": sha256(stateContent(next, "settings.json")) } : {}),
+            },
+            updatedAt: nextTimestamp(current.updatedAt),
+          };
+        }, ownedProjectIds);
+        // No await since the check above, so no other write reached MEMORY.md in between.
+        if (memoryChange !== null) state.memory.overwrite(botId, memoryChange, expectedStateHashes["MEMORY.md"] ?? undefined, { actor: "person", via: "editor" });
+        return saved;
+      }).immediate();
       if (fields.skillIds !== undefined) skillHomes.invalidateBot(botId);
-      await state.mirror(next); publish(); return next;
+      await state.mirror(next); publish(); return present(next);
     }));
   }
   async function updateProjectRole(botId: string, action: "join" | "leave" | "own" | "release", projectId: string) {
@@ -441,7 +474,7 @@ export default async function plugin(bb: BbPluginApi) {
       return documentView(bot, input.target, await state.read(bot, input.target === "memory" ? "MEMORY.md" : "settings.json"));
     });
   }
-  async function applyBotState(botId: string, change: BotStateMutation): Promise<StateResult> {
+  async function applyBotState(botId: string, change: BotStateMutation, threadId?: string): Promise<StateResult> {
     if (change.target === "identity") {
       const bot = await serial(botId, () => state.prepare(botId));
       if (bot.updatedAt !== change.expectedRevision) throw new Error("Identity changed. Read identity again and merge your update.");
@@ -456,29 +489,30 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return serial(botId, async () => {
       await state.prepare(botId);
-      const file = change.target === "memory" ? "MEMORY.md" : "settings.json";
-      if (change.target === "memory" && change.action === "overwrite") {
-        // Whole-document replacements must never retry against a newer hash.
+      if (change.target === "memory") {
+        const who = { actor: "bot" as const, via: "bot_update_state", ...(threadId ? { threadId } : {}) };
         const current = await state.read(store.require(botId), "MEMORY.md");
-        validateMemory(change.content);
-        if (current.sha256 !== change.expectedSha256) throw new BotStateConflictError('Memory changed. Read it again with bot_read_state({"target":"memory"}), condense the latest content, then overwrite using its sha256.');
-        if (change.content === current.content) return { ...documentView(store.require(botId), "memory", current), changed: false };
-        const budget = memoryPromptBudget(store.require(botId));
-        if (change.content.length > budget) throw new Error(memoryPromptBudgetError(change.content.length, budget));
-        const written = await state.update(botId, "MEMORY.md", change.content, change.expectedSha256);
-        return { ...documentView(store.require(botId), "memory", written), changed: true };
+        if (change.action === "overwrite") {
+          // Whole-document replacements must never retry against a newer hash.
+          validateMemory(change.content);
+          if (current.sha256 !== change.expectedSha256) throw new BotStateConflictError('Memory changed. Read it again with bot_read_state({"target":"memory"}) or memory_read, then overwrite using its sha256, or change one entry with memory_update.');
+          if (change.content === current.content) return { ...documentView(store.require(botId), "memory", current), changed: false };
+          const written = await state.update(botId, "MEMORY.md", change.content, change.expectedSha256, who);
+          return { ...documentView(store.require(botId), "memory", written), changed: true };
+        }
+        if (change.action === "append") {
+          if (memoryFacts(current.content).includes(change.fact)) return { ...documentView(store.require(botId), "memory", current), changed: false };
+          state.memory.appendFact(botId, change.fact, { ...who, ...(threadId ? { source: `thread ${threadId}` } : {}) });
+        } else if (!state.memory.forget(botId, change.fact, who).changed) return { ...documentView(store.require(botId), "memory", current), changed: false };
+        publish();
+        return { ...documentView(store.require(botId), "memory", await state.read(store.require(botId), "MEMORY.md")), changed: true };
       }
+      const file = "settings.json";
       for (let attempt = 0; attempt < 3; attempt++) {
         const bot = store.require(botId);
         const current = await state.read(bot, file);
-        const content = mutateStateDocument(current.content, change);
-        if (change.target === "memory") validateMemory(content);
+        const content = mutateSettings(current.content, change);
         if (content === current.content) return { ...documentView(bot, change.target, current), changed: false };
-        // A growing memory must still fit beside SOUL.md; forgetting always succeeds.
-        if (change.target === "memory" && content.length > current.content.length) {
-          const budget = memoryPromptBudget(bot);
-          if (content.length > budget) throw new Error(memoryPromptBudgetError(content.length, budget));
-        }
         try {
           const written = await state.update(botId, file, content, current.sha256);
           return { ...documentView(store.require(botId), change.target, written), changed: true };
@@ -492,7 +526,7 @@ export default async function plugin(bb: BbPluginApi) {
   const contextOwner = (ctx: PluginAgentConfigurationContext) => owner(ctx.thread);
   // One source for the agent configuration and the Info tab's prompt preview.
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state"], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store)) });
+    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
   bb.agents.configure((ctx) => {
     const botId = contextOwner(ctx);
     const bot = botId ? store.get(botId) : null;
@@ -520,13 +554,24 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
   bb.agents.registerTool({
-    name: "bot_update_state", description: "The durable-write gateway for this bot's private state. Always supply target and action. identity/set updates name, role or SOUL using expectedRevision from bot_read_state. memory/append or forget uses one exact single-line fact. Memory is limited to 3000 characters; if full, read memory, condense it, then use memory/overwrite with content and expectedSha256 from that read. Stale replacements fail; read and merge again. settings/set merges selected values; settings/unset removes selected keys. project/join adds membership; leave removes membership and releases ownership. project/own claims an unowned project and joins it; release keeps membership. One owner receives new project threads by default; explicit bot choices win. Existing conversations never move. Scope is always the current bot. State is stored by BB, not in the working directory; do not create state files in projects.",
+    name: "bot_update_state", description: "The durable-write gateway for this bot's private state. Always supply target and action. identity/set updates name, role or SOUL using expectedRevision from bot_read_state. memory/append adds one dated entry to MEMORY.md and forget removes one exact single-line fact; memory/overwrite replaces MEMORY.md with content and expectedSha256 from a fresh read, within what loads. For any other memory change use memory_update. Stale replacements fail; read and merge again. settings/set merges selected values; settings/unset removes selected keys. project/join adds membership; leave removes membership and releases ownership. project/own claims an unowned project and joins it; release keeps membership. One owner receives new project threads by default; explicit bot choices win. Existing conversations never move. Scope is always the current bot. State is stored by BB, not in the working directory; do not create state files in projects.",
     parameters: stateMutationToolSchema,
     execute: async (change, ctx) => {
       const botId = await resolveOwner(ctx.threadId);
       if (!botId) throw new Error("This conversation is not assigned to a bot");
-      return JSON.stringify(await applyBotState(botId, stateMutationSchema.parse(normalizeStateMutation(change))));
+      return JSON.stringify(await applyBotState(botId, stateMutationSchema.parse(normalizeStateMutation(change)), ctx.threadId));
     },
+  });
+  registerMemoryTools(bb, {
+    memory: state.memory,
+    resolveBot: async (threadId) => {
+      const botId = await resolveOwner(threadId);
+      if (!botId) throw new Error("This conversation is not assigned to a bot");
+      return botId;
+    },
+    prepare: (botId) => serial(botId, () => state.prepare(botId)),
+    serial,
+    publish,
   });
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     for (const block of ctx.input.blocks) {
@@ -550,7 +595,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
@@ -593,22 +638,30 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots, projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
       if (!(await bb.sdk.hosts.list()).some((host) => host.id === hostId)) throw new Error("Choose an enrolled execution machine");
       const id = `bot_${randomUUID().replaceAll("-", "")}`;
       let created: BotMetadata = { id, name, role, hostId, stateReady: true, legacyHomeProjectId: null, avatar, sectionId, linkedProjectIds, soul, agents: "", memory: "", settings: {}, stateHashes: { ...EMPTY_HASHES }, order: store.list().length, mainThreadId: null, hiddenUntilActivity: false, hiddenAt: null, updatedAt: Date.now(), legacyProjectId: null };
-      if (memory !== undefined) created = applyState(created, "MEMORY.md", memory);
+      if (memory !== undefined) validateMemory(memory);
       if (launchPreset !== undefined) created.launchPreset = launchPreset;
       if (fallback !== undefined) created.fallback = fallback;
       if (skillIds !== undefined) created.skillIds = skillIds;
       if (settings !== undefined) created = applyState(created, "settings.json", stateContent({ ...created, settings }, "settings.json"));
       store.saveWithProjects(created, ownedProjectIds);
-      const ready = await state.prepare(id); publish(); return ready;
+      const ready = await state.prepare(id);
+      if (memory) {
+        try { state.memory.overwrite(id, memory, undefined, { actor: "person", via: "editor" }); } catch (error) {
+          // A bot without the memory it was created with is a partial create: take it back, so a retry makes one bot.
+          store.deleteBot(id); state.remove(id);
+          throw error;
+        }
+      }
+      publish(); return present(ready);
     }),
-    bot_prepare: ({ botId }) => serial(botId, () => state.prepare(botId)),
+    bot_prepare: ({ botId }) => serial(botId, async () => present(await state.prepare(botId))),
     bot_update: saveBotIdentity,
     bots_reorder: ({ bots: placements }) => serial("registry", async () => {
       const bots = store.list();
@@ -634,14 +687,14 @@ export default async function plugin(bb: BbPluginApi) {
       return { unassignedConversations: threadIds.length };
     })),
     visibility_set: ({ botId, hiddenUntilActivity }) => serial(botId, async () => {
-      const bot = store.require(botId); const next = store.save({ ...bot, hiddenUntilActivity, hiddenAt: hiddenUntilActivity ? Date.now() : null, updatedAt: nextTimestamp(bot.updatedAt) }); publish(); return next;
+      const bot = store.require(botId); const next = store.save({ ...bot, hiddenUntilActivity, hiddenAt: hiddenUntilActivity ? Date.now() : null, updatedAt: nextTimestamp(bot.updatedAt) }); publish(); return present(next);
     }),
     main_set: ({ botId, threadId }) => serial(botId, async () => {
       if (await resolveOwner(threadId) !== botId) throw new Error("Conversation does not belong to this bot");
       const thread = await bb.sdk.threads.get({ threadId });
       if (thread.archivedAt !== null) throw new Error("Restore this conversation before making it main");
       const latest = store.require(botId);
-      const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return next;
+      const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return present(next);
     }),
     conversation_create: async ({ botId, request, makeMain }) => {
       const candidate = await serial(botId, () => state.prepare(botId));
@@ -653,7 +706,7 @@ export default async function plugin(bb: BbPluginApi) {
         const token = randomUUID();
         try {
           store.stageStart(token, botId, request.projectId);
-          const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded and managed by bot_read_state / bot_update_state, not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
+          const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded at session start and managed by BB on its server (bot_read_state / bot_update_state and the memory_* tools), not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
           store.bind(thread.id, botId);
           if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
           publish(); return { threadId: thread.id };
@@ -730,6 +783,7 @@ export default async function plugin(bb: BbPluginApi) {
         bots: store.list().map((bot) => ({ id: bot.id, name: bot.name, role: bot.role, avatar: bot.avatar, hidden: bot.hiddenUntilActivity })),
       };
     },
+    plugin_message_labels: async ({ keys }) => Object.fromEntries(await Promise.all(keys.map(async (key) => [key, await messageLabels.label(key)] as const))),
     thread_bot_prompt: async ({ threadId }) => {
       const botId = await resolveOwner(threadId, false);
       const bot = botId ? store.get(botId) : undefined;

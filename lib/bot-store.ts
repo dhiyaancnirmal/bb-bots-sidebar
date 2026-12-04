@@ -2,6 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
 import type { SegmentRule } from "./segments";
+import type { MemoryActor, MemoryJournalEntry } from "./memory/journal";
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -36,6 +37,10 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE IF NOT EXISTS worker_stages (task_id TEXT NOT NULL, thread_id TEXT NOT NULL, task_key TEXT NOT NULL, stage TEXT NOT NULL, ticks INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', pr_number INTEGER, lead_thread_id TEXT, notified_stage TEXT, notified_ticks INTEGER NOT NULL DEFAULT 0, changed_at INTEGER NOT NULL, swept_at INTEGER NOT NULL, closed_at INTEGER, PRIMARY KEY (task_id, thread_id))",
     // Idle children of a lead with no task, listed once in a lead message as "Untracked".
     "CREATE TABLE IF NOT EXISTS worker_untracked_reported (thread_id TEXT PRIMARY KEY, reported_at INTEGER NOT NULL)",
+    // Memory files (BOT-40): every write to a bot's MEMORY.md, topics, archive or log, newest by rowid. Outside the
+    // bot's folder so the bot cannot rewrite its own audit trail.
+    "CREATE TABLE IF NOT EXISTS memory_journal (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL, actor TEXT NOT NULL, via TEXT NOT NULL, thread_id TEXT, kind TEXT NOT NULL, before_hash TEXT, after_hash TEXT, before_text TEXT, after_text TEXT, diff TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER NOT NULL, can_revert INTEGER NOT NULL, revert_reason TEXT)",
+    "CREATE INDEX IF NOT EXISTS memory_journal_by_bot_path ON memory_journal(bot_id, path)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
@@ -131,6 +136,8 @@ export function createBotStore(bb: BbPluginApi) {
     skillHomePin, pinSkillHome,
     skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
     segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
+    /** The hidden thread `bb bots message` names as sender when run from a bare command line (lib/plugin-send.ts). */
+    standInSender: { get: () => state<string>("cli_sender_thread"), set: (threadId: string) => setState("cli_sender_thread", threadId) },
     /** Threads that joined their bot at or after segments_since. */
     lateBoundIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?").all(state<number>(segmentsSinceKey) ?? 0) as { id: string }[]).map((row) => row.id),
     /** The inputs of conversationSegments for this store (lib/segments.ts). */
@@ -172,7 +179,8 @@ export function createBotStore(bb: BbPluginApi) {
         db.prepare("DELETE FROM bot_threads WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bot_project_owners WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bot_starts WHERE bot_id = ?").run(id);
-        for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
+        db.prepare("DELETE FROM memory_journal WHERE bot_id = ?").run(id);
+        for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`, `memory-files:${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
         // The legacy importer must not bring back a bot the user deleted.
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
@@ -266,6 +274,23 @@ export function createBotStore(bb: BbPluginApi) {
       }).immediate();
     },
     databasePath: db.name,
+    deleteState(key: string) { db.prepare("DELETE FROM bot_state WHERE key = ?").run(key); },
+    memoryJournal: {
+      insert(entry: MemoryJournalEntry) {
+        db.transaction(() => {
+          db.prepare("INSERT INTO memory_journal(id,bot_id,at,path,actor,via,thread_id,kind,before_hash,after_hash,before_text,after_text,diff,added,removed,can_revert,revert_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .run(entry.id, entry.botId, entry.at, entry.path, entry.actor, entry.via, entry.threadId ?? null, entry.kind, entry.beforeHash, entry.afterHash, entry.before, entry.after, entry.diff, entry.added, entry.removed, entry.canRevert ? 1 : 0, entry.revertUnavailableReason ?? null);
+          // Bounded per bot: the newest MEMORY_JOURNAL_MAX_ROWS rows, within MEMORY_JOURNAL_MAX_CHARS of kept text.
+          const sizes = db.prepare("SELECT rowid AS seq, COALESCE(length(before_text),0) + COALESCE(length(after_text),0) + length(diff) AS size FROM memory_journal WHERE bot_id = ? ORDER BY rowid DESC").all(entry.botId) as { seq: number; size: number }[];
+          let total = 0;
+          const cut = sizes.findIndex((row, index) => (total += row.size) > MEMORY_JOURNAL_MAX_CHARS && index > 0 || index >= MEMORY_JOURNAL_MAX_ROWS);
+          if (cut > 0) db.prepare("DELETE FROM memory_journal WHERE bot_id = ? AND rowid <= ?").run(entry.botId, sizes[cut]!.seq);
+        }).immediate();
+      },
+      list: (botId: string, limit: number) => (db.prepare(`${journalSelect} WHERE bot_id = ? ORDER BY rowid DESC LIMIT ?`).all(botId, Math.max(1, Math.min(limit, MEMORY_JOURNAL_MAX_ROWS))) as JournalRow[]).map(journalEntry),
+      get: (botId: string, id: string) => { const row = db.prepare(`${journalSelect} WHERE bot_id = ? AND id = ?`).get(botId, id) as JournalRow | undefined; return row ? journalEntry(row) : null; },
+      last: (botId: string, path: string) => { const row = db.prepare(`${journalSelect} WHERE bot_id = ? AND path = ? ORDER BY rowid DESC LIMIT 1`).get(botId, path) as JournalRow | undefined; return row ? journalEntry(row) : null; },
+    },
     legacySource(id: string): LegacyBotStateSource | null {
       const stored = state<LegacyBotStateSource>(`legacy-state:${id}`);
       if (stored) return stored;
@@ -298,6 +323,17 @@ export function createBotStore(bb: BbPluginApi) {
     pendingStart(token: string): string | null { return (db.prepare("SELECT bot_id FROM bot_starts WHERE token = ?").get(token) as { bot_id: string } | undefined)?.bot_id ?? null; },
     finishStart(token: string, threadId: string) { db.transaction(() => { const botId = this.pendingStart(token); if (!botId) throw new Error("Unknown bot conversation start"); bind(threadId, botId); db.prepare("DELETE FROM bot_starts WHERE token = ?").run(token); })(); },
     cancelStart(token: string) { db.prepare("DELETE FROM bot_starts WHERE token = ?").run(token); },
+  };
+}
+export const MEMORY_JOURNAL_MAX_ROWS = 1000;
+export const MEMORY_JOURNAL_MAX_CHARS = 4 * 1024 * 1024;
+const journalSelect = "SELECT id, bot_id, at, path, actor, via, thread_id, kind, before_hash, after_hash, before_text, after_text, diff, added, removed, can_revert, revert_reason FROM memory_journal";
+type JournalRow = { id: string; bot_id: string; at: number; path: string; actor: MemoryActor; via: string; thread_id: string | null; kind: MemoryJournalEntry["kind"]; before_hash: string | null; after_hash: string | null; before_text: string | null; after_text: string | null; diff: string; added: number; removed: number; can_revert: number; revert_reason: string | null };
+function journalEntry(row: JournalRow): MemoryJournalEntry {
+  return {
+    id: row.id, at: row.at, botId: row.bot_id, path: row.path, actor: row.actor, via: row.via, ...(row.thread_id ? { threadId: row.thread_id } : {}),
+    kind: row.kind, beforeHash: row.before_hash, afterHash: row.after_hash, before: row.before_text, after: row.after_text, diff: row.diff,
+    added: row.added, removed: row.removed, canRevert: row.can_revert === 1, ...(row.revert_reason ? { revertUnavailableReason: row.revert_reason } : {}),
   };
 }
 export interface ProjectOwnership { projectId: string; botId: string; assignedAt: number }

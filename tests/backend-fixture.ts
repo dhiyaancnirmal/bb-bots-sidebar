@@ -82,22 +82,28 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       timeline: async ({ threadId }: { threadId: string }) => ({ rows: timelines.get(threadId) ?? [] }),
       defaultExecutionOptions: async ({ threadId }: { threadId: string }) => executionOptions.get(threadId) ?? { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" },
       events: {
-        list: async ({ threadId, types, order = "asc", limit = "100" }: { threadId: string; types?: readonly string[]; order?: "asc" | "desc"; limit?: string }) => {
+        list: async ({ threadId, types, afterSeq, order = "asc", limit = "100" }: { threadId: string; types?: readonly string[]; afterSeq?: string; order?: "asc" | "desc"; limit?: string }) => {
           if (Number(limit) > 100) throw new Error("Thread event limit cannot exceed 100");
           const rows = (turnEvents.get(threadId) ?? []) as { type: string; seq: number }[];
-          return rows.filter((row) => !types || types.includes(row.type)).sort((a, b) => order === "desc" ? b.seq - a.seq : a.seq - b.seq).slice(0, Number(limit));
+          return rows.filter((row) => (!types || types.includes(row.type)) && (afterSeq === undefined || row.seq > Number(afterSeq))).sort((a, b) => order === "desc" ? b.seq - a.seq : a.seq - b.seq).slice(0, Number(limit));
         },
       },
       queuedMessages: {
         list: async ({ threadId }: { threadId: string }) => queuedMessages.get(threadId) ?? [],
+        delete: async ({ threadId, queuedMessageId }: { threadId: string; queuedMessageId: string }) => {
+          queuedMessages.set(threadId, (queuedMessages.get(threadId) as { id: string }[] ?? []).filter((row) => row.id !== queuedMessageId)); return { ok: true };
+        },
       },
+      archive: async ({ threadId }: { threadId: string }) => { const found = threads.get(threadId)!; const archived = { ...found, archivedAt: Date.now() }; threads.set(threadId, archived); return archived; },
       get: async ({ threadId }) => { const found = threads.get(threadId); if (!found) throw new Error("Thread missing"); return found; },
       spawn: async (args) => {
         if (failSpawn) throw new Error("Spawn failed");
         const value = makeThreadResponse({
           id: `thread-${++sequence}`, projectId: args.projectId, providerId: args.providerId, title: args.title ?? "",
           originPluginId: host.bb.pluginId, parentThreadId: args.parentThreadId ?? null, createdAt: Date.now(),
+          ...(args.visibility ? { visibility: args.visibility } : {}),
         });
+        if (args.sendAt) queuedMessages.set(value.id, [{ id: `queued-${value.id}`, sendAt: args.sendAt }]);
         threads.set(value.id, value);
         const created = await host.harness.behavior.emitThreadEvent("thread.created", { thread: value });
         if (created.errors.length) throw created.errors[0];

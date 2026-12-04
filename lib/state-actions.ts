@@ -1,20 +1,20 @@
 import type { BotStateMutation } from "../contract";
+import { parseMemoryEntries } from "./memory/entries";
 
-type DocumentChange = Exclude<Extract<BotStateMutation, { target: "memory" | "settings" }>, { action: "overwrite" }>;
+type SettingsChange = Extract<BotStateMutation, { target: "settings" }>;
+
+/** MEMORY.md's facts as bot_read_state lists them: each dated entry's text (struck-through ones left out), and each
+ * hand-written `- ` bullet as written. */
 export function memoryFacts(content: string): string[] {
-  return content.split(/\r?\n/).filter((line) => line.startsWith("- ") && line.length > 2).map((line) => line.slice(2));
+  const entries = new Map(parseMemoryEntries(content).map((entry) => [entry.line, entry]));
+  return content.split(/\r?\n/).flatMap((line, index) => {
+    const entry = entries.get(index);
+    if (entry) return entry.struck ? [] : [entry.body];
+    return line.startsWith("- ") && line.length > 2 ? [line.slice(2)] : [];
+  });
 }
-export function mutateStateDocument(content: string, change: DocumentChange): string {
-  if (change.target === "memory") {
-    const line = `- ${change.fact}`;
-    if (change.action === "append") {
-      if (memoryFacts(content).includes(change.fact)) return content;
-      return `${content}${content && !content.endsWith("\n") ? "\n" : ""}${line}\n`;
-    }
-    // Remove exact recorded bullet lines only. Preserve surrounding notes,
-    // headings, line endings, and substrings of other facts byte-for-byte.
-    return content.split(/(?<=\n)/).filter((part) => part.replace(/\r?\n$/, "") !== line).join("");
-  }
+
+export function mutateSettings(content: string, change: SettingsChange): string {
   const current = JSON.parse(content);
   if (!current || Array.isArray(current) || typeof current !== "object") throw new Error("settings.json must contain a JSON object");
   const entries = Object.entries(current);

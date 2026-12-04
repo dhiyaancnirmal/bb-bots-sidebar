@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, project } from "./backend-fixture";
 import { botProjectContext } from "../lib/project-context";
-import { botInstructions, BOT_GUIDANCE } from "../lib/bot-instructions";
+import { BOT_GUIDANCE } from "../lib/bot-instructions";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); });
@@ -11,7 +11,7 @@ async function setup() {
   const host = await backend(); hosts.push(host);
   const a = await host.create("Atlas"), b = await host.create("Beryl");
   for (const bot of [a,b]) {
-    host.threads.set(bot.id, makeThreadResponse({ id: bot.id, projectId: "project" }));
+    host.threads.set(bot.id, makeThreadResponse({ id: bot.id, projectId: "project", environmentId: "env" }));
     host.store.bind(bot.id, bot.id);
     host.store.save({ ...bot, mainThreadId: bot.id });
   }
@@ -61,7 +61,31 @@ describe("bots CLI", () => {
     expect(JSON.stringify(send.mock.calls)).toContain("bb thread tell 'generic'");
     send.mockClear(); await run(["message",b.id,"Hello"]);
     expect(JSON.stringify(send.mock.calls)).toContain("No agent sender was identified");
-    expect(JSON.stringify(send.mock.calls)).not.toContain("senderThreadId");
+    expect(JSON.stringify(send.mock.calls)).not.toContain("bb thread tell");
+  });
+  it("sends from a bare command line as a hidden stand-in thread that never runs and refuses replies",async () => {
+    const {host,run,a,b,send}=await setup();
+    // An owned project would default a new thread to its owner; the stand-in must stay unbound.
+    host.store.changeProjectRole(a.id,"project","own");
+    expect((await run(["message",b.id,"Hello"])).exitCode).toBe(0);
+    expect((await run(["message",a.id,"Hello"])).exitCode).toBe(0);
+    const senders = send.mock.calls.map((call) => (call as unknown as [{ senderThreadId?: string }])[0].senderThreadId);
+    expect(senders[0]).toBeTruthy(); expect(senders[1]).toBe(senders[0]);
+    const standIn = host.threads.get(senders[0]!)!;
+    expect(standIn).toMatchObject({ visibility: "hidden", originPluginId: host.bb.pluginId });
+    expect(standIn.archivedAt).not.toBeNull();
+    expect(host.queuedMessages.get(standIn.id)).toEqual([]);
+    expect(host.spawnInputs.map((row) => row.threadId)).not.toContain(standIn.id);
+    expect(host.store.owner(standIn.id)).toBeNull();
+    // An unarchived stand-in would take replies: the next send archives it again.
+    host.threads.set(standIn.id, { ...standIn, archivedAt: null });
+    expect((await run(["message",b.id,"Hello"])).exitCode).toBe(0);
+    expect(host.threads.get(standIn.id)?.archivedAt).not.toBeNull();
+    // A deleted stand-in is replaced on the next send.
+    host.threads.delete(standIn.id);
+    expect((await run(["message",b.id,"Hello"])).exitCode).toBe(0);
+    const replaced = (send.mock.calls.at(-1) as unknown as [{ senderThreadId: string }])[0].senderThreadId;
+    expect(replaced).not.toBe(standIn.id); expect(host.threads.get(replaced)?.archivedAt).not.toBeNull();
   });
   it("delivers a reply addressed to an earlier segment to the conversation's current segment, and any other thread where it points", async () => {
     const { host, run, a, b, send } = await setup();
@@ -145,16 +169,6 @@ it("states current ownership/membership accurately without modifying membership"
   host.store.changeProjectRole(a.id,"project","release");
   expect(botProjectContext(b,project(),host.store).ownerBotId).toBeNull();
 });
-it("prioritizes SOUL over memory inside BB instruction budget with relationship",async () => {
-  const {a}=await setup();
-  const memory="m".repeat(3000);
-  const result=botInstructions({...a,name:"n".repeat(120),role:"r".repeat(80),id:"i".repeat(128),soul:"s".repeat(8000),memory},{id:'"'.repeat(80),name:'"'.repeat(100),role:"unjoined",ownerBotId:'"'.repeat(80),ownerName:'"'.repeat(120)});
-  expect(result.length).toBeLessThanOrEqual(8192);
-  expect(result).not.toContain(memory);
-  expect(result).toContain("[Truncated: use bot_read_state for complete state.]");
-  expect(BOT_GUIDANCE.length).toBeLessThanOrEqual(4096);
-});
-
 it("refreshes project state after ownership changes and configures the bound member",async () => {
   const {host,a,b}=await setup();
   host.store.changeProjectRole(a.id,"project","own");
@@ -178,7 +192,7 @@ it("rejects duplicate names and empty conversation lists without routing side ef
 });
 it("routes default messages to the first ordered root instead of the legacy main", async () => {
   const { host, b, run } = await setup();
-  host.threads.set("preferred", makeThreadResponse({ id: "preferred", createdAt: 1 }));
+  host.threads.set("preferred", makeThreadResponse({ id: "preferred", createdAt: 1, environmentId: "env" }));
   host.store.bind("preferred", b.id);
   host.store.mutate(b.id, current => ({ ...current, threadOrder: ["preferred", b.id] }));
   expect((await run(["message", b.id, "Review"])).exitCode).toBe(0);

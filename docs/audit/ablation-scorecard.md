@@ -4,7 +4,7 @@ Run on 2026-12-04 under [ablation-prereg.md](ablation-prereg.md) (committed at 0
 
 ## Result
 
-**Outcome C.** The mean of task medians is A 17.5, B 18.5 and C 18.0 (out of 20). B does not beat C by 2, and A does not beat C by 2. As pre-registered, the 17 on-demand docs are deleted, root `AGENTS.md` becomes C's text (layout, run line, the 7 guardrails) and `.bb/AGENTS.md` is deleted. Each is its own commit on this branch, so the lead can keep or drop each one.
+**Outcome C.** The mean of task medians is A 17.5, B 18.5 and C 18.0 (out of 20). B does not beat C by 2, and A does not beat C by 2. As pre-registered, the 17 on-demand docs are deleted, root `AGENTS.md` becomes C's text (layout, run line, the 7 guardrails) and `.bb/AGENTS.md` is deleted. Each is its own commit on this branch, so the lead can `git revert` any one of them (main is merged in after them, so dropping one would mean rewriting history).
 
 | Condition | T1 median | T2 median | M | Mean judge points (of 8) | First-turn context |
 |---|---|---|---|---|---|
@@ -95,7 +95,7 @@ Recorded and judged harmless:
   - audit and template: `2026-12-audit.md`, `eggbot-bb-template.md`;
   - spike reports: BOT-2, 3, 4, 4-credentials, 5, 6, 9, 37 and ONE.
 
-  The frame images under `docs/` were not text under test and stay. One spike comment that named two of the docs now points at the git history.
+  The frame images under `docs/` were not text under test and stay. So do `docs/spikes/BOT-39.md`, `BOT-40.md` and `BOT-50.md`, which main added after the audit's base, so no condition contained them. One spike comment that named two of the docs now points at the git history.
 - **Root `AGENTS.md`:** 14.9 KB down to C's 1.1 KB.
   - 66 of its 95 claims were already pinned by tests, and `tests/contract-guards.test.ts` pins 4 more.
   - 11 restated code, 2 were stale (workflow-run rows that render nowhere, and "no routines", which contradicts the brief).
@@ -103,11 +103,11 @@ Recorded and judged harmless:
   - it held Dhiyaan's product direction, the standing decisions and the references;
   - 18 of its 38 claims were enforced by tests and 4 were stale (cold-cache compaction, retired 2026-12-03; a switch marker on every switch; a Bots tab that is not registered).
 
-  **The lead's call:** this deletes design references that BOT-39 cites (`openbot-design.md`), and the brief's product decisions that no test can pin. The ablation measured two coding tasks with complete prompts; it says nothing about work whose prompt leaves product decisions out. Dropping the commit `BOT-41 prune (outcome C): cut root instructions…` restores both AGENTS files. Dropping `…delete the 17 on-demand docs` restores the docs.
+  **The lead's call:** this deletes design references that BOT-39 cites (`openbot-design.md`), and the brief's product decisions that no test can pin. The ablation measured two coding tasks with complete prompts; it says nothing about work whose prompt leaves product decisions out. Reverting the commit `BOT-41 prune (outcome C): cut root instructions…` restores both AGENTS files as they were at c82ace2; main's later `AGENTS.md` lines would then need reapplying from 1130833. Reverting `…delete the 17 on-demand docs` restores the docs.
 
 Kept in every outcome: the seven guardrails, now in root `AGENTS.md`:
 - the live server;
-- the `data.db` backup;
+- the `data.db` backup, now with the bots' `state/` folder (from main's BOT-40 text; see below);
 - other plugins' data;
 - the plugin's own id;
 - per-bot `CLAUDE_CONFIG_DIR`/`CODEX_HOME`;
@@ -121,7 +121,7 @@ Corrected as stale, in a separate commit, because they are product text held con
 
 ## Checks that replaced prose (step 2)
 
-`tests/contract-guards.test.ts`, in every condition. Each failed on a planted mistake before commit:
+`tests/contract-guards.test.ts`, in every condition. Each failed on a planted mistake before commit (the OpenMausBot one on a header line removed from `lib/memory/atomic.ts`):
 - an edited migration;
 - an appended migration with no snapshot update;
 - a renamed RPC;
@@ -136,8 +136,9 @@ Corrected as stale, in a separate commit, because they are product text held con
 | Public names never removed: RPCs, agent tools, schedules, CLI commands, settings, mention providers, `bots:` client keys (`tests/fixtures/public-names.json`) | "keep native tool names, RPC names, `bots:` keys stable" |
 | Every portaled overlay spreads `usePortalScopeProps()` | "Portaled menu and dialog content needs `usePortalScopeProps()`" |
 | Bloub MIT notice and dependency present | "Keep the Bloub-derived MIT attribution" |
+| OpenMausBot notice present, and every file in its table keeps its copyright and licence header (added at the merge) | "keep the copyright headers" (main's BOT-40 text) |
 
-Also fixed: main's only failing test (the public-SDK scan tripped on a `spikes/` recording script that never ships).
+The conditions also carried a fix for main's only failing test at c82ace2: the public-SDK scan tripped on a `spikes/` recording script. Main fixed it on its own, more narrowly, and the merge keeps main's version.
 
 ## Recurring failure modes
 
@@ -152,6 +153,12 @@ None is encoded as a new check here. Each needs a decision or a fact this audit 
 - The judges ran in the personal project's personal environment. BB allows a personal workspace only there.
 - Batch 1's first replicate was graded while its batch still ran (see the leak audit). Its score uses the same patch and probes as every other.
 - None of the probes changed after the first replicate started.
+- **Main moved.** BOT-39, BOT-40 and BOT-50 merged into main while the ablation ran. Every condition, count and score here refers to c82ace2. Main is merged into this branch rather than rebased, so the commit hashes the pre-registration cites stay valid. Main added new `AGENTS.md` lines, classified line by line in the [inventory addendum](text-inventory.md#addendum-text-main-added-after-c82ace2):
+  - 13 already have a test, and the merge drops them with the rest of the old text;
+  - the `state/` backup is a guardrail and joins the `data.db` line;
+  - the OpenMausBot headers now have a check.
+
+  BOT-40 also appended two migrations, so `tests/fixtures/migrations.json` gains two hashes; the first 22 are unchanged. The public-names fixture gains the memory tools, the `memory` command, `plugin_message_labels` and the new-chat draft key. On the merged tree, `npm test` passes all 754 tests, and typecheck and build pass. The T1 patches under scratch2 predate BOT-50's changes to `lib/worker-board-server.ts`; anyone reusing one for BOT-38 must rebase it.
 
 ## Limits
 

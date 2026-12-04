@@ -33,12 +33,17 @@
   "thread_bot_prompt",
   "thread_last_messages",
   "visibility_set",
-  "workflow_runs"
+  "workflow_runs",
+  "plugin_message_labels"
  ],
  "agentTools": [
   "bot_read_skill",
   "bot_read_state",
-  "bot_update_state"
+  "bot_update_state",
+  "memory_update",
+  "memory_read",
+  "memory_log",
+  "memory_search"
  ],
  "schedules": [
   "auto-complete",
@@ -50,7 +55,8 @@
   "list",
   "message",
   "segments",
-  "subagents"
+  "subagents",
+  "memory"
  ],
  "settings": [
   "autoArchive",
@@ -65,6 +71,7 @@
  "clientKeys": [
   "bots:chats-collapsed",
   "bots:chats-height",
-  "bots:view-prefs"
+  "bots:view-prefs",
+  "bots:new-chat:"
  ]
 }

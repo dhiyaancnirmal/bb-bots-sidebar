@@ -317,3 +317,27 @@ Tally: R 2 · E 4. Product; accurate.
 | library/THIRD_PARTY_NOTICES.md | 816 | legal notice | — | keep |
 
 Spike convention gap (for an M check): spikes/BOT-36, spikes/BOT-IA, spikes/subagents, spikes/view-menu have no docs/spikes/<name>.md (BOT-IA/subagents/view-menu are documented under docs/design/ instead).
+
+## Addendum: text main added after c82ace2
+
+BOT-39, BOT-40 and BOT-50 merged while the ablation ran. Their new `AGENTS.md` lines were not in any condition. They are classified here by the same rules before the merge replaced `AGENTS.md` with C's text. Every line deleted has a cited test; the two that had none are kept or now checked.
+
+| # | Claim (main's `AGENTS.md`) | Class | Evidence |
+|---|---|---|---|
+| N1 | SQLite is the authority for rows, identity and settings; memory files are memory's source of truth | E | private-state.test.ts: "keeps MEMORY.md's file as the truth: a refresh, a mirror or a reopened SQLite never rewrites it from the row" |
+| N2 | SOUL.md and settings.json are exports (`exportedStateFiles`), not a write interface | R/E | lib/private-state.ts; private-state.test.ts: "never trusts manual export edits or a stale metadata snapshot…" |
+| N3 | The prompt fits BB's 32,768-character cut (`DYNAMIC_MAX_CHARS`) | E | bot-instructions.test.ts: "fits the largest identity, project block, SOUL.md, MEMORY.md, topic index and log list whole inside BB's cap" |
+| N4 | `bot_update_state` memory: dated deduplicated append, exact forget, hash-checked overwrite within what loads | E | state-actions.test.ts: "keeps bot_update_state memory facts exact…", "overwrites up to what loads and refuses more…" |
+| N5 | File layout: MEMORY.md, `memory/<topic>.md`, `memory/log/`, `memory/archive.md` | R/E | lib/memory/store.ts; memory-store.test.ts: "lists topics and logs separately, markdown only" |
+| N6 | The row's `memory` is a frozen pre-BOT-40 copy; nothing rewrites MEMORY.md from it | E | memory-tools.test.ts: "never rewrites MEMORY.md from the database row: a tool write survives bots_list, prepare and a reload" |
+| N7 | `lib/memory/` ports OpenMausBot; keep the copyright headers | M✓ | contract-guards.test.ts: "keeps the OpenMausBot notice and the copyright header on every file ported from it" (new) |
+| N8 | Path allowlist, `bot.json` marker, no symlinks or hard links, never creates the folder, atomic, 0600/0700, redacted | E | memory-store.test.ts: "refuses a topic file that is a symlink out of the folder", "…hard-linked…", "writes nothing into a folder without this bot's marker, nor creates the folder", "creates memory/ and memory/log 0700 and writes files 0600", "redacts secrets before they reach disk…" |
+| N9 | Journal: who, how, thread, before/after, diff; bounded; disk edits are the person's; undo newest only, journaled; irreversible rows refused | E | memory-journal.test.ts: "records who, when, how, before and after…", "keeps the journal bounded per bot…", "records a change made outside the plugin as the person's…", "undoes only the newest change to a file…", "refuses an unknown row and an irreversible one" |
+| N10 | Four server-side tools, own bot only, serialised per bot; MEMORY.md never fills (struck, expired, oldest move; undated and health facts stay) | E (archive-first order: R) | memory-tools.test.ts: "lands two concurrent appends…", "refuses an unassigned conversation and never writes another bot's folder"; memory-notes.test.ts: "moves struck lines first, then expired ones, then the oldest live ones, never a health fact or a hand-written line"; lib/memory/notes.ts |
+| N11 | `bb bots memory`, `--log`, `--undo`; a conversation reaches only its own bot's memory | E | memory-tools.test.ts: "shows MEMORY.md with its size…", "lists the journal newest first… and undoes one change", "lets a bot's conversation reach only its own bot's memory" |
+| N12 | Row-to-file migration: once, marked, additive, idempotent; sessions load the row until marked | E | memory-tools.test.ts: "moves each bot's row memory into MEMORY.md once, journaled, without changing the row; a second start changes nothing"; memory-journal.test.ts: "loads the row's copy into sessions…"; contract-guards migrations check |
+| N13 | A code rollback rewrites MEMORY.md from the frozen row: back up `state/` with `data.db` | J·G | kept: folded into the `data.db` guardrail in `AGENTS.md` and the migration check's message |
+| N14 | With no invoking thread, the hidden stand-in thread is the sender | E | bots-cli.test.ts: "sends from a bare command line as a hidden stand-in thread that never runs and refuses replies" |
+| N15 | Every plugin send names a sender thread | E | plugin-sends.test.ts (named in the line itself) |
+
+The new `docs/spikes/BOT-39.md`, `BOT-40.md` and `BOT-50.md` are ticket records that no condition contained. They stay. Main's edits to `README.md`, `PLUGIN_OVERVIEW.md` and `skills/bots-sidebar/SKILL.md` are product text, held constant, and merged as they are.

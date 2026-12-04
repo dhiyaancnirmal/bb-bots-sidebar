@@ -9,7 +9,7 @@ it("uses the public SDK and declared packages without private BB imports", () =>
   const packages = [...new Set(manifests.flatMap((manifest) => Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })))];
   const allowed = packages.map(name => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:/.*)?$`));
   const scan = experimental_scanPublicSdkOnly(root, { allow: [...allowed, /^@\/(?:components|lib|hooks)\/[\w/.-]+$/, /^@\/contract$/] });
-  // spikes/ holds throwaway proof scripts that never ship in the plugin bundle.
-  expect(scan.violations.filter((violation) => !violation.file.startsWith("spikes/"))).toEqual([]);
+  // Spike scripts are throwaway and never bundled; their recorders load a machine-local Playwright by path.
+  expect(scan.violations.filter((v) => !(v.reason === "dynamic-specifier" && v.file.startsWith("spikes/")))).toEqual([]);
   expect(scan.privateDependencies).toEqual([]);
 });
