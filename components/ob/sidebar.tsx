@@ -14,7 +14,7 @@ import { useBotData } from "../../hooks/use-bot-data";
 import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
 import { useLastMessages } from "../../hooks/use-last-messages";
-import { botSubtitle, buildGroupedView, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
+import { botSubtitle, buildGroupedView, countsLabel, hasCounts, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
@@ -25,6 +25,7 @@ import { ChevronDown, Plus } from "./icons";
 import { ThreadMenu } from "./thread-menu";
 import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
+import { CountMarkers, markSeenItems, NeedsBotRow, stripTarget } from "./count-markers";
 import { ViewMenu } from "./view-menu";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
 import { useViewPrefs } from "../../hooks/use-view-prefs";
@@ -60,15 +61,17 @@ function CardThreadRow({ thread, current, onOpen, items }: { thread: PluginSideb
   </li>;
 }
 
-function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility }: {
+function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility, onMarkSeen }: {
   row: BotViewRow; subtitle: string; showCompleted: boolean; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string;
   visibleSubagents: ReadonlySet<string>;
   onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
   onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
   onSubagentVisibility: (thread: PluginSidebarThread, visible: boolean) => void;
+  onMarkSeen: (bot: BotMetadata) => void;
 }) {
   const portalScope = usePortalScopeProps();
   const { bot } = row;
+  const counted = hasCounts(row.counts);
   const hiddenBackground = row.background.filter((thread) => !visibleSubagents.has(thread.id));
   const viewingBackground = hiddenBackground.some((thread) => thread.id === activeThreadId);
   const [backgroundOverride, setBackgroundOverride] = useState<boolean | null>(null);
@@ -135,7 +138,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
         <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
         <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
-          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}`}
+          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
             <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} />
@@ -144,7 +147,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           <span className="agent-row-copy">
             <span className="agent-row-heading">
               <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto">{bot.name}</strong></span></span>
-              {row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
+              {counted ? <CountMarkers counts={row.counts} /> : row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
             </span>
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
           </span>
@@ -153,6 +156,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
         <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${bot.name} actions`}>
           {([["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
             <ContextMenu.Item key={label} className="ob-menu-item" onSelect={run}>{label}</ContextMenu.Item>)}
+          {markSeenItems(row, onMarkSeen).map((entry) => <ContextMenu.Item key={entry.label} className="ob-menu-item" onSelect={entry.run}>{entry.label}</ContextMenu.Item>)}
           <ContextMenu.Item className="ob-menu-item ob-menu-item-danger" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
         </ContextMenu.Content></ContextMenu.Portal>
         </ContextMenu.Root>
@@ -249,7 +253,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const navigate = useBbNavigate();
   const portalScope = usePortalScopeProps();
   const data = useBotData();
-  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, loaded, error, warnings } = data;
+  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, loaded, error, warnings } = data;
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -270,8 +274,8 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
 
   const grouped = useMemo(() => buildGroupedView({
     bots, threads: sidebar.threads, bindings: threadBindings, detached: detachedThreadIds, completions, harnessLinks, segmentsSince, lateJoins: lateBoundThreadIds, activeThreadId,
-    projects: sidebar.projects, hosts: data.hosts, projectOwners: data.projectOwners, personalProjectId: data.personalProjectId, hiddenGroups, prefs, visibleSubagents: visibleSubagentIds,
-  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
+    projects: sidebar.projects, hosts: data.hosts, projectOwners: data.projectOwners, personalProjectId: data.personalProjectId, hiddenGroups, prefs, visibleSubagents: visibleSubagentIds, raiseCounts, agentLeads,
+  }), [bots, sidebar.threads, sidebar.projects, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, activeThreadId, data.hosts, data.projectOwners, data.personalProjectId, hiddenGroups, prefs]);
 
   // Recent activity reorders rows as conversations finish, fail or ask. The order is held while the
   // pointer is over the list or a menu is open, so a row never moves under the cursor; status stays live.
@@ -336,6 +340,13 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     if (!owner) return chatItems(thread);
     return [];
   }, [grouped, chatItems, visibleSubagentIds, setSubagentVisibility]);
+  // A bot's counts ride on its conversation's row in the flat lists, which have no bot rows.
+  const primaryCounts = useMemo(() => new Map(grouped.agent.rows.flatMap((row) => row.primary ? [[row.primary.id, row.counts] as const] : [])), [grouped]);
+  const countsFor = (item: { thread: PluginSidebarThread; bot: BotMetadata | null }) => item.bot ? primaryCounts.get(item.thread.id) : undefined;
+  const markSeen = useCallback((bot: BotMetadata) => {
+    setActionError(null);
+    data.rpc.call("raises_mark_seen", { botId: bot.id }).then(() => data.refresh(), reportError);
+  }, [data, reportError]);
   const toggle = (id: string) => setOpenBots((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const openThread = (thread: PluginSidebarThread) => {
     navigate.toThread(thread.id);
@@ -375,12 +386,12 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} showCompleted={prefs.showCompleted} compact={compact}
       open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
       activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
-      onOpenThread={openThread} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} />;
+      onOpenThread={openThread} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} onMarkSeen={markSeen} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
     if (item.type === "bot") return renderBotRow(item.row, group.key);
     if (item.type === "chat") return <ThreadTreeRow key={item.key} flipKey={item.key} thread={item.thread} childrenByParent={group.view!.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} />;
-    return <FlatThreadRow key={item.key} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />;
+    return <FlatThreadRow key={item.key} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />;
   };
   const sectionHead = (key: string, label: string, count: number, noun: string, options: { alwaysCount?: boolean; add?: { label: string; run: () => void }; dot?: ThreadStatus; flipKey?: string } = {}) => {
     const isCollapsed = collapsed.has(key);
@@ -403,7 +414,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       {collapsible(key, <ul>{group.items.map((item) => renderItem(item, group))}</ul>)}
     </section>;
   };
-  const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />)}</ul>;
+  const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />)}</ul>;
 
   const createMenu = <DropdownMenu.Root>
     <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
@@ -457,7 +468,10 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       {agentMode ? null : sectionForm}
       {ordered.needsYou.length ? <section className="ob-needs" aria-label="Needs you">
         <h3 className="ob-needs-head"><span>Needs you</span><span className="ob-needs-count">{ordered.needsYou.length}</span></h3>
-        {flatList(ordered.needsYou, "needs")}
+        <ul>{ordered.needsYou.map((item) => item.type === "bot"
+          ? <NeedsBotRow key={`needs:${item.key}`} flipKey={`needs:${item.key}`} item={item} current={Boolean(activeThreadId) && stripTarget(item.row)?.id === activeThreadId}
+            onOpen={(row) => { const target = stripTarget(row); if (target) openThread(target); else openRow(row); }} onMarkSeen={markSeen} />
+          : <FlatThreadRow key={`needs:${item.key}`} flipKey={`needs:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />)}</ul>
       </section> : null}
       {ordered.pinned.length ? <section className="ob-group" aria-label="Pinned">
         {sectionHead("pinned", "Pinned", ordered.pinned.length, "pinned conversations", { flipKey: "head:pinned" })}
@@ -509,7 +523,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
           <li><button type="button" className="ob-thread-row ob-thread-more" aria-expanded={showFlatCompleted} onClick={() => setShowFlatCompleted(!showFlatCompleted)}>
             <span className="ob-thread-icon"><ChevronDown className="ob-thread-more-icon" /></span><span className="ob-thread-title">{completedFlat.length} completed</span>
           </button></li>
-          {showFlatCompleted ? completedFlat.map((item) => <FlatThreadRow key={`done:${item.key}`} flipKey={`done:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} />) : null}
+          {showFlatCompleted ? completedFlat.map((item) => <FlatThreadRow key={`done:${item.key}`} flipKey={`done:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />) : null}
         </ul> : null}
         {hiddenShown.length ? <p className="ob-note ob-hidden-note">Hidden in BB</p> : null}
         {hiddenShown.map(renderGroup)}

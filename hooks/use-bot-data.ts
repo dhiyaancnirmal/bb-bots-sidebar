@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
-import type { BotMetadata, BotSection, HarnessLink, ProjectOwner, rpcContract } from "../contract";
+import type { BotMetadata, BotSection, HarnessLink, ProjectOwner, RaiseCount, rpcContract } from "../contract";
 
 export type HostOption = { id: string; name: string; connected: boolean };
 export type ProjectOption = { id: string; name: string };
@@ -22,6 +22,8 @@ export function useBotData() {
   const [harnessLinks, setHarnessLinks] = useState<HarnessLink[]>([]);
   const [segmentsSince, setSegmentsSince] = useState<number | undefined>(undefined);
   const [lateBoundThreadIds, setLateBoundThreadIds] = useState<string[]>([]);
+  const [raiseCounts, setRaiseCounts] = useState<ReadonlyMap<string, RaiseCount>>(() => new Map());
+  const [agentLeads, setAgentLeads] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refreshSequence = useRef(0);
@@ -46,6 +48,8 @@ export function useBotData() {
         setHarnessLinks(result.harnessLinks ?? []);
         setSegmentsSince(result.segmentsSince);
         setLateBoundThreadIds(result.lateBoundThreadIds ?? []);
+        setRaiseCounts(new Map((result.raiseCounts ?? []).map((entry) => [entry.botId, entry])));
+        setAgentLeads(new Map((result.agentLeads ?? []).map(({ threadId, botId }) => [threadId, botId])));
         setLoaded(true);
         setError(null);
         return result;
@@ -63,5 +67,5 @@ export function useBotData() {
     previousConnection.current = connectionState;
   }, [connectionState, refresh]);
   useRealtime("project-bots-changed", refresh);
-  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, visibleSubagentIds, harnessLinks, segmentsSince, lateBoundThreadIds, loaded, error, refresh };
+  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, visibleSubagentIds, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, loaded, error, refresh };
 }

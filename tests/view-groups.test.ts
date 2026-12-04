@@ -24,6 +24,8 @@ function build(groupBy: ViewGroupBy, input: Partial<GroupedViewInput> & Pick<Gro
 }
 const keys = (view: GroupedView) => view.groups.map((group) => group.key);
 const ids = (group: { items: { key: string }[] }) => group.items.map((item) => item.key);
+const strip = (view: GroupedView) => view.needsYou.map((item) => item.type === "bot" ? item.key : `thread:${item.thread.id}`);
+const counts = (id: string, done = 0, stuck = 0) => [id, { botId: id, done, stuck, doneAt: done ? 100 : 0, stuckAt: stuck ? 100 : 0 }] as const;
 
 // Orion has two segments: o-store, then its conversation o-docs (in docs). Lyra works only in docs. "loose" and "doc-chat" are unassigned chats.
 const orion = bot("orion", { linkedProjectIds: ["storefront", "docs"] });
@@ -223,9 +225,9 @@ describe("Group by None", () => {
 });
 
 describe("the Needs you strip", () => {
-  it("lists waiting before failed, across projects, in every grouping but Status", () => {
+  it("lists red before orange, across projects, in every grouping but Status; a bot stands in for its own question", () => {
     for (const groupBy of ["agent", "project", "machine", "none"] as const) {
-      expect(build(groupBy, { ...seat, threads }).needsYou.map((item) => item.thread.id)).toEqual(["o-docs", "doc-chat"]);
+      expect(strip(build(groupBy, { ...seat, threads }))).toEqual(["thread:doc-chat", "bot:orion"]);
     }
   });
 
@@ -234,10 +236,14 @@ describe("the Needs you strip", () => {
     expect(build("project", { ...seat, threads }, { showNeedsYou: false }).needsYou).toEqual([]);
   });
 
-  it("lists a hidden subagent's question, as a plain thread, though no list shows the subagent", () => {
+  it("counts a hidden subagent's question on its bot, though no list shows the subagent", () => {
     const asking = thread("asking", { parentThreadId: "o-store", ...waiting, updatedAt: 1 });
     const view = build("none", { ...seat, threads: [...threads, asking] });
-    expect(view.needsYou.map((item) => [item.thread.id, item.bot?.id ?? null])).toEqual([["o-docs", "orion"], ["asking", null], ["doc-chat", null]]);
+    expect(strip(view)).toEqual(["thread:doc-chat", "bot:orion"]);
+    const row = view.agent.rows.find((entry) => entry.bot.id === "orion")!;
+    expect(row.counts).toEqual({ done: 0, questions: 2, stuck: 0 });
+    // The strip opens the newest question first.
+    expect(row.asking.map((entry) => entry.id)).toEqual(["o-docs", "asking"]);
     expect(ids(view.groups[0]!)).not.toContain("thread:asking");
     // Status has no strip: the question appears in its Needs you group, and in no other.
     const byStatus = build("status", { ...seat, threads: [...threads, asking] });
@@ -245,9 +251,52 @@ describe("the Needs you strip", () => {
     expect(byStatus.groups.slice(1).flatMap(ids)).not.toContain("thread:asking");
   });
 
+  it("carries green, orange and red on one bot: its raises, its own and its agents' questions, and its own failure", () => {
+    const agentThreads = [
+      thread("o-sub", { parentThreadId: "o-docs", ...waiting }),
+      // An agent the board says orion leads: a top-level thread, otherwise a chat.
+      thread("o-agent", { ...waiting }),
+      thread("o-side", { ...failed }),
+    ];
+    const view = build("agent", {
+      ...seat, bindings: [...bindings, { threadId: "o-side", botId: "orion" }], threads: [...threads, ...agentThreads],
+      raiseCounts: new Map([counts("orion", 3, 1)]), agentLeads: new Map([["o-agent", "orion"]]),
+    });
+    expect(view.agent.rows.find((row) => row.bot.id === "orion")!.counts).toEqual({ done: 3, questions: 3, stuck: 2 });
+    // The agent's question counts on its bot, not as a chat of its own in the strip; the chat list still shows it.
+    expect(strip(view)).toEqual(["bot:orion", "thread:doc-chat"]);
+    expect(view.agent.chats.map((chat) => chat.id)).toContain("o-agent");
+  });
+
+  it("keeps an agent's failure as its own row: red on a bot is only its stuck tasks and its own failure", () => {
+    const view = build("agent", { ...seat, threads: [...threads, thread("o-sub", { parentThreadId: "o-docs", ...failed, updatedAt: 90 })] });
+    expect(view.agent.rows.find((row) => row.bot.id === "orion")!.counts.stuck).toBe(0);
+    expect(strip(view)).toEqual(["thread:o-sub", "thread:doc-chat", "bot:orion"]);
+  });
+
+  it("sorts bots red, then orange, then green, whatever their activity", () => {
+    const red = bot("red"), orange = bot("orange"), green = bot("green");
+    const view = build("agent", {
+      bots: [green, orange, red],
+      bindings: [{ threadId: "g", botId: "green" }, { threadId: "o", botId: "orange" }, { threadId: "r", botId: "red" }],
+      threads: [thread("g", { updatedAt: 300 }), thread("o", { updatedAt: 200, ...waiting }), thread("r", { updatedAt: 100 })],
+      raiseCounts: new Map([counts("green", 2), counts("red", 1, 1)]),
+    });
+    expect(strip(view)).toEqual(["bot:red", "bot:orange", "bot:green"]);
+    expect(strip(orderGroupedView(view, "recent", null).view)).toEqual(["bot:red", "bot:orange", "bot:green"]);
+    // A green alone still lifts its bot to the top of the bot list.
+    expect(orderGroupedView(build("agent", { bots: [orange, green], bindings: [{ threadId: "g", botId: "green" }, { threadId: "o", botId: "orange" }],
+      threads: [thread("g", { updatedAt: 5 }), thread("o", { updatedAt: 50 })], raiseCounts: new Map([counts("green", 1)]) }), "recent", null).view.agent.rows.map((row) => row.bot.id)).toEqual(["green", "orange"]);
+  });
+
+  it("leaves a bot out once its counts clear", () => {
+    const view = build("agent", { ...seat, threads: threads.filter((entry) => entry.id !== "o-docs"), raiseCounts: new Map([counts("lyra", 0, 0)]) });
+    expect(strip(view)).toEqual(["thread:doc-chat"]);
+  });
+
   it("still lists a conversation that lives in a group BB hides", () => {
     const view = build("project", { threads: [thread("n1", { projectId: "scratch", ...waiting })], hiddenGroups: ["project:scratch"] });
-    expect(view.needsYou.map((item) => item.thread.id)).toEqual(["n1"]);
+    expect(strip(view)).toEqual(["thread:n1"]);
   });
 });
 
@@ -299,9 +348,10 @@ describe("ordering", () => {
     }
   });
 
-  it("lists an earlier segment's question in Needs you, under its bot", () => {
+  it("counts an earlier segment's question on its bot in Needs you", () => {
     const view = build("none", { ...seat, threads: threads.map((t) => t.id === "o-store" ? { ...t, ...waiting } : t) });
-    expect(view.needsYou.map((item) => [item.thread.id, item.bot?.id ?? null])).toContainEqual(["o-store", "orion"]);
+    expect(strip(view)).toContain("bot:orion");
+    expect(view.agent.rows.find((row) => row.bot.id === "orion")!.asking.map((entry) => entry.id)).toContain("o-store");
     expect(ids(view.groups[0]!)).not.toContain("thread:o-store");
   });
 
