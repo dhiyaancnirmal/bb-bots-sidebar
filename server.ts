@@ -226,26 +226,30 @@ export default async function plugin(bb: BbPluginApi) {
           memoryChange = memory;
         }
       }
-      const next = store.mutateWithProjects(botId, (current) => {
-        if (current.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Read the current identity before saving.");
-        let next = { ...current, ...fields };
-        if (settings !== undefined) next = applyState(next, "settings.json", stateContent({ ...next, settings }, "settings.json"));
-        for (const file of ["SOUL.md", "settings.json"] as const) {
-          if (stateContent(next, file) === stateContent(current, file)) continue;
-          if (current.stateHashes[file] !== expectedStateHashes[file]) throw new BotStateConflictError(`${file} changed while editing. Read the current state before saving.`);
-        }
-        return {
-          ...next,
-          stateHashes: {
-            ...current.stateHashes,
-            "SOUL.md": sha256(next.soul),
-            ...(settings !== undefined ? { "settings.json": sha256(stateContent(next, "settings.json")) } : {}),
-          },
-          updatedAt: nextTimestamp(current.updatedAt),
-        };
-      }, ownedProjectIds);
-      // No await since the check above, so no other write reached MEMORY.md in between.
-      if (memoryChange !== null) state.memory.overwrite(botId, memoryChange, expectedStateHashes["MEMORY.md"] ?? undefined, { actor: "person", via: "editor" });
+      // One transaction for the row and MEMORY.md: a failed file write rolls the row back, so Save is all or nothing.
+      const next = bb.storage.database().transaction(() => {
+        const saved = store.mutateWithProjects(botId, (current) => {
+          if (current.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Read the current identity before saving.");
+          let next = { ...current, ...fields };
+          if (settings !== undefined) next = applyState(next, "settings.json", stateContent({ ...next, settings }, "settings.json"));
+          for (const file of ["SOUL.md", "settings.json"] as const) {
+            if (stateContent(next, file) === stateContent(current, file)) continue;
+            if (current.stateHashes[file] !== expectedStateHashes[file]) throw new BotStateConflictError(`${file} changed while editing. Read the current state before saving.`);
+          }
+          return {
+            ...next,
+            stateHashes: {
+              ...current.stateHashes,
+              "SOUL.md": sha256(next.soul),
+              ...(settings !== undefined ? { "settings.json": sha256(stateContent(next, "settings.json")) } : {}),
+            },
+            updatedAt: nextTimestamp(current.updatedAt),
+          };
+        }, ownedProjectIds);
+        // No await since the check above, so no other write reached MEMORY.md in between.
+        if (memoryChange !== null) state.memory.overwrite(botId, memoryChange, expectedStateHashes["MEMORY.md"] ?? undefined, { actor: "person", via: "editor" });
+        return saved;
+      }).immediate();
       if (fields.skillIds !== undefined) skillHomes.invalidateBot(botId);
       await state.mirror(next); publish(); return present(next);
     }));
@@ -495,7 +499,7 @@ export default async function plugin(bb: BbPluginApi) {
         }
         if (change.action === "append") {
           if (memoryFacts(current.content).includes(change.fact)) return { ...documentView(store.require(botId), "memory", current), changed: false };
-          state.memory.update(botId, { action: "append", text: change.fact }, { ...who, ...(threadId ? { source: `thread ${threadId}` } : {}) });
+          state.memory.appendFact(botId, change.fact, { ...who, ...(threadId ? { source: `thread ${threadId}` } : {}) });
         } else if (!state.memory.forget(botId, change.fact, who).changed) return { ...documentView(store.require(botId), "memory", current), changed: false };
         publish();
         return { ...documentView(store.require(botId), "memory", await state.read(store.require(botId), "MEMORY.md")), changed: true };

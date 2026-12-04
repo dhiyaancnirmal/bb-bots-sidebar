@@ -173,7 +173,8 @@ export function memoryChangeEntry(botId: string, change: MemoryChangeInput, now 
   const { before, after } = change;
   if (before === after) return null;
   const kind: MemoryChangeKind = before === null ? "created" : after === null ? "deleted" : "edited";
-  const diff = unifiedDiff(before ?? "", after ?? "", change.path);
+  // Redact before diffing: a diff's +/- prefixes would hide a secret whose key sits on the line above.
+  const diff = unifiedDiff(redactSecretsInText(before ?? ""), redactSecretsInText(after ?? ""), change.path);
   const keptBefore = kept(before);
   const keptAfter = kept(after);
   let canRevert = true;

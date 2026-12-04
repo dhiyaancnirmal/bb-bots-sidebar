@@ -204,3 +204,20 @@ it("keeps an oversized MEMORY.md readable until a compliant overwrite, without l
   expect(host.store.require(bot.id)).toMatchObject({ agents: "Archived custom operating rules" });
   await expect(update({ target: "identity", action: "set", expectedRevision: host.store.require(bot.id).updatedAt, agents: "Retired edit" })).rejects.toThrow();
 });
+
+it("keeps bot_update_state memory facts exact: a retry does not duplicate, forget removes it, and a 2,000-character fact is accepted", async () => {
+  const { bot, host, read, update } = await scope();
+  const fact = "Uses  two  spaces";
+  const first = await update({ target: "memory", action: "append", fact });
+  const retry = await update({ target: "memory", action: "append", fact });
+  expect([first.changed, retry.changed]).toEqual([true, false]);
+  expect((await read("memory")).state.facts).toEqual([fact]);
+  expect((await update({ target: "memory", action: "forget", fact })).changed).toBe(true);
+  expect((await read("memory")).state.facts).toEqual([]);
+  expect(memoryFile(host, bot.id)).not.toContain("spaces");
+  for (const length of [1001, 2000]) {
+    const long = "y".repeat(length);
+    expect((await update({ target: "memory", action: "append", fact: long })).changed).toBe(true);
+    expect((await read("memory")).state.facts).toContain(long);
+  }
+});

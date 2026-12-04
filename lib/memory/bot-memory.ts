@@ -4,7 +4,7 @@ import type { BotMetadata } from "../../contract";
 import { validateMemory } from "../memory-limit";
 import { parseMemoryEntries } from "./entries";
 import { createMemoryJournal, type MemoryActor, type MemoryJournalEntry, type MemoryJournalRows } from "./journal";
-import { appendLine, editMemoryText, loadedMemory, memoryDate, memoryLogLine, memoryLogPath, planIndexUpdate, type MemoryUpdate } from "./notes";
+import { appendLine, editMemoryText, loadedMemory, memoryDate, memoryLogLine, memoryLogPath, planFactAppend, planIndexUpdate, type MemoryUpdate, type MemoryUpdatePlan } from "./notes";
 import { foldForMatch } from "./entries";
 import { redactSecretsInText } from "./redact";
 import {
@@ -144,11 +144,23 @@ export function createBotMemory(deps: BotMemoryDeps) {
       const written = journal.write(where, path, next, { ...base, expectedHash: doc.hash });
       return { path, ...(entry ? { entry } : {}), moved: [], truncated: false, journal: [written.entry] };
     }
+    return writeIndexPlan(where, (current, archive) => planIndexUpdate(current, archive, change, opts), base);
+  }
+
+  /** bot_update_state memory/append: the exact fact as one dated entry of MEMORY.md (planFactAppend). */
+  function appendFact(botId: string, fact: string, who: MemoryWho & { source?: string }): UpdateResult {
+    requireMigrated(botId);
+    const opts = { now: now(), ...(who.source ? { source: who.source } : {}) };
+    const base = { actor: who.actor, via: who.via, ...(who.threadId ? { threadId: who.threadId } : {}) };
+    return writeIndexPlan(folder(botId), (current, archive) => planFactAppend(current, archive, fact, opts), base);
+  }
+
+  function writeIndexPlan(where: MemoryFolder, planFor: (current: string, archive: string) => MemoryUpdatePlan, base: MemoryWho): UpdateResult {
     // No await between reading the file and replacing it, so two tool calls cannot interleave here.
     const current = readMemoryDoc(where, MEMORY_INDEX);
     const archivePath = `memory/${ARCHIVE_TOPIC}`;
     const archive = readMemoryDoc(where, archivePath);
-    const plan = planIndexUpdate(current.text, archive.text, change, opts);
+    const plan = planFor(current.text, archive.text);
     if (!plan.ok) throw new MemoryStoreError(plan.code === "conflict" ? "conflict" : "path", plan.error);
     const rows: (MemoryJournalEntry | null)[] = [];
     // Archive first: a line never leaves MEMORY.md before it is in the archive.
@@ -228,7 +240,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
   }
 
   return {
-    migrate, migrated, read, index, overwrite, assertWritable, update, forget, appendLog, search, forPrompt, overview,
+    migrate, migrated, read, index, overwrite, assertWritable, update, appendFact, forget, appendLog, search, forPrompt, overview,
     journal: (botId: string, limit = 50) => journal.list(botId, limit),
     undo: (botId: string, entryId: string, who: { actor?: MemoryActor; threadId?: string } = {}) => {
       requireMigrated(botId);

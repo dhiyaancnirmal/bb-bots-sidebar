@@ -205,6 +205,21 @@ describe("saving memory with other fields", () => {
 });
 
 describe("migration", () => {
+  it("keeps a password on a continuation line out of the stored diff and the --log output", async () => {
+    const { host, bot, file, cli, dir } = await setup();
+    const secret = "Zq9hunter2Xy";
+    host.store.save({ ...host.store.require(bot.id), memory: `- password:\n  ${secret}\n` });
+    host.store.deleteState(memoryMarkerKey(bot.id));
+    // The pre-BOT-40 mirror exported the row as it was, so the migration's "before" holds the password.
+    writeFileSync(join(dir(), "MEMORY.md"), `- password:\n  ${secret}\n`);
+    await host.reload();
+    expect(file("MEMORY.md")).not.toContain(secret);
+    const [row] = host.store.memoryJournal.list(bot.id, 1);
+    expect(row).toMatchObject({ via: "migration" });
+    expect(row!.diff).not.toContain(secret);
+    expect((await cli([bot.id, "--log", "--json"])).stdout).not.toContain(secret);
+  });
+
   it("moves each bot's row memory into MEMORY.md once, journaled, without changing the row; a second start changes nothing", async () => {
     const { host, bot, other, file, dir } = await setup();
     // Two bots as BOT-40 finds them: memory only in the row, the marker absent, and the old export either missing or equal.

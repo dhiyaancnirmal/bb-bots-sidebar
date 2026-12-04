@@ -173,6 +173,18 @@ export type MemoryUpdatePlan =
 export function planIndexUpdate(current: string, archive: string, update: MemoryUpdate, opts: MemoryUpdateOptions = {}): MemoryUpdatePlan {
   const edit = editMemoryText(current, update, opts);
   if (!edit.ok) return edit;
+  return withRoom(edit, archive, opts);
+}
+
+/** bot_update_state's memory/append: the fact as given, one dated line, with none of memory_update's rewording or entry
+ * cap (its schema already holds a fact to one line of at most 2,000 characters). */
+export function planFactAppend(current: string, archive: string, fact: string, opts: MemoryUpdateOptions = {}): MemoryUpdatePlan {
+  const source = cleanSource(opts.source);
+  const entry = `- ${memoryDate(opts.now)}${SEP}${source ? `from ${source}${SEP}` : ""}${fact}`;
+  return withRoom({ next: appendLine(current, entry), entry }, archive, opts);
+}
+
+function withRoom(edit: { next: string; entry?: string }, archive: string, opts: MemoryUpdateOptions): MemoryUpdatePlan {
   const today = memoryDate(opts.now);
   const room = makeRoom(edit.next, today, edit.entry);
   const archiveNext = room.moved.length
