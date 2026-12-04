@@ -259,7 +259,7 @@ export interface StageChange {
 /** The order a lead message lists stages in. */
 export const LEAD_MESSAGE_ORDER: readonly Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
 
-export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = [], unparented: readonly { threadId: string; taskKey: string; taskTitle: string }[] = []): string {
+export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = [], unparented: readonly { threadId: string; taskKey: string; taskTitle: string }[] = [], reopened: readonly { threadId: string; taskKey: string; taskTitle: string }[] = []): string {
   const order = LEAD_MESSAGE_ORDER;
   const lines: string[] = [];
   for (const stage of order) {
@@ -272,7 +272,9 @@ export function formatLeadMessage(changes: readonly StageChange[], untracked: re
       return detail ? `${subject} (${printable(detail)})` : subject;
     }).join(", ")}.`);
   }
-  if (unparented.length) lines.push(`Unparented: ${unparented.map((worker) => `${worker.threadId} ${worker.taskKey} ${printable(worker.taskTitle)}`).join(", ")}.`);
+  const loose = (worker: { threadId: string; taskKey: string; taskTitle: string }) => [worker.threadId, worker.taskKey, printable(worker.taskTitle)].filter(Boolean).join(" ");
+  if (unparented.length) lines.push(`Unparented: ${unparented.map(loose).join(", ")}.`);
+  if (reopened.length) lines.push(`Reopened and idle: ${reopened.map(loose).join(", ")}.`);
   // Idle children of the lead attached to no task, listed once so the lead attaches or archives them.
   if (untracked.length) lines.push(`Untracked: ${untracked.map((child) => `${child.threadId} ${printable(child.title)}`).join(", ")}.`);
   return lines.join("\n");

@@ -143,18 +143,28 @@ describe("worker board sweep", () => {
     expect(sent).toEqual([]);
   });
 
-  it("archives a done task's idle worker again when it is unarchived", async () => {
-    const { host, tasks, archived, sweep } = await setup();
+  it("lists a reopened finished worker once instead of archiving it again", async () => {
+    const { host, tasks, sent, archived, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
     await sweep();
+    sent.length = 0;
     tasks[1]!.status = "done";
 
     await sweep();
     expect(archived).toEqual(["w2"]);
+    sent.length = 0;
 
     host.threads.set("w2", { ...host.threads.get("w2")!, archivedAt: null });
+    await host.harness.behavior.emitThreadEvent("thread.unarchived", { thread: host.threads.get("w2")! });
     archived.length = 0;
     await sweep();
-    expect(archived).toEqual(["w2"]);
+    expect(archived).toEqual([]);
+    expect(sent.map((message) => [message.threadId, message.text])).toEqual([["thr_lead0001", "**Worker board**\n\nReopened and idle: w2 CONF-38."]]);
+
+    sent.length = 0;
+    await sweep();
+    expect(archived).toEqual([]);
+    expect(sent.filter((message) => message.threadId === "thr_lead0001")).toEqual([]);
   });
 
   it("does nothing when the sweep is turned off", async () => {

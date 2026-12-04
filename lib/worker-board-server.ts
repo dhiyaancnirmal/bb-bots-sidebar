@@ -120,7 +120,7 @@ export interface SweepRow extends BoardRow {
 export interface SweepPlan {
   rows: SweepRow[];
   taskUpdates: { taskId: string; taskKey: string; from: TaskStatus; to: TaskStatus }[];
-  messages: { leadThreadId: string; text: string; rows: SweepRow[]; untracked: { threadId: string; title: string }[]; unparented: { threadId: string; taskKey: string; taskTitle: string }[] }[];
+  messages: { leadThreadId: string; text: string; rows: SweepRow[]; untracked: { threadId: string; title: string }[]; unparented: { threadId: string; taskKey: string; taskTitle: string }[]; reopened: { threadId: string; taskKey: string; taskTitle: string; reopenedAt: number }[] }[];
   /** Rows the sweep closes this time: archive the worker; the worktree is considered. */
   closing: SweepRow[];
 }
@@ -165,6 +165,10 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   const untrackedReported = db.prepare("SELECT 1 FROM worker_untracked_reported WHERE thread_id = ?");
   const markUntracked = db.prepare("INSERT OR IGNORE INTO worker_untracked_reported(thread_id, reported_at) VALUES (?, ?)");
   const markNotified = db.prepare("UPDATE worker_stages SET notified_stage = ?, notified_ticks = ? WHERE task_id = ? AND thread_id = ?");
+  const reopenedRows = () => db.prepare("SELECT thread_id AS threadId, reopened_at AS reopenedAt, reported_at AS reportedAt FROM worker_reopened").all() as { threadId: string; reopenedAt: number; reportedAt: number | null }[];
+  const markReopened = db.prepare("INSERT INTO worker_reopened(thread_id, reopened_at, reported_at) VALUES (?, ?, NULL) ON CONFLICT(thread_id) DO UPDATE SET reopened_at = excluded.reopened_at, reported_at = NULL");
+  const markReopenedReported = db.prepare("UPDATE worker_reopened SET reported_at = ? WHERE thread_id = ? AND reopened_at = ?");
+  bb.events.on("thread.unarchived", ({ thread }) => { markReopened.run(thread.id, Date.now()); });
 
   const rpc = <T>(pluginId: string, method: string, input: unknown, outputSchema: z.ZodType<T>) =>
     bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema });
@@ -372,15 +376,23 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       if (next) taskUpdates.push({ taskId: task.id, taskKey: task.key, from: task.status, to: next });
     }
     const closing = rows.filter((row) => row.close);
+    const reopenedWorkers: { threadId: string; taskKey: string; taskTitle: string; leadThreadId: string; reopenedAt: number }[] = [];
     if (!taskKey) {
       const openTaskIds = new Set(tasks.filter((task) => OPEN_STATUSES.includes(task.status)).map((task) => task.id));
       const terminal = stored.filter((row) => row.closedAt !== null && (row.stage === "done" || row.stage === "cancelled") && !openTaskIds.has(row.taskId));
       const terminalThreads = await liveThreads(terminal.map((row) => row.threadId));
       const closingKeys = new Set(closing.map((row) => `${row.taskId}:${row.threadId}`));
+      const reopenEvents = new Map(reopenedRows().map((row) => [row.threadId, row]));
       for (const prior of terminal) {
         if (closingKeys.has(`${prior.taskId}:${prior.threadId}`)) continue;
         const thread = terminalThreads.get(prior.threadId);
         if (!thread) continue;
+        const reopen = reopenEvents.get(prior.threadId);
+        if (reopen && reopen.reopenedAt >= (prior.closedAt ?? 0)) {
+          const leadThreadId = await leadFor(thread);
+          if (leadThreadId && reopen.reportedAt === null && !sdkThreadBusy(thread) && thread.status === "idle") reopenedWorkers.push({ threadId: prior.threadId, taskKey: prior.taskKey, taskTitle: tasks.find((task) => task.id === prior.taskId)?.title ?? "", leadThreadId, reopenedAt: reopen.reopenedAt });
+          continue;
+        }
         closing.push({
           taskId: prior.taskId, taskKey: prior.taskKey, taskTitle: "", threadId: prior.threadId, owner: "-", ownerBotId: null,
           stage: prior.stage, ticks: prior.ticks, reason: prior.reason, close: true, prNumber: prior.prNumber, prUrl: null,
@@ -392,18 +404,23 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       }
     }
     const attachedIds = new Set(attached.map((row) => row.threadId));
-    const byLead = new Map<string, { rows: SweepRow[]; unparented: { threadId: string; taskKey: string; taskTitle: string }[] }>();
-    for (const [leadThreadId, list] of planLeadMessages(rows)) byLead.set(leadThreadId, { rows: list, unparented: [] });
+    const byLead = new Map<string, { rows: SweepRow[]; unparented: { threadId: string; taskKey: string; taskTitle: string }[]; reopened: { threadId: string; taskKey: string; taskTitle: string; reopenedAt: number }[] }>();
+    for (const [leadThreadId, list] of planLeadMessages(rows)) byLead.set(leadThreadId, { rows: list, unparented: [], reopened: [] });
     for (const row of rows) {
       if (!row.unparented || !row.leadThreadId || untrackedReported.get(row.threadId)) continue;
-      const entry = byLead.get(row.leadThreadId) ?? { rows: [], unparented: [] };
+      const entry = byLead.get(row.leadThreadId) ?? { rows: [], unparented: [], reopened: [] };
       entry.unparented.push({ threadId: row.threadId, taskKey: row.taskKey, taskTitle: row.taskTitle });
       byLead.set(row.leadThreadId, entry);
+    }
+    if (!taskKey) for (const worker of reopenedWorkers) {
+      const entry = byLead.get(worker.leadThreadId) ?? { rows: [], unparented: [], reopened: [] };
+      entry.reopened.push({ threadId: worker.threadId, taskKey: worker.taskKey, taskTitle: worker.taskTitle, reopenedAt: worker.reopenedAt });
+      byLead.set(worker.leadThreadId, entry);
     }
     const messages: SweepPlan["messages"] = [];
     for (const [leadThreadId, entry] of byLead) {
       const untracked = await untrackedChildren(leadThreadId, attachedIds);
-      messages.push({ leadThreadId, rows: entry.rows, untracked, unparented: entry.unparented, text: formatLeadMessage(entry.rows, untracked, entry.unparented) });
+      messages.push({ leadThreadId, rows: entry.rows, untracked, unparented: entry.unparented, reopened: entry.reopened, text: formatLeadMessage(entry.rows, untracked, entry.unparented, entry.reopened) });
     }
     return { rows, taskUpdates, messages, closing };
   }
@@ -472,10 +489,10 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         for (const message of planned.messages) {
           const lead = await bb.sdk.threads.get({ threadId: message.leadThreadId }).catch(() => null);
           if (!lead || lead.archivedAt || lead.deletedAt) continue;
-          const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked, message.unparented);
+          const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked, message.unparented, message.reopened);
           try {
             // BB refuses a sender that no longer exists: take a listed worker that still does, live first.
-            const senderIds = [...new Set([...leadMessageSenders(message.rows, message.leadThreadId), ...message.unparented.map((worker) => worker.threadId)])];
+            const senderIds = [...new Set([...leadMessageSenders(message.rows, message.leadThreadId), ...message.unparented.map((worker) => worker.threadId), ...message.reopened.map((worker) => worker.threadId)])];
             const candidates = await Promise.all(senderIds.map((threadId) => bb.sdk.threads.get({ threadId }).catch(() => null)));
             const existing = candidates.filter((thread) => thread !== null && !thread.deletedAt);
             let senderThreadId = (existing.find((thread) => !thread!.archivedAt) ?? existing[0])?.id ?? null;
@@ -484,6 +501,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
             for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
             for (const child of message.untracked) markUntracked.run(child.threadId, now);
             for (const worker of message.unparented) markUntracked.run(worker.threadId, now);
+            for (const worker of message.reopened) markReopenedReported.run(now, worker.threadId, worker.reopenedAt);
             result.sent.push(message.leadThreadId);
           } catch (error) { result.errors.push(`message ${message.leadThreadId}: ${errorText(error)}`); }
         }
