@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { createBotStore } from "../lib/bot-store";
 import plugin from "../server";
-import mainMigrations from "./fixtures/main-bcbce32-migrations.json";
+import mainMigrations from "./fixtures/main-migrations.json";
 
-// The migration list as it stood on main at bcbce32 (BOT-40). New migrations go after it, never at a
-// used index: the SDK refuses a recorded index whose statement changed, and the plugin fails to start.
-describe("upgrading a database written by main (bcbce32)", () => {
+// The migration list as it stands on main (2cd0fe3, after BOT-40 and BOT-52), statement by statement.
+// New migrations go after it, never at a used index: the SDK refuses a recorded index whose statement
+// changed, and the plugin fails to start (BOT-54).
+describe("upgrading a database written by main", () => {
   it("adds only bot_raises at the next free index, starts the plugin, and is safe to run twice", async () => {
     const host = createFakePluginHost({ pluginId: "bots-sidebar" });
     const db = host.bb.storage.database();

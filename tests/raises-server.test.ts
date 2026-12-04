@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { makeMessageDispatchHookContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend } from "./backend-fixture";
 import { REVIEW_BATCH_CONTEXT } from "../lib/raises";
 
@@ -64,13 +64,14 @@ async function setup() {
 }
 
 describe("who may raise", () => {
-  it("gives the raise tool to every bot conversation, the review queue only to the Chief, and nothing to a subagent", async () => {
+  it("gives the raise tool to every bot conversation, the review queue only to the Chief, and neither to a subagent", async () => {
     const { host, chief, lead } = await setup();
-    const tools = async (threadId: string) => (await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: threadId }, project: { id: "project" } }))).tools.map((tool) => tool.name);
+    const tools = async (threadId: string) => (await host.turn(threadId)).tools.map((tool) => tool.name);
     expect(await tools(lead.id)).toContain("bot_raise");
     expect(await tools(lead.id)).not.toContain("bot_review_queue");
     expect(await tools(chief.id)).toEqual(expect.arrayContaining(["bot_raise", "bot_review_queue"]));
-    expect(await tools("agent-712")).toEqual([]);
+    // An agent keeps only the bot's skills (BOT-52).
+    expect(await tools("agent-712")).toEqual(["bot_read_skill"]);
   });
 
   it("refuses an agent, even when it calls the tool directly, and a non-Chief using the review queue", async () => {
