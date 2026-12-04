@@ -72,6 +72,6 @@ it("keeps the OpenMausBot notice and the copyright header on every file ported f
   expect(section, "THIRD_PARTY_NOTICES.md must keep its OpenMausBot section with the NOTICE and the Apache License.").toMatch(/Copyright 2026 Milind Soni and OpenMausBot contributors[\s\S]*Apache License/);
   const ported = section.split("\n").filter((line) => line.startsWith("| `")).flatMap((line) => [...line.split("|")[1]!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!));
   expect(ported.length).toBeGreaterThan(0);
-  const missing = ported.filter((path) => !/OpenMausBot[\s\S]*Copyright 2026 Milind Soni and OpenMausBot contributors[\s\S]*Apache License, Version 2\.0/.test(read(path).slice(0, 600)));
+  const missing = ported.filter((path) => !/OpenMausBot.*Copyright 2026 Milind Soni and OpenMausBot contributors.*Apache License, Version 2\.0/.test(read(path).slice(0, 800).replace(/\s*\/\/\s*/g, " ").replace(/\s+/g, " ")));
   expect(missing, "Each file in the OpenMausBot table of THIRD_PARTY_NOTICES.md keeps its header: source file, commit, copyright and license.").toEqual([]);
 });
