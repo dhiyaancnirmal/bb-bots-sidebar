@@ -23,6 +23,7 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
   const spawned: Record<string, unknown>[] = [];
   const live = new Map<string, ReturnType<typeof makeThreadResponse>>();
   let archived = true;
+  let restored = false;
   const onOpen = vi.fn();
   const slot = renderSlot({ component: ArchivedSection }, { onOpen }, {
     sidebarThreads: {
@@ -33,10 +34,10 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
       threads: {
         unarchive: async () => { calls.push("unarchive"); archived = false; return { ok: true as const }; },
         get: async ({ threadId }: { threadId: string }) => live.get(threadId) ?? makeThreadResponse({
-          id: row.id, projectId: row.projectId, providerId: "claude-code", title: row.title, environmentId: "env_old", archivedAt: archived ? 100 : null,
-          canRestoreEnvironment: !archived && environment.workspaceProvisionType === "managed-worktree",
+          id: row.id, projectId: row.projectId, providerId: "claude-code", title: row.title, environmentId: restored ? "env_rebuilt" : "env_old", archivedAt: archived ? 100 : null,
+          canRestoreEnvironment: !archived && !restored && environment.workspaceProvisionType === "managed-worktree",
         }),
-        restoreEnvironment: async () => { calls.push("restoreEnvironment"); return makeThreadResponse({ id: row.id, status: "idle" }); },
+        restoreEnvironment: async () => { calls.push("restoreEnvironment"); restored = true; return makeThreadResponse({ id: row.id, status: "idle" }); },
         defaultExecutionOptions: async () => ({ model: "claude-haiku-5-5", reasoningLevel: "low", serviceTier: "default", permissionMode: "accept-edits", source: "client/thread/start" }),
         spawn: async (args: Record<string, unknown>) => {
           calls.push("spawn"); spawned.push(args);
@@ -46,7 +47,11 @@ function mount(row: PluginSidebarThread, environment: Record<string, unknown>, b
         },
         events: { list: async () => [] },
       },
-      environments: { get: async () => ({ id: "env_old", hostId: "host_home", projectId: row.projectId, status: "destroyed", lifecycle: { phase: "destroyed" }, hostLifecycle: "active", ...environment }) as never },
+      environments: {
+        get: async ({ environmentId }: { environmentId: string }) => (environmentId === "env_rebuilt"
+          ? { id: environmentId, hostId: "host_home", projectId: row.projectId, status: "ready", lifecycle: { phase: "active" }, hostLifecycle: "active", ...environment }
+          : { id: "env_old", hostId: "host_home", projectId: row.projectId, status: "destroyed", lifecycle: { phase: "destroyed" }, hostLifecycle: "active", ...environment }) as never,
+      },
       projects: { branches: async ({ query }: { query?: string }) => ({ branches: branches.filter((branch) => !query || branch.includes(query)) }) as never },
     } as never,
   });
@@ -75,12 +80,13 @@ it("a row BB can't rebuild offers Continue in a new thread, which opens a new th
   expect(slot.queryByText(/removed|can.t be rebuilt|rebuild/i)).toBeNull();
 });
 
-it("asks in one line before restoring a worktree whose branch was deleted, then restores", async () => {
+// BB's git-worktree provider deletes a removed worktree's branch itself when it holds no unpushed work (and keeps
+// it when it does), so a removed worktree whose branch is gone is the ordinary case: Unarchive must not ask.
+it("unarchives and restores a removed worktree whose branch BB already cleaned up, without asking first", async () => {
   const row = thread("thr_copy", 100, { title: "Onboarding copy pass", projectId: "acme", isArchived: true, archivedAt: 100, host: { id: "host_home", name: "Studio" } });
-  const { slot, calls } = mount(row, { workspaceProvisionType: "managed-worktree", branchName: "bb/onboarding-copy-pass" }, ["main"]);
+  const { slot, calls, onOpen } = mount(row, { workspaceProvisionType: "managed-worktree", branchName: "bb/onboarding-copy-pass" }, ["main"]);
   fireEvent.click(await slot.findByRole("button", { name: "Unarchive Onboarding copy pass" }));
-  expect((await slot.findByRole("alert")).textContent).toBe("Its branch was deleted. The rebuilt copy starts empty.");
-  expect(calls).toEqual([]);
-  fireEvent.click(slot.getByRole("button", { name: "Restore Onboarding copy pass anyway" }));
-  await waitFor(() => expect(calls).toEqual(["unarchive", "restoreEnvironment"]));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith("thr_copy"));
+  expect(calls).toEqual(["unarchive", "restoreEnvironment"]);
+  expect(slot.queryByRole("alert")).toBeNull();
 });

@@ -32,7 +32,7 @@ BB's own thread list has no reusable archived view for a plugin sidebar, so the 
 
   ![](BOT-63/archived-continue-dark.png)
 
-- A removed worktree whose branch was deleted asks once, in one line ("Its branch was deleted. The rebuilt copy starts empty."), with **Restore anyway**; nothing changes until then.
+- No warning before restoring a worktree whose branch is gone. At teardown BB's git-worktree provider deletes the branch itself when it holds no unpushed work, and keeps it when it does, so a missing branch is the ordinary case. A one-line warning (tried in this PR) showed on every removed-worktree row on the dev instance, so it was taken out.
 - A real failed restore ("Icon sprite cleanup", its repo folder moved after the worktree was removed): the restore call resolved, the thread settled in `error`, and the reason came as a `system/error` event ("Path is not a git repository: …"). That row now switches to Continue in a new thread.
 
 ## Part 2: threads BB cannot restore
@@ -47,11 +47,13 @@ Each row was run on the dev instance unless it says otherwise.
 | `thread update` / SDK `threads.update` | **Does not work.** No environment, directory or project field (title, parent, section, model, reasoning, visibility, notifications only). |
 | `update_environment_directory` (the agent's "move to another directory" tool) on a *live* personal thread, to the `orbit-api` checkout | **Works for the directory only.** The thread moved to a new environment at that path, but its project stayed `proj_personal`. It is an agent tool, so it needs a turn, and a dead thread can't run one. |
 | Change a thread's project | **Does not work.** Nothing found: no field in update, fork has no project, and the directory move keeps the project. Forking a personal thread into a project path is refused ("Personal project threads must use a personal workspace"). |
-| Worktree whose branch was deleted, no commits on it | **Works.** Restore re-creates the branch from base. |
-| Worktree whose branch was deleted **with a commit on it** | **Restores, but the work is lost.** Restore reports success and attaches a fresh `bb/onboarding-copy-pass-…` at `main`'s first commit. Commit `5bc70e6` is not brought back, and nothing says so. |
+| Worktree whose branch is gone, no commits on it | **Works.** This is the usual state: at teardown BB deletes an owned branch with no unpushed work. Restore re-creates it from base. |
+| Worktree whose branch had a commit on it | **BB keeps the branch** at teardown ("Kept branch … because it has commits that are on no remote or tag"), so restore can use it. Work is lost only if someone deletes that branch by hand afterwards: then restore reports success, attaches a fresh `bb/onboarding-copy-pass-…` at `main`'s first commit, and commit `5bc70e6` does not come back. |
 | Machine gone | **Not tested.** The dev instance has one machine. BB's guide says restore is refused. |
 | Reading a dead thread's history | **Works.** `bb thread output <id>` returns its transcript. |
 
 **Dhiyaan's idea** (open it under Personal and let it move itself) does not work: a thread whose workspace is gone can't run a turn, and no call gives it a new one.
+
+**Shipped (Dhiyaan's call):** "Continue in a new thread", always in Personal, with the old thread unarchived so it leaves the list. The recommendation below was the starting point.
 
 **Recommended fallback:** "Continue in a new thread". Spawn a fresh thread in the right project (a new worktree on the old branch if it still exists), with a first message that links the old thread (`@thread:<id>`). The agent reads the old transcript with `bb thread output`. The old thread stays as read-only history. This uses only `threads.spawn`, which exists today. In the dev run, the handoff agent's sandbox blocked its own call to the dev server, which is a dev-instance quirk; the same read from the CLI worked.

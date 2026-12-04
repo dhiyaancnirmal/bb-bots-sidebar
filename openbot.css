@@ -501,7 +501,6 @@
 .ob-archived-title { overflow: hidden; color: var(--ob-text-secondary); font-size: var(--ob-text-md); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .ob-archived-meta { overflow: hidden; color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .ob-archived-meta[data-kind="failed"] { color: var(--ob-danger-text); }
-.ob-archived-meta[data-kind="confirm"] { white-space: normal; }
 .ob-archived-button { position: relative; flex: none; margin-inline-start: auto; }
 /* Busy: the spinner takes the label's place, so the button keeps its width and the row does not reflow. */
 .ob-archived-button:disabled .ob-archived-label { visibility: hidden; }

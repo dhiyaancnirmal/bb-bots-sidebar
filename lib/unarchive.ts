@@ -9,15 +9,14 @@
  * The restore call returns while the thread is still `starting`; the new workspace is attached a moment later.
  * When the provider fails (on the dev instance: the project's repo had moved), the call still resolves, the
  * thread settles in `error`, and the reason is a new `system/error` event (`data.detail`) in its event log.
+ * A removed worktree's branch is usually gone too: at teardown BB deletes it when it holds no unpushed work and
+ * keeps it when it does, so the restore re-creates it from base with nothing lost and needs no warning.
  */
 
 type Thread = { canRestoreEnvironment: boolean; environmentId: string | null; status: string };
 type Environment = {
   hostId: string;
   projectId: string;
-  branchName?: string | null;
-  mergeBaseBranch?: string | null;
-  defaultBranch?: string | null;
   status: string;
   lifecycle: { phase: string };
   hostLifecycle: string;
@@ -35,7 +34,6 @@ export interface UnarchiveSdk {
     events: { list(args: { threadId: string; types: readonly ["system/error"]; order: "desc"; limit: string }): Promise<readonly ErrorEvent[]> };
   };
   environments: { get(args: { environmentId: string }): Promise<Environment> };
-  projects: { branches(args: { projectId: string; hostId: string; query: string; limit: string }): Promise<{ branches: readonly string[] }> };
 }
 
 /** What `continueInNewThread` also needs. */
@@ -63,12 +61,7 @@ export type UnarchiveResult =
   /** The workspace was still there, or BB rebuilt it: the thread is ready to open. */
   | { workspace: "kept" | "restored" }
   /** The thread is unarchived, but it has no workspace and BB could not give it one. */
-  | { workspace: "lost"; reason: string }
-  /**
-   * Nothing changed yet: the removed worktree's branch is gone too, so the rebuilt copy would start empty
-   * (on the dev instance, commits only on that branch did not come back). Call again with `branchLossConfirmed`.
-   */
-  | { workspace: "confirm"; branch: string };
+  | { workspace: "lost"; reason: string };
 
 function removed(environment: Environment) {
   return environment.lifecycle.phase === "destroyed" || environment.status === "destroyed";
@@ -90,17 +83,6 @@ export async function cannotRebuild(sdk: Pick<UnarchiveSdk, "environments">, env
   const environment = await sdk.environments.get({ environmentId });
   if (!removed(environment)) return null;
   return environment.hostLifecycle !== "active" || environment.workspaceProvisionType === "personal" ? unrestorableReason(environment) : null;
-}
-
-/** The removed worktree's branch, when it no longer exists in the project's repository. */
-async function goneBranch(sdk: UnarchiveSdk, environmentId: string | null) {
-  if (!environmentId) return null;
-  const environment = await sdk.environments.get({ environmentId });
-  const branch = environment.branchName;
-  if (!removed(environment) || environment.workspaceProvisionType !== "managed-worktree" || !branch) return null;
-  // Can't tell (machine offline, repo moved): let the restore run and report its own failure.
-  const listed = await sdk.projects.branches({ projectId: environment.projectId, hostId: environment.hostId, query: branch, limit: "50" }).catch(() => null);
-  return listed && !listed.branches.includes(branch) ? branch : null;
 }
 
 /** BB's own message, without the transport prefix ("HTTP 409: "). */
@@ -131,12 +113,7 @@ async function latestError(sdk: UnarchiveSdk, threadId: string) {
   return { seq: event.seq, text };
 }
 
-export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onStep: (step: UnarchiveStep) => void = () => {}, options: { branchLossConfirmed?: boolean } = {}): Promise<UnarchiveResult> {
-  if (!options.branchLossConfirmed) {
-    const archived = await sdk.threads.get({ threadId });
-    const branch = await goneBranch(sdk, archived.environmentId);
-    if (branch) return { workspace: "confirm", branch };
-  }
+export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onStep: (step: UnarchiveStep) => void = () => {}): Promise<UnarchiveResult> {
   onStep("unarchiving");
   await sdk.threads.unarchive({ threadId });
   const thread = await sdk.threads.get({ threadId });
