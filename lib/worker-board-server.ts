@@ -109,6 +109,8 @@ export interface SweepRow extends BoardRow {
   environmentIsWorktree: boolean;
   pinned: boolean;
   busy: boolean;
+  /** The PR's state as read this time; `unknown` is never "no PR". Null with no PR. */
+  prState: "draft" | "open" | "merged" | "closed" | "unknown" | null;
 }
 
 export interface SweepPlan {
@@ -269,10 +271,10 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   }
 
   /** Reads everything and decides every stage. Writes nothing. */
-  async function plan(now = Date.now(), { countTicks = true } = {}): Promise<SweepPlan> {
+  async function plan(now = Date.now(), { countTicks = true, taskKey }: { countTicks?: boolean; taskKey?: string } = {}): Promise<SweepPlan> {
     const stored = readRows();
     const previous = new Map(stored.map((row) => [`${row.taskId}:${row.threadId}`, row]));
-    const tasks = await openTasks(stored);
+    const tasks = (await openTasks(stored)).filter((task) => !taskKey || task.key === taskKey);
     const attached: { task: Task; threadId: string }[] = [];
     for (const task of tasks) {
       const { taskThreads } = await rpc(TASKS_PLUGIN_ID, "listTaskThreads", { taskId: task.id }, taskThreadsOutput);
@@ -329,6 +331,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         notifiedStage: prior?.notifiedStage ?? null, notifiedTicks: prior?.notifiedTicks ?? 0,
         environmentId: thread.environmentId, environmentIsWorktree: thread.environmentProviderId === "git-worktree" || thread.environmentIsWorktree === true,
         pinned: thread.pinnedAt !== null, busy,
+        prState: pr.kind === "available" ? pr.pr.state : pr.kind === "unknown" ? "unknown" : null,
       });
     }
     // A closed row whose message never got through (the send failed, or its worker was archived or
@@ -455,6 +458,22 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     board: async (now = Date.now()) => (await plan(now, { countTicks: false })).rows,
     plan,
     stored: readRows,
+    /** One task's pull requests as the board reads them now (a bot's `done` is refused while one is open). */
+    taskPullRequests: async (taskKey: string) => (await plan(Date.now(), { countTicks: false, taskKey })).rows
+      .filter((row) => row.prState !== null).map((row) => ({ number: row.prNumber, state: row.prState! })),
+    /** Whether any agent the board tracks is running a turn or background work now (a question alone is not running). */
+    agentsRunning: async () => {
+      const ids = [...new Set(readRows().filter((row) => row.closedAt === null).map((row) => row.threadId))];
+      const threads = await liveThreads(ids);
+      return [...threads.values()].some((thread) => sdkThreadBusy({ ...thread, hasPendingInteraction: false }));
+    },
+    /** When the work on a task began: its earliest tracked agent's creation, or null when the board never saw one. */
+    workStartedAt: async (taskKey: string) => {
+      const ids = [...new Set(readRows().filter((row) => row.taskKey === taskKey).map((row) => row.threadId))];
+      const created = await Promise.all(ids.map((threadId) => bb.sdk.threads.get({ threadId }).then((thread) => thread.createdAt, () => null)));
+      const times = created.filter((at): at is number => typeof at === "number");
+      return times.length ? Math.min(...times) : null;
+    },
     /** Threads the sweep tracks; idle-time auto-complete leaves them to it. */
     trackedThreadIds: () => new Set(readRows().filter((row) => row.closedAt === null).map((row) => row.threadId)),
   };
