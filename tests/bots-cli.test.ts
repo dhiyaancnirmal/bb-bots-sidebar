@@ -1,6 +1,6 @@
 import { frameBotMessageParts } from "../lib/bots-cli";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, project } from "./backend-fixture";
 import { botProjectContext } from "../lib/project-context";
 import { botInstructions, BOT_GUIDANCE } from "../lib/bot-instructions";
@@ -84,39 +84,30 @@ describe("bots CLI", () => {
     expect(sent()).toBe("side");
     expect(JSON.parse((await run(["message", b.id, "Hi", "--json"], { threadId: a.id })).stdout!)).toEqual({ botId: b.id, threadId: "switched", delivery: "sent" });
   });
-  it("asks BB to compact a cold, large conversation before delivering, once", async () => {
+  it("sends a message to a cold, large conversation as is: cold caches are prompt-cache's job", async () => {
     const { host, run, a, b, send } = await setup();
     host.threads.set(b.id, makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: Date.now() - 3 * 60 * 60 * 1000 }));
     host.contexts.set(b.id, { usedTokens: 180_000, capturedAt: Date.now() - 3 * 60 * 60 * 1000 });
     await run(["message", b.id, "Hi"], { threadId: a.id });
-    expect(send.mock.calls[0]).toEqual([expect.objectContaining({ threadId: b.id, compactFirst: true })]);
-    // The next message within the hour goes as is; so does a warm or small conversation.
-    await run(["message", b.id, "Again"], { threadId: a.id });
-    expect((send.mock.calls[1] as unknown as [object])[0]).not.toHaveProperty("compactFirst");
-    host.contexts.set(a.id, { usedTokens: 180_000, capturedAt: Date.now() });
-    await run(["message", a.id, "Warm"], { threadId: b.id });
-    expect((send.mock.calls[2] as unknown as [object])[0]).not.toHaveProperty("compactFirst");
+    expect(send).toHaveBeenCalledOnce();
+    expect((send.mock.calls[0] as unknown as [object])[0]).not.toHaveProperty("compactFirst");
   });
-  it("still delivers when the harness cannot compact and BB refuses compactFirst", async () => {
-    const { host, run, a, b } = await setup();
-    host.threads.set(b.id, makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: Date.now() - 3 * 60 * 60 * 1000 }));
-    host.contexts.set(b.id, { usedTokens: 180_000, capturedAt: Date.now() - 3 * 60 * 60 * 1000 });
-    // What BB answered on the dev instance for an ACP agent without manual compaction.
-    const send = vi.fn(async (args: { compactFirst?: true }) => {
-      if (args.compactFirst) throw new Error("HTTP 409: Provider \"acp-alpha\" does not support manual context compaction");
-      return { ok: true as const, delivery: "sent" as const };
-    });
-    host.harness.inspection.sdk.stub("threads.send", send as never);
-    const result = await run(["message", b.id, "Hi", "--json"], { threadId: a.id });
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout!)).toMatchObject({ threadId: b.id, delivery: "sent" });
-    expect(send.mock.calls.map(([args]) => Boolean(args.compactFirst))).toEqual([true, false]);
-  });
-  it("does not resend a cold message when its first delivery is uncertain", async () => {
-    const { host, run, a, b, send } = await setup();
+  it("lets a turn on a cold, large bot conversation through without compacting it", async () => {
+    const { host, b } = await setup();
     const coldAt = Date.now() - 3 * 60 * 60 * 1000;
-    host.threads.set(b.id, makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: coldAt }));
+    const thread = makeThreadResponse({ id: b.id, projectId: "project", status: "idle", latestAttentionAt: coldAt });
+    host.threads.set(b.id, thread);
     host.contexts.set(b.id, { usedTokens: 180_000, capturedAt: coldAt });
+    const compact = vi.fn(async () => ({ ok: true as const }));
+    host.harness.inspection.sdk.stub("threads.compact", compact as never);
+    const decision = await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({
+      thread, project: { id: "project" }, input: { blocks: [{ type: "text", text: "Hi", mentions: [] }] as never, text: "Hi" },
+    }));
+    expect(decision).toEqual({ action: "proceed" });
+    expect(compact).not.toHaveBeenCalled();
+  });
+  it("does not resend a message when its first delivery is uncertain", async () => {
+    const { run, a, b, send } = await setup();
     send.mockRejectedValueOnce(new Error("Connection closed before the delivery receipt arrived"));
 
     const result = await run(["message", b.id, "Review the changes"], { threadId: a.id });

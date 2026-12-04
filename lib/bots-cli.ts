@@ -104,7 +104,7 @@ export function frameBotMessage(sender: Sender, message: string): string {
 
 // The default recipient is the bot's conversation: its newest segment.
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], compactFirst: (thread: { id: string; status: string; latestAttentionAt: number }) => Promise<boolean> = async () => false) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => []) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -223,13 +223,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             ];
           })(),
         };
-        const compact = await compactFirst(thread);
-        const result = await bb.sdk.threads.send(compact ? { ...request, compactFirst: true } : request).catch((error: unknown) => {
-          if (!compact || !(error instanceof Error)
-            || !/^HTTP 409: Provider "[^"]+" does not support manual context compaction$/.test(error.message)) throw error;
-          ctx.signal?.throwIfAborted();
-          return bb.sdk.threads.send(request);
-        });
+        const result = await bb.sdk.threads.send(request);
         const receipt = { botId: bot.id, threadId, delivery: result.delivery, ...(earlier ? { redirectedFrom: options.threadId } : {}),
           ...(result.delivery === "queued" ? { queuedMessageId: result.queuedMessage.id, waitingOn: result.queuedMessage.waitingOn } : {}) };
         return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `${result.delivery === "queued" ? "Queued for" : "Sent to"} ${printable(bot.name)} (${bot.id}), conversation ${threadId}${earlier ? ` (${options.threadId} is an earlier segment of it)` : ""}. This confirms delivery acceptance, not a reply.` };
