@@ -187,22 +187,22 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   let batching: Promise<{ sent: number }> | null = null;
   /** The batch rule, run every 10 minutes. Items are stamped only after the send succeeds. */
   function batch(now = Date.now()): Promise<{ sent: number }> {
+    // Clear the guard in a later microtask: a sweep with nothing to send finishes synchronously, and
+    // clearing it inside the run would happen before the assignment and leave it set for good.
     batching ??= (async () => {
-      try {
-        const pending = pendingReview().filter((item) => item.notifiedAt === null);
-        if (!pending.length) return { sent: 0 };
-        const last = (db.prepare("SELECT MAX(notified_at) AS at FROM bot_raises WHERE kind = 'done'").get() as { at: number | null }).at;
-        const due = reviewBatchDue({ pending, lastSentAt: last, agentsWorking: await deps.agentsRunning(), now });
-        if (!due) return { sent: 0 };
-        const chief = reviewer();
-        const threadId = chief ? await deps.botConversation(chief.id).catch(() => null) : null;
-        if (!threadId) { bb.log.warn(`Raises: ${pending.length} finished tasks wait for review, but there is no ${REVIEW_BOT_NAME} conversation to tell.`); return { sent: 0 }; }
-        await sendReviewBatch(bb, threadId, formatReviewBatch(pending, botName));
-        const stamp = db.prepare("UPDATE bot_raises SET notified_at = ? WHERE id = ?");
-        db.transaction(() => { for (const item of pending) stamp.run(now, item.id); })();
-        return { sent: pending.length };
-      } finally { batching = null; }
-    })();
+      const pending = pendingReview().filter((item) => item.notifiedAt === null);
+      if (!pending.length) return { sent: 0 };
+      const last = (db.prepare("SELECT MAX(notified_at) AS at FROM bot_raises WHERE kind = 'done'").get() as { at: number | null }).at;
+      const due = reviewBatchDue({ pending, lastSentAt: last, agentsWorking: await deps.agentsRunning(), now });
+      if (!due) return { sent: 0 };
+      const chief = reviewer();
+      const threadId = chief ? await deps.botConversation(chief.id).catch(() => null) : null;
+      if (!threadId) { bb.log.warn(`Raises: ${pending.length} finished tasks wait for review, but there is no ${REVIEW_BOT_NAME} conversation to tell.`); return { sent: 0 }; }
+      await sendReviewBatch(bb, threadId, formatReviewBatch(pending, botName));
+      const stamp = db.prepare("UPDATE bot_raises SET notified_at = ? WHERE id = ?");
+      db.transaction(() => { for (const item of pending) stamp.run(now, item.id); })();
+      return { sent: pending.length };
+    })().finally(() => { batching = null; });
     return batching;
   }
 

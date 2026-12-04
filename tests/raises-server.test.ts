@@ -203,6 +203,15 @@ describe("the review batch to the Chief", () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]!.visible).toContain("1 finished task is waiting");
   });
+
+  it("still sends new work after a sweep that found nothing to send", async () => {
+    const { setPr, done, lead, batch, sent } = await setup();
+    await batch();
+    setPr("merged");
+    await done(lead.id);
+    await batch();
+    expect(sent).toHaveLength(1);
+  });
 });
 
 describe("the Chief's review queue", () => {
