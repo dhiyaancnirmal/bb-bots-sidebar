@@ -543,6 +543,20 @@
 .ob-archived-button:disabled .ob-archived-label { visibility: hidden; }
 .ob-archived-spinner { position: absolute; inset: 0; width: 12px; height: 12px; margin: auto; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: var(--ob-radius-pill); }
 .ob-archived-more { margin-top: 1px; }
+/* Compact variant: a Chats-style line. With a hover pointer the icon sits over the time and shows on hover or
+   keyboard focus (and while busy); on touch it always shows after the time. */
+.ob-archived-line { position: relative; padding-inline-end: 4px; cursor: default; }
+.ob-archived-acts { display: inline-flex; flex: none; align-items: center; }
+.ob-archived-act { position: relative; }
+.ob-archived-act:disabled { color: var(--ob-text-muted); }
+.ob-archived-state[data-kind="failed"] { color: var(--ob-danger-text); }
+@media (hover: hover) and (pointer: fine) {
+  .ob-archived-line .ob-archived-acts { position: absolute; inset-inline-end: 1px; top: 1px; opacity: 0; }
+  .ob-archived-line:hover .ob-archived-acts, .ob-archived-line:focus-within .ob-archived-acts, .ob-archived-line[data-busy] .ob-archived-acts { opacity: 1; }
+  .ob-archived-line:hover > .ob-thread-time, .ob-archived-line:focus-within > .ob-thread-time { visibility: hidden; }
+  .ob-archived-line > .ob-thread-time { padding-inline-end: 4px; }
+  .ob-archived-line[data-busy] .ob-archived-acts { position: relative; top: auto; inset-inline-end: auto; }
+}
 .ob-archived-more:disabled { color: var(--ob-text-dim); }
 @media (prefers-reduced-motion: no-preference) {
   .ob-archived-spinner { animation: ob-archived-spin 700ms linear infinite; }

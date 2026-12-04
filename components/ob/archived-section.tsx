@@ -1,24 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { experimental_useSidebarThreads, useSdk } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarProject, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { sidebarTime } from "../../lib/bot-view";
 import { cannotRebuild, continueInNewThread, RESTORE_FAILED, unarchiveThread, type ContinueSdk, type UnarchiveStep } from "../../lib/unarchive";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { Button } from "../ui/button";
-import { ChevronDown } from "./icons";
+import { ArchiveRestore, ChevronDown, MessageCirclePlus } from "./icons";
 import "../../openbot-forms.css";
 
 /** A row's action in flight, or the one line left when nothing worked. The row stays after its thread leaves the list. */
 type Run = { thread: PluginSidebarThread; state: UnarchiveStep | "continuing" | "failed" };
 type BusyState = UnarchiveStep | "continuing";
 
-const STEP_TEXT: Record<BusyState, string> = { unarchiving: "Unarchiving…", restoring: "Restoring workspace…", continuing: "Starting a new thread…" };
 /**
  * Rows whose restore failed on this page, kept beside the list until they come back archived: a sidebar that
  * remounts (or an SDK that couldn't re-archive) still offers the way forward.
  */
 const failedRestores = new Map<string, { thread: PluginSidebarThread; reason: string }>();
 
+const SHORT_STEP: Record<BusyState, string> = { unarchiving: "Unarchiving…", restoring: "Restoring…", continuing: "Starting…" };
 const isBusy = (state: Run["state"] | undefined): state is BusyState => state === "unarchiving" || state === "restoring" || state === "continuing";
 
 /**
@@ -162,34 +161,26 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
         const reason = blocked.get(thread.id) ?? failed.get(thread.id);
         // A restore that failed may work on a second try, unless BB can't rebuild this kind of workspace at all.
         const retry = failed.has(thread.id) && !blocked.has(thread.id);
-        // After a failed restore the same action reads "Try again", beside Continue.
-        const unarchiveButton = <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={retry ? `Try again: unarchive ${title}` : `Unarchive ${title}`} onClick={() => void unarchive(thread)}>
-          <span className="ob-archived-label">{retry ? "Try again" : "Unarchive"}</span>{busy && run?.state !== "continuing" ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
-        </Button>;
         const project = projectName(sidebar.projects, thread.projectId);
-        const line = run?.state === "failed" ? "Couldn’t unarchive. Try again." : busy ? STEP_TEXT[run!.state as BusyState] : null;
-        return <li key={thread.id} className="ob-archived-item" aria-busy={busy || undefined}>
-          <div className="ob-archived-copy">
-            <span className="ob-archived-title" dir="auto" title={title}>{title}</span>
-            {line
-              ? <span className="ob-archived-meta" role={run?.state === "failed" ? "alert" : "status"} data-kind={run?.state}>{line}</span>
-              : <span className="ob-archived-meta ob-archived-facts">
-                {/* The project yields to the time, and <bdi> keeps a right-to-left name from reordering it. */}
-                {project ? <><bdi className="ob-archived-project">{project}</bdi><span className="ob-archived-dot" aria-hidden="true">·</span><span className="ob-sr-only">, </span></> : null}
-                <span className="ob-archived-time">{archivedTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived</span></span>
-              </span>}
-          </div>
-          {reason ? <span className="ob-archived-actions">
-            {retry ? unarchiveButton : null}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={`Continue ${title} in a new thread`} onClick={() => void continueThread(thread)}>
-                  <span className="ob-archived-label">Continue in a new thread</span>{run?.state === "continuing" ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{reason}</TooltipContent>
-            </Tooltip>
-          </span> : unarchiveButton}
+        const short = run?.state === "failed" ? "Failed" : busy ? SHORT_STEP[run!.state as BusyState] : null;
+        const icon = (label: string, name: string, act: () => void, glyph: ReactElement, spinning: boolean) => <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button" className="ob-bb-icon-button ob-archived-act" disabled={busy} aria-label={name} onClick={act}>
+              {spinning ? <span className="ob-archived-spinner" aria-hidden="true" /> : glyph}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="end">{label}</TooltipContent>
+        </Tooltip>;
+        // Compact variant: one line like a Chats row. The project lives in the hover title; the actions are icons.
+        return <li key={thread.id} className="ob-chat-row ob-archived-line" data-busy={busy || undefined} aria-busy={busy || undefined}>
+          <span className="ob-thread-title" dir="auto" title={project ? `${title} · ${project}` : title}>{title}</span>
+          {short
+            ? <span className="ob-thread-time ob-archived-state" role={run?.state === "failed" ? "alert" : "status"} data-kind={run?.state}>{short}</span>
+            : <span className="ob-thread-time">{archivedTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived{project ? `, ${project}` : ""}</span></span>}
+          <span className="ob-archived-acts">
+            {!reason || retry ? icon(retry ? "Try again" : "Unarchive", retry ? `Try again: unarchive ${title}` : `Unarchive ${title}`, () => void unarchive(thread), <ArchiveRestore />, busy && run?.state !== "continuing") : null}
+            {reason ? icon("Continue in a new thread", `Continue ${title} in a new thread`, () => void continueThread(thread), <MessageCirclePlus />, run?.state === "continuing") : null}
+          </span>
         </li>;
       })}
     </ul>

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The BOT-67 review repros for PR #56, kept as regression tests: paging, Chats during a rebuild, continuation
-// reuse, recovery after a failed restore, and one continuation per archived thread.
+// reuse, recovery after a failed restore, and one continuation per archived thread. Selectors and texts follow the
+// compact one-line rows on this branch.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useSyncExternalStore } from "react";
@@ -162,9 +163,9 @@ it("pages 515 archived rows in order, 50 at a time", async () => {
   const slot = f.mount();
   const ui = within(slot.container);
   await ui.findByRole("button", { name: /^Synthetic bot/ });
-  expect(slot.container.querySelectorAll(".ob-archived-item")).toHaveLength(0);
+  expect(slot.container.querySelectorAll(".ob-archived-line")).toHaveLength(0);
   const section = openArchive(slot);
-  const rows = () => section.querySelectorAll(".ob-archived-item");
+  const rows = () => section.querySelectorAll(".ob-archived-line");
   const sectionUi = within(section);
   expect(rows()).toHaveLength(50);
   for (let batch = 2; batch <= 11; batch++) {
@@ -172,7 +173,7 @@ it("pages 515 archived rows in order, 50 at a time", async () => {
     await waitFor(() => expect(rows()).toHaveLength(Math.min(50 * batch, 515)));
   }
   expect(sectionUi.queryByRole("button", { name: "Show more" })).toBeNull();
-  expect(Array.from(rows()).map(li => li.querySelector(".ob-archived-title")?.textContent)).toEqual([
+  expect(Array.from(rows()).map(li => li.querySelector(".ob-thread-title")?.textContent)).toEqual([
     title, ...Array.from({ length: 514 }, (_, i) => `Archived fixture ${i + 1}`),
   ]);
 });
@@ -187,7 +188,7 @@ it("unarchives in one press, shows the thread in Chats during rebuild, then open
   const chatsHeader = ui.getByRole("button", { name: /^Chats/ }).closest(".ob-section-head");
   const chats = chatsHeader?.nextElementSibling as HTMLElement;
   expect(await within(chats).findByRole("button", { name: new RegExp(title) })).toBeTruthy();
-  expect((await within(section).findByRole("status")).textContent).toBe("Restoring workspace…");
+  expect((await within(section).findByRole("status")).textContent).toBe("Restoring…");
   expect(ui.queryByRole("dialog")).toBeNull();
   expect(slot.inspection.navigateCalls).toHaveLength(0);
   save("restoring", slot.container);
@@ -206,7 +207,7 @@ it("reopens the saved continuation after a sidebar remount, preserving the archi
     expect(within(slot.container).queryByRole("dialog")).toBeNull();
     save("continue", slot.container);
     fireEvent.focus(button);
-    expect((await slot.findByRole("tooltip")).textContent).toBe("Its personal workspace was removed.");
+    expect((await slot.findByRole("tooltip")).textContent).toBe("Continue in a new thread");
     fireEvent.blur(button);
     fireEvent.click(button);
     await waitFor(() => expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "thr_new_1" }));
