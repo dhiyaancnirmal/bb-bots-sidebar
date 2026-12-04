@@ -1,0 +1,24 @@
+{
+  "name": "bb-plugin-bot37-switch",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": { "bb": ">=0.51.0", "bbPluginSdk": ">=0.6.216" },
+  "bb": {
+    "name": "BOT-37 harness switch (spike)",
+    "description": "Throwaway proof: one provider that drives Claude Code, Codex and Devin over ACP and switches between them inside one thread.",
+    "branding": { "icon": "Repeat" },
+    "server": "./server.ts",
+    "host": "./host.ts",
+    "app": "./app.tsx"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.219",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.9.0"
+  }
+}
