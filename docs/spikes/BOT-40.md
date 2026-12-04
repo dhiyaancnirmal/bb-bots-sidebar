@@ -38,3 +38,14 @@ Every live bot already had a MEMORY.md, which the old mirror exported from its r
 ## Rollback
 
 Before BOT-40 the database row was the source of truth for memory, and the mirror rewrote MEMORY.md from it on every prepare. Rolling back the code therefore overwrites each MEMORY.md with the frozen row. Back up `state/` together with `data.db` before deploying, and again before any rollback. The new `memory_journal` table does not block older code: the SDK's migration runner checks only the migration indices that the code knows.
+
+## Dev instance check with real Claude Code replies
+
+`spikes/BOT-40/dev-check.sh` ran on Doji on 2026-12-04. It used BOT-37's `dev.sh`: bb-app 0.50.1 (the live version), its own data dir and ports (127.0.0.1:47401), an empty environment, and logins reached only through directory symlinks. The plugin was installed from this branch. The bot and fact were synthetic.
+
+1. A bot conversation on Claude Code was asked to append "The dev check codeword is TEAL-40." with `memory_update`, then return `memory_read`'s text. It ran 2 tools and replied with MEMORY.md, which now held `- 2026-12-04 · from thread thr_j3uwkf9z5a · The dev check codeword is TEAL-40.`
+2. A new conversation of the same bot, told to use no tools, answered `TEAL-40`: the fact loaded with the session.
+3. `bb bots memory` showed the file (2/200 lines, 102/18000 characters). `--log` listed the bot's `memory_update` row and the create's editor row. `--undo` of the newest row put MEMORY.md back to its first line and journaled the undo.
+4. On disk, the files were 0600 and the folders 0700.
+
+The dev instance, its folder and the two Claude Code session folders it created were deleted afterwards. Codex and Devin were not run.
