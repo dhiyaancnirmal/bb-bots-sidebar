@@ -25,6 +25,12 @@ operations.
   `thread.parentThreadId`. `bb bots subagents` reports obsolete inherited bot
   bindings. Inspect the children themselves with BB's thread commands.
 
+## New chats
+
+Set the `newChatMachine` plugin setting to a machine name or host ID to preselect
+that machine for projectless new chats. Empty uses BB's default machine. Chats
+opened for a project or machine group keep that group's own target.
+
 ## Worker board
 
 `bb bots board [--bot <bot-id>] [--json]` lists every worker attached to an
@@ -37,15 +43,16 @@ Working (a turn running, failing checks, conflicts or requested changes),
 Watching 1/3 to 3/3 (one step per sweep with a clean PR; pending CI holds the
 step), Ready for review, Holding (task labelled `ask` or `his-call`, or the
 worker asked Dhiyaan for sign-off), Blocked (thread error, a pending question,
-or no turn for 2 hours with no PR), Done (PR merged) and Cancelled (task
-canceled). It keeps the task status in sync, archives Done and Cancelled
-workers, and never removes worktrees or deletes branches.
+or no turn for 2 hours with no PR), Done (PR merged or the task marked done)
+and Cancelled (task canceled). It keeps the task status in sync, archives Done
+and Cancelled workers, and never removes worktrees or deletes branches.
 
 A lead (the worker's parent, else the "Report to" thread in its dispatch, else
 its bot's conversation) gets one queued message per sweep, and only when a row
 reaches Ready, Holding, Blocked, Done or Cancelled. Earlier Watching steps ride
-along, and idle children of the lead that no task tracks appear once under
-"Untracked": attach them with `bb tasks attach` or archive them. BB shows the
+along, task workers with no parent appear once under "Unparented", and idle
+children of the lead that no task tracks appear once under "Untracked": attach
+them with `bb tasks attach` or archive them. BB shows the
 message as coming from one of the listed workers; the sweep wrote it, and that
 worker may already be archived (a reply to it is refused). Turn the sweep
 off with the `workerBoardSweep` plugin setting.

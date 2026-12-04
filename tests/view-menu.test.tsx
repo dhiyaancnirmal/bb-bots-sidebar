@@ -51,7 +51,7 @@ const labels = (slot: Awaited<ReturnType<typeof mount>>["slot"]) => Array.from(s
 it("starts grouped by agent: Bots, then Chats, each with its own plus", async () => {
   const { slot } = await mount();
   expect(labels(slot)).toEqual(["Bots", "Chats", "Archived"]);
-  expect(slot.getByRole("button", { name: "Create…" })).toBeTruthy();
+  expect(slot.getByRole("button", { name: "New bot" })).toBeTruthy();
   expect(slot.getByRole("button", { name: "New chat" })).toBeTruthy();
 });
 
@@ -103,7 +103,7 @@ it("shows the Needs you strip above the Agent grouping while something waits, an
   // The bot stands in for its question, and opens it.
   fireEvent.click(within(strip).getByRole("button", { name: "Orion. 1 question" }));
   expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o-docs" });
-  expect(strip.compareDocumentPosition(slot.getByRole("button", { name: "Create…" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(strip.compareDocumentPosition(slot.getByRole("button", { name: "New bot" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await chooseView(slot, "Needs you", "menuitemcheckbox");
   await waitFor(() => expect(slot.queryByRole("region", { name: "Needs you" })).toBeNull());
 });

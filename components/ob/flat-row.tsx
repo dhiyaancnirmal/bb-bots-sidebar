@@ -28,7 +28,7 @@ export function FlatThreadRow({ item, activeThreadId, onOpen, itemsFor, index, f
         <span className="ob-flat-lead">{bot
           ? <BotIcon avatar={bot.avatar} size={22} mood={MOOD[status as keyof typeof MOOD] ?? "idle"} idleVariant={0} selected={false} />
           : <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>}</span>
-        <span className="ob-thread-title">{thread.displayTitle}</span>
+        <span className="ob-thread-title" dir="auto">{thread.displayTitle}</span>
         {bot && status !== "idle" ? <span className="ob-thread-icon ob-flat-state"><OpenBotThreadStatus thread={thread} /></span> : null}
         {counted ? <><CountMarkers counts={counted} /><span className="ob-sr-only">{countsLabel(counted)}</span></> : null}
         <span className="ob-thread-time">{sidebarTime(item.activity)}</span>

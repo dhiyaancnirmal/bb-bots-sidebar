@@ -228,7 +228,7 @@ it("excludes the resting expression and previous hover face from later hover cho
 
 it.each([
   ["working", "thinking", "attentif"],
-  ["waiting", "notify", "curieux"],
+  ["waiting", "idle", "curieux"],
   ["failed", "failed", "neutre"],
 ] as Array<[BotAvatarMood, string, string]>)("keeps the %s mood ahead of hover", async (mood, state, expression) => {
   vi.spyOn(Math, "random").mockReturnValue(0.25);
@@ -375,8 +375,7 @@ it("does not reroll an existing bot when opening edit or switching tabs", async 
 
 it("rolls a draft once and keeps it while switching editor tabs", async () => {
   const slot = await mountSidebar();
-  fireEvent.keyDown(slot.getByRole("button", { name: "Create…" }), { key: "ArrowDown" });
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Bot" }));
+  fireEvent.click(slot.getByRole("button", { name: "New bot" }));
   const dialog = await slot.findByRole("dialog", { name: "Create bot" });
   const preview = () => within(dialog).getByRole("img", { name: "Bot preview" });
   const first = {

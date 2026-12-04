@@ -47,6 +47,7 @@ export function createBotStore(bb: BbPluginApi) {
     // Raises (BOT-48): a bot's done (green) and stuck (red) marks, and the escalations to the Chief that
     // allow stuck. Greens wait in the Chief's review queue until reviewed.
     "CREATE TABLE IF NOT EXISTS bot_raises (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, task_key TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('done','stuck','escalation')), thread_id TEXT NOT NULL, summary TEXT NOT NULL, proof TEXT, needed TEXT, out_of_scope TEXT, raised_at INTEGER NOT NULL, seen_at INTEGER, cleared_at INTEGER, notified_at INTEGER, reviewed_at INTEGER, review_outcome TEXT CHECK (review_outcome IN ('accepted','sent_back')), review_note TEXT)",
+    "CREATE TABLE IF NOT EXISTS worker_reopened (thread_id TEXT PRIMARY KEY, reopened_at INTEGER NOT NULL, reported_at INTEGER)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
