@@ -32,6 +32,8 @@ import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
+import { createMessageLanes } from "./lib/message-lanes-server";
+import { userWordsPart } from "./lib/message-lanes";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -454,7 +456,7 @@ export default async function plugin(bb: BbPluginApi) {
       input.push({
         type: "text", visibility: "agent-only", mentions: [],
         text: "Resume the interrupted request below. Check the handoff work log before repeating any actions.",
-      }, ...retry.blocks);
+      }, ...(retry.his ? [userWordsPart()] : []), ...retry.blocks);
     } else {
       // BB starts a turn with every spawn and has no context-only seed for a new thread (agentContextSeed is
       // fork-only, and forks keep the harness). Keep that turn to one plain reply: its work summary would
@@ -688,6 +690,8 @@ export default async function plugin(bb: BbPluginApi) {
     parameters: reviewToolSchema,
     execute: async (input, ctx) => JSON.stringify(await raises.review(ctx.threadId, input)),
   });
+  const lanes = createMessageLanes(bb);
+  void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     await raises.onDispatch(ctx);
     for (const block of ctx.input.blocks) {
@@ -710,7 +714,7 @@ export default async function plugin(bb: BbPluginApi) {
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
     await refreshRole(ctx.thread.id);
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
-    return { action: "proceed" };
+    return lanes.decide(ctx);
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
   registerHarnessFailover(bb, {
@@ -835,7 +839,7 @@ export default async function plugin(bb: BbPluginApi) {
         const token = randomUUID();
         try {
           store.stageStart(token, botId, request.projectId);
-          const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded at session start and managed by BB on its server (bot_read_state / bot_update_state and the memory_* tools), not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
+          const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, userWordsPart(), { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded at session start and managed by BB on its server (bot_read_state / bot_update_state and the memory_* tools), not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
           store.bind(thread.id, botId);
           if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
           publish(); return { threadId: thread.id };

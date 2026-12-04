@@ -1,0 +1,32 @@
+model claude-haiku-5-5, sender thr_su8benn2ik, lead thr_ynbvacrtr8
+== 11:34:43 step-1 finished; sending while the turn runs
+Queued for thread thr_ynbvacrtr8, behind 0 messages; it goes when the running turn ends (add --urgent <reason> to steer). This confirms delivery acceptance, not a reply.
+Thread thr_ynbvacrtr8 message queued (bots-sidebar: Bot and agent messages wait for the running turn to end (bb bots message --urgent steers)); it dispatches when that clears
+Steered into the running turn of thread thr_ynbvacrtr8. This confirms delivery acceptance, not a reply.
+== queue right after the sends
+   waiting initiator=agent {"kind":"thread-busy"} "**From BB agent**\n\nPLAIN-1: when you are free, reply PLAIN-1"
+   waiting initiator=agent {"kind":"plugin","pluginId":"bots-sidebar","reason":"Bot and agent messages wait for the running turn to end (bb bots message --urgent steers)"} "PLAIN-2 (default steer): when you are free, reply PLAIN-2-SE"
+== lead event log, thr_ynbvacrtr8
+   1    +0.0s turn=-    request creq_ykedf5ih2t source=spawn initiator=user sender=none "Run these three shell commands one at a time, each as its own Bash too"
+   6    +0.2s turn=t5   turn/started
+   7    +0.2s turn=t5   input accepted creq_ykedf5ih2t
+  17    +3.2s turn=t5   command started "node -e \"setTimeout(() => console.log('s"
+  18   +23.5s turn=t5   command completed "node -e \"setTimeout(() => console.log('s" output="step-1"
+  22   +24.3s turn=t5   agent says "Step 1 finished."
+  24   +24.5s turn=t5   command started "node -e \"setTimeout(() => console.log('s"
+  25   +25.9s turn=-    request creq_hjx34g9i5x source=tell initiator=agent sender=thr_su8benn2ik "[bb message from thread:thr_su8benn2ik] **From BB agent** URGENT-1: st"
+  26   +25.9s turn=t5   input accepted creq_hjx34g9i5x
+  27   +44.8s turn=t5   command completed "node -e \"setTimeout(() => console.log('s" output="step-2"
+  36   +48.0s turn=t5   command started "bb thread tell 'thr_su8benn2ik' 'URGENT-"
+  37   +48.7s turn=t5   command completed "bb thread tell 'thr_su8benn2ik' 'URGENT-" output="Thread thr_su8benn2ik updated"
+  44   +49.6s turn=t5   agent says "Stopped before step 3, as requested. Steps 1 and 2 finished; step 3 did not run. I replied"
+  47   +49.7s turn=t5   turn/completed completed
+  48   +50.1s turn=-    request creq_axdq2b38x8 source=tell initiator=agent sender=thr_su8benn2ik "[bb message from thread:thr_su8benn2ik] **From BB agent** PLAIN-1: whe"
+  49   +50.1s turn=t7   turn/started
+  50   +50.1s turn=t7   input accepted creq_axdq2b38x8
+  57   +52.4s turn=t7   command started "bb thread tell 'thr_su8benn2ik' 'PLAIN-1"
+  59   +52.4s turn=t7   command started "bb thread tell 'thr_su8benn2ik' 'PLAIN-2"
+  61   +54.0s turn=t7   command completed "bb thread tell 'thr_su8benn2ik' 'PLAIN-1" output="Thread thr_su8benn2ik updated"
+  62   +56.2s turn=t7   command completed "bb thread tell 'thr_su8benn2ik' 'PLAIN-2" output="Thread thr_su8benn2ik updated"
+  68   +57.2s turn=t7   agent says "I replied `PLAIN-1-SEEN` and `PLAIN-2-SEEN` to thread thr_su8benn2ik. Step 3 is still not "
+  71   +57.5s turn=t7   turn/completed completed

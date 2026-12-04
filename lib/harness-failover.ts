@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { BbPluginApi, PluginTurnFailedEvent } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { HarnessLink, HarnessSelection } from "../contract";
+import { isTyped } from "./message-lanes";
 
 export type FailoverReason = Exclude<NonNullable<HarnessLink["reason"]>, "manual">;
 type RoutingThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
@@ -131,7 +132,10 @@ export async function pendingFailover(bb: BbPluginApi, source: RoutingThread, ev
   const blocks = (original.data.input ?? []).filter((block) => block.visibility !== "agent-only");
   const execution = await bb.sdk.threads.defaultExecutionOptions({ threadId: source.id });
   if (!execution) return null;
-  return { blocks, permissionMode: execution.permissionMode, execution };
+  // Only a turn he started is resent as his words; a bot's, agent's or plugin's stays in their lane.
+  const { initiator, senderThreadId, originPluginId } = original.data as typeof original.data & { originPluginId?: string | null };
+  const his = isTyped({ initiator, senderThreadId: senderThreadId ?? null, originPluginId: originPluginId ?? null, content: original.data.input ?? [] }, bb.pluginId);
+  return { blocks, permissionMode: execution.permissionMode, execution, his };
 }
 
 export type PendingFailover = NonNullable<Awaited<ReturnType<typeof pendingFailover>>>;

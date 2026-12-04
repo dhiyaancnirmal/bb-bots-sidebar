@@ -1,0 +1,14 @@
+{
+  "name": "bb-plugin-bot49-probe",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "bb": {
+    "name": "BOT-49 probe (spike)",
+    "description": "Throwaway: logs queued rows and dispatch-hook contexts, sends plugin messages, and optionally demotes steers.",
+    "branding": { "icon": "Bug" },
+    "server": "./server.ts"
+  },
+  "dependencies": { "@get-bb/plugin-sdk": "0.6.157" },
+  "devDependencies": { "typescript": "^5.9.0" }
+}

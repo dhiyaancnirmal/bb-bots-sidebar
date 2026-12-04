@@ -1,0 +1,171 @@
+worker agent thr_jn87n2bnay, plain worker thr_taybff65aa, Vega's conversation thr_55x4ymbvi7
+== 1. Vega's conversation: a running turn, theirs queued, then his, then an urgent bot message
+Thread thr_55x4ymbvi7 message queued (waiting for the current turn to finish); it dispatches when that clears
+Thread thr_55x4ymbvi7 message queued (bots-sidebar: Bot and agent messages wait for the running turn to end (bb bots message --urgent steers)); it dispatches when that clears
+Thread thr_55x4ymbvi7 message queued (waiting for the current turn to finish); it dispatches when that clears
+-- queue of thr_55x4ymbvi7 after his-1
+   waiting groupWithNext=false initiator=user sender=none plugin=null {"kind":"thread-busy"} "TAG:his-1 HOLD3"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:agent-1 (queue mode)"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"plugin","pluginId":"bots-sidebar","reason":"Bot and agent messages wait for the running turn to end (bb bots message --urgent steers)"} "TAG:agent-2 (default steer mode)"
+   waiting groupWithNext=false initiator=user sender=none plugin=bot49-probe {"kind":"thread-busy"} "TAG:plugin-1 (plugin, no sender)"
+Unknown urgent reason "bogus". Use one of: stop-work, blocking-question, conflict. Without --urgent the message queues behind the running turn.
+(exit 1)
+Steered into the running turn of Vega (bot_39df880532a24811a5a13acd1c67de51), conversation thr_55x4ymbvi7. This confirms delivery acceptance, not a reply.
+== 2. A plain worker thread (no bot): a plain message queues, an urgent one steers
+Queued for thread thr_taybff65aa, behind 1 message; it goes when the running turn ends (add --urgent <reason> to steer). This confirms delivery acceptance, not a reply.
+Steered into the running turn of thread thr_taybff65aa. This confirms delivery acceptance, not a reply.
+== 3. Theirs grouped into one turn, then his arrives: his goes first, theirs after as one turn
+-- queue of thr_55x4ymbvi7 after grouped-2
+   waiting groupWithNext=true initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:grouped-1"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:grouped-2"
+-- queue of thr_55x4ymbvi7 after his-3
+   waiting groupWithNext=false initiator=user sender=none plugin=null {"kind":"thread-busy"} "TAG:his-3 HOLD3"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:grouped-1"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:grouped-2"
+== 4. agent, his, agent, his in one turn
+-- queue of thr_55x4ymbvi7 after four
+   waiting groupWithNext=false initiator=user sender=none plugin=null {"kind":"thread-busy"} "TAG:his-b"
+   waiting groupWithNext=false initiator=user sender=none plugin=null {"kind":"thread-busy"} "TAG:his-d"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:agent-a"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"plugin","pluginId":"bots-sidebar","reason":"Waiting behind your message"} "TAG:agent-c"
+== 5. Three agent messages and nothing of his: one turn
+-- queue of thr_55x4ymbvi7 after three
+   waiting groupWithNext=true initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:chunk-1"
+   waiting groupWithNext=true initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:chunk-2"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:chunk-3"
+== 6. Two sender threads, two messages each: one turn per sender (BB groups one sender only)
+-- queue of thr_55x4ymbvi7 after four from two senders
+   waiting groupWithNext=true initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:s-1"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:s-2"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:w-1"
+   waiting groupWithNext=false initiator=agent sender=thread plugin=null {"kind":"thread-busy"} "TAG:w-2"
+== agent.log (dispatch order)
+17:15:41.256 prompt 353128 duringRunningTurn=false worker-init 
+17:15:41.258 end    353128  worker-init end_turn
+17:15:41.258 prompt 353134 duringRunningTurn=false sender-init 
+17:15:41.259 end    353134  sender-init end_turn
+17:15:41.889 prompt 353276 duringRunningTurn=false vega-init 
+17:15:41.890 end    353276  vega-init end_turn
+17:15:42.755 prompt 353348 duringRunningTurn=false long-turn 
+17:15:48.609 cancel 353348 duringRunningTurn=true  
+17:15:48.785 end    353348  long-turn cancelled
+17:15:48.789 prompt 353348 duringRunningTurn=false urgent-bot 
+17:15:48.789 end    353348  urgent-bot end_turn
+17:15:48.948 prompt 353348 duringRunningTurn=false his-1 
+17:15:51.961 end    353348  his-1 end_turn
+17:15:52.103 prompt 353348 duringRunningTurn=false agent-1,agent-2 
+17:15:52.104 end    353348  agent-1,agent-2 end_turn
+17:15:52.257 prompt 353348 duringRunningTurn=false plugin-1 
+17:15:52.257 end    353348  plugin-1 end_turn
+17:15:53.704 prompt 353604 duringRunningTurn=false worker-turn 
+17:15:57.301 cancel 353604 duringRunningTurn=true  
+17:15:57.724 end    353604  worker-turn cancelled
+17:15:57.729 prompt 353604 duringRunningTurn=false urgent-worker 
+17:15:57.729 end    353604  urgent-worker end_turn
+17:15:57.869 prompt 353604 duringRunningTurn=false his-2 
+17:15:57.870 end    353604  his-2 end_turn
+17:15:58.017 prompt 353604 duringRunningTurn=false fyi-worker 
+17:15:58.018 end    353604  fyi-worker end_turn
+17:15:59.385 prompt 353727 duringRunningTurn=false turn-a 
+17:16:19.489 end    353727  turn-a end_turn
+17:16:19.697 prompt 353727 duringRunningTurn=false his-3 
+17:16:22.713 end    353727  his-3 end_turn
+17:16:22.852 prompt 353727 duringRunningTurn=false grouped-1,grouped-2 
+17:16:22.852 end    353727  grouped-1,grouped-2 end_turn
+17:16:24.337 prompt 353727 duringRunningTurn=false turn-b 
+17:16:39.417 end    353727  turn-b end_turn
+17:16:39.590 prompt 353727 duringRunningTurn=false his-b 
+17:16:39.590 end    353727  his-b end_turn
+17:16:39.738 prompt 353727 duringRunningTurn=false his-d 
+17:16:39.738 end    353727  his-d end_turn
+17:16:39.877 prompt 353727 duringRunningTurn=false agent-a,agent-c 
+17:16:39.878 end    353727  agent-a,agent-c end_turn
+17:16:41.608 prompt 353727 duringRunningTurn=false turn-c 
+17:16:53.664 end    353727  turn-c end_turn
+17:16:53.793 prompt 353727 duringRunningTurn=false chunk-1,chunk-2,chunk-3 
+17:16:53.793 end    353727  chunk-1,chunk-2,chunk-3 end_turn
+17:16:55.337 prompt 353727 duringRunningTurn=false turn-d 
+17:17:07.389 end    353727  turn-d end_turn
+17:17:07.519 prompt 353727 duringRunningTurn=false s-1,s-2 
+17:17:07.519 end    353727  s-1,s-2 end_turn
+17:17:07.657 prompt 353727 duringRunningTurn=false w-1,w-2 
+17:17:07.658 end    353727  w-1,w-2 end_turn
+== probe.log (dispatch hook and queue events)
+17:15:40.011 hook start-turn user sender-init  
+17:15:40.738 hook start-turn user worker-init  
+17:15:41.431 hook start-turn user vega-init  
+17:15:42.207 hook start-turn user long-turn  
+17:15:44.843 hook start-turn agent agent-1  
+17:15:44.849 message.queued    waiting {"kind":"thread-busy"} agent-1 
+17:15:45.373 hook join-turn agent agent-2  
+17:15:45.377 message.queued    waiting {"kind":"plugin","pluginId":"bots-sidebar","reason":"Bot and agent messages wait for the running turn to end (bb bots message --urgent steers)"} agent-2 
+17:15:46.005 hook start-turn user plugin-1  
+17:15:46.008 message.queued    waiting {"kind":"thread-busy"} plugin-1 
+17:15:46.592 hook start-turn user his-1  
+17:15:46.595 message.queued    waiting {"kind":"thread-busy"} his-1 
+17:15:48.492 hook join-turn agent urgent-bot  
+17:15:48.831 hook start-turn user his-1  rows=his-1
+17:15:48.940 message.dispatched    claimed {"kind":"thread-busy"} his-1 
+17:15:51.994 hook start-turn agent agent-1,agent-2  rows=agent-1|agent-2
+17:15:52.095 message.dispatched    claimed {"kind":"thread-busy"} agent-1 
+17:15:52.146 hook start-turn user plugin-1  rows=plugin-1
+17:15:52.247 message.dispatched    claimed {"kind":"thread-busy"} plugin-1 
+17:15:53.204 hook start-turn user worker-turn  
+17:15:55.828 hook start-turn user his-2  
+17:15:55.831 message.queued    waiting {"kind":"thread-busy"} his-2 
+17:15:56.470 hook start-turn agent fyi-worker  
+17:15:56.473 message.queued    waiting {"kind":"plugin","pluginId":"bots-sidebar","reason":"Waiting behind your message"} fyi-worker 
+17:15:57.198 hook join-turn agent urgent-worker  
+17:15:57.763 hook start-turn user his-2  rows=his-2
+17:15:57.864 message.dispatched    claimed {"kind":"thread-busy"} his-2 
+17:15:57.914 hook start-turn agent fyi-worker  rows=fyi-worker
+17:15:58.012 message.dispatched    claimed {"kind":"plugin","pluginId":"bots-sidebar","reason":"Waiting behind your message"} fyi-worker 
+17:15:58.882 hook start-turn user turn-a  
+17:16:01.508 hook start-turn agent grouped-1  
+17:16:01.511 message.queued    waiting {"kind":"thread-busy"} grouped-1 
+17:16:02.019 hook start-turn agent grouped-2  
+17:16:02.022 message.queued    waiting {"kind":"thread-busy"} grouped-2 
+17:16:04.079 hook start-turn user his-3  
+17:16:04.083 message.queued    waiting {"kind":"thread-busy"} his-3 
+17:16:19.523 hook start-turn user his-3  rows=his-3
+17:16:19.687 message.dispatched    claimed {"kind":"thread-busy"} his-3 
+17:16:22.743 hook start-turn agent grouped-1,grouped-2  rows=grouped-1|grouped-2
+17:16:22.844 message.dispatched    claimed {"kind":"thread-busy"} grouped-1 
+17:16:24.229 hook start-turn user turn-b  
+17:16:25.851 hook start-turn agent agent-a  
+17:16:25.855 message.queued    waiting {"kind":"thread-busy"} agent-a 
+17:16:26.374 hook start-turn user his-b  
+17:16:26.377 message.queued    waiting {"kind":"thread-busy"} his-b 
+17:16:26.890 hook start-turn agent agent-c  
+17:16:26.893 message.queued    waiting {"kind":"plugin","pluginId":"bots-sidebar","reason":"Waiting behind your message"} agent-c 
+17:16:27.400 hook start-turn user his-d  
+17:16:27.404 message.queued    waiting {"kind":"thread-busy"} his-d 
+17:16:39.448 hook start-turn user his-b  rows=his-b
+17:16:39.583 message.dispatched    claimed {"kind":"thread-busy"} his-b 
+17:16:39.631 hook start-turn user his-d  rows=his-d
+17:16:39.733 message.dispatched    claimed {"kind":"thread-busy"} his-d 
+17:16:39.775 hook start-turn agent agent-a,agent-c  rows=agent-a|agent-c
+17:16:39.870 message.dispatched    claimed {"kind":"thread-busy"} agent-a 
+17:16:41.504 hook start-turn user turn-c  
+17:16:43.118 hook start-turn agent chunk-1  
+17:16:43.121 message.queued    waiting {"kind":"thread-busy"} chunk-1 
+17:16:43.642 hook start-turn agent chunk-2  
+17:16:43.646 message.queued    waiting {"kind":"thread-busy"} chunk-2 
+17:16:44.155 hook start-turn agent chunk-3  
+17:16:44.161 message.queued    waiting {"kind":"thread-busy"} chunk-3 
+17:16:53.692 hook start-turn agent chunk-1,chunk-2,chunk-3  rows=chunk-1|chunk-2|chunk-3
+17:16:53.785 message.dispatched    claimed {"kind":"thread-busy"} chunk-1 
+17:16:55.236 hook start-turn user turn-d  
+17:16:56.849 hook start-turn agent s-1  
+17:16:56.853 message.queued    waiting {"kind":"thread-busy"} s-1 
+17:16:57.361 hook start-turn agent s-2  
+17:16:57.364 message.queued    waiting {"kind":"thread-busy"} s-2 
+17:16:57.870 hook start-turn agent w-1  
+17:16:57.873 message.queued    waiting {"kind":"thread-busy"} w-1 
+17:16:58.376 hook start-turn agent w-2  
+17:16:58.379 message.queued    waiting {"kind":"thread-busy"} w-2 
+17:17:07.417 hook start-turn agent s-1,s-2  rows=s-1|s-2
+17:17:07.512 message.dispatched    claimed {"kind":"thread-busy"} s-1 
+17:17:07.557 hook start-turn agent w-1,w-2  rows=w-1|w-2
+17:17:07.651 message.dispatched    claimed {"kind":"thread-busy"} w-1 
+dev instance down

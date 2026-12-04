@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sdkThreadBusy } from "./completion-server";
 import { WORKER_BOARD_MARKER } from "./plugin-messages";
 import { sendFromThread } from "./plugin-send";
+import { sendMode } from "./message-lanes";
 import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import {
   asksForSignOff, combineNamedPullRequests, decideStage, formatLeadMessage, LEAD_MESSAGE_ORDER, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, SWEEP_CRON, taskStatusFor, worktreeDecision,
@@ -451,7 +452,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
             const existing = candidates.filter((thread) => thread !== null && !thread.deletedAt);
             let senderThreadId = (existing.find((thread) => !thread!.archivedAt) ?? existing[0])?.id ?? null;
             senderThreadId ??= await deps.standInSender({ projectId: lead.projectId, environmentId: lead.environmentId });
-            await sendFromThread(bb, { threadId: message.leadThreadId, mode: "queue-if-active", senderThreadId, input: frameWorkerBoardMessage(text) });
+            await sendFromThread(bb, { threadId: message.leadThreadId, mode: sendMode(null), senderThreadId, input: frameWorkerBoardMessage(text) });
             for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
             for (const child of message.untracked) markUntracked.run(child.threadId, now);
             result.sent.push(message.leadThreadId);

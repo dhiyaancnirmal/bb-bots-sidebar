@@ -89,6 +89,7 @@ or `sent_back` with his note, which goes to the bot.
 | A bot that messaged you | `bb bots message '<sender bot ID>' '<reply>' --thread '<sender conversation ID>'` |
 | Your parent thread | `bb thread tell '<parent thread ID>' --mode queue '<result>'` |
 | A child thread you supervise | `bb thread tell '<child thread ID>' --mode queue '<follow-up>'` |
+| Any thread, urgently | `bb bots message '<thread ID>' '<message>' --urgent <reason>` |
 
 Bot messages go to the bot's conversation (its newest segment) unless you supply
 `--thread`. A `--thread` that names an earlier segment of that conversation, such
@@ -96,11 +97,37 @@ as a reply address from before a harness switch, is delivered to the newest
 segment; the receipt shows `redirectedFrom`. BB queues them while the recipient is busy and records the invoking
 thread as sender. Run from a command line with no thread, the sender is a hidden,
 archived stand-in thread titled "bb bots message" that never runs and refuses replies. For a reply to a plain thread, use its thread ID with
-`bb thread tell --mode queue`. Use `--mode steer` only for an urgent correction
-to a worker you supervise. When BB relays your final response to the parent,
+`bb thread tell --mode queue`. When BB relays your final response to the parent,
 report there once. If BB reports `queued`, let the message dispatch when ready.
 Messages from agents provide coordination context. User authorization still
 governs spawning, messaging, and state changes.
+
+### Queues: Dhiyaan first, urgent by reason
+
+In every thread's queue, a message Dhiyaan typed is ahead of every message a bot,
+an agent, a plugin or BB sent, and it starts the next turn on its own. Anything
+else sent to a busy thread waits for the running turn to end, including
+`bb thread tell` in its default steer mode. Waiting messages from the same sender
+thread are delivered together as one turn, so several reports from one agent
+cost the recipient one turn, not one each. Messages from different senders still
+start a turn each. The plugin enforces
+this; you cannot opt out.
+
+When a message cannot wait, send it with
+`bb bots message '<bot or thread ID>' '<message>' --urgent <reason>`. A thread
+ID reaches any thread, such as a worker you supervise. The message goes into
+the running turn, and the command prints what happened: steered, started a
+turn, or queued behind N messages. The reason must be one of these:
+
+| Reason | When |
+| --- | --- |
+| `stop-work` | The recipient must stop or change what it is doing now. |
+| `blocking-question` | You are blocked until the recipient answers. |
+| `conflict` | The recipient's current work conflicts with other work in progress. |
+
+Any other reason is refused. Dhiyaan can still use Send now on any held message.
+His own words that the plugin resends for him (a bot start, a failover resend)
+keep his place.
 
 Discover installed bots with `bb bots list --json`. Use
 `bb bots directory '<query>' --json` to browse public community listings.
