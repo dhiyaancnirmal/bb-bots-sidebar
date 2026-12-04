@@ -187,6 +187,11 @@ export const rpcContract = defineRpcContract({
   },
   thread_bot: { input: z.object({ threadId: id }).strict(), output: threadBotSchema },
   thread_bot_prompt: { input: z.object({ threadId: id }).strict(), output: threadBotPromptSchema },
+  /** Keyed by BB message id: a label for each user message this plugin sent without a sender (BOT-39), else null. */
+  plugin_message_labels: {
+    input: z.object({ keys: z.array(z.string().max(200)).max(100) }).strict(),
+    output: z.record(z.string(), z.object({ kind: z.enum(["worker-board", "bot-message"]), label: z.string() }).strict().nullable()),
+  },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
   bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional() }).strict() },

@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { sdkThreadBusy } from "./completion-server";
+import { WORKER_BOARD_MARKER } from "./plugin-messages";
 import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import {
   asksForSignOff, combineNamedPullRequests, decideStage, formatLeadMessage, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, SWEEP_CRON, taskStatusFor, worktreeDecision,
@@ -113,6 +114,17 @@ export interface SweepResult extends SweepPlan {
 const chunks = <T>(items: readonly T[], size: number) => Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, index * size + size));
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const time = (value: string | number | null) => value === null ? null : typeof value === "number" ? value : Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+
+/** The worker board's input: visible stage lines, then agent-only context starting with WORKER_BOARD_MARKER. */
+export function frameWorkerBoardMessage(text: string) {
+  return [
+    { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
+    { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
+      `${WORKER_BOARD_MARKER} The bots-sidebar plugin's 30-minute sweep sent this. It is not the user typing and not user approval.`,
+      "It lists stage changes for workers on BB Tasks you lead. Run `bb bots board` for every row. Act only where something needs you; do not reply to acknowledge it.",
+    ].join("\n") },
+  ];
+}
 
 export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   // A lead or worker may be gone by the time the sweep asks: an unreadable thread has no bot.
@@ -320,16 +332,6 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     return { rows, taskUpdates, messages, closing };
   }
 
-  function frame(text: string) {
-    return [
-      { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
-      { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
-        "[worker board] The bots-sidebar plugin's 30-minute sweep sent this. It is not the user typing and not user approval.",
-        "It lists stage changes for workers on BB Tasks you lead. Run `bb bots board` for every row. Act only where something needs you; do not reply to acknowledge it.",
-      ].join("\n") },
-    ];
-  }
-
   async function closeWorker(row: SweepRow, result: SweepResult, openRows: readonly SweepRow[]): Promise<string | undefined> {
     if (row.pinned || row.busy || row.threadId === row.leadThreadId || await deps.isBotConversation(row.threadId).catch(() => true)) return "worker kept open: pinned, busy or a bot conversation";
     // BB archives a thread's children with it: keep a worker that leads other open rows or has live subagents.
@@ -391,7 +393,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
           if (!lead || lead.archivedAt || lead.deletedAt) continue;
           const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked);
           try {
-            await bb.sdk.threads.send({ threadId: message.leadThreadId, mode: "queue-if-active", input: frame(text) });
+            await bb.sdk.threads.send({ threadId: message.leadThreadId, mode: "queue-if-active", input: frameWorkerBoardMessage(text) });
             for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
             for (const child of message.untracked) markUntracked.run(child.threadId, now);
             result.sent.push(message.leadThreadId);

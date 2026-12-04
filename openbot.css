@@ -413,6 +413,17 @@
 .ob-switch-marker-continued {
   color: var(--ob-accent-text, var(--ob-text-muted, color-mix(in srgb, var(--foreground) 62%, transparent)));
 }
+/* A message the plugin sent, labelled above BB's user bubble so it does not read as Dhiyaan's (BOT-39). */
+.ob-plugin-message-label {
+  padding-inline: 4px;
+  color: light-dark(#66666a, #979797);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "Noto Sans Arabic", sans-serif;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: end;
+  white-space: nowrap;
+  user-select: none;
+}
 /* Earlier segments above a segment's first message (components/earlier-segments.tsx). */
 /* The history sits in BB's message metadata row (13px end padding) and each embedded ThreadChat
    pads itself by 8px: undo both so earlier segments line up with the live one. */

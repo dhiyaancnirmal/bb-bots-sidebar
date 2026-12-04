@@ -236,3 +236,8 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   agent-only block. It must state that this is not user approval, include an exact sender-conversation reply
   command, and discourage acknowledgement-only loops.
   Test delivery with the SDK fake host; never send unsolicited live test messages.
+- BB draws a plugin send without `senderThreadId` as the user's bubble (BOT-39). Such a message gets one quiet
+  label above it (`plugin_message_labels`, `lib/plugin-messages.ts`), read from its `client/turn/requested` event:
+  our `originPluginId`, initiator "user", no sender, and an agent-only part starting with `WORKER_BOARD_MARKER` or
+  `BOT_MESSAGE_MARKER`. Keep those markers first in the agent-only part; never label from visible text alone. An
+  all-agent-only send shows no bubble but also no metadata line (docs/spikes/BOT-39.md), so keep the visible text.

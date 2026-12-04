@@ -11,6 +11,7 @@ import { memoryFacts, mutateSettings } from "./lib/state-actions";
 import { createLegacyImporter } from "./lib/migrate-bots";
 import { browseProjectDirectory, createWorkProject } from "./lib/project-creation";
 import { registerBotsCli } from "./lib/bots-cli";
+import { createPluginMessageLabels } from "./lib/plugin-messages";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
 import { adaptTimeline, redactSecrets, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
@@ -127,6 +128,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
   const botDirectory = createBotDirectorySearcher();
+  const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -774,6 +776,7 @@ export default async function plugin(bb: BbPluginApi) {
         bots: store.list().map((bot) => ({ id: bot.id, name: bot.name, role: bot.role, avatar: bot.avatar, hidden: bot.hiddenUntilActivity })),
       };
     },
+    plugin_message_labels: async ({ keys }) => Object.fromEntries(await Promise.all(keys.map(async (key) => [key, await messageLabels.label(key)] as const))),
     thread_bot_prompt: async ({ threadId }) => {
       const botId = await resolveOwner(threadId, false);
       const bot = botId ? store.get(botId) : undefined;
