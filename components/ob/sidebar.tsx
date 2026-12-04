@@ -25,7 +25,7 @@ import { ThreadMenu } from "./thread-menu";
 import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
 import { CountMarkers, markSeenItems, NeedsBotRow, stripTarget } from "./count-markers";
-import { ViewMenu } from "./view-menu";
+import { ViewRow, ViewRowButton } from "./view-menu";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
 import { useViewPrefs } from "../../hooks/use-view-prefs";
 import { useHiddenGroups } from "../../hooks/use-hidden-groups";
@@ -262,7 +262,6 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const [sectionDraft, setSectionDraft] = useState<string | null>(null);
   const [sectionPending, setSectionPending] = useState(false);
   const sectionInput = useRef<HTMLInputElement | null>(null);
-  const focusSectionInput = useRef(false);
   const [assigning, setAssigning] = useState<PluginSidebarThread | null>(null);
   const [deleting, setDeleting] = useState<BotMetadata | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -449,10 +448,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined}
     onPointerEnter={(event) => { if (event.pointerType !== "touch") setPointerInside(true); }} onPointerLeave={() => setPointerInside(false)}>
     <div className="ob-view-bar">
-      <ViewMenu prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }}
-        onCreateSection={() => { focusSectionInput.current = true; setSectionDraft(""); }} onCreateProject={() => setCreatingProject(true)}
-        onCloseAutoFocus={(event) => { if (!focusSectionInput.current) return; focusSectionInput.current = false; event.preventDefault(); sectionInput.current?.focus(); }} />
-      {agentMode ? null : newBot}
+      <ViewRow prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }}
+        onCreateSection={() => { setSectionDraft(""); sectionInput.current?.focus(); }} onCreateProject={() => setCreatingProject(true)}
+        trailing={agentMode ? null : <ViewRowButton label="New bot" onClick={editor.create}><Plus /></ViewRowButton>} />
     </div>
     <nav ref={listRef} className="ob-scroll" aria-label="Bots and threads" onKeyDown={onKeyDown}>
       {loading ? <p className="ob-note">Loading…</p> : null}

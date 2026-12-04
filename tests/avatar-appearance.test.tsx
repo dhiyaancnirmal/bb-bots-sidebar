@@ -228,7 +228,7 @@ it("excludes the resting expression and previous hover face from later hover cho
 
 it.each([
   ["working", "thinking", "attentif"],
-  ["waiting", "notify", "curieux"],
+  ["waiting", "idle", "curieux"],
   ["failed", "failed", "neutre"],
 ] as Array<[BotAvatarMood, string, string]>)("keeps the %s mood ahead of hover", async (mood, state, expression) => {
   vi.spyOn(Math, "random").mockReturnValue(0.25);

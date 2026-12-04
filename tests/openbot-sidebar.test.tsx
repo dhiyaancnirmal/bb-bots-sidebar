@@ -271,16 +271,14 @@ it("reveals the active chat child's ancestor path", async () => {
   expect(slot.getByRole("button", { name: /^Nested worker/ }).getAttribute("aria-current")).toBe("page");
 });
 
-it("creates a section and a project from the View menu", async () => {
+it("creates a section and a project from the View row's buttons", async () => {
   const { slot } = await mount();
-  const openView = () => fireEvent.keyDown(slot.getByRole("button", { name: /^View/ }), { key: "ArrowDown" });
-  openView();
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Project…" }));
+  const row = slot.container.querySelector(".ob-view-row") as HTMLElement;
+  fireEvent.click(within(row).getByRole("button", { name: "New project" }));
   expect(await slot.findByRole("dialog", { name: "Create project" })).toBeTruthy();
   fireEvent.keyDown(slot.getByRole("dialog", { name: "Create project" }), { key: "Escape" });
   await waitFor(() => expect(slot.queryByRole("dialog", { name: "Create project" })).toBeNull());
-  openView();
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Section" }));
+  fireEvent.click(within(row).getByRole("button", { name: "New section" }));
   await waitFor(() => expect(document.activeElement).toBe(slot.getByRole("textbox", { name: "New section name" })));
   fireEvent.change(slot.getByRole("textbox", { name: "New section name" }), { target: { value: "Operations" } });
   fireEvent.click(slot.getByRole("button", { name: "Add" }));

@@ -29,8 +29,7 @@ async function mount(bots: BotMetadata[] = [mira], extraRpc: Record<string, unkn
 
 it("keeps focus in the section name input after the menu closes, and saves what is typed", async () => {
   const slot = await mount();
-  fireEvent.keyDown(slot.getByRole("button", { name: /^View/ }), { key: "ArrowDown" });
-  fireEvent.click(await slot.findByRole("menuitem", { name: "Section" }));
+  fireEvent.click(slot.getByRole("button", { name: "New section" }));
   const input = slot.getByRole("textbox", { name: "New section name" }) as HTMLInputElement;
   await waitFor(() => expect(slot.queryByRole("menu")).toBeNull());
   await new Promise((resolve) => setTimeout(resolve, 50));

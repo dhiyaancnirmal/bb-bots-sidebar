@@ -271,7 +271,7 @@
 .ob .agent-row:focus-visible, .ob .ob-thread-row:focus-visible, .ob .ob-chat-row:focus-visible, .ob .ob-thread-card-row:focus-visible {
   outline: 2px solid var(--ob-accent-text); outline-offset: -2px;
 }
-.ob .ob-view-button:focus-visible, .ob .agent-row-toggle:focus-visible, .ob .ob-icon-button:focus-visible, .ob .ob-section-toggle:focus-visible, .ob .ob-thread-disclosure:focus-visible { outline: 2px solid var(--ob-accent-text); outline-offset: -2px; }
+.ob .ob-view-trigger:focus-visible, .ob .ob-bb-icon-button:focus-visible, .ob .agent-row-toggle:focus-visible, .ob .ob-icon-button:focus-visible, .ob .ob-section-toggle:focus-visible, .ob .ob-thread-disclosure:focus-visible { outline: 2px solid var(--ob-accent-text); outline-offset: -2px; }
 .ob[data-compact] .agent-row { --agent-row-avatar-size: 48px; height: auto; min-height: 60px; gap: 10px; padding: 8px 12px 8px 8px; }
 .ob[data-compact] .agent-row-title strong { font-size: 16.5px; line-height: 22px; font-weight: 600; }
 .ob[data-compact] .agent-row-preview { font-size: 15.5px; line-height: 20px; }
@@ -305,6 +305,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ob *, .ob *::before, .ob *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  .ob-bb-menu { animation: none; }
 }
 
 /* ---- Menus (OpenBot action menu) ---- */
@@ -434,24 +435,39 @@
 }
 
 /* ---- View bar, View menu and the grouped lists ---- */
-.ob-view-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 4px 2px; }
-.ob-view-button {
-  display: inline-flex; min-width: 0; height: 30px; align-items: center; gap: 8px; border-radius: 7px; padding: 0 8px; color: var(--ob-text-secondary);
-  font-size: var(--ob-text-sm); font-weight: 500; line-height: 16px;
-  transition: background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease, scale var(--ob-duration-fast) var(--ob-ease-out);
+.ob-view-bar { flex: none; padding: 6px 4px 2px; }
+.ob-view-row { display: flex; min-height: 32px; align-items: center; justify-content: space-between; gap: 4px; }
+.ob-view-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+/* BB's own sidebar buttons: 28px, 6px corners, BB's hover fill, no press scale. */
+.ob-view-trigger, .ob-bb-icon-button { border-radius: 6px; transition: background-color 150ms ease, color 150ms ease; }
+.ob-view-trigger:hover, .ob-bb-icon-button:hover { transition-duration: 0ms; }
+.ob-view-trigger {
+  display: inline-flex; min-width: 0; height: 28px; align-items: center; gap: 4px; padding: 0 7px;
+  color: var(--ob-text-readable); font-size: var(--ob-text-sm); line-height: 16px; white-space: nowrap;
 }
-.ob-view-button:hover, .ob-view-button[data-state="open"], .ob-view-button:focus-visible { background: var(--ob-hover); color: var(--ob-text-primary); }
-.ob-view-button:active { scale: 0.97; }
-.ob-view-button svg { width: 16px; height: 16px; flex: none; }
-.ob-view-label { flex: none; }
-.ob-view-current { min-width: 0; overflow: hidden; color: var(--ob-text-muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.ob-view-current::before { content: "· "; }
-.ob-view-menu { min-width: 208px; }
-.ob-menu-label { padding: 6px 10px 2px; color: var(--ob-text-muted); font-size: 12px; font-weight: 500; line-height: 16px; }
-.ob-menu-separator { height: 1px; margin: 6px -6px; background: var(--ob-border-strong); }
-.ob-menu-check { gap: 4px; }
-.ob-menu-check-slot { display: inline-flex; width: 18px; flex: none; align-items: center; justify-content: center; }
-.ob-menu-check-slot svg { width: 14px; height: 14px; }
+.ob-view-key { flex: none; }
+.ob-view-value { min-width: 0; overflow: hidden; color: var(--ob-text-secondary); font-weight: 500; text-overflow: ellipsis; }
+.ob-view-caret { width: 12px; height: 12px; flex: none; opacity: 0.7; }
+.ob-view-trigger:hover, .ob-view-trigger[data-state="open"] { background: var(--state-hover, var(--ob-hover)); }
+.ob-view-trigger:hover .ob-view-value, .ob-view-trigger[data-state="open"] .ob-view-value { color: var(--ob-text-primary); }
+.ob-bb-icon-button { display: inline-flex; width: 28px; height: 28px; flex: none; align-items: center; justify-content: center; color: var(--ob-text-muted); }
+.ob-bb-icon-button:hover, .ob-bb-icon-button[data-state="delayed-open"], .ob-bb-icon-button[data-state="instant-open"] { background: var(--state-hover, var(--ob-hover)); color: var(--ob-text-primary); }
+.ob-bb-icon-button svg { width: 16px; height: 16px; }
+/* BB's own menu: solid popover, 1px border, 6px corners, 26px rows of 12px text. */
+.ob-bb-menu {
+  z-index: 70; width: max-content; min-width: 192px; max-width: min(288px, calc(100vw - 16px)); overflow: hidden; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: var(--popover); color: var(--popover-foreground);
+  box-shadow: light-dark(0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 0 0 rgb(0 0 0 / 0.3)), 0 2px 4px -1px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.5));
+  font-size: 12px; line-height: 16px;
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+  animation: ob-menu-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ob-bb-menu-label { padding: 6px 8px 4px; color: var(--muted-foreground, var(--ob-text-muted)); font-weight: 500; }
+.ob-bb-menu-item { display: flex; align-items: center; gap: 8px; border-radius: 4px; padding: 5px 8px; outline: none; cursor: default; user-select: none; white-space: nowrap; }
+.ob-bb-menu-item[data-highlighted] { background: var(--state-hover, var(--ob-hover)); color: var(--foreground); }
+.ob-bb-menu-check { display: inline-flex; width: 16px; height: 16px; flex: none; align-items: center; justify-content: center; }
+.ob-bb-menu-check svg { width: 14px; height: 14px; }
+.ob-bb-menu-separator { height: 1px; margin: 4px -4px; background: var(--muted, var(--border)); }
 .ob-group-head .ob-section-toggle { justify-content: flex-start; gap: 6px; }
 .ob-group-head .ob-section-end { margin-inline-start: auto; }
 .ob-group-head .ob-section-count { margin-inline: 0; }

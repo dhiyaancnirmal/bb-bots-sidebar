@@ -15,3 +15,5 @@ export const Split = (p: SVGProps<SVGSVGElement>) => <Icon {...p}><path d="M16 3
 export const Pencil = (p: SVGProps<SVGSVGElement>) => <Icon {...p}><path d="M21.2 6.1 17.9 2.8a1.8 1.8 0 0 0-2.5 0L3 15.2V21h5.8L21.2 8.6a1.8 1.8 0 0 0 0-2.5Z" /></Icon>;
 export const Check = (p: SVGProps<SVGSVGElement>) => <Icon {...p}><path d="M20 6 9 17l-5-5" /></Icon>;
 export const SlidersHorizontal = (p: SVGProps<SVGSVGElement>) => <Icon {...p}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></Icon>;
+export const ListPlus = (p: SVGProps<SVGSVGElement>) => <Icon {...p}><path d="M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6" /></Icon>;
+export const FolderPlus = (p: SVGProps<SVGSVGElement>) => <Icon {...p}><path d="M12 10v6M9 13h6" /><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></Icon>;
