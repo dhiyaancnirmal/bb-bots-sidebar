@@ -22,6 +22,14 @@ Evidence from a dev BB on Doji (bb-app 0.50.1, port 47481, own data dir, `spikes
 
 ![The end of the Chief's review: DEMO-8 accepted, DEMO-7 sent back to Lyra](BOT-48/chief-review-light.png)
 
+## The batch is a message from an agent, never Dhiyaan's bubble (after BOT-50)
+
+The review batch and a sent-back note go through `sendFromThread` (`lib/plugin-send.ts`). The batch comes from the oldest listed item's thread that still exists (live first), else from the stand-in sender. On the dev instance Vega marked DEMO-12 done (real Haiku reply). The 18:20 tick sent one batch, and BB drew it as "Message from <Vega's conversation>" (`[bb message from thread:thr_cezmmrdwtt]`). The Chief replied only with a note and did not act on it. The 10:40 batch from before BOT-50 is shown for comparison: it was drawn as his right-aligned bubble.
+
+| Before BOT-50 (10:40) | After (18:20) |
+|---|---|
+| ![](BOT-48/batch-before-bot50.png) | ![](BOT-48/batch-after-bot50.png) |
+
 ## Clearing
 
 | Step | Counts (bot, green, red) |
