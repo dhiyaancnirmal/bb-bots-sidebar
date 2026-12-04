@@ -24,13 +24,13 @@ export function FlatThreadRow({ item, activeThreadId, onOpen, itemsFor, index, f
   const counted = counts && hasCounts(counts) ? counts : null;
   return <li className={`ob-flat-item${item.completed ? " ob-thread-completed" : ""}`} data-flip-key={flipKey ?? item.key} style={index === undefined ? undefined : { "--sidebar-thread-index": index } as CSSProperties}>
     <ThreadMenu thread={thread} items={itemsFor(thread)}>
-      <button type="button" className="ob-chat-row ob-flat-row" aria-current={activeThreadId === thread.id ? "page" : undefined} aria-label={counted ? `${thread.displayTitle}. ${countsLabel(counted)}` : undefined} onClick={() => onOpen(thread)}>
+      <button type="button" className="ob-chat-row ob-flat-row" aria-current={activeThreadId === thread.id ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-flat-lead">{bot
           ? <BotIcon avatar={bot.avatar} size={22} mood={MOOD[status as keyof typeof MOOD] ?? "idle"} idleVariant={0} selected={false} />
           : <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>}</span>
         <span className="ob-thread-title">{thread.displayTitle}</span>
         {bot && status !== "idle" ? <span className="ob-thread-icon ob-flat-state"><OpenBotThreadStatus thread={thread} /></span> : null}
-        {counted ? <CountMarkers counts={counted} /> : null}
+        {counted ? <><CountMarkers counts={counted} /><span className="ob-sr-only">{countsLabel(counted)}</span></> : null}
         <span className="ob-thread-time">{sidebarTime(item.activity)}</span>
       </button>
     </ThreadMenu>

@@ -9,13 +9,14 @@ const KINDS = [["stuck", "stuck"], ["questions", "question"], ["done", "done"]] 
 
 /**
  * A bot's non-zero counts, each a small marker with its number: red (stuck), orange
- * (questions), green (done). Decorative: the row's accessible name reads them out.
+ * (questions), green (done). The row's accessible name reads them out; each marker's
+ * tooltip names it, so the colour is never the only cue.
  */
 export function CountMarkers({ counts }: { counts: BotViewRow["counts"] }) {
   const shown = KINDS.filter(([key]) => counts[key] > 0);
   if (!shown.length) return null;
   return <span className="ob-counts" aria-hidden="true">
-    {shown.map(([key, kind]) => <span key={key} className="ob-count" data-kind={kind}><i className="ob-count-dot" />{counts[key] > 99 ? "99+" : counts[key]}</span>)}
+    {shown.map(([key, kind]) => <span key={key} className="ob-count" data-kind={kind} title={`${counts[key]} ${kind === "question" && counts[key] !== 1 ? "questions" : kind}`}><i className="ob-count-dot" />{counts[key] > 99 ? "99+" : counts[key]}</span>)}
   </span>;
 }
 
