@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { BotMetadata } from "../contract";
+import { sendFromThread } from "./plugin-send";
 import {
   doneRefusal, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
   type Raise, type RaiseKind, type TaskPullRequest,
@@ -50,14 +51,25 @@ export interface RaiseDeps {
   agentsRunning: () => Promise<boolean>;
   workStartedAt: (taskKey: string) => Promise<number | null>;
   publish: () => void;
+  /** The hidden stand-in sender (lib/plugin-send.ts), when no thread of a listed item still exists. */
+  standInSender: (near: { projectId: string; environmentId: string | null }) => Promise<string>;
 }
 
 /**
- * The one send of a review batch to the Chief's conversation. Queued while the Chief is mid-turn.
- * Kept to a single call so it can move to a sender-attributed send without touching the batch rule.
+ * The one send of a review batch to the Chief's conversation, queued while the Chief is mid-turn. It
+ * comes from the oldest listed item's thread that still exists (live first), so BB draws "Message
+ * from <that thread>" and never Dhiyaan's bubble; else from the stand-in sender.
  */
-export async function sendReviewBatch(bb: BbPluginApi, threadId: string, text: string) {
-  await bb.sdk.threads.send({ threadId, mode: "queue-if-active", input: [
+export async function sendReviewBatch(bb: BbPluginApi, threadId: string, items: readonly Pick<Raise, "threadId">[], text: string, standInSender: RaiseDeps["standInSender"]) {
+  const candidates = await Promise.all([...new Set(items.map((item) => item.threadId))].filter((id) => id !== threadId)
+    .map((id) => bb.sdk.threads.get({ threadId: id }).catch(() => null)));
+  const existing = candidates.filter((thread) => thread !== null && !thread.deletedAt);
+  let senderThreadId = (existing.find((thread) => !thread!.archivedAt) ?? existing[0])?.id ?? null;
+  if (!senderThreadId) {
+    const chief = await bb.sdk.threads.get({ threadId });
+    senderThreadId = await standInSender({ projectId: chief.projectId, environmentId: chief.environmentId });
+  }
+  await sendFromThread(bb, { threadId, mode: "queue-if-active", senderThreadId, input: [
     { type: "text", text, mentions: [] },
     { type: "text", text: REVIEW_BATCH_CONTEXT, mentions: [], visibility: "agent-only" },
   ] });
@@ -205,7 +217,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
       const chief = reviewer();
       const threadId = chief ? await deps.botConversation(chief.id).catch(() => null) : null;
       if (!threadId) { bb.log.warn(`Raises: ${pending.length} finished tasks wait for review, but there is no ${REVIEW_BOT_NAME} conversation to tell.`); return { sent: 0 }; }
-      await sendReviewBatch(bb, threadId, formatReviewBatch(pending, botName));
+      await sendReviewBatch(bb, threadId, pending, formatReviewBatch(pending, botName), deps.standInSender);
       const stamp = db.prepare("UPDATE bot_raises SET notified_at = ? WHERE id = ?");
       db.transaction(() => { for (const item of pending) stamp.run(now, item.id); })();
       return { sent: pending.length };
@@ -225,7 +237,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
 
 /** A message from the Chief's conversation to another bot's, drawn by BB as sent by that conversation. */
 async function sendToBot(bb: BbPluginApi, { threadId, senderThreadId, sender, text }: { threadId: string; senderThreadId: string; sender: BotMetadata; text: string }) {
-  await bb.sdk.threads.send({ threadId, mode: "queue-if-active", senderThreadId, input: [
+  await sendFromThread(bb, { threadId, mode: "queue-if-active", senderThreadId, input: [
     { type: "text", text: `**From ${sender.name}**\n\n${text}`, mentions: [] },
     { type: "text", mentions: [], visibility: "agent-only", text: `This is ${sender.name} relaying Dhiyaan's review decision, not Dhiyaan typing. Reply only if you need something: bb bots message ${sender.id} '<reply>' --thread ${senderThreadId}` },
   ] });

@@ -178,7 +178,8 @@ describe("the review batch to the Chief", () => {
     setAgentRunning(false);
     await batch();
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ threadId: chief.id, mode: "queue-if-active" });
+    // From the oldest item's thread, so BB draws an agent's message, never Dhiyaan's bubble (BOT-50).
+    expect(sent[0]).toMatchObject({ threadId: chief.id, mode: "queue-if-active", senderThreadId: lead.id });
     expect(sent[0]!.visible).toContain("2 finished tasks are waiting");
     expect(sent[0]!.visible).toContain("GRAIL-712 · Grailstreet Lead: Gifting ships. Proof: https://github.com/o/r/pull/1192");
     expect(sent[0]!.visible).toContain("DES-4 · Design Lead: New avatar picker. Proof: /tmp/picker.png");

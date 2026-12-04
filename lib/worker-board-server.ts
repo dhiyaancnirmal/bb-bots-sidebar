@@ -359,7 +359,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         stage: prior.stage, ticks: prior.ticks, reason: prior.reason, close: false, prNumber: prior.prNumber, prUrl: null,
         leadThreadId: prior.leadThreadId, lastCommitAt: null, previous: { stage: prior.stage, ticks: prior.ticks },
         notifiedStage: prior.notifiedStage, notifiedTicks: prior.notifiedTicks,
-        environmentId: null, environmentIsWorktree: false, pinned: false, busy: false,
+        environmentId: null, environmentIsWorktree: false, pinned: false, busy: false, prState: null,
       });
     }
     const taskUpdates: SweepPlan["taskUpdates"] = [];

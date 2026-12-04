@@ -219,6 +219,7 @@ export default async function plugin(bb: BbPluginApi) {
     agentsRunning: workerBoard.agentsRunning,
     workStartedAt: workerBoard.workStartedAt,
     publish: () => publish(),
+    standInSender,
   });
   const botDirectory = createBotDirectorySearcher();
   const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
