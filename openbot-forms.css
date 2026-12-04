@@ -6,7 +6,8 @@
  */
 .obf-dialog,
 .obf-menu,
-.obf-drawer-panel {
+.obf-drawer-panel,
+.ob-archived {
   --obf-text-primary: var(--ob-text-primary, var(--foreground));
   --obf-text-secondary: var(--ob-text-secondary, color-mix(in srgb, var(--foreground) 86%, transparent));
   --obf-text-muted: var(--ob-text-muted, color-mix(in srgb, var(--foreground) 72%, transparent));

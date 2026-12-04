@@ -519,3 +519,32 @@
   .ob-needs { animation: ob-needs-in var(--ob-duration-slow) var(--ob-ease-out) both; }
 }
 @keyframes ob-needs-in { from { opacity: 0; } }
+
+/* ---- Archived section (BOT-63) ---- */
+.ob-archived { margin-top: 6px; }
+.ob-archived-list { display: flex; flex-direction: column; gap: 1px; }
+.ob-archived-item { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 4px 5px 8px; }
+/* A button too wide to leave the title room (Continue in a new thread) wraps under it instead of squeezing it. */
+.ob-archived-copy { display: flex; min-width: 0; flex: 1 1 7rem; flex-direction: column; gap: 1px; }
+/* Two lines before it truncates: the title is what tells archived threads apart, and a pasted URL breaks anywhere. */
+.ob-archived-title { display: -webkit-box; overflow: hidden; color: var(--ob-text-secondary); font-size: var(--ob-text-md); line-height: 18px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ob-archived-meta { overflow: hidden; color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.ob-archived-facts { display: flex; gap: 4px; }
+.ob-archived-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-archived-dot, .ob-archived-time { flex: none; }
+.ob-archived-meta[data-kind="failed"] { color: var(--ob-danger-text); }
+.ob-archived-button { position: relative; flex: none; margin-inline-start: auto; }
+/* After a failed restore: Unarchive again beside Continue, wrapping as one group. */
+.ob-archived-actions { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-inline-start: auto; }
+.ob-archived-actions .ob-archived-button { margin-inline-start: 0; }
+/* At the narrowest sidebar "Continue in a new thread" is wider than the row: it keeps BB's button and wraps its label instead of running off the edge. */
+.ob-archived .obf-button.ob-archived-button { max-width: 100%; height: auto; min-height: 32px; padding-block: 6px; white-space: normal; text-align: center; }
+/* Busy: the spinner takes the label's place, so the button keeps its width and the row does not reflow. */
+.ob-archived-button:disabled .ob-archived-label { visibility: hidden; }
+.ob-archived-spinner { position: absolute; inset: 0; width: 12px; height: 12px; margin: auto; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: var(--ob-radius-pill); }
+.ob-archived-more { margin-top: 1px; }
+.ob-archived-more:disabled { color: var(--ob-text-dim); }
+@media (prefers-reduced-motion: no-preference) {
+  .ob-archived-spinner { animation: ob-archived-spin 700ms linear infinite; }
+}
+@keyframes ob-archived-spin { to { transform: rotate(360deg); } }

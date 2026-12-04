@@ -27,6 +27,7 @@ import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
 import { CountMarkers, markSeenItems, NeedsBotRow, stripTarget } from "./count-markers";
 import { ViewRow, ViewRowButton } from "./view-menu";
+import { ArchivedSection } from "./archived-section";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
 import { useViewPrefs } from "../../hooks/use-view-prefs";
 import { useHiddenGroups } from "../../hooks/use-hidden-groups";
@@ -530,6 +531,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
         {hiddenShown.map(renderGroup)}
         {loaded && !loading && noGroups ? <p className="ob-note">Nothing to show yet.</p> : null}
       </>}
+      <ArchivedSection onOpen={(threadId) => { navigate.toThread(threadId); onNavigate(); }} />
     </nav>
     {conversation ? <ConversationDialog target={conversation} onClose={() => setConversation(null)} onCreate={async (request) => {
       const threadId = await start.create(conversation, request);

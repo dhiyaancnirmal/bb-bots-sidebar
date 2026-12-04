@@ -50,7 +50,7 @@ const labels = (slot: Awaited<ReturnType<typeof mount>>["slot"]) => Array.from(s
 
 it("starts grouped by agent: Bots, then Chats, each with its own plus", async () => {
   const { slot } = await mount();
-  expect(labels(slot)).toEqual(["Bots", "Chats"]);
+  expect(labels(slot)).toEqual(["Bots", "Chats", "Archived"]);
   expect(slot.getByRole("button", { name: "New bot" })).toBeTruthy();
   expect(slot.getByRole("button", { name: "New chat" })).toBeTruthy();
 });
@@ -58,7 +58,7 @@ it("starts grouped by agent: Bots, then Chats, each with its own plus", async ()
 it("Group by Project lists each project with its bots and chats together and no Bots or Chats labels", async () => {
   const { slot } = await mount();
   await chooseView(slot, "Project");
-  expect(labels(slot)).toEqual(["storefront", "docs-site", "scratch-notes"]);
+  expect(labels(slot)).toEqual(["storefront", "docs-site", "scratch-notes", "Archived"]);
   expect(slot.getByRole("region", { name: "Needs you" })).toBeTruthy();
   const docs = slot.getByRole("region", { name: "docs-site" });
   // Orion's conversation is its newest segment, in storefront; it shows there only.
@@ -83,7 +83,7 @@ it("remembers the View choice for this client", async () => {
 it("Group by Status shows Needs you, then Idle, as one-line conversations", async () => {
   const { slot } = await mount();
   await chooseView(slot, "Status");
-  expect(labels(slot)).toEqual(["Needs you", "Idle"]);
+  expect(labels(slot)).toEqual(["Needs you", "Idle", "Archived"]);
   const needs = slot.getByRole("region", { name: "Needs you" });
   expect(within(needs).getByRole("button", { name: /^Docs sidebar audit/ })).toBeTruthy();
 });
