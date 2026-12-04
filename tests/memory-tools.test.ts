@@ -208,13 +208,17 @@ describe("migration", () => {
     expect(host.store.memoryJournal.list(bot.id, 100).length + host.store.memoryJournal.list(other.id, 100).length).toBe(journalCount);
   });
 
-  it("redacts a secret in row memory on the way into the file, and keeps the row as it was", async () => {
-    const { host, bot, file } = await setup();
+  it("redacts a secret in row memory on the way into the file, even when the old export already held it, and keeps the row", async () => {
+    const { host, bot, file, dir } = await setup();
     const key = fakeKey("sk-ant-api03-", "AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH");
     host.store.save({ ...host.store.require(bot.id), memory: `- The key is ${key}\n` });
     host.store.deleteState(memoryMarkerKey(bot.id));
+    // The pre-BOT-40 mirror exported the row as it was.
+    writeFileSync(join(dir(), "MEMORY.md"), `- The key is ${key}\n`);
     await host.reload();
-    expect(file("MEMORY.md")).not.toContain("AAAABBBB");
+    expect(file("MEMORY.md")).toBe(`- The key is «redacted ${key.length} chars»\n`);
+    expect(host.store.memoryJournal.list(bot.id, 1)[0]).toMatchObject({ via: "migration", canRevert: false });
+    expect(JSON.stringify(host.store.memoryJournal.list(bot.id, 5))).not.toContain("AAAABBBB");
     expect(host.store.require(bot.id).memory).toContain(key);
     const marker = host.store.state<MemoryMarker>(memoryMarkerKey(bot.id))!;
     expect(marker.rowSha256).not.toBe(marker.fileSha256);

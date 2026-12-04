@@ -6,6 +6,7 @@ import { parseMemoryEntries } from "./entries";
 import { createMemoryJournal, type MemoryActor, type MemoryJournalEntry, type MemoryJournalRows } from "./journal";
 import { appendLine, editMemoryText, loadedMemory, memoryDate, memoryLogLine, memoryLogPath, planIndexUpdate, type MemoryUpdate } from "./notes";
 import { foldForMatch } from "./entries";
+import { redactSecretsInText } from "./redact";
 import {
   ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, ensureMemoryFolder, hashMemoryText, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
   memoryOverview, readMemoryDoc, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
@@ -60,7 +61,8 @@ export function createBotMemory(deps: BotMemoryDeps) {
 
   /**
    * Moves the row's memory into MEMORY.md once. Idempotent: a marked bot is skipped, and a file that already holds the
-   * row's text is marked without a write. Additive: the row is never changed.
+   * row's text, redacted, is marked without a write (the old mirror exported the row unredacted, so an export holding
+   * a secret is rewritten). Additive: the row is never changed.
    */
   function migrate(bot: BotMetadata): { changed: boolean; skipped: boolean; redacted: boolean } {
     if (migrated(bot.id)) return { changed: false, skipped: true, redacted: false };
@@ -73,7 +75,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
       // A new bot, or one that never had memory: an empty file, with nothing to journal.
       writeMemoryDoc(where, MEMORY_INDEX, "");
       changed = true;
-    } else if (current.text !== bot.memory) {
+    } else if (current.text !== redactSecretsInText(bot.memory)) {
       const written = journal.write(where, MEMORY_INDEX, bot.memory, { actor: "import", via: "migration", irreversible: MIGRATION_ROW });
       changed = true;
       text = written.doc.text;
