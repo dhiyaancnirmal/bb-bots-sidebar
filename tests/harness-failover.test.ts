@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { makeThreadResponse, makeTurnFailedEvent } from "@get-bb/plugin-sdk/testing";
+import { makeQueueEntry, makeThreadResponse, makeTurnFailedEvent } from "@get-bb/plugin-sdk/testing";
 import { backend, PERSONAL_ID } from "./backend-fixture";
 import { canFailOver, failoverReason, failoverReasonFromMessage } from "../lib/harness-failover";
+import { lanePlan } from "../lib/message-lanes";
 
 const instances: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { await Promise.all(instances.splice(0).map((host) => host.harness.lifecycle.dispose())); });
@@ -64,7 +65,7 @@ async function failoverSetup(providerId = "pi") {
   const source = makeThreadResponse({ id: "source", projectId: PERSONAL_ID, providerId, status: "error", environmentId: "env-source", queuedMessageCount: 0, title: "Secret thread" });
   host.threads.set(source.id, source);
   host.store.bind(source.id, bot.id);
-  host.turnEvents.set(source.id, [{ seq: 10, type: "client/turn/requested", data: { requestId: "req-1", retryOfRequestId: null, input: [
+  host.turnEvents.set(source.id, [{ seq: 10, type: "client/turn/requested", data: { requestId: "req-1", retryOfRequestId: null, initiator: "user", senderThreadId: null, input: [
     { type: "text", text: "Run the migration", mentions: [] },
     { type: "localFile", path: "notes/migration.md", name: "migration.md" },
   ] } }]);
@@ -94,6 +95,17 @@ describe("automatic harness failover", () => {
     expect(packet.text).toContain("Remember the migration");
   });
 
+  it("keeps the resent prompt in his lane, ahead of agent and plugin messages", async () => {
+    const { host, source } = await failoverSetup();
+    await host.harness.behavior.emitThreadEvent("turn.failed", failed());
+    const spawned = host.store.harnessLink(source.id, "next")!.threadId;
+    const resend = makeQueueEntry({ id: "resend", threadId: spawned, origin: "plugin", originPluginId: "bots-sidebar", content: host.spawnInputs.find((entry) => entry.threadId === spawned)!.input as never });
+    const agent = makeQueueEntry({ id: "agent", threadId: spawned, initiator: "agent", senderThreadId: "thr_worker" });
+    const board = makeQueueEntry({ id: "board", threadId: spawned, origin: "plugin", originPluginId: "bots-sidebar", content: [{ type: "text", text: "[worker board] Holding", mentions: [], visibility: "agent-only" }] });
+    expect(lanePlan([agent, board, resend], "bots-sidebar", Date.now())).toEqual([{ kind: "move", queuedMessageId: "resend", previousQueuedMessageId: null, nextQueuedMessageId: "agent" }]);
+    // The same input sent by another plugin is that plugin's message, not his: nothing moves.
+    expect(lanePlan([agent, { ...resend, originPluginId: "another-plugin" }], "bots-sidebar", Date.now())).toEqual([]);
+  });
   it("creates only one failover thread for duplicate events", async () => {
     const { host, source } = await failoverSetup();
     const first = await host.harness.behavior.emitThreadEvent("turn.failed", failed());

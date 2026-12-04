@@ -33,7 +33,7 @@ describe("bots CLI", () => {
     const { run,a,b,send } = await setup();
     const result = await run(["message", b.name, "Please review", "--json"], {threadId:a.id});
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout!)).toEqual({botId:b.id,threadId:b.id,delivery:"sent"});
+    expect(JSON.parse(result.stdout!)).toEqual({botId:b.id,threadId:b.id,delivery:"sent",outcome:"started"});
     expect(send).toHaveBeenCalledOnce();
     const args = send.mock.calls[0] as unknown as [ {mode:string; senderThreadId:string; input:{text:string; visibility?: string}[]} ];
     expect(args[0]).toMatchObject({mode:"queue-if-active",senderThreadId:a.id});
@@ -106,7 +106,7 @@ describe("bots CLI", () => {
     expect(JSON.parse(archivedAddress.stdout!)).toMatchObject({ threadId: "switched", redirectedFrom: b.id });
     expect(JSON.parse((await run(["message", b.id, "Hi", "--thread", "side", "--json"], { threadId: a.id })).stdout!)).toMatchObject({ threadId: "side" });
     expect(sent()).toBe("side");
-    expect(JSON.parse((await run(["message", b.id, "Hi", "--json"], { threadId: a.id })).stdout!)).toEqual({ botId: b.id, threadId: "switched", delivery: "sent" });
+    expect(JSON.parse((await run(["message", b.id, "Hi", "--json"], { threadId: a.id })).stdout!)).toEqual({ botId: b.id, threadId: "switched", delivery: "sent", outcome: "started" });
   });
   it("sends a message to a cold, large conversation as is: cold caches are prompt-cache's job", async () => {
     const { host, run, a, b, send } = await setup();
