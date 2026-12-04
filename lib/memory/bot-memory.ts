@@ -8,7 +8,7 @@ import { appendLine, editMemoryText, loadedMemory, memoryDate, memoryLogLine, me
 import { foldForMatch } from "./entries";
 import {
   ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, ensureMemoryFolder, hashMemoryText, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
-  memoryOverview, readMemoryDoc, type MemoryDoc, type MemoryFolder,
+  memoryOverview, readMemoryDoc, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
 } from "./store";
 import { mergeTopicText, parseTopicHeader, readTopicHead, renderTopicIndex } from "./topics";
 import { join } from "node:path";
@@ -69,7 +69,11 @@ export function createBotMemory(deps: BotMemoryDeps) {
     const current = readMemoryDoc(where, MEMORY_INDEX);
     let changed = false;
     let text = current.text;
-    if (!current.exists || current.text !== bot.memory) {
+    if (!current.exists && bot.memory === "") {
+      // A new bot, or one that never had memory: an empty file, with nothing to journal.
+      writeMemoryDoc(where, MEMORY_INDEX, "");
+      changed = true;
+    } else if (current.text !== bot.memory) {
       const written = journal.write(where, MEMORY_INDEX, bot.memory, { actor: "import", via: "migration", irreversible: MIGRATION_ROW });
       changed = true;
       text = written.doc.text;
