@@ -231,13 +231,10 @@ The old sidebar UX contract is retired; the layout, rows and menus follow
   `bb bots message` uses native `threads.send` with `queue-if-active` and the invoking
   `senderThreadId`. Default to the bot's conversation (its newest segment); explicit reply threads must resolve
   to the recipient bot. Resolve sender identity from bindings and fork continuations, not project ownership; a subagent sends as itself, never as its bot.
-  Never forge a sender, auto-create a conversation, or change permissions/bindings to send.
+  Never forge a sender, auto-create a conversation, or change permissions/bindings to send. With no invoking
+  thread, the hidden stand-in thread (`lib/plugin-send.ts`) is the sender and the framing says none was identified.
 - Frame messages with a clean visible attribution and body; put asynchronous coordination context in an
   agent-only block. It must state that this is not user approval, include an exact sender-conversation reply
   command, and discourage acknowledgement-only loops.
   Test delivery with the SDK fake host; never send unsolicited live test messages.
-- BB draws a plugin send without `senderThreadId` as the user's bubble (BOT-39). Such a message gets one quiet
-  label above it (`plugin_message_labels`, `lib/plugin-messages.ts`), read from its `client/turn/requested` event:
-  our `originPluginId`, initiator "user", no sender, and an agent-only part starting with `WORKER_BOARD_MARKER` or
-  `BOT_MESSAGE_MARKER`. Keep those markers first in the agent-only part; never label from visible text alone. An
-  all-agent-only send shows no bubble but also no metadata line (docs/spikes/BOT-39.md), so keep the visible text.
+- Every plugin send names a sender thread so BB never draws it as Dhiyaan's bubble: `tests/plugin-sends.test.ts`.

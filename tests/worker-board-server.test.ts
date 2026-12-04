@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, PERSONAL_ID, project } from "./backend-fixture";
 import { readGithubPullRequest } from "../lib/github-pr";
+import { leadMessageSender } from "../lib/worker-board-server";
 
 vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof import("../lib/github-pr")>(), readGithubPullRequest: vi.fn(async () => null) }));
 
@@ -38,9 +39,9 @@ async function setup() {
     workingTree: { hasUncommittedChanges: false },
     mergeBase: { hasCommittedUnmergedChanges: key === "env-2", squashMergeCheckComplete: true, commits: [{ authoredAt: "2026-12-03T17:00:00Z" }] },
   } }])));
-  const sent: { threadId: string; mode: string; text: string }[] = [];
-  host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; mode: string; input: { text: string; visibility?: string }[] }) => {
-    sent.push({ threadId: args.threadId, mode: args.mode, text: args.input.filter((part) => part.visibility !== "agent-only").map((part) => part.text).join("\n") });
+  const sent: { threadId: string; mode: string; sender?: string; text: string }[] = [];
+  host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; mode: string; senderThreadId?: string; input: { text: string; visibility?: string }[] }) => {
+    sent.push({ threadId: args.threadId, mode: args.mode, sender: args.senderThreadId, text: args.input.filter((part) => part.visibility !== "agent-only").map((part) => part.text).join("\n") });
     return { ok: true, delivery: "queued" };
   });
   host.harness.inspection.sdk.stub("threads.output", async () => ({ output: "Pushed the fix; CI is running." }));
@@ -77,8 +78,9 @@ describe("worker board sweep", () => {
     expect(statusUpdates).toEqual([]);
 
     await sweep();
-    // Ready wakes the lead once, in queue mode; the Watching steps it never heard ride along as one line.
-    expect(sent.map((message) => [message.threadId, message.mode])).toEqual([["lead", "queue-if-active"]]);
+    // Ready wakes the lead once, in queue mode, as a message from the worker (BB draws an agent's row,
+    // never the user's bubble); the Watching steps it never heard ride along as one line.
+    expect(sent.map((message) => [message.threadId, message.mode, message.sender])).toEqual([["lead", "queue-if-active", "w1"]]);
     expect(sent[0]!.text).toBe("**Worker board**\n\nReady for review: GRAIL-712 #1192 (PR clean).");
     expect(statusUpdates).toEqual([{ taskId: "task-712", status: "in_review" }]);
 
@@ -89,6 +91,8 @@ describe("worker board sweep", () => {
     expect(deleted).toEqual([]);
     expect(statusUpdates.at(-1)).toEqual({ taskId: "task-712", status: "done" });
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nDone: GRAIL-712 #1192 (#1192 merged; worktree clean and merged, safe to remove)."]);
+    // Archived just before the message, the worker is still its sender.
+    expect(sent[0]!.sender).toBe("w1");
 
     // Closed and reported: the row leaves the board and later sweeps stay quiet.
     sent.length = 0;
@@ -174,5 +178,16 @@ describe("worker board sweep", () => {
     expect(archived).toEqual([]);
     expect(tasks[0]!.status).toBe("done");
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nDone: GRAIL-712 #1192 (#1192 merged; worker kept open: it has working or tracked subagents)."]);
+  });
+});
+
+describe("lead message sender", () => {
+  it("is the first listed worker, preferring one still live, and never the lead itself", () => {
+    const rows = [{ threadId: "done", stage: "done" as const }, { threadId: "ready", stage: "ready" as const }, { threadId: "blocked", stage: "blocked" as const }];
+    expect(leadMessageSender(rows, "lead", new Set())).toBe("blocked");
+    expect(leadMessageSender(rows, "lead", new Set(["blocked"]))).toBe("ready");
+    expect(leadMessageSender(rows.slice(0, 1), "lead", new Set(["done"]))).toBe("done");
+    // A worker that is its own lead cannot send to itself: the caller falls back to the stand-in.
+    expect(leadMessageSender([{ threadId: "lead", stage: "ready" }], "lead", new Set())).toBeNull();
   });
 });

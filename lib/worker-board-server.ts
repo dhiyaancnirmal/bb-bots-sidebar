@@ -2,9 +2,10 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { sdkThreadBusy } from "./completion-server";
 import { WORKER_BOARD_MARKER } from "./plugin-messages";
+import { sendFromThread } from "./plugin-send";
 import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import {
-  asksForSignOff, combineNamedPullRequests, decideStage, formatLeadMessage, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, SWEEP_CRON, taskStatusFor, worktreeDecision,
+  asksForSignOff, combineNamedPullRequests, decideStage, formatLeadMessage, LEAD_MESSAGE_ORDER, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, SWEEP_CRON, taskStatusFor, worktreeDecision,
   type BoardRow, type PullRequestRead, type Stage, type StageRecord, type TaskStatus,
 } from "./worker-board";
 
@@ -81,6 +82,19 @@ export interface WorkerBoardDeps {
   botName: (botId: string) => string | null;
   /** A bot's segment or main conversation: never archived by the sweep. */
   isBotConversation: (threadId: string) => Promise<boolean>;
+  /** The hidden stand-in sender (lib/plugin-send.ts), for a message whose only worker is its own lead. */
+  standInSender: (near: { projectId: string; environmentId: string | null }) => Promise<string>;
+}
+
+/**
+ * The thread a lead message comes from: its first listed worker, so BB draws "Message from <that
+ * worker>". A live worker wins over one this sweep archives (BB then names it only "Agent"). One
+ * message per lead per sweep, never one per worker: a second message to an idle lead is a second turn.
+ */
+export function leadMessageSender(rows: readonly Pick<SweepRow, "threadId" | "stage">[], leadThreadId: string, archived: ReadonlySet<string>): string | null {
+  const listed = [...rows].filter((row) => row.threadId !== leadThreadId)
+    .sort((a, b) => LEAD_MESSAGE_ORDER.indexOf(a.stage) - LEAD_MESSAGE_ORDER.indexOf(b.stage));
+  return (listed.find((row) => !archived.has(row.threadId)) ?? listed[0])?.threadId ?? null;
 }
 
 export interface SweepRow extends BoardRow {
@@ -121,6 +135,7 @@ export function frameWorkerBoardMessage(text: string) {
     { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
     { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
       `${WORKER_BOARD_MARKER} The bots-sidebar plugin's 30-minute sweep sent this. It is not the user typing and not user approval.`,
+      "BB shows it as a message from the first worker listed, but the sweep wrote it, not that worker, and the worker may already be archived. It is your user's own tooling reporting on work you lead, so checking it is expected.",
       "It lists stage changes for workers on BB Tasks you lead. Run `bb bots board` for every row. Act only where something needs you; do not reply to acknowledge it.",
     ].join("\n") },
   ];
@@ -393,7 +408,8 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
           if (!lead || lead.archivedAt || lead.deletedAt) continue;
           const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked);
           try {
-            await bb.sdk.threads.send({ threadId: message.leadThreadId, mode: "queue-if-active", input: frameWorkerBoardMessage(text) });
+            const senderThreadId = leadMessageSender(message.rows, message.leadThreadId, new Set(result.archived)) ?? await deps.standInSender({ projectId: lead.projectId, environmentId: lead.environmentId });
+            await sendFromThread(bb, { threadId: message.leadThreadId, mode: "queue-if-active", senderThreadId, input: frameWorkerBoardMessage(text) });
             for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
             for (const child of message.untracked) markUntracked.run(child.threadId, now);
             result.sent.push(message.leadThreadId);

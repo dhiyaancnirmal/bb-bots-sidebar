@@ -2,6 +2,7 @@ import type { BbPluginApi, PluginCliContext } from "@get-bb/plugin-sdk";
 import type { BotMetadata } from "../contract";
 import type { BotStore } from "./bot-store";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
+import { createStandInSender, sendFromThread } from "./plugin-send";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
@@ -126,7 +127,7 @@ export interface MemoryCliAccess {
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
 }
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender)) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -283,8 +284,12 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         if (await resolveOwner(threadId, false) !== bot.id) throw new Error("The target conversation does not belong to this bot. Choose a bound conversation.");
         const sender = await resolveSender(ctx);
         ctx.signal?.throwIfAborted();
+        // With no agent thread behind the call, the stand-in thread is the sender so BB draws an
+        // agent's row, not the user's bubble. The framing still says no sender was identified.
+        const senderThreadId = sender?.threadId ?? await standInSender({ projectId: thread.projectId, environmentId: thread.environmentId });
+        ctx.signal?.throwIfAborted();
         const request = {
-          threadId, mode: "queue-if-active" as const, ...(sender ? { senderThreadId: sender.threadId } : {}),
+          threadId, mode: "queue-if-active" as const, senderThreadId,
           input: (() => {
             const parts = frameBotMessageParts(sender, message);
             return [
@@ -293,7 +298,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             ];
           })(),
         };
-        const result = await bb.sdk.threads.send(request);
+        const result = await sendFromThread(bb, request);
         const receipt = { botId: bot.id, threadId, delivery: result.delivery, ...(earlier ? { redirectedFrom: options.threadId } : {}),
           ...(result.delivery === "queued" ? { queuedMessageId: result.queuedMessage.id, waitingOn: result.queuedMessage.waitingOn } : {}) };
         return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `${result.delivery === "queued" ? "Queued for" : "Sent to"} ${printable(bot.name)} (${bot.id}), conversation ${threadId}${earlier ? ` (${options.threadId} is an earlier segment of it)` : ""}. This confirms delivery acceptance, not a reply.` };

@@ -1,7 +1,8 @@
-// BB draws every message a plugin sends with `bb.sdk.threads.send` as a user bubble, as if
-// Dhiyaan typed it (BOT-39). A send with a sender thread is drawn by BB as "Message from …";
-// one without (the worker board sweep, `bb bots message` from a bare CLI) is not. This module
-// decides which user messages this plugin sent, so the timeline can label them.
+// Until BOT-50, the worker board sweep and `bb bots message` from a bare CLI sent without a
+// sender thread, and BB drew those as user bubbles, as if Dhiyaan typed them (BOT-39). Every send
+// now names a sender (lib/plugin-send.ts) and BB draws "Message from …" itself. This module still
+// labels the older messages already in timelines; a new send never matches, because a send with a
+// sender is not shown as the user's.
 //
 // An all-agent-only send would hide the bubble, but BB then renders no message, so a
 // `messageMetadata` line has nothing to sit on (docs/spikes/BOT-39.md). The visible text stays.
