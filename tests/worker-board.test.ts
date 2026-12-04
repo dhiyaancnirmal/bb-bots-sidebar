@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  asksForSignOff, decideStage, formatBoard, formatLeadMessage, planLeadMessages, prNumberFromText, READY_TICKS, STALL_MS, stageLabel, taskStatusFor, worktreeDecision,
+  asksForSignOff, combineNamedPullRequests, decideStage, formatBoard, formatLeadMessage, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, STALL_MS, stageLabel, taskStatusFor, worktreeDecision,
   type PullRequestFacts, type StageFacts, type StageRecord,
 } from "../lib/worker-board";
 
@@ -147,6 +147,14 @@ describe("lead messages", () => {
     expect(planLeadMessages([row("w1", "ready")].map((entry) => ({ ...entry, leadThreadId: null }))).size).toBe(0);
   });
 
+  it("wakes the lead again when a row comes back to a stage it already reported", () => {
+    // Blocked (told) -> Working: the reported stage is forgotten, so Blocked again wakes the lead.
+    const notified = nextNotifiedStage("blocked", "working");
+    expect(notified).toBeNull();
+    expect(planLeadMessages([row("w1", "blocked", { notifiedStage: nextNotifiedStage(notified, "blocked") })]).size).toBe(1);
+    expect(nextNotifiedStage("ready", "ready")).toBe("ready");
+  });
+
   it("wakes the lead for Holding, Done and Cancelled too", () => {
     for (const stage of ["holding", "done", "cancelled"] as const) expect(planLeadMessages([row("w1", stage, { notifiedStage: "working" })]).size).toBe(1);
   });
@@ -173,10 +181,20 @@ describe("signals read from text", () => {
     expect(asksForSignOff(null)).toBe(false);
   });
 
-  it("reads a PR number from a title or a bb branch", () => {
-    expect(prNumberFromText(null, "#1192 gifting: disable Send while listed")).toBe(1192);
-    expect(prNumberFromText("bb/1181-auto-drawer-thr_x")).toBe(1181);
-    expect(prNumberFromText("BOT-36 · Worker board")).toBeNull();
+  it("reads every PR number from the first title or bb branch that names one", () => {
+    expect(prNumbersFromText(null, "#1192 gifting: disable Send while listed")).toEqual([1192]);
+    expect(prNumbersFromText("GRAIL-766 Growth PRs #1132 #1133", "#9")).toEqual([1132, 1133]);
+    expect(prNumbersFromText("bb/1181-auto-drawer-thr_x")).toEqual([1181]);
+    expect(prNumbersFromText("BOT-36 · Worker board")).toEqual([]);
+  });
+
+  it("closes several named PRs only when all merged, and ignores rounds merged before the worker", () => {
+    const named = (number: number, state: PullRequestFacts["state"], mergedAt: number | null = null) => ({ ...pr({ number, state }), mergedAt });
+    expect(combineNamedPullRequests([named(1132, "merged", NOW), named(1133, "open")], NOW - 1)?.number).toBe(1133);
+    expect(combineNamedPullRequests([named(1132, "merged", NOW), named(1133, "merged", NOW)], NOW - 1)?.state).toBe("merged");
+    // "#1098 round 2": the first round merged before this worker existed.
+    expect(combineNamedPullRequests([named(1098, "merged", NOW - 10 * STALL_MS)], NOW - STALL_MS)).toBeNull();
+    expect(combineNamedPullRequests([named(1132, "merged", NOW), named(1133, "closed")], NOW - 1)?.state).toBe("closed");
   });
 
   it("prints the board with UTC commit times", () => {
@@ -193,7 +211,7 @@ describe("GitHub reads for title-named PRs", () => {
     const passing = [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "StatusContext", state: "SUCCESS" }];
     expect(githubPullRequestFacts({ ...base, statusCheckRollup: passing })).toEqual({
       facts: { number: 1192, url: base.url, state: "draft", checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "DRAFT", review: "none" },
-      lastCommitAt: Date.UTC(2026, 11, 3, 17, 30),
+      mergedAt: null, lastCommitAt: Date.UTC(2026, 11, 3, 17, 30),
     });
     expect(githubPullRequestFacts({ ...base, statusCheckRollup: [...passing, { status: "IN_PROGRESS", conclusion: null }] })?.facts.checks).toBe("pending");
     expect(githubPullRequestFacts({ ...base, statusCheckRollup: [...passing, { status: "COMPLETED", conclusion: "FAILURE" }] })?.facts.checks).toBe("failing");

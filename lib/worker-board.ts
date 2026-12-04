@@ -67,13 +67,30 @@ export function asksForSignOff(text: string | null | undefined): boolean {
   return SIGN_OFF.test(tail);
 }
 
-/** A PR named in a title or branch ("#1192", "bb/1192-..."), used only when BB finds none for the worktree. */
-export function prNumberFromText(...texts: (string | null | undefined)[]): number | null {
+/**
+ * Every PR named in the first title or branch that names any ("#1132 #1133", "bb/1192-..."), used
+ * only when BB finds none for the worktree.
+ */
+export function prNumbersFromText(...texts: (string | null | undefined)[]): number[] {
   for (const text of texts) {
-    const match = text?.match(/#(\d{2,6})\b/) ?? text?.match(/^bb\/(\d{3,6})-/);
-    if (match) return Number(match[1]);
+    if (!text) continue;
+    const numbers = [...text.matchAll(/#(\d{2,6})\b/g)].map((match) => Number(match[1]));
+    const branch = text.match(/^bb\/(\d{3,6})-/);
+    if (branch) numbers.push(Number(branch[1]));
+    if (numbers.length) return [...new Set(numbers)];
   }
-  return null;
+  return [];
+}
+
+/**
+ * One read for a worker that names several PRs: merged only when every one merged, otherwise the
+ * first PR still open (its checks drive the ladder). PRs merged before the worker started are
+ * earlier rounds, not its work, and are ignored.
+ */
+export function combineNamedPullRequests(prs: readonly (PullRequestFacts & { mergedAt: number | null })[], workerCreatedAt: number): PullRequestFacts | null {
+  const current = prs.filter((pr) => !(pr.state === "merged" && pr.mergedAt !== null && pr.mergedAt < workerCreatedAt));
+  if (!current.length) return null;
+  return current.find((pr) => pr.state === "open" || pr.state === "draft") ?? current.find((pr) => pr.state !== "merged") ?? current[0]!;
 }
 
 type PrHealth = { kind: "clean" } | { kind: "pending" } | { kind: "dirty"; reason: string };
@@ -139,6 +156,14 @@ export function stageLabel(record: StageRecord): string {
     case "done": return "Done";
     case "cancelled": return "Cancelled";
   }
+}
+
+/**
+ * The stage a lead was last told about, after this sweep. A row that leaves the reported stage
+ * forgets it, so coming back (Blocked, Working, Blocked again) wakes the lead again.
+ */
+export function nextNotifiedStage(notified: string | null, stage: Stage): string | null {
+  return notified === stage ? notified : null;
 }
 
 /** Stages that wake a lead. Working and Watching steps ride along with the next wake. */

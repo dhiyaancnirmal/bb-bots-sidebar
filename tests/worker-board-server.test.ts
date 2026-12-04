@@ -65,10 +65,10 @@ describe("worker board sweep", () => {
   it("wakes each lead once per sweep, only for changes that need it, and closes merged work", async () => {
     const { sent, archived, deleted, statusUpdates, sweep, setPr, board } = await setup();
 
-    // w1's lead is its parent; w2's comes from "Report to" in its dispatch. That lead thread is gone,
-    // so its Blocked row waits, and Watching steps alone wake nobody.
+    // w1's lead is its parent. w2's "Report to" names a thread that is gone and it has no bot, so it has
+    // no lead; Watching steps alone wake nobody.
     await sweep();
-    expect((await board()).rows.find((row) => row.task === "CONF-38")).toMatchObject({ stage: "blocked", lead: "thr_lead0001", reason: "stalled 3h, no PR", lastCommitAt: "2026-12-03T17:00:00.000Z" });
+    expect((await board()).rows.find((row) => row.task === "CONF-38")).toMatchObject({ stage: "blocked", lead: null, reason: "stalled 3h, no PR", lastCommitAt: "2026-12-03T17:00:00.000Z" });
     await sweep();
     await sweep();
     expect(sent).toEqual([]);
@@ -98,11 +98,14 @@ describe("worker board sweep", () => {
   it("drops back to Working on a failing check and climbs again from 1/3", async () => {
     const { sweep, setPr, board } = await setup();
     await sweep(); await sweep();
-    expect((await board()).rows[0]).toMatchObject({ task: "GRAIL-712", stage: "watching", ticks: 3 });
+    expect((await board()).rows[0]).toMatchObject({ task: "GRAIL-712", stage: "watching", ticks: 2 });
     setPr({ checks: { state: "failing" } });
     await sweep();
     expect((await board()).rows[0]).toMatchObject({ stage: "working", reason: "checks failing" });
     setPr({ checks: { state: "passing" } });
+    // Reading the board never counts a tick; the next sweep does.
+    expect((await board()).rows[0]).toMatchObject({ stage: "watching", ticks: 0 });
+    await sweep();
     expect((await board()).rows[0]).toMatchObject({ stage: "watching", ticks: 1 });
   });
 
@@ -134,7 +137,7 @@ describe("worker board sweep", () => {
     host.threads.set("w1", { ...w1, title: "#1188 Drawer fix" });
     host.pluginRpcHandlers.set("bb--github-pr-status/pullRequests", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "absent" }])));
     vi.mocked(readGithubPullRequest).mockImplementation(async (repo, number) => repo === "o/r" && number === 1188
-      ? { facts: { number, url: null, state: "merged", checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", review: "none" }, lastCommitAt: Date.UTC(2026, 11, 3, 16, 0) }
+      ? { facts: { number, url: null, state: "merged", checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", review: "none" }, mergedAt: Date.now(), lastCommitAt: Date.UTC(2026, 11, 3, 16, 0) }
       : null);
     const now = Date.now();
     host.threads.set("loose", makeThreadResponse({ id: "loose", projectId: "project", parentThreadId: "lead", title: "Battles (design)", status: "idle", createdAt: now, updatedAt: now, latestAttentionAt: now }));
@@ -147,5 +150,27 @@ describe("worker board sweep", () => {
     host.pluginRpcHandlers.set("tasks/listTaskThreads", (input) => ({ taskThreads: ({ "task-712": ["w1"], "task-38": ["w2", "w3"] } as Record<string, string[]>)[(input as { taskId: string }).taskId]!.map((threadId) => ({ threadId })) }));
     await sweep();
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w3 (thread in error)."]);
+  });
+
+  it("wakes the lead again when a worker returns to Blocked, and keeps a worker with a working subagent", async () => {
+    const { host, tasks, sent, archived, sweep, setPr } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    await sweep();
+    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    sent.length = 0;
+    const w2 = host.threads.get("w2")!;
+    host.threads.set("w2", { ...w2, updatedAt: Date.now() });
+    await sweep();
+    host.threads.set("w2", w2);
+    await sweep();
+    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    // A worker whose subagent still works is not archived with it.
+    sent.length = 0;
+    host.threads.set("sub", makeThreadResponse({ id: "sub", projectId: "project", parentThreadId: "w1", status: "active" }));
+    setPr({ state: "merged" });
+    await sweep();
+    expect(archived).toEqual([]);
+    expect(tasks[0]!.status).toBe("done");
+    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nDone: GRAIL-712 #1192 (#1192 merged; worker kept open: it has working or tracked subagents)."]);
   });
 });
