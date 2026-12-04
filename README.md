@@ -57,15 +57,19 @@ Demo data only: [Sidebar](docs/screenshots/sidebar.png) ·
 
 ## Private state
 
-The plugin's SQLite database is the durable authority. Generated Markdown/JSON
-exports live under the plugin's own BB data directory at `state/<bot-id>/`, with
+The plugin's SQLite database is the durable authority for bot rows, identity and
+settings. Memory is kept in files, which are its source of truth (see Memory below).
+Generated Markdown/JSON exports and the memory files live under the plugin's own BB data directory at `state/<bot-id>/`, with
 private directory/file permissions. They are keyed by stable bot IDs, not names,
 and are not execution workspaces. Agents do not need their physical locations.
 
 | Logical file | Purpose |
 | --- | --- |
 | `SOUL.md` | Identity and personality; up to 8,192 characters |
-| `MEMORY.md` | Durable facts and preferences; at most 3,000 characters |
+| `MEMORY.md` | Durable facts, one dated entry each; loads up to 200 lines or 18,000 characters |
+| `memory/<topic>.md` | Longer notes on one subject, read on demand |
+| `memory/log/YYYY-MM-DD.md` | The bot's dated work log |
+| `memory/archive.md` | Entries MEMORY.md's budget moved out |
 | `settings.json` | Structured bot preferences; a JSON object up to 16,384 characters |
 
 **Edit bot** has three tabs: **Bot**, **Context**, and **Projects**. Context has
@@ -77,8 +81,9 @@ other fields. Use this editor or the state tools—not direct edits to exports.
 Export failures do not lose committed state or prevent conversations.
 The working machine can be offline while state is still readable/editable in BB.
 
-Sessions receive fixed tool/storage guidance, a bounded SOUL excerpt, and the full
-current memory (up to 3,000 characters). There is no per-bot AGENTS instruction
+Sessions receive fixed tool/storage guidance, a bounded SOUL excerpt, MEMORY.md
+(up to 200 lines or 18,000 characters), the topic index and the recent log days,
+within BB's 32,768-character limit on plugin instructions. There is no per-bot AGENTS instruction
 layer. Old bot AGENTS text remains archived in private storage and is not injected,
 editable, or newly exported. Existing oversized memories remain readable without
 truncating stored data; condense them before writing memory again. Existing provider sessions pick up changed system
@@ -125,6 +130,22 @@ Retries retain the same request ID to avoid duplicate projects. Existing folder
 registrations are rejected rather than silently reused. Bot state stays private
 in BB; a bot still needs no project or special working directory.
 
+## Memory
+
+A bot keeps its memory with four tools, which run on BB's server and act only on
+the calling conversation's own bot:
+
+- `memory_update`: `append`, `supersede`, `replace` or `remove` one entry in
+  MEMORY.md, or in `memory/<topic>.md` with `topic`. Past what loads, the oldest
+  dated entries move to `memory/archive.md`.
+- `memory_read`: a file's current text, or a day's log with `day`.
+- `memory_log`: one line in today's work log.
+- `memory_search`: plain-text search across MEMORY.md, topics, the archive and logs.
+
+Every write is redacted, atomic and journaled with who, when, how, and the text
+before and after. `bb bots memory <bot>` shows the files, `--log` lists the
+journal, and `--undo <entry-id>` undoes the newest change to a file.
+
 ## State tools
 
 - `bot_read_state({ target })` reads identity, memory, settings, or project roles.
@@ -133,8 +154,8 @@ in BB; a bot still needs no project or special working directory.
 | Target | Action | Inputs / behavior |
 | --- | --- | --- |
 | `identity` | `set` | Fresh `expectedRevision`, plus name, role, and/or soul |
-| `memory` | `append`, `forget` | One exact single-line `fact`; append deduplicates; resulting memory must fit 3,000 characters |
-| `memory` | `overwrite` | Full replacement `content` (max 3,000 characters) and fresh `expectedSha256` from a memory read; no retry on conflict |
+| `memory` | `append`, `forget` | One exact single-line `fact`; append adds a dated entry and deduplicates; forget removes that line |
+| `memory` | `overwrite` | Full replacement `content` (up to 200 lines and 18,000 characters) and fresh `expectedSha256` from a memory read; no retry on conflict |
 | `settings` | `set` | `values` merges selected top-level keys |
 | `settings` | `unset` | `keys` removes only those keys |
 | `project` | `join`, `leave` | Existing `projectId`; leave also releases ownership |

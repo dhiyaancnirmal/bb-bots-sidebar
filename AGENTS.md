@@ -9,8 +9,10 @@ directories. Explicit user-created work projects are allowed, but never create a
 backing project for bot storage. A code-only downgrade is not a data rollback:
 keep the plugin DB backup before restoring an older metadata format.
 
-Private state design: use the plugin SQLite database as the durable authority,
-with private per-bot Markdown/JSON exports under its own data directory. Embed
+Private state design: use the plugin SQLite database as the durable authority
+for bot rows, identity and settings, with private per-bot Markdown/JSON exports
+under its own data directory. Memory is the exception: its files are the source
+of truth (see Memory files below). Embed
 identity/instructions/memory into agent context; tools infer bot ID from explicit
 thread bindings. Bot chats use personal workspaces or explicit work projects;
 new-chat defaults follow project ownership without changing storage location.
@@ -62,20 +64,56 @@ existing conversation histories and track legacy home project IDs for compatibil
   preserving a cached fallback and warning if unavailable; never overwrite newer
   private state on a later retry.
 - Bot state belongs to plugin storage, never a working repository. State writes
-  use SQLite transactions and expected hashes/revisions. Markdown/JSON files are
-  private exports, not a second write interface or runtime working directory.
+  use SQLite transactions and expected hashes/revisions. SOUL.md and settings.json
+  are private exports (`exportedStateFiles`), not a second write interface or runtime
+  working directory; the memory files are not exports (see Memory files).
 - Editing a bot must not rename or relocate linked projects. Native tools act
   only on the current bot and should not expose storage paths to the agent.
-- The Shared Founder Brain was removed (Dhiyaan, 2026-12-03). Older databases still hold its `brain_rules`, `brain_bot_config` and `brain_cursors` tables and the `bot_state.brain_status` key. Nothing reads or writes them; never drop them or edit their migrations. A bot's prompt is its identity, project block, SOUL.md and MEMORY.md within the 8192-character budget in `lib/bot-instructions.ts`; SOUL.md is capped at 8192 characters (`SOUL_MAX_CHARS`).
+- The Shared Founder Brain was removed (Dhiyaan, 2026-12-03). Older databases still hold its `brain_rules`, `brain_bot_config` and `brain_cursors` tables and the `bot_state.brain_status` key. Nothing reads or writes them; never drop them or edit their migrations. A bot's prompt is its identity, project block, SOUL.md, MEMORY.md, the topic index and the recent log days, within BB's 32,768-character cut of configure instructions (`DYNAMIC_MAX_CHARS` in `lib/bot-instructions.ts`, a test holds the worst case under it); SOUL.md is capped at 8192 characters (`SOUL_MAX_CHARS`).
 - `bot_update_state` is the durable-write tool: always require target + action.
-  Identity/set requires a fresh revision. Memory is at most 3000 characters on every
-  write; append/forget operates on exact single-line facts. Memory overwrite requires
-  content + expectedSha256 from a fresh read, and never retries whole-document bytes
-  against a newer hash. Overflow errors explain read/condense/overwrite. Preserve
-  older oversized memories for reading and explicit compaction; settings set/unset only changes selected top-level keys;
+  Identity/set requires a fresh revision. Its memory target writes MEMORY.md through
+  the memory files: append adds a dated entry (deduplicated against existing facts),
+  forget removes exact single-line facts, overwrite requires content + expectedSha256
+  from a fresh read, stays within what loads (`MEMORY_MAX_LINES` lines,
+  `MEMORY_MAX_CHARS` characters), and never retries whole-document bytes against a
+  newer hash. Preserve older oversized memories for reading and explicit compaction;
+  settings set/unset only changes selected top-level keys;
   project join/leave/own/release changes membership/ownership atomically, never
   project files or historical conversation bindings. Reapply semantic edits on bounded CAS
   retries, never retry stale whole-file bytes. No shared-memory scope or routines.
+
+## Memory files
+
+- A bot's memory is plain files in its private folder, `state/<botId>/`: MEMORY.md (loads
+  into every session), `memory/<topic>.md` (read on demand), `memory/log/YYYY-MM-DD.md`
+  (the dated work log) and `memory/archive.md` (what MEMORY.md's budget moved out). The
+  files are the source of truth for memory; the row's `memory` field is a frozen copy from
+  before BOT-40, kept as a backup and never written again. Nothing rewrites MEMORY.md from
+  the row (`mirror` exports only SOUL.md and settings.json). RPCs show the live file.
+- `lib/memory/` holds the code, ported from OpenMausBot (THIRD_PARTY_NOTICES.md); keep the
+  copyright headers. Paths are an allowlist (`parseMemoryPath`); a write needs the folder's
+  own `bot.json` marker, refuses symlinks, hard links and anything resolving outside the
+  folder, never creates the bot folder, and is atomic, 0600 (folders 0700) and redacted
+  (`lib/memory/redact.ts`) before it reaches disk.
+- Every write goes through the journal (`memory_journal` table): who (bot, person, import),
+  how (tool or route), thread, before and after text and hashes, and a diff. Rows are
+  bounded per bot (`MEMORY_JOURNAL_MAX_ROWS`, `MEMORY_JOURNAL_MAX_CHARS`). A file changed
+  outside the plugin is recorded as the person's (`via: disk`) before the next write. Undo
+  restores only a file's newest change, and is itself journaled. Rows with redacted or
+  too-large earlier text, and the migration's row, cannot be undone.
+- Tools (`lib/memory/tools.ts`, run on the server, act only on the calling conversation's
+  bot, serialised per bot): `memory_update` (append, replace, supersede, remove in MEMORY.md
+  or a topic), `memory_read`, `memory_log`, `memory_search`. MEMORY.md never fills up: past
+  what loads, struck, then expired, then the oldest dated entries move to the archive,
+  which is written first. Undated lines and health/safety facts never move.
+- `bb bots memory <bot>` shows the files, `--log` the journal, `--undo <entry>` undoes one
+  change. A bot's conversation reaches only its own bot's memory.
+- Migration: each bot's row memory becomes its MEMORY.md once, marked by the
+  `memory-files:<botId>` `bot_state` key; it is additive (the row is untouched), idempotent
+  (a marked bot, or a file already equal to the row, is not written) and never edits
+  earlier migrations. Before a bot is marked, sessions load the row's copy. Rolling back
+  the code makes the old mirror rewrite MEMORY.md from the frozen row, so back up `state/`
+  together with `data.db`.
 
 ## Behaviour every UI keeps
 

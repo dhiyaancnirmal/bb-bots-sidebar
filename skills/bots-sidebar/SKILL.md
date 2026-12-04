@@ -73,11 +73,36 @@ See `bb bots --help` for filters and pagination.
 
 ## Read and update bot state
 
-Use `bot_read_state` in a bound conversation for identity, memory, settings, or
-project relationships. Write through `bot_update_state`. Use the revision from
-a fresh read to edit identity, or its hash to replace memory. Memory is limited
-to 3,000 characters. Keep durable facts and pointers there, and keep
-credentials out of bot state. Workspace `AGENTS.md` applies to repository work.
+Use `bot_read_state` in a bound conversation for identity, settings, or
+project relationships, and `bot_update_state` to change them. Use the revision
+from a fresh read to edit identity. Keep credentials out of bot state.
+Workspace `AGENTS.md` applies to repository work.
+
+## Memory
+
+A bot's memory is files on BB's server, private to that bot:
+
+- `MEMORY.md` loads into every session, up to 200 lines or 18,000 characters.
+  It holds one fact per dated entry. When it is full, its oldest dated entries
+  move to `memory/archive.md`.
+- `memory/<topic>.md` holds longer notes on one subject. Only an index of
+  topics loads; read a topic when you need it.
+- `memory/log/YYYY-MM-DD.md` is the work log: what happened, not what is true.
+
+In a bot's conversation, use these tools:
+
+- `memory_update` adds (`append`), changes (`supersede`, `replace`) or deletes
+  (`remove`) one entry in MEMORY.md, or in a topic with `topic`.
+- `memory_read` returns a file's current text. The memory in the session's
+  instructions is a snapshot from when the session started.
+- `memory_log` writes one line to today's log.
+- `memory_search` finds a line across MEMORY.md, topics, the archive and logs.
+
+Secrets are redacted before a write reaches disk. Every change is journaled.
+From a terminal, `bb bots memory <bot>` shows the files, `--file <path>` one
+file, `--log` the journal of changes, newest first, and `--undo <entry-id>`
+undoes the newest change to a file. A bot's conversation can reach only its
+own bot's memory.
 
 A project can have many member bots and one owner. Ownership supplies the
 default bot for new project conversations. Existing bindings and explicit bot

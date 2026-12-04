@@ -2,7 +2,7 @@ Give recurring work a named specialist without tying its identity to one reposit
 
 ## What you get
 
-- Named bots with avatars, their own instructions, and up to 3,000 characters of durable memory.
+- Named bots with avatars, their own instructions, and memory kept as files: MEMORY.md, topics, a dated work log, and a journal of every change with undo.
 - Per-bot defaults for new conversations: harness, model, reasoning, permissions, starter prompt, checkout or worktree.
 - A sidebar that groups conversations by bot and folds older chats into trees; running workflows appear as children.
 - Drag-to-bot assignment, plus complete and archive controls. Idle chats complete after 3 days; a bot's first is kept.
