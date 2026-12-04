@@ -168,7 +168,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     }
   }
 
-  const pendingReview = () => (db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, id`).all() as Raise[]);
+  const pendingReview = () => (db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`).all() as Raise[]);
 
   async function review(threadId: string, input: z.infer<typeof reviewToolSchema>, now = Date.now()) {
     const botId = await deps.resolveOwner(threadId);

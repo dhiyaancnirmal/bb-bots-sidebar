@@ -251,8 +251,11 @@ describe("the Chief's review queue", () => {
   it("lists unreviewed items oldest first, records accepted, and sends a sent-back note to the bot as from the Chief", async () => {
     const { setPr, done, lead, design, chief, review, sent, counts } = await setup();
     setPr("merged");
+    // Both in the same millisecond: ties keep the order they were raised in.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     await done(lead.id);
     await done(design.id, "DES-4", { summary: "New avatar picker", proof: "/tmp/picker.png", outOfScope: "Animated avatars" });
+    clock.mockRestore();
     const listed = await review(chief.id, { action: "list" });
     expect(listed.items.map((item: { taskKey: string; bot: string }) => [item.taskKey, item.bot])).toEqual([["GRAIL-712", "Grailstreet Lead"], ["DES-4", "Design Lead"]]);
     expect(listed.items[1]).toMatchObject({ proof: "/tmp/picker.png", outOfScope: "Animated avatars" });
