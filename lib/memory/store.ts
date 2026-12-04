@@ -99,14 +99,28 @@ export function resolveMemoryPath(folder: MemoryFolder, path: string): string {
   return absolute;
 }
 
+/** The folder is a real directory (no link anywhere above it) holding this bot's ownership marker, as private-state.ts
+ * writes it: a plain bot.json naming this bot. */
+function ownedFolder(folder: MemoryFolder): boolean {
+  try {
+    for (let dir = folder.dir; ; dir = dirname(dir)) {
+      if (!lstatSync(dir).isDirectory()) return false;
+      if (dirname(dir) === dir) break;
+    }
+    const markerPath = join(folder.dir, "bot.json");
+    const info = lstatSync(markerPath);
+    if (!info.isFile() || info.nlink !== 1 || info.size > 1024 * 1024) return false;
+    const marker: unknown = JSON.parse(readFileSync(markerPath, "utf8"));
+    return typeof marker === "object" && marker !== null && (marker as { version?: unknown }).version === 3 && (marker as { id?: unknown }).id === folder.botId;
+  } catch {
+    return false;
+  }
+}
+
 /** memory/ and memory/log/ inside a bot folder private-state.ts has already created and marked; never the folder. */
 export function ensureMemoryFolder(folder: MemoryFolder): void {
   assertFolder(folder);
-  let info;
-  try { info = lstatSync(folder.dir); } catch { info = null; }
-  if (!info?.isDirectory() || !existsSync(join(folder.dir, "bot.json"))) {
-    throw new MemoryStoreError("not-ready", "this bot's private folder is not ready yet; try again");
-  }
+  if (!ownedFolder(folder)) throw new MemoryStoreError("not-ready", "this bot's private folder is not ready or not safe to write; memory was not changed");
   for (const dir of [join(folder.dir, "memory"), join(folder.dir, "memory", MEMORY_LOG_DIR)]) {
     try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     if (!lstatSync(dir).isDirectory()) throw new MemoryStoreError("path", "memory folder is a link, not a folder");

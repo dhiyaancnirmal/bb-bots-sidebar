@@ -5,6 +5,7 @@ import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
 import { formatBoard } from "./worker-board";
+import type { BotMemory } from "./memory/bot-memory";
 import type { SweepRow } from "./worker-board-server";
 import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
@@ -15,12 +16,16 @@ bb bots directory [query] [--category <category>] [--limit 1-50] [--json]
 bb bots subagents [--json] [--unbind <thread-id>]
 bb bots segments [--json]
 bb bots board [--bot <bot-id>] [--json]
+bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [--undo <entry-id>] [--json]
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy.
 --thread targets a conversation belonging to that bot (for replies).
 Sender identity comes from the invoking BB thread; there is no --from override.
 Quote names/messages containing spaces. Use -- before positional values beginning with --.
-List output contains public bot metadata, never private state.`;
+List output contains public bot metadata, never private state.
+memory prints one bot's private memory files: MEMORY.md and the topic and log lists, one file with --file
+(MEMORY.md, memory/<topic>.md, memory/log/<YYYY-MM-DD>.md), the journal of changes, newest first, with --log, and
+undoes one change with --undo. From a bot's own conversation it reaches only that bot.`;
 const MESSAGE_MAX_CHARS = 12000;
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const printable = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
@@ -29,12 +34,12 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board"; botId?: string; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board" | "memory"; botId?: string; json: boolean; limit: number; offset: number; threadId?: string; category?: string; unbind?: string; log?: boolean; undo?: string; file?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board") throw new Error(`Unknown command: ${command}\n${USAGE}`);
-  const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : 50, offset: 0, positional: [] };
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board" && command !== "memory") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : command === "memory" ? 30 : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -44,12 +49,15 @@ function parse(argv: string[]): Options | null {
     if (seen.has(arg)) throw new Error(`Repeated option: ${arg}`);
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
-    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "board" && arg === "--bot"))) throw new Error(`Unknown option: ${arg}`);
+    if (command === "memory" && arg === "--log") { options.log = true; continue; }
+    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "memory" && ["--undo", "--file", "--limit"].includes(arg)) || (command === "message" && arg === "--thread") || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "board" && arg === "--bot"))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
     if (arg === "--thread") options.threadId = value;
     else if (arg === "--unbind") options.unbind = value;
     else if (arg === "--bot") options.botId = value;
+    else if (arg === "--undo") options.undo = value;
+    else if (arg === "--file") options.file = value;
     else if (arg === "--category") options.category = value;
     else {
       if (!/^\d+$/.test(value)) throw new Error(`${arg} must be an integer`);
@@ -61,6 +69,9 @@ function parse(argv: string[]): Options | null {
   }
   if ((command === "list" || command === "subagents" || command === "segments" || command === "board") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
   if (command === "message" && options.positional.length !== 2) throw new Error(`Supply one bot and one quoted message\n${USAGE}`);
+  if (command === "memory" && options.positional.length !== 1) throw new Error(`Supply one bot ID or exact name\n${USAGE}`);
+  if (command === "memory" && [options.log, options.undo, options.file].filter(Boolean).length > 1) throw new Error("Use one of --file, --log or --undo at a time.");
+  if (command === "memory" && seen.has("--limit") && !options.log) throw new Error("--limit goes with --log.");
   if (command === "directory" && options.positional.length > 1) throw new Error(`Supply at most one directory query; quote queries containing spaces\n${USAGE}`);
   return options;
 }
@@ -108,7 +119,13 @@ export function frameBotMessage(sender: Sender, message: string): string {
 
 // The default recipient is the bot's conversation: its newest segment.
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => []) {
+export interface MemoryCliAccess {
+  memory: BotMemory;
+  prepare: (botId: string) => Promise<unknown>;
+  serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
+}
+
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -118,6 +135,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       { name: "subagents", summary: "List bound child threads that may be bots' subagents bound only by old parent inheritance; --unbind removes one such binding", usage: "bb bots subagents [--json] [--unbind <thread-id>]" },
       { name: "board", summary: "List every worker on an open BB Task with its stage, PR, thread and last commit, as the 30-minute sweep sees it now. Read-only", usage: "bb bots board [--bot <bot-id>] [--json]" },
       { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
+      { name: "memory", summary: "Show one bot's memory files and the journal of their changes, or undo one change", usage: "bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [--undo <entry-id>] [--json]" },
     ],
     async run(argv, ctx) {
       try {
@@ -147,6 +165,43 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             `${bots.length} shown; ${all.length} total.`,
             'Message: bb bots message <bot-id> "Your message"',
          ].join("\n") };
+        }
+        if (options.command === "memory") {
+          if (!memoryAccess) throw new Error("Bot memory is unavailable.");
+          const bot = recipient(store.list(), options.positional[0]!);
+          // A bot's conversation reaches only its own bot's memory; the person's terminal and plain threads reach any.
+          const caller = ctx.threadId ? await resolveOwner(ctx.threadId, false) : null;
+          if (caller && caller !== bot.id) throw new Error("A bot's conversation can read and undo only its own bot's memory.");
+          await memoryAccess.prepare(bot.id);
+          const memory = memoryAccess.memory;
+          if (options.undo) {
+            const result = await memoryAccess.serial(bot.id, async () => memory.undo(bot.id, options.undo!, ctx.threadId ? { threadId: ctx.threadId } : {}));
+            if (!result.ok) throw new Error(result.error);
+            publish();
+            const value = { botId: bot.id, undone: options.undo, path: result.doc.path, entry: result.entry?.id ?? null };
+            return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : `Undid ${options.undo} on ${result.doc.path} for ${printable(bot.name)}. The undo is journaled as ${result.entry?.id ?? "no change"}; undo that to put the change back.` };
+          }
+          if (options.log) {
+            const rows = memory.journal(bot.id, options.limit);
+            const value = { botId: bot.id, entries: rows.map(({ before: _before, after: _after, ...row }) => row) };
+            return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
+              "ENTRY\tWHEN\tWHO\tFILE\tCHANGE\tUNDO",
+              ...rows.map((row) => [row.id, new Date(row.at).toISOString(), `${row.actor} (${row.via}${row.threadId ? ` ${row.threadId}` : ""})`, row.path, `${row.kind} +${row.added} -${row.removed}`, row.canRevert ? "yes" : "no"].join("\t")),
+              `${rows.length} change${rows.length === 1 ? "" : "s"}, newest first. Undo one: bb bots memory ${bot.id} --undo <entry-id>`,
+            ].join("\n") };
+          }
+          const path = options.file ?? "MEMORY.md";
+          const doc = memory.read(bot.id, path);
+          const overview = memory.overview(bot.id);
+          const value = { botId: bot.id, path, exists: doc.exists, sha256: doc.hash, text: doc.text, index: overview.index, topics: overview.topics, logs: overview.logs };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
+            `${printable(bot.name)} (${bot.id}) · ${path}${path === "MEMORY.md" ? ` · ${overview.index.lines}/${overview.index.maxLines} lines, ${overview.index.chars}/${overview.index.maxChars} characters${overview.index.truncated ? " · over what loads" : ""}` : ""}`,
+            "",
+            doc.exists ? doc.text : "(no such file yet)",
+            "",
+            `Topics: ${overview.topics.map((file) => file.path).join(", ") || "none"}`,
+            `Log days: ${overview.logs.map((file) => file.name.slice(0, -3)).reverse().join(", ") || "none"}`,
+          ].join("\n") };
         }
         if (options.command === "board") {
           if (options.botId && !store.get(options.botId)) throw new Error("Bot not found. Use bb bots list for IDs.");
