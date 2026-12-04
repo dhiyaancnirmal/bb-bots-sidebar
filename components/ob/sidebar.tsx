@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import {
   experimental_useSidebarThreads,
@@ -27,7 +26,7 @@ import { ThreadMenu } from "./thread-menu";
 import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
 import { CountMarkers, markSeenItems, NeedsBotRow, stripTarget } from "./count-markers";
-import { ViewMenu } from "./view-menu";
+import { ViewRow, ViewRowButton } from "./view-menu";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
 import { useViewPrefs } from "../../hooks/use-view-prefs";
 import { useHiddenGroups } from "../../hooks/use-hidden-groups";
@@ -147,7 +146,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           </span>
           <span className="agent-row-copy">
             <span className="agent-row-heading">
-              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto">{bot.name}</strong></span></span>
+              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto" title={bot.name}>{bot.name}</strong></span></span>
               {counted ? <CountMarkers counts={row.counts} /> : row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
             </span>
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
@@ -210,7 +209,7 @@ function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, on
     <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-chat-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
-        <span className="ob-thread-title">{thread.displayTitle}</span>
+        <span className="ob-thread-title" dir="auto">{thread.displayTitle}</span>
         <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>
@@ -265,7 +264,6 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const [sectionDraft, setSectionDraft] = useState<string | null>(null);
   const [sectionPending, setSectionPending] = useState(false);
   const sectionInput = useRef<HTMLInputElement | null>(null);
-  const focusSectionInput = useRef(false);
   const [assigning, setAssigning] = useState<PluginSidebarThread | null>(null);
   const [deleting, setDeleting] = useState<BotMetadata | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -426,15 +424,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />)}</ul>;
 
-  const createMenu = <DropdownMenu.Root>
-    <DropdownMenu.Trigger asChild><button type="button" className="ob-icon-button" aria-label="Create…" title="Create…"><Plus /></button></DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content {...portalScope} align="end" sideOffset={4} aria-label="Create" className="ob-menu"
-      onCloseAutoFocus={(event) => { if (!focusSectionInput.current) return; focusSectionInput.current = false; event.preventDefault(); sectionInput.current?.focus(); }}>
-      <DropdownMenu.Item className="ob-menu-item" onSelect={editor.create}>Bot</DropdownMenu.Item>
-      <DropdownMenu.Item className="ob-menu-item" onSelect={() => { focusSectionInput.current = true; setSectionDraft(""); }}>Section</DropdownMenu.Item>
-      <DropdownMenu.Item className="ob-menu-item" onSelect={() => setCreatingProject(true)}>Project</DropdownMenu.Item>
-    </DropdownMenu.Content></DropdownMenu.Portal>
-  </DropdownMenu.Root>;
+  const newBot = <button type="button" className="ob-icon-button" aria-label="New bot" title="New bot" onClick={editor.create}><Plus /></button>;
   const sectionForm = sectionDraft !== null ? <div className="ob-section-create">
     <input ref={sectionInput} className="ob-input" aria-label="New section name" placeholder="Section name" value={sectionDraft} maxLength={80} autoFocus disabled={sectionPending}
       onChange={(event) => setSectionDraft(event.target.value)}
@@ -468,8 +458,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   return <TooltipProvider><div className="ob ob-list" data-compact={compact ? "" : undefined}
     onPointerEnter={(event) => { if (event.pointerType !== "touch") setPointerInside(true); }} onPointerLeave={() => setPointerInside(false)}>
     <div className="ob-view-bar">
-      <ViewMenu prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }} />
-      {agentMode ? null : createMenu}
+      <ViewRow prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }}
+        onCreateSection={() => { setSectionDraft(""); sectionInput.current?.focus(); }} onCreateProject={() => setCreatingProject(true)}
+        trailing={agentMode ? null : <ViewRowButton label="New bot" onClick={editor.create}><Plus /></ViewRowButton>} />
     </div>
     <nav ref={listRef} className="ob-scroll" aria-label="Bots and threads" onKeyDown={onKeyDown}>
       {loading ? <p className="ob-note">Loading…</p> : null}
@@ -493,7 +484,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
             <span className="ob-section-name">Bots</span><SectionCount count={view.rows.length} collapsed={botsCollapsed} noun="bots" />
             <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} /></span>
           </button>
-          {createMenu}
+          {newBot}
         </div>
         {sectionForm}
         <div className="ob-collapse" data-collapsed={botsCollapsed ? "" : undefined} inert={botsCollapsed}><div>

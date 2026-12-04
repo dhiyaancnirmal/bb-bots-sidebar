@@ -38,7 +38,7 @@ type MoodPresentation = {
 const PLUSH_MOODS: Readonly<Record<BotAvatarMood, MoodPresentation>> = {
   idle: { state: "idle", expression: null, busy: false },
   working: { state: "thinking", expression: "attentif", busy: true },
-  waiting: { state: "notify", expression: "curieux", busy: false },
+  waiting: { state: "idle", expression: "curieux", busy: false },
   failed: { state: "failed", expression: null, busy: false },
   responded: { state: "idle", expression: "heureux", busy: false },
   connecting: { state: "thinking", expression: "attentif", busy: true },
@@ -124,7 +124,7 @@ function ensureSolidDomCompat() {
 }
 
 function frozenPose(state: string) {
-  const key = state === "wink" || state === "wide" || state === "notify" || state === "swirl" ? state : "idle";
+  const key = state === "wink" || state === "wide" || state === "swirl" ? state : "idle";
   return (POSES as Record<string, number>)[key] ?? 0;
 }
 
