@@ -45,8 +45,8 @@ Orange counts the questions in a bot's threads, its subagents and the agents it 
 
 ## Migration
 
-`bot_raises` is migration 24, last in the list, after main's memory journal (BOT-40, bcbce32, migrations 22 and 23). The first version of this branch put it at 22, which main already uses; the BOT-54 review caught it.
+`bot_raises` is migration 25, last in the list: after main's memory journal (BOT-40, migrations 22 and 23) and BOT-52's `thread_project_default` (24). The first version of this branch put it at 22, which main already used; the BOT-54 review caught it. Its hash is the last entry of `tests/fixtures/migrations.json` (BOT-41's append-only check).
 
-- `tests/migration-upgrade.test.ts` applies main's exact migration list (`tests/fixtures/main-bcbce32-migrations.json`, taken from bcbce32's `lib/bot-store.ts`), then runs this branch's store twice and starts the plugin. On the old layout (f9254ea) it fails with "migration 22 does not match the recorded statement"; now it passes.
-- A database written by main's code (a bcbce32 checkout, the reviewer's seed test) and run through this branch (the reviewer's repro, then `spikes/BOT-48/migration-proof.test.ts`): integrity `ok` before and after, one table added (`bot_raises`), no table changed, `_bb_migrations` 24 → 25, every other table's rows unchanged, second run safe, plugin starts.
-- The same proof over a copy of the live `data.db` (already on main, 24 migrations), taken on 2026-12-04 and deleted after the run: the same result, 24 → 25.
+- `tests/migration-upgrade.test.ts` applies main's exact migration list (`tests/fixtures/main-migrations.json`, read from 2cd0fe3's `lib/bot-store.ts`), then runs this branch's store twice and starts the plugin. Against the old layout (f9254ea) it fails with "migration 22 does not match the recorded statement"; now it passes.
+- A database written by main's code (a 2cd0fe3 checkout, the reviewer's seed test) and run through this branch (the reviewer's repro, then `spikes/BOT-48/migration-proof.test.ts`): integrity `ok` before and after, one table added (`bot_raises`), no table changed, `_bb_migrations` 25 → 26, every other table's rows unchanged, second run safe, plugin starts.
+- The same proof over a copy of the live `data.db` (already on main, 25 migrations), taken on 2026-12-04 and deleted after the run: the same result, 25 → 26.
