@@ -26,6 +26,8 @@ import { MEMORY_TOOL_NAMES, registerMemoryTools } from "./lib/memory/tools";
 import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
 import { createStandInSender } from "./lib/plugin-send";
+import { createRaises, raiseToolSchema, REVIEW_GUIDANCE, reviewToolSchema } from "./lib/raises-server";
+import { reviewerBot } from "./lib/raises";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
@@ -200,6 +202,7 @@ export default async function plugin(bb: BbPluginApi) {
   const standInSender = createStandInSender(bb, store.standInSender);
   const workerBoard = createWorkerBoard(bb, {
     standInSender,
+    publish: () => publish(),
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
     botName: (botId) => store.get(botId)?.name ?? null,
@@ -211,9 +214,34 @@ export default async function plugin(bb: BbPluginApi) {
     },
     isBotConversation: async (threadId) => (await conversationBot(threadId)) !== null,
   });
+  const raises = createRaises(bb, {
+    bots: () => store.list(),
+    resolveOwner: (threadId) => resolveOwner(threadId, false),
+    botConversation: async (botId) => {
+      const bot = store.get(botId);
+      if (!bot) return null;
+      const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
+      return mainConversationId(rows, store.segmentRule());
+    },
+    isConversation: async (botId, threadId) => (await segments.forBot(botId)).some((segment) => segment.threadId === threadId),
+    taskPullRequests: workerBoard.taskPullRequests,
+    agentsRunning: workerBoard.agentsRunning,
+    workStartedAt: workerBoard.workStartedAt,
+    publish: () => publish(),
+    standInSender,
+  });
   const botDirectory = createBotDirectorySearcher();
   const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
   let personalId: string | null = null;
+  /** Agents on the worker board whose lead is a bot's thread: their questions count on that bot's row. */
+  const agentLeads = () => {
+    const leads = new Map<string, string>();
+    for (const row of workerBoard.stored()) {
+      const botId = row.closedAt === null && row.leadThreadId ? store.owner(row.leadThreadId) : null;
+      if (botId && !leads.has(row.threadId)) leads.set(row.threadId, botId);
+    }
+    return [...leads].map(([threadId, botId]) => ({ threadId, botId }));
+  };
   const locks = new Map<string, Promise<unknown>>();
   function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
     const run = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(operation);
@@ -603,8 +631,10 @@ export default async function plugin(bb: BbPluginApi) {
     });
   }
   // One source for the agent configuration and the Info tab's prompt preview.
+  // Every bot marks its tasks done or stuck; only the reviewer (the Chief of Staff) gets the review queue.
+  const isReviewer = (bot: BotMetadata) => reviewerBot(store.list())?.id === bot.id;
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
+    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : [])], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
   // An agent keeps the bot's skills (bot_read_skill; on Devin also the skill home) and nothing else of it.
   const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
   bb.agents.configure((ctx) => {
@@ -655,9 +685,23 @@ export default async function plugin(bb: BbPluginApi) {
     serial,
     publish,
   });
+  bb.agents.registerTool({
+    name: "bot_raise",
+    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message.",
+    parameters: raiseToolSchema,
+    execute: async (input, ctx) => JSON.stringify(await raises.raise(ctx.threadId, input)),
+  });
+  bb.agents.registerTool({
+    name: "bot_review_queue",
+    description: "The Chief of Staff's review queue of tasks other bots marked done. list returns the unreviewed items, oldest first. review records Dhiyaan's decision on one item: accepted, or sent_back with his note, which goes to the bot that did the work.",
+    instructions: REVIEW_GUIDANCE,
+    parameters: reviewToolSchema,
+    execute: async (input, ctx) => JSON.stringify(await raises.review(ctx.threadId, input)),
+  });
   const lanes = createMessageLanes(bb);
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
+    await raises.onDispatch(ctx);
     for (const block of ctx.input.blocks) {
       if (block.type !== "text" || block.visibility !== "agent-only") continue;
       const token = block.text.match(START_MARKER)?.[1];
@@ -687,7 +731,8 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender,
+    (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message));
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
     for (const segment of await segments.forBot(bot.id)) await refreshRole(segment.threadId);
@@ -734,7 +779,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
@@ -892,7 +937,7 @@ export default async function plugin(bb: BbPluginApi) {
       const config = botAgentConfiguration(bot, project);
       return { botId: bot.id, tools: config.tools, skills: config.skills, sections: [
         { id: "bot" as const, title: "Bot context", text: config.instructions },
-        { id: "tools" as const, title: "Tool guidance", text: BOT_GUIDANCE },
+        { id: "tools" as const, title: "Tool guidance", text: isReviewer(bot) ? `${BOT_GUIDANCE}\n\n${REVIEW_GUIDANCE}` : BOT_GUIDANCE },
       ] };
     },
     // The user's explicit choice in the thread header or Info tab. Unlike drag/dialog
@@ -948,5 +993,6 @@ export default async function plugin(bb: BbPluginApi) {
     state_update: ({ botId, file, content, expectedSha256 }) => serial(botId, async () => { await state.prepare(botId); return state.update(botId, file, content, expectedSha256); }),
     state_apply: ({ botId, change }) => applyBotState(botId, change),
     sidebar_toggle: () => toggleThreadList(bb.sdk.system.uiPreferences),
+    raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
   });
 }

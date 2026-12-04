@@ -1,5 +1,5 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type { BotMetadata, HarnessLink, ProjectOwner } from "../contract";
+import type { BotMetadata, HarnessLink, ProjectOwner, RaiseCount } from "../contract";
 import { conversationOwners, isBusy, isWorking, sidebarCompletionThread, splitCompletedConversations, subagentAnchors, type SubagentAnchor } from "./conversations";
 import { orderConversations } from "./conversation-order";
 import { conversationSegments, type SegmentRule } from "./segments";
@@ -24,8 +24,30 @@ export function strongestStatus(statuses: Iterable<ThreadStatus>): ThreadStatus 
   return best;
 }
 
+/** What a bot's row counts (BOT-48): finished tasks, open questions, and stuck tasks or a failed conversation. */
+export interface BotCounts { done: number; questions: number; stuck: number }
+export const NO_COUNTS: BotCounts = { done: 0, questions: 0, stuck: 0 };
+export const hasCounts = (counts: BotCounts) => counts.done + counts.questions + counts.stuck > 0;
+
+/** Reads the three counts as words, for accessible names: "2 done, 1 question, 1 stuck". */
+export function countsLabel(counts: BotCounts): string {
+  return [
+    counts.done ? `${counts.done} done` : null,
+    counts.questions ? `${counts.questions} ${counts.questions === 1 ? "question" : "questions"}` : null,
+    counts.stuck ? `${counts.stuck} stuck` : null,
+  ].filter(Boolean).join(", ");
+}
+
 export interface BotViewRow {
   bot: BotMetadata;
+  /** Green, orange and red on the row. Questions cover the bot's own threads, its subagents and the agents it leads on the worker board. */
+  counts: BotCounts;
+  /** Open questions in the bot's threads and its agents', newest first: the strip opens the first. */
+  asking: PluginSidebarThread[];
+  /** When the newest counted raise happened, so a fresh green or red lifts the bot. */
+  raisedAt: number;
+  /** Greens or stuck reds that "Mark seen" can clear (a failed conversation clears when read). */
+  markable: boolean;
   /** The bot's one sidebar conversation: the newest live segment of the first ordered root or harness chain. */
   primary: PluginSidebarThread | null;
   /** Every visible top-level conversation, primary first. Harness predecessors never appear. */
@@ -253,6 +275,10 @@ export function buildBotView(input: {
   activeThreadId?: string | null;
   /** Subagents the user chose to show in the sidebar ("Show in sidebar"). */
   visibleSubagents?: ReadonlySet<string>;
+  /** Each bot's unreviewed greens and open reds. */
+  raiseCounts?: ReadonlyMap<string, RaiseCount>;
+  /** Agents on the worker board by thread id, mapped to the bot that leads them. */
+  agentLeads?: ReadonlyMap<string, string>;
 }): BotView {
   const live = input.threads.filter((thread) => !thread.isArchived && !thread.isHidden);
   const owners = conversationOwners(live, input.bindings, input.detached);
@@ -298,8 +324,18 @@ export function buildBotView(input: {
     const primary = listedRoots.find((thread) => thread.id === tree.newest) ?? listedRoots.find((thread) => owners.get(thread.id) === bot.id) ?? null;
     const backgroundStatus = background.map((thread) => { const status = threadStatus(thread); return status === "unread" ? "idle" : status; });
     const listedIds = new Set(rowThreads.map((thread) => thread.id));
+    const own = new Set([...all, ...subagents].map((thread) => thread.id));
+    const agents = input.agentLeads ? live.filter((thread) => input.agentLeads!.get(thread.id) === bot.id && !own.has(thread.id)) : [];
+    const asking = [...all, ...subagents, ...agents].filter((thread) => threadStatus(thread) === "waiting").sort((a, b) => threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
+    const raised = input.raiseCounts?.get(bot.id);
+    // The bot itself in error is red too: nobody is left to escalate to.
+    const failed = all.some((thread) => threadStatus(thread) === "error");
     return {
       bot,
+      counts: { done: raised?.done ?? 0, questions: asking.length, stuck: (raised?.stuck ?? 0) + (failed ? 1 : 0) },
+      asking,
+      raisedAt: Math.max(raised?.done ? raised.doneAt : 0, raised?.stuck ? raised.stuckAt : 0),
+      markable: Boolean(raised && raised.done + raised.stuck > 0),
       primary,
       roots: tree.roots,
       children: tree.children,
@@ -426,8 +462,8 @@ export function threadActivity(thread: Pick<PluginSidebarThread, "latestAttentio
   return thread.latestAttentionAt || thread.createdAt;
 }
 
-/** A bot rises when its own conversation or one of its background threads settles. */
-const rowActivity = (row: Pick<BotViewRow, "all"> & Partial<Pick<BotViewRow, "background">>) => [...row.all, ...(row.background ?? [])].reduce((latest, thread) => Math.max(latest, threadActivity(thread)), 0);
+/** A bot rises when its own conversation or one of its background threads settles, or it marks a task done or stuck. */
+const rowActivity = (row: Pick<BotViewRow, "all"> & Partial<Pick<BotViewRow, "background" | "raisedAt">>) => [...row.all, ...(row.background ?? [])].reduce((latest, thread) => Math.max(latest, threadActivity(thread)), row.raisedAt ?? 0);
 
 export type FlatItem = { type: "thread"; key: string; thread: PluginSidebarThread; bot: BotMetadata | null; status: ThreadStatus; completed: boolean; activity: number };
 export type GroupItem =
@@ -452,11 +488,16 @@ export interface ViewGroup {
   count: number;
 }
 
+/** A bot in the Needs you strip, carrying every non-zero count. */
+export type NeedsBotItem = { type: "bot"; key: string; row: BotViewRow; activity: number };
+export type NeedsItem = FlatItem | NeedsBotItem;
+
 export interface GroupedView {
   groupBy: ViewGroupBy;
   /** Today's whole view: owners, bot rows and chats across every project. Agent grouping renders it directly. */
   agent: BotView;
-  needsYou: FlatItem[];
+  /** Bots with a count, then conversations no bot answers for: red, then orange, then green. */
+  needsYou: NeedsItem[];
   pinned: FlatItem[];
   groups: ViewGroup[];
   /** Groups BB hides, listed only when `showHidden` is on. */
@@ -486,6 +527,8 @@ export interface GroupedViewInput {
   hiddenGroups?: readonly string[];
   /** Subagents the user chose to show in the sidebar. */
   visibleSubagents?: ReadonlySet<string>;
+  raiseCounts?: ReadonlyMap<string, RaiseCount>;
+  agentLeads?: ReadonlyMap<string, string>;
   prefs: ViewPrefs;
 }
 
@@ -519,7 +562,12 @@ function flatThreads(view: BotView): FlatItem[] {
   return items;
 }
 
-const needsYouRank = (item: FlatItem) => item.status === "waiting" ? 0 : 1;
+/** Status grouping's Needs you group keeps its order: questions, then failures. */
+const statusWaitingRank = (item: FlatItem) => item.status === "waiting" ? 0 : 1;
+/** Red first, then orange, then green: a stuck task or failure, a question, a finished task. */
+const needsYouRank = (item: NeedsItem) => item.type === "bot"
+  ? (item.row.counts.stuck ? 0 : item.row.counts.questions ? 1 : 2)
+  : item.status === "error" ? 0 : 1;
 const byActivity = (a: { activity: number; key: string }, b: { activity: number; key: string }) => b.activity - a.activity || a.key.localeCompare(b.key);
 
 function pinnedOrder(a: FlatItem, b: FlatItem) {
@@ -546,7 +594,7 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
   const active = new Set(conversationOwners(viewInput.threads.filter((thread) => !thread.isArchived && !thread.isHidden), viewInput.bindings, viewInput.detached).values());
   const input = viewInput.prefs.showHidden ? viewInput : { ...viewInput, bots: viewInput.bots.filter((bot) => !bot.hiddenUntilActivity || active.has(bot.id)) };
   const { prefs } = input;
-  const base = { bots: input.bots,bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, lateJoins: input.lateJoins, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
+  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, lateJoins: input.lateJoins, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents, raiseCounts: input.raiseCounts, agentLeads: input.agentLeads };
   const agent = buildBotView({ ...base, threads: input.threads });
   const flat = flatThreads(agent);
   const live = flat.filter((item) => !item.completed);
@@ -556,8 +604,15 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
     ...row.all.filter((thread) => !listed.has(thread.id) && !row.completed.has(thread.id)).map((thread) => flatItem(thread, row.bot, false)),
     ...row.background.filter((thread) => !listed.has(thread.id)).map((thread) => flatItem(thread, null, false)),
   ]);
-  const needsYou = prefs.showNeedsYou && prefs.groupBy !== "status"
-    ? [...live, ...hiddenAsking].filter((item) => item.status === "waiting" || item.status === "error").sort((a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b))
+  // A bot with a count stands in the strip for its own threads' questions and failures and its agents' questions.
+  // Anything no bot answers for (a chat, an agent's failure) stays a conversation of its own.
+  const counted = agent.rows.filter((row) => hasCounts(row.counts));
+  const folded = new Set(counted.flatMap((row) => [...row.asking.map((thread) => thread.id), ...row.all.map((thread) => thread.id)]));
+  const needsYou: NeedsItem[] = prefs.showNeedsYou && prefs.groupBy !== "status"
+    ? [
+      ...counted.map((row): NeedsBotItem => ({ type: "bot", key: `bot:${row.bot.id}`, row, activity: rowActivity(row) })),
+      ...[...live, ...hiddenAsking].filter((item) => (item.status === "waiting" || item.status === "error") && !folded.has(item.thread.id)),
+    ].sort((a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b))
     : [];
   const pinned = prefs.groupBy === "agent" ? [] : live.filter((item) => item.thread.isPinned).sort(pinnedOrder);
   const result: GroupedView = { groupBy: prefs.groupBy, agent, needsYou, pinned, groups: [], hiddenGroups: [], completed: [] };
@@ -576,7 +631,7 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
     result.groups = (["waiting", "working", "idle"] as const).map((name) => {
       // Status has no strip: its Needs you group is where a hidden subagent's question surfaces.
       const pool = name === "waiting" ? [...unpinned, ...hiddenAsking.filter((item) => item.status === "waiting" || item.status === "error")] : unpinned;
-      const items = pool.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? needsYouRank(a) - needsYouRank(b) || byActivity(a, b) : byActivity(a, b));
+      const items = pool.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? statusWaitingRank(a) - statusWaitingRank(b) || byActivity(a, b) : byActivity(a, b));
       return { key: `status:${name}`, kind: "status" as const, label: GROUP_STATUS_LABEL[name], id: null, hidden: false, items, view: null, activity: items[0]?.activity ?? 0, status: name === "waiting" ? "waiting" as const : name === "working" ? "working" as const : "idle" as const, count: items.length };
     });
     result.completed = flat.filter((item) => item.completed);

@@ -134,7 +134,7 @@ export interface MemoryCliAccess {
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
 }
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender)) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -319,6 +319,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           })(),
         };
         const result = await sendFromThread(bb, request);
+        if (bot) onSent({ fromBotId: sender?.bot?.id ?? null, fromThreadId: sender?.threadId ?? null, toBotId: bot.id, message });
         // What happened to it: steered into the running turn, started a turn, or queued behind N rows.
         let queuedBehind: number | null = null;
         if (result.delivery === "queued") {

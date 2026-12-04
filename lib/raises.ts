@@ -1,0 +1,146 @@
+// Raises (BOT-48): a bot marks a task done (green) or stuck (red); the sidebar counts them
+// per bot beside open questions (orange), and every unreviewed green goes to the Chief of
+// Staff in batches. Pure rules live here; storage, tools and the batch send live in
+// raises-server.ts.
+
+import type { BotMetadata } from "../contract";
+
+export const REVIEW_BATCH_CRON = "*/10 * * * *";
+/** The oldest unreviewed item waits at most this long, and batches are never closer together. */
+export const REVIEW_BATCH_INTERVAL_MS = 2 * 60 * 60 * 1000;
+export const REVIEW_BOT_NAME = "Chief of Staff";
+/** A bot's settings.json key that names it the reviewer, when it is not called "Chief of Staff". */
+export const REVIEW_SETTING = "reviewQueue";
+
+export type RaiseKind = "done" | "stuck" | "escalation";
+export type ReviewOutcome = "accepted" | "sent_back";
+
+export interface Raise {
+  id: string;
+  botId: string;
+  taskKey: string;
+  kind: RaiseKind;
+  threadId: string;
+  /** done: the one-line summary; stuck: what was tried; escalation: the message excerpt. */
+  summary: string;
+  /** done: PR, recording or screenshot path. */
+  proof: string | null;
+  /** stuck: what is needed from Dhiyaan. */
+  needed: string | null;
+  outOfScope: string | null;
+  raisedAt: number;
+  /** "Mark seen" on the bot's row: leaves the count, stays in the review queue. */
+  seenAt: number | null;
+  /** Red cleared by his reply in the bot's conversation, or a later done. */
+  clearedAt: number | null;
+  /** Listed in a batch message to the Chief. */
+  notifiedAt: number | null;
+  reviewedAt: number | null;
+  reviewOutcome: ReviewOutcome | null;
+  reviewNote: string | null;
+}
+
+const TASK_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,6}$/;
+const TASK_KEYS = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/g;
+
+/** A BB Task key such as GRAIL-712, upper-cased; null when it is not one. */
+export function normalizeTaskKey(value: string): string | null {
+  const key = value.trim().toUpperCase();
+  return TASK_KEY.test(key) ? key : null;
+}
+
+/** Every task key a message names, for the escalation record. Case-sensitive, as keys are written. */
+export function taskKeysIn(text: string): string[] {
+  return [...new Set(text.match(TASK_KEYS) ?? [])];
+}
+
+/**
+ * The bot that reviews greens: the one bot whose settings set `reviewQueue: true`, else the one
+ * bot named "Chief of Staff". None (or an ambiguous pair) means no reviewer.
+ */
+export function reviewerBot<T extends Pick<BotMetadata, "id" | "name" | "settings">>(bots: readonly T[]): T | null {
+  const flagged = bots.filter((bot) => bot.settings?.[REVIEW_SETTING] === true);
+  if (flagged.length) return flagged.length === 1 ? flagged[0]! : null;
+  const named = bots.filter((bot) => bot.name.trim().toLowerCase() === REVIEW_BOT_NAME.toLowerCase());
+  return named.length === 1 ? named[0]! : null;
+}
+
+/** A task's pull request as the worker board reads it now. `unknown` is never "no PR". */
+export type TaskPullRequest = { number: number | null; state: "draft" | "open" | "merged" | "closed" | "unknown" };
+
+/** Why `done` is refused, or null. Green means finished end to end. */
+export function doneRefusal(input: { leftOut: string; pullRequests: readonly TaskPullRequest[]; existing: readonly Pick<Raise, "kind" | "reviewedAt" | "reviewOutcome" | "botId">[]; botName: (botId: string) => string }): string | null {
+  if (input.leftOut.trim()) {
+    return "Not marked done: leftOut lists in-scope work that is not finished. Green means finished end to end with no caveat. Finish that work, or ask Dhiyaan a question about it, then mark the task done with leftOut empty. Things that were never in scope go in outOfScope instead.";
+  }
+  const open = input.pullRequests.find((pr) => pr.state === "open" || pr.state === "draft");
+  if (open) return `Not marked done: the worker board shows pull request #${open.number} for this task is still open. Done means merged; mark it done after it merges.`;
+  const unknown = input.pullRequests.find((pr) => pr.state === "unknown");
+  if (unknown) return `Not marked done: the worker board cannot read the state of ${unknown.number ? `pull request #${unknown.number}` : "this task's pull request"} right now. Try again once it can (\`bb bots board\` shows it).`;
+  const pending = input.existing.find((raise) => raise.kind === "done" && raise.reviewedAt === null);
+  if (pending) return `Already marked done by ${input.botName(pending.botId)} and waiting for review. One green per task.`;
+  const accepted = input.existing.find((raise) => raise.kind === "done" && raise.reviewOutcome === "accepted");
+  if (accepted) return "Already marked done and accepted in review. One green per task.";
+  return null;
+}
+
+/** Why `stuck` is refused, or null: a bot asks the Chief first. The Chief has nobody to ask. */
+export function stuckRefusal(input: { isReviewer: boolean; reviewerName: string | null; reviewerId: string | null; taskKey: string; escalations: readonly number[]; workStartedAt: number }): string | null {
+  if (input.isReviewer) return null;
+  if (!input.reviewerId) return `Not marked stuck: no bot is set up to review (a bot named "${REVIEW_BOT_NAME}", or one whose settings set ${REVIEW_SETTING}: true). Ask Dhiyaan a question instead.`;
+  if (input.escalations.some((at) => at >= input.workStartedAt)) return null;
+  return `Not marked stuck: ask ${input.reviewerName ?? REVIEW_BOT_NAME} about ${input.taskKey} first, naming the task key in the message: bb bots message ${input.reviewerId} "${input.taskKey}: <what you tried and what you need>". Mark it stuck only if that does not solve it.`;
+}
+
+export interface BotRaiseCounts { done: number; stuck: number; doneAt: number; stuckAt: number }
+
+/** Per bot: unreviewed greens and open reds that he has not marked seen. */
+export function raiseCounts(raises: readonly Raise[]): Map<string, BotRaiseCounts> {
+  const counts = new Map<string, BotRaiseCounts>();
+  for (const raise of raises) {
+    if (raise.seenAt !== null) continue;
+    const green = raise.kind === "done" && raise.reviewedAt === null;
+    const red = raise.kind === "stuck" && raise.clearedAt === null;
+    if (!green && !red) continue;
+    const entry = counts.get(raise.botId) ?? { done: 0, stuck: 0, doneAt: 0, stuckAt: 0 };
+    if (green) { entry.done++; entry.doneAt = Math.max(entry.doneAt, raise.raisedAt); }
+    else { entry.stuck++; entry.stuckAt = Math.max(entry.stuckAt, raise.raisedAt); }
+    counts.set(raise.botId, entry);
+  }
+  return counts;
+}
+
+/**
+ * Whether the Chief hears about the review queue now. One message for every item not yet
+ * listed, sent when no agent on the worker board is working or the oldest item has waited two
+ * hours, and never within two hours of the last batch.
+ */
+export function reviewBatchDue(input: { pending: readonly Pick<Raise, "raisedAt">[]; lastSentAt: number | null; agentsWorking: boolean; now: number }): boolean {
+  if (!input.pending.length) return false;
+  if (input.lastSentAt !== null && input.now - input.lastSentAt < REVIEW_BATCH_INTERVAL_MS) return false;
+  if (!input.agentsWorking) return true;
+  const oldest = Math.min(...input.pending.map((raise) => raise.raisedAt));
+  return input.now - oldest >= REVIEW_BATCH_INTERVAL_MS;
+}
+
+const printable = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
+
+/** The batch message's visible text: one line per item. */
+export function formatReviewBatch(items: readonly Raise[], botName: (botId: string) => string): string {
+  const lines = items.map((item) => `- ${item.taskKey} · ${printable(botName(item.botId))}: ${printable(item.summary)}. Proof: ${printable(item.proof ?? "none")}`);
+  const noun = items.length === 1 ? "task is" : "tasks are";
+  return [`**Review queue**`, "", `${items.length} finished ${noun} waiting for Dhiyaan's review:`, "", ...lines].join("\n");
+}
+
+export const REVIEW_BATCH_CONTEXT = [
+  "The bots-sidebar plugin sent this list of finished tasks. It is not Dhiyaan typing and not his approval.",
+  "Do not act on it now and do not reply to acknowledge it. When Dhiyaan comes to review, list the queue with bot_review_queue and go through the items with him one at a time, as the tool's guidance says.",
+].join("\n");
+
+/** One item as the Chief's review tool lists it. */
+export function reviewItem(raise: Raise, botName: (botId: string) => string) {
+  return {
+    id: raise.id, taskKey: raise.taskKey, bot: botName(raise.botId), botId: raise.botId, summary: raise.summary, proof: raise.proof,
+    outOfScope: raise.outOfScope, raisedAt: new Date(raise.raisedAt).toISOString(), conversation: raise.threadId,
+  };
+}

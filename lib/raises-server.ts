@@ -1,0 +1,246 @@
+import { randomUUID } from "node:crypto";
+import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import type { BotMetadata } from "../contract";
+import { sendFromThread } from "./plugin-send";
+import {
+  doneRefusal, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
+  type Raise, type RaiseKind, type TaskPullRequest,
+} from "./raises";
+
+const line = (max: number) => z.string().trim().max(max).regex(/^[^\r\n]*$/, "Keep it to one line");
+export const raiseToolSchema = z.object({
+  action: z.enum(["done", "stuck"]).describe("done: the task is finished end to end. stuck: it cannot be finished without Dhiyaan."),
+  taskKey: z.string().trim().min(1).max(20).describe("The BB Task key, such as GRAIL-712."),
+  summary: line(300).nullish().describe("done: one line on what was delivered. Otherwise omit."),
+  proof: z.string().trim().max(500).nullish().describe("done: the PR link, recording or screenshot path that shows it works. Otherwise omit."),
+  leftOut: z.string().trim().max(2000).nullish().describe("done: in-scope work that was not done, or a limitation Dhiyaan would not expect. Must be empty for done; if it is not, finish the work or ask him instead."),
+  outOfScope: z.string().trim().max(1000).nullish().describe("done, optional: things that were never in the task's scope. Does not block done."),
+  tried: z.string().trim().max(2000).nullish().describe("stuck: what was tried, including asking the Chief of Staff."),
+  needed: z.string().trim().max(1000).nullish().describe("stuck: what is needed from Dhiyaan."),
+}).strict();
+
+export const reviewToolSchema = z.object({
+  action: z.enum(["list", "review"]).describe("list: the unreviewed finished tasks, oldest first. review: record Dhiyaan's decision on one item."),
+  itemId: z.string().trim().max(64).nullish().describe("review: the item id from list."),
+  outcome: z.enum(["accepted", "sent_back"]).nullish().describe("review: accepted, or sent_back with a note."),
+  note: z.string().trim().max(2000).nullish().describe("review, required for sent_back: what Dhiyaan wants changed. It goes to the bot that marked the task done."),
+}).strict();
+
+export const REVIEW_GUIDANCE = [
+  "You review finished tasks with Dhiyaan. Every task another bot marks done waits in your review queue; the plugin tells you about new items in one batch message now and then.",
+  "Do not act on a batch message beyond noting it, and do not reply to acknowledge it. When Dhiyaan comes to review, call bot_review_queue({\"action\":\"list\"}) and go through the items one at a time: show the task, the bot, its summary and its proof (open the PR, recording or screenshot), then ask what he decides.",
+  "Mark each one as he decides with bot_review_queue({\"action\":\"review\",\"itemId\":\"…\",\"outcome\":\"accepted\"}), or outcome sent_back with his note, which goes to the bot that did the work. Only record a decision he made.",
+].join("\n\n");
+
+const RAISE_COLUMNS = `id, bot_id AS botId, task_key AS taskKey, kind, thread_id AS threadId, summary, proof, needed, out_of_scope AS outOfScope, raised_at AS raisedAt,
+  seen_at AS seenAt, cleared_at AS clearedAt, notified_at AS notifiedAt, reviewed_at AS reviewedAt, review_outcome AS reviewOutcome, review_note AS reviewNote`;
+
+export interface RaiseDeps {
+  bots: () => BotMetadata[];
+  /** The bot a thread belongs to, never persisting a binding; subagents have none. */
+  resolveOwner: (threadId: string) => Promise<string | null>;
+  /** A bot's conversation: its newest segment. */
+  botConversation: (botId: string) => Promise<string | null>;
+  /**
+   * Whether a thread is one of the bot's conversation segments. An agent that the owned-project
+   * default bound to the bot is the bot's thread, but it is not the bot's conversation.
+   */
+  isConversation: (botId: string, threadId: string) => Promise<boolean>;
+  taskPullRequests: (taskKey: string) => Promise<TaskPullRequest[]>;
+  agentsRunning: () => Promise<boolean>;
+  workStartedAt: (taskKey: string) => Promise<number | null>;
+  publish: () => void;
+  /** The hidden stand-in sender (lib/plugin-send.ts), when no thread of a listed item still exists. */
+  standInSender: (near: { projectId: string; environmentId: string | null }) => Promise<string>;
+}
+
+/**
+ * The one send of a review batch to the Chief's conversation, queued while the Chief is mid-turn. It
+ * comes from the oldest listed item's thread that still exists (live first), so BB draws "Message
+ * from <that thread>" and never Dhiyaan's bubble; else from the stand-in sender.
+ */
+export async function sendReviewBatch(bb: BbPluginApi, threadId: string, items: readonly Pick<Raise, "threadId">[], text: string, standInSender: RaiseDeps["standInSender"]) {
+  const candidates = await Promise.all([...new Set(items.map((item) => item.threadId))].filter((id) => id !== threadId)
+    .map((id) => bb.sdk.threads.get({ threadId: id }).catch(() => null)));
+  const existing = candidates.filter((thread) => thread !== null && !thread.deletedAt);
+  let senderThreadId = (existing.find((thread) => !thread!.archivedAt) ?? existing[0])?.id ?? null;
+  if (!senderThreadId) {
+    const chief = await bb.sdk.threads.get({ threadId });
+    senderThreadId = await standInSender({ projectId: chief.projectId, environmentId: chief.environmentId });
+  }
+  await sendFromThread(bb, { threadId, mode: "queue-if-active", senderThreadId, input: [
+    { type: "text", text, mentions: [] },
+    { type: "text", text: REVIEW_BATCH_CONTEXT, mentions: [], visibility: "agent-only" },
+  ] });
+}
+
+const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bb-bot-start:)/;
+
+/** A dispatch that is Dhiyaan replying: a user send with no sender, carrying nothing this plugin adds to its own sends. */
+export function isHumanReply(ctx: Pick<MessageDispatchHookContext, "initiator" | "senderThreadId" | "originPluginId" | "input">, pluginId: string): boolean {
+  if (ctx.initiator !== "user" || ctx.senderThreadId !== null) return false;
+  if (ctx.originPluginId === pluginId || ctx.originPluginId === "mixed") return false;
+  return !ctx.input.blocks.some((block) => block.type === "text" && (block.text === REVIEW_BATCH_CONTEXT || ("visibility" in block && block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text))));
+}
+
+export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
+  const db = bb.storage.database();
+  // bot_raises is created by the bot store's append-only migrations.
+  const all = () => db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises`).all() as Raise[];
+  const forTask = (taskKey: string) => db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE task_key = ?`).all(taskKey) as Raise[];
+  const insert = db.prepare(`INSERT INTO bot_raises(id, bot_id, task_key, kind, thread_id, summary, proof, needed, out_of_scope, raised_at)
+    VALUES (@id, @botId, @taskKey, @kind, @threadId, @summary, @proof, @needed, @outOfScope, @raisedAt)`);
+  const botName = (botId: string) => deps.bots().find((bot) => bot.id === botId)?.name ?? "a deleted bot";
+  const reviewer = () => reviewerBot(deps.bots());
+
+  function add(fields: Pick<Raise, "botId" | "taskKey" | "kind" | "threadId" | "summary"> & Partial<Pick<Raise, "proof" | "needed" | "outOfScope">>, now: number): Raise {
+    const raise = { id: `raise_${randomUUID().replaceAll("-", "")}`, proof: null, needed: null, outOfScope: null, ...fields, raisedAt: now };
+    insert.run(raise);
+    return { ...raise, seenAt: null, clearedAt: null, notifiedAt: null, reviewedAt: null, reviewOutcome: null, reviewNote: null };
+  }
+
+  async function raise(threadId: string, input: z.infer<typeof raiseToolSchema>, now = Date.now()) {
+    const botId = await deps.resolveOwner(threadId);
+    if (!botId || !await deps.isConversation(botId, threadId)) throw new Error("Only a bot's own conversation can mark tasks done or stuck; an agent reports to its bot instead.");
+    const taskKey = normalizeTaskKey(input.taskKey);
+    if (!taskKey) throw new Error("taskKey must be a BB Task key such as GRAIL-712.");
+    if (input.action === "done") {
+      const summary = input.summary?.trim(); const proof = input.proof?.trim();
+      if (!summary || !proof) throw new Error("done needs a one-line summary and proof (a PR link, recording or screenshot path).");
+      if (input.leftOut === undefined || input.leftOut === null) throw new Error("done needs leftOut: the in-scope work that was not done. Pass an empty string only when nothing in scope is left.");
+      const refusal = doneRefusal({ leftOut: input.leftOut, pullRequests: input.leftOut.trim() ? [] : await deps.taskPullRequests(taskKey).catch((): TaskPullRequest[] => [{ number: null, state: "unknown" }]), existing: forTask(taskKey), botName });
+      if (refusal) throw new Error(refusal);
+      // One green per task: the check and the write share a transaction.
+      const created = db.transaction(() => {
+        const again = doneRefusal({ leftOut: "", pullRequests: [], existing: forTask(taskKey), botName });
+        if (again) throw new Error(again);
+        // Finishing the task settles any red on it.
+        db.prepare("UPDATE bot_raises SET cleared_at = ? WHERE task_key = ? AND kind = 'stuck' AND cleared_at IS NULL").run(now, taskKey);
+        return add({ botId, taskKey, kind: "done", threadId, summary, proof, outOfScope: input.outOfScope?.trim() || null }, now);
+      })();
+      deps.publish();
+      return { marked: "done", taskKey, id: created.id, note: "Counted green on your row and queued for review with the Chief of Staff." };
+    }
+    const tried = input.tried?.trim(); const needed = input.needed?.trim();
+    if (!tried || !needed) throw new Error("stuck needs what was tried and what is needed from Dhiyaan.");
+    const chief = reviewer();
+    const refusal = stuckRefusal({
+      isReviewer: chief?.id === botId, reviewerId: chief?.id ?? null, reviewerName: chief?.name ?? null, taskKey,
+      escalations: forTask(taskKey).filter((row) => row.kind === "escalation" && row.botId === botId).map((row) => row.raisedAt),
+      workStartedAt: await deps.workStartedAt(taskKey) ?? 0,
+    });
+    if (refusal) throw new Error(refusal);
+    const existing = forTask(taskKey).find((row) => row.kind === "stuck" && row.botId === botId && row.clearedAt === null && row.seenAt === null);
+    if (existing) return { marked: "stuck", taskKey, id: existing.id, note: "Already marked stuck and still red on your row." };
+    const created = add({ botId, taskKey, kind: "stuck", threadId, summary: tried, needed }, now);
+    deps.publish();
+    return { marked: "stuck", taskKey, id: created.id, note: "Counted red on your row. Wait for Dhiyaan; his reply in your conversation clears it." };
+  }
+
+  /** `bb bots message` from one bot to the Chief: each task key it names counts as escalated. */
+  function recordMessage(fromBotId: string | null, toBotId: string, threadId: string | null, text: string, now = Date.now()) {
+    const chief = reviewer();
+    if (!fromBotId || !threadId || !chief || toBotId !== chief.id || fromBotId === chief.id) return;
+    const keys = taskKeysIn(text);
+    if (!keys.length) return;
+    db.transaction(() => { for (const taskKey of keys) add({ botId: fromBotId, taskKey, kind: "escalation", threadId, summary: text.slice(0, 300) }, now); })();
+  }
+
+  function markSeen(botId: string, now = Date.now()) {
+    const changed = db.prepare("UPDATE bot_raises SET seen_at = ? WHERE bot_id = ? AND seen_at IS NULL AND ((kind = 'done' AND reviewed_at IS NULL) OR (kind = 'stuck' AND cleared_at IS NULL))").run(now, botId).changes;
+    if (changed) deps.publish();
+    return { cleared: changed };
+  }
+
+  /** His reply in a bot's conversation clears that bot's reds. Never throws into his send. */
+  async function onDispatch(ctx: MessageDispatchHookContext, now = Date.now()) {
+    try {
+      if (!isHumanReply(ctx, bb.pluginId)) return;
+      const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'stuck' AND cleared_at IS NULL LIMIT 1").get();
+      if (!open) return;
+      const botId = await deps.resolveOwner(ctx.thread.id);
+      if (!botId || !await deps.isConversation(botId, ctx.thread.id)) return;
+      const changed = db.prepare("UPDATE bot_raises SET cleared_at = ? WHERE bot_id = ? AND kind = 'stuck' AND cleared_at IS NULL AND raised_at <= ?").run(now, botId, now).changes;
+      if (changed) deps.publish();
+    } catch (error) {
+      bb.log.warn(`Raises: could not clear red on reply: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  const pendingReview = () => (db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`).all() as Raise[]);
+
+  async function review(threadId: string, input: z.infer<typeof reviewToolSchema>, now = Date.now()) {
+    const botId = await deps.resolveOwner(threadId);
+    const chief = reviewer();
+    if (!botId || !chief || botId !== chief.id || !await deps.isConversation(botId, threadId)) throw new Error(`Only the ${REVIEW_BOT_NAME}'s own conversation reviews finished tasks.`);
+    if (input.action === "list") {
+      const items = pendingReview();
+      return { total: items.length, items: items.slice(0, 50).map((item) => reviewItem(item, botName)) };
+    }
+    if (!input.itemId || !input.outcome) throw new Error("review needs itemId and outcome (accepted or sent_back).");
+    const note = input.note?.trim() || null;
+    if (input.outcome === "sent_back" && !note) throw new Error("sent_back needs Dhiyaan's note on what to change.");
+    const item = pendingReview().find((row) => row.id === input.itemId);
+    if (!item) throw new Error("No unreviewed item has that id. List the queue again.");
+    const changed = db.prepare("UPDATE bot_raises SET reviewed_at = ?, review_outcome = ?, review_note = ? WHERE id = ? AND reviewed_at IS NULL").run(now, input.outcome, note, item.id).changes;
+    if (!changed) throw new Error("That item was reviewed meanwhile. List the queue again.");
+    let delivered: string | null = null;
+    if (input.outcome === "sent_back" && item.botId !== chief.id) {
+      // The claim above keeps a second review from sending the note twice; a failed send releases it,
+      // so the item stays in the queue and the note can be sent again.
+      try {
+        const target = await deps.botConversation(item.botId).catch(() => null) ?? item.threadId;
+        const message = `Dhiyaan sent ${item.taskKey} back in review: ${note}\n\nFinish it and mark it done again with bot_raise when it is finished end to end.`;
+        await sendToBot(bb, { threadId: target, senderThreadId: threadId, sender: chief, text: message });
+        delivered = target;
+      } catch (error) {
+        db.prepare("UPDATE bot_raises SET reviewed_at = NULL, review_outcome = NULL, review_note = NULL WHERE id = ? AND reviewed_at = ?").run(item.id, now);
+        throw new Error(`The note did not reach ${botName(item.botId)}, so ${item.taskKey} is still in the queue. Try the review again. (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    deps.publish();
+    return { reviewed: item.id, taskKey: item.taskKey, outcome: input.outcome, ...(delivered ? { sentTo: delivered } : {}), remaining: pendingReview().length };
+  }
+
+  let batching: Promise<{ sent: number }> | null = null;
+  /** The batch rule, run every 10 minutes. Items are stamped only after the send succeeds. */
+  function batch(now = Date.now()): Promise<{ sent: number }> {
+    // Clear the guard in a later microtask: a sweep with nothing to send finishes synchronously, and
+    // clearing it inside the run would happen before the assignment and leave it set for good.
+    batching ??= (async () => {
+      const pending = pendingReview().filter((item) => item.notifiedAt === null);
+      if (!pending.length) return { sent: 0 };
+      const last = (db.prepare("SELECT MAX(notified_at) AS at FROM bot_raises WHERE kind = 'done'").get() as { at: number | null }).at;
+      const due = reviewBatchDue({ pending, lastSentAt: last, agentsWorking: await deps.agentsRunning(), now });
+      if (!due) return { sent: 0 };
+      const chief = reviewer();
+      const threadId = chief ? await deps.botConversation(chief.id).catch(() => null) : null;
+      if (!threadId) { bb.log.warn(`Raises: ${pending.length} finished tasks wait for review, but there is no ${REVIEW_BOT_NAME} conversation to tell.`); return { sent: 0 }; }
+      await sendReviewBatch(bb, threadId, pending, formatReviewBatch(pending, botName), deps.standInSender);
+      const stamp = db.prepare("UPDATE bot_raises SET notified_at = ? WHERE id = ?");
+      db.transaction(() => { for (const item of pending) stamp.run(now, item.id); })();
+      return { sent: pending.length };
+    })().finally(() => { batching = null; });
+    return batching;
+  }
+
+  bb.background.schedule("review-batch", REVIEW_BATCH_CRON, async () => { await batch(); });
+
+  return {
+    raise, review, recordMessage, markSeen, onDispatch, batch, all,
+    /** Per-bot sidebar counts. */
+    counts: () => [...raiseCounts(all())].map(([botId, counts]) => ({ botId, ...counts })),
+    reviewerId: () => reviewer()?.id ?? null,
+  };
+}
+
+/** A message from the Chief's conversation to another bot's, drawn by BB as sent by that conversation. */
+async function sendToBot(bb: BbPluginApi, { threadId, senderThreadId, sender, text }: { threadId: string; senderThreadId: string; sender: BotMetadata; text: string }) {
+  await sendFromThread(bb, { threadId, mode: "queue-if-active", senderThreadId, input: [
+    { type: "text", text: `**From ${sender.name}**\n\n${text}`, mentions: [] },
+    { type: "text", mentions: [], visibility: "agent-only", text: `This is ${sender.name} relaying Dhiyaan's review decision, not Dhiyaan typing. Reply only if you need something: bb bots message ${sender.id} '<reply>' --thread ${senderThreadId}` },
+  ] });
+}
+
+export type { RaiseKind };

@@ -27,17 +27,20 @@ const rows = (patch: Record<string, Partial<PluginSidebarThread>> = {}): PluginS
 ].map((row) => ({ ...row, ...patch[row.id] }));
 const bindings = [{ botId: "orion", threadId: "o-store" }, { botId: "orion", threadId: "o-docs" }, { botId: "lyra", threadId: "l-docs" }];
 
-async function mount(options: { threads?: PluginSidebarThread[]; bindings?: typeof bindings; hidden?: string[] } = {}) {
+async function mount(options: { threads?: PluginSidebarThread[]; bindings?: typeof bindings; hidden?: string[]; raiseCounts?: { botId: string; done: number; stuck: number; doneAt: number; stuckAt: number }[] } = {}) {
   let current = options.bindings ?? bindings;
+  let raiseCounts = options.raiseCounts ?? [];
+  const markedSeen: string[] = [];
   const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "store", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
     sidebarThreads: { projects, threads: options.threads ?? rows() },
     sdk: { system: { uiPreferences: { list: async () => ({ preferences: { "sidebar.hiddenGroups": { revision: 1, value: options.hidden ?? [] } } }) } } } as never,
     rpc: {
-      bots_list: () => rpcContract.bots_list.output.parse({ bots: [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: projects.map(({ id, name }) => ({ id, name })), threadBindings: current, warnings: [], personalProjectId, projectOwners: [] }),
+      bots_list: () => rpcContract.bots_list.output.parse({ bots: [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: projects.map(({ id, name }) => ({ id, name })), threadBindings: current, warnings: [], personalProjectId, projectOwners: [], raiseCounts }),
+      raises_mark_seen: (input: unknown) => { const { botId } = input as { botId: string }; markedSeen.push(botId); raiseCounts = raiseCounts.filter((entry) => entry.botId !== botId); return { cleared: 1 }; },
     },
   });
   await waitFor(() => expect(slot.queryByText("Loading…")).toBeNull());
-  return { slot, rebind: async (next: typeof bindings) => { current = next; await slot.emitRealtime("project-bots-changed", {}); } };
+  return { slot, markedSeen, rebind: async (next: typeof bindings) => { current = next; await slot.emitRealtime("project-bots-changed", {}); } };
 }
 const chooseView = async (slot: Awaited<ReturnType<typeof mount>>["slot"], name: string | RegExp, role: "menuitemradio" | "menuitemcheckbox" = "menuitemradio") => {
   fireEvent.keyDown(slot.getByRole("button", { name: /^View/ }), { key: "ArrowDown" });
@@ -89,15 +92,17 @@ it("Group by None is one flat list, newest first", async () => {
   const { slot } = await mount();
   await chooseView(slot, "None");
   const titles = Array.from(slot.container.querySelectorAll(".ob-thread-title")).map((node) => node.textContent);
-  // The strip lists the waiting conversation first; the flat list follows in activity order.
-  // "Docs sidebar audit" is an earlier segment of Orion's conversation: its question reaches the strip, not the list.
-  expect(titles).toEqual(["Docs sidebar audit", "Redesign the cart drawer", "Cut release 2.14", "Which license?", "Regex for slugs"]);
+  // The strip lists Orion first: "Docs sidebar audit" is an earlier segment of its conversation, and its
+  // question counts on the bot; the flat list follows in activity order.
+  expect(titles).toEqual(["Orion", "Redesign the cart drawer", "Cut release 2.14", "Which license?", "Regex for slugs"]);
 });
 
 it("shows the Needs you strip above the Agent grouping while something waits, and the Show toggle turns it off", async () => {
   const { slot } = await mount();
   const strip = slot.getByRole("region", { name: "Needs you" });
-  expect(within(strip).getByRole("button", { name: /^Docs sidebar audit/ })).toBeTruthy();
+  // The bot stands in for its question, and opens it.
+  fireEvent.click(within(strip).getByRole("button", { name: "Orion. 1 question" }));
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toThread", threadId: "o-docs" });
   expect(strip.compareDocumentPosition(slot.getByRole("button", { name: "Create…" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await chooseView(slot, "Needs you", "menuitemcheckbox");
   await waitFor(() => expect(slot.queryByRole("region", { name: "Needs you" })).toBeNull());
@@ -159,8 +164,22 @@ it("keeps today's bot order under Manual even when another bot has newer activit
 
 it("walks the rows with the arrow keys", async () => {
   const { slot } = await mount();
-  const first = slot.getByRole("button", { name: /^Orion/ });
+  const first = slot.getAllByRole("button", { name: /^Orion/ }).find((button) => !button.closest(".ob-needs"))!;
   first.focus();
   fireEvent.keyDown(first, { key: "ArrowDown" });
   expect(document.activeElement).toBe(slot.getByRole("button", { name: /^Lyra/ }));
+});
+
+it("puts a bot with a stuck task above one with a question, reads its counts out, and Mark seen clears them", async () => {
+  const { slot, markedSeen } = await mount({ raiseCounts: [{ botId: "lyra", done: 2, stuck: 1, doneAt: 10, stuckAt: 10 }] });
+  const strip = slot.getByRole("region", { name: "Needs you" });
+  expect(within(strip).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Lyra. 2 done, 1 stuck", "Orion. 1 question"]);
+  // The bot list row carries the same markers, for when the strip is off.
+  const row = slot.getAllByRole("button", { name: /^Lyra/ }).find((button) => !button.closest(".ob-needs"))!;
+  expect(row.getAttribute("aria-label")).toMatch(/2 done, 1 stuck$/);
+  expect(Array.from(row.querySelectorAll(".ob-count")).map((marker) => [marker.getAttribute("data-kind"), marker.textContent])).toEqual([["stuck", "1"], ["done", "2"]]);
+  fireEvent.contextMenu(within(strip).getByRole("button", { name: "Lyra. 2 done, 1 stuck" }));
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Mark seen" }));
+  await waitFor(() => expect(markedSeen).toEqual(["lyra"]));
+  await waitFor(() => expect(within(slot.getByRole("region", { name: "Needs you" })).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Orion. 1 question"]));
 });
