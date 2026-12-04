@@ -126,6 +126,13 @@ export default async function plugin(bb: BbPluginApi) {
     if (store.harnessLink(thread.id, "previous") || handoffSourceFromText(thread.titleFallback)) return false;
     return !thread.parentThreadId || (await readRole(thread.parentThreadId, seen))?.botId !== botId;
   }
+  /** Whether the bot holds the thread only as its project's default, inferred for a binding from before that was recorded. */
+  async function boundByProjectDefault(threadId: string, botId: string) {
+    const recorded = store.boundByProjectDefault(threadId);
+    if (recorded !== null) return recorded;
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    return thread !== null && await inferredProjectDefault(thread, botId, new Set());
+  }
   async function readRole(threadId: string, seen: Set<string>): Promise<BotRole | null> {
     if (seen.has(threadId) || seen.size > 16) return null;
     seen.add(threadId);
@@ -482,7 +489,8 @@ export default async function plugin(bb: BbPluginApi) {
         // its next segment. A handoff of any side thread remains a side thread, and a second
         // handoff from an already-switched segment cannot enter the unique-source chain.
         const segmentRows = await segments.forBot(source).catch(() => []);
-        if (segmentRows.some((segment) => segment.threadId === handoffFrom) && !store.harnessLinkBySource(handoffFrom)) {
+        const fromProjectDefault = await boundByProjectDefault(handoffFrom, source);
+        if (!fromProjectDefault && segmentRows.some((segment) => segment.threadId === handoffFrom) && !store.harnessLinkBySource(handoffFrom)) {
           const sourceThread = await bb.sdk.threads.get({ threadId: handoffFrom }).catch(() => null);
           try {
             const projectToJoin = await projectToJoinFor(thread, atCreation);
@@ -502,7 +510,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (!store.owner(thread.id)) {
           const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
           // A handoff of a thread bound only by project ownership is still nobody's agent (BOT-52).
-          if (adopted.changed && adopted.botId === source && store.boundByProjectDefault(handoffFrom) === true) store.markProjectDefault(thread.id);
+          if (adopted.changed && adopted.botId === source && fromProjectDefault) store.markProjectDefault(thread.id);
           if (adopted.joined) await state.mirror(store.require(adopted.botId));
           if (adopted.changed) publish();
           return adopted.botId;

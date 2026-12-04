@@ -1,4 +1,4 @@
-// BOT-58 review of BOT-52: two defects, kept as their reviewer wrote them.
+// BOT-58 review of BOT-52: the reviewer's tests for four defects, plus one BOT-60 variant marked below.
 import { afterEach, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
@@ -50,12 +50,23 @@ async function start(host: Host, bot: BotMetadata) {
 }
 
 
+async function emitCreated(host: Host, thread: Thread) {
+  host.threads.set(thread.id, thread);
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread });
+}
+
 function claim(host: Host, bot: BotMetadata) {
   return host.harness.behavior.callRpc("state_apply", {
     botId: bot.id, change: { target: "project", action: "own", projectId: "project" },
   });
 }
 
+
+function devin(host: Host, threadId: string) {
+  return host.harness.behavior.resolveProviderEnv("acp-devin", {
+    threadId, projectId: "project", hostId: "host-home",
+  });
+}
 
 const fullTools = [
   "bot_read_skill", "bot_read_state", "bot_update_state",
@@ -85,4 +96,71 @@ it("keeps a legacy project default empty when it was the bot's first linked thre
   host.store.setState("project_defaults_since", Number.MAX_SAFE_INTEGER);
   host.store.bind(thread.id, bot.id);
   expect((await host.turn(thread.id)).tools.map(({ name }) => name)).toEqual([]);
+});
+
+it("keeps a new handoff of a legacy project-default chat empty", async () => {
+  const host = await setup();
+  const bot = await createBot(host, "Harbor");
+  await start(host, bot);
+  await claim(host, bot);
+  const source = makeThreadResponse({
+    id: "old-project-chat", projectId: "project", createdAt: Date.now() + 10, status: "idle",
+  });
+  host.threads.set(source.id, source);
+  host.store.setState("project_defaults_since", Number.MAX_SAFE_INTEGER);
+  host.store.bind(source.id, bot.id);
+  expect((await host.turn(source.id)).tools).toEqual([]);
+  const cutover = Date.now() - 1_000;
+  host.bb.storage.database().prepare("UPDATE thread_bound_at SET bound_at = ? WHERE thread_id = ?").run(cutover - 1, source.id);
+  host.store.setState("project_defaults_since", cutover);
+  const handoff = makeThreadResponse({
+    id: "new-project-handoff", projectId: "project", status: "pending", createdAt: source.createdAt + 1,
+    titleFallback: `Continue from @thread:${source.id}`,
+  });
+  await emitCreated(host, handoff);
+  expect((await host.turn(handoff.id)).tools.map(({ name }) => name)).toEqual([]);
+});
+
+// Added in BOT-60: the same handoff when the legacy chat is the bot's first linked thread.
+it("keeps a new handoff of a legacy project-default chat empty when it was the bot's first linked thread", async () => {
+  const host = await setup();
+  const bot = await createBot(host, "Harbor");
+  await claim(host, bot);
+  const source = makeThreadResponse({
+    id: "old-project-chat", projectId: "project", createdAt: Date.now() + 10, status: "idle",
+  });
+  host.threads.set(source.id, source);
+  host.store.setState("project_defaults_since", Number.MAX_SAFE_INTEGER);
+  host.store.bind(source.id, bot.id);
+  expect((await host.turn(source.id)).tools).toEqual([]);
+  const cutover = Date.now() - 1_000;
+  host.bb.storage.database().prepare("UPDATE thread_bound_at SET bound_at = ? WHERE thread_id = ?").run(cutover - 1, source.id);
+  host.store.setState("project_defaults_since", cutover);
+  const handoff = makeThreadResponse({
+    id: "new-project-handoff", projectId: "project", status: "pending", createdAt: source.createdAt + 1,
+    titleFallback: `Continue from @thread:${source.id}`,
+  });
+  await emitCreated(host, handoff);
+  expect((await host.turn(handoff.id)).tools.map(({ name }) => name)).toEqual([]);
+});
+
+it("uses the assignee's Devin skills folder when moving a helper between bots", async () => {
+  const host = await setup();
+  const from = await createBot(host, "Harbor");
+  const to = await createBot(host, "Jetty");
+  const main = await start(host, from);
+  await start(host, to);
+  const helper = makeThreadResponse({
+    id: "devin-helper", projectId: "project", status: "idle", providerId: "acp-devin",
+    parentThreadId: main, createdAt: Date.now() + 10,
+  });
+  await emitCreated(host, helper);
+  expect(await devin(host, helper.id)).toEqual([
+    expect.objectContaining({ name: "HOME", value: `/skills/${from.id}/home` }),
+  ]);
+  await host.harness.behavior.callRpc("conversation_set_bot", { threadId: helper.id, botId: to.id });
+  expect((await host.turn(helper.id)).tools.map(({ name }) => name)).toEqual(["bot_read_skill"]);
+  expect(await devin(host, helper.id)).toEqual([
+    expect.objectContaining({ name: "HOME", value: `/skills/${to.id}/home` }),
+  ]);
 });

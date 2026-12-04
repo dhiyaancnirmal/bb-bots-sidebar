@@ -164,14 +164,17 @@ export function createProviderSkillHomes({
     if (!botId) return [];
     const existing = store.skillHomePin(threadId);
     if (existing) {
-      if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId || existing.botId !== botId) return [];
-      const bot = store.get(existing.botId);
-      if (!bot) return [];
+      if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId) return [];
+      const bot = store.get(botId);
+      // Like its new threads, a bot with no selected skills runs a thread moved to it in the normal home.
+      if (!bot || (existing.botId !== botId && !bot.skillIds?.length)) return [];
       const thread = ctx.projectId ? null : await bb.sdk.threads.get({ threadId });
       const projectId = ctx.projectId ?? thread?.projectId;
       if (!projectId) return [];
-      await prepare(ctx.hostId, existing.botId, await selectedSkillNames(bb, bot, projectId));
-      return [entry(spec, existing.homePath, existing.botId)];
+      const prepared = await prepare(ctx.hostId, botId, await selectedSkillNames(bb, bot, projectId));
+      // A thread moved to another bot takes that bot's skills, so it moves to its home.
+      if (existing.botId !== botId) store.moveSkillHome(threadId, botId, prepared.home);
+      return [entry(spec, existing.botId === botId ? existing.homePath : prepared.home, botId)];
     }
 
     const bot = store.get(botId);
