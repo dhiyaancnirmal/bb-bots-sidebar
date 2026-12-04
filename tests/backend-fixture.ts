@@ -130,6 +130,16 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
     stateDirectory(botId: string) { return join(dirname(store.databasePath), "state", botId); },
     seedLegacy(value: unknown) { const parsed = value as { id: string }; host.bb.storage.database().prepare("INSERT OR REPLACE INTO bots(id,data) VALUES (?,?)").run(parsed.id, JSON.stringify(value)); },
     setFailSpawn(value: boolean) { failSpawn = value; },
+    /** One user turn as BB runs it: the dispatch hook, then the agent configuration. */
+    async turn(threadId: string, projectOverride?: { id: string; name?: string; kind?: "personal" | "standard" }) {
+      const thread = threads.get(threadId);
+      if (!thread) throw new Error(`Add thread ${threadId} before its turn`);
+      await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread, project: { id: thread.projectId }, input: { blocks: [{ type: "text", text: "Go", mentions: [] }], text: "Go" } }));
+      return await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({
+        thread: { id: thread.id, parentThreadId: thread.parentThreadId, sourceThreadId: thread.sourceThreadId },
+        project: projectOverride ?? { id: thread.projectId, kind: thread.projectId === PERSONAL_ID ? "personal" : "standard" },
+      }));
+    },
     async reload() { host = await host.harness.lifecycle.reload(plugin); store = createBotStore(host.bb); },
     async create(name = "Atlas", linkedProjectIds = ["project"]) {
       return await host.harness.behavior.callRpc("bot_create", { name, role: "Research", hostId: "host-home", avatar, sectionId: null, linkedProjectIds, soul: `You are ${name}.` }) as BotMetadata;

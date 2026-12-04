@@ -163,21 +163,19 @@ it("does not treat a Claude pin on a fork's source as an isolated Devin home", a
   expect(host.store.skillHomePin(fork.id)).toMatchObject({ homePath: "" });
 });
 
-it("a bot's subagents start in the default home; its forks keep the isolated one", async () => {
+it("a bot's subagents and forks are its agents: they share its skill home", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
   const [parentEnv] = await resolve("acp-devin", parentId);
-  const child = makeThreadResponse({ id: "skill-child", projectId: "project", parentThreadId: parentId, createdAt: Date.now() });
-  const grandchild = makeThreadResponse({ id: "skill-grandchild", projectId: "project", parentThreadId: child.id, createdAt: Date.now() });
-  const fork = makeThreadResponse({ id: "skill-fork", projectId: "project", parentThreadId: parentId, sourceThreadId: parentId, createdAt: Date.now() });
-  for (const thread of [child, grandchild, fork]) host.threads.set(thread.id, thread);
-
-  expect(await resolve("acp-devin", grandchild.id)).toEqual([]);
-  expect(await resolve("acp-devin", child.id)).toEqual([]);
-  expect(host.store.skillHomePin(child.id)).toBeNull();
-  expect(host.store.skillHomePin(grandchild.id)).toBeNull();
-  expect(await resolve("acp-devin", fork.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
+  expect(parentEnv).toMatchObject({ name: "HOME" });
+  const agents = [
+    makeThreadResponse({ id: "skill-child", projectId: "project", parentThreadId: parentId, createdAt: Date.now() }),
+    makeThreadResponse({ id: "skill-grandchild", projectId: "project", parentThreadId: "skill-child", createdAt: Date.now() }),
+    makeThreadResponse({ id: "skill-fork", projectId: "project", parentThreadId: parentId, sourceThreadId: parentId, createdAt: Date.now() }),
+  ];
+  for (const thread of agents) host.threads.set(thread.id, thread);
+  for (const thread of agents) expect(await resolve("acp-devin", thread.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
 });
 
 it("keeps forks of a pinned isolated thread isolated even when their timestamps predate the migration", async () => {

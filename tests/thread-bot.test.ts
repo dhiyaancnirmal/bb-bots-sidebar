@@ -79,13 +79,15 @@ describe("choosing a thread's bot", () => {
     const host = await setup(); const atlas = await host.create("Atlas", ["project"]);
     addThread(host, "chat", "project"); addThread(host, "child", "project", "chat"); addThread(host, "loose", "project");
     host.store.bind("chat", atlas.id);
-    const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: "chat" }, project: (await host.bb.sdk.projects.list()).find((entry) => entry.id === "project")! }));
+    const config = await host.turn("chat", (await host.bb.sdk.projects.list()).find((entry) => entry.id === "project")!);
     const prompt = await call(host, "thread_bot_prompt", { threadId: "chat" }) as ThreadBotPrompt;
     expect(prompt).toMatchObject({ botId: atlas.id, tools: config.tools.map((tool: { name: string }) => tool.name), skills: config.skills });
     expect(prompt.sections).toEqual([{ id: "bot", title: "Bot context", text: config.instructions }, { id: "tools", title: "Tool guidance", text: BOT_GUIDANCE }]);
     expect(prompt.sections[0]!.text).toContain("# Bot: Atlas");
     expect(await call(host, "thread_bot_prompt", { threadId: "loose" })).toEqual({ botId: null, tools: [], skills: [], sections: [] });
-    // The bot conversation's subagent previews nothing, matching its empty configuration.
-    expect(await call(host, "thread_bot_prompt", { threadId: "child" })).toEqual({ botId: null, tools: [], skills: [], sections: [] });
+    // The bot conversation's subagent keeps only the bot's skills, matching its configuration (BOT-52).
+    const child = await host.turn("child");
+    expect(await call(host, "thread_bot_prompt", { threadId: "child" })).toEqual({ botId: atlas.id, tools: child.tools.map((tool: { name: string }) => tool.name), skills: child.skills, sections: [] });
+    expect(child.instructions ?? "").toBe("");
   });
 });

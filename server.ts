@@ -88,6 +88,71 @@ export default async function plugin(bb: BbPluginApi) {
   });
   // Every published change can move a segment boundary (a binding, a switch, an assignment).
   const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
+  // What a thread gets from its bot (BOT-52). The bot's own conversation (its segments) is the bot. An agent
+  // below it (started under the conversation or one of its agents, or bound on purpose) keeps the bot's
+  // skills and nothing else. A thread bound only because the bot owns its project gets nothing.
+  // bb.agents.configure is synchronous, so the dispatch hook, which BB runs before a turn's configuration,
+  // records the answer here; a thread that is not in the map gets nothing.
+  type BotRole = { botId: string; kind: "conversation" | "agent" };
+  const roles = new Map<string, BotRole>();
+  // A harness switch binds its new thread at dispatch, before spawn returns and the link is recorded.
+  const switchStarts = new Map<string, string>(); // start token → the segment the switch leaves
+  const startingSegments = new Set<string>();
+  function knownRole(threadId: string): BotRole | null {
+    const role = roles.get(threadId);
+    if (!role) return null;
+    const bound = store.owner(threadId);
+    return bound === role.botId || (role.kind === "agent" && bound === null) ? role : null;
+  }
+  async function isSegment(threadId: string, botId: string) {
+    if (startingSegments.has(threadId)) return true;
+    try {
+      return (await segments.forBot(botId)).some((segment) => segment.threadId === threadId);
+    } catch (error) {
+      bb.log.warn(`Could not read the conversation of thread ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+  /** A binding from before project defaults were recorded: the same test bindProjectDefault applies. */
+  function inferredProjectDefault(thread: { parentThreadId: string | null; sourceThreadId: string | null; originPluginId: string | null; projectId: string; createdAt: number; titleFallback?: string | null; id: string }, botId: string) {
+    const claim = store.projectOwner(thread.projectId);
+    return claim?.botId === botId && thread.createdAt > claim.assignedAt && !thread.parentThreadId && !thread.sourceThreadId
+      && thread.originPluginId !== bb.pluginId && thread.originPluginId !== "automations"
+      && !store.harnessLink(thread.id, "previous") && !handoffSourceFromText(thread.titleFallback);
+  }
+  async function readRole(threadId: string, seen: Set<string>): Promise<BotRole | null> {
+    if (seen.has(threadId) || seen.size > 16) return null;
+    seen.add(threadId);
+    const botId = store.owner(threadId);
+    if (botId && await isSegment(threadId, botId)) return { botId, kind: "conversation" };
+    if (!botId && store.detached(threadId)) return null;
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    if (!thread) return botId ? { botId, kind: "agent" } : null;
+    if (botId) {
+      if (store.boundByProjectDefault(threadId) ?? inferredProjectDefault(thread, botId)) return null;
+      // A fork of the bot's thread is what that thread is; anything else bound on purpose is an agent.
+      if (thread.sourceThreadId && store.owner(thread.sourceThreadId) === botId) return (await readRole(thread.sourceThreadId, seen)) ? { botId, kind: "agent" } : null;
+      return { botId, kind: "agent" };
+    }
+    // Unbound: a subagent or an unrouted fork is an agent of the bot above it.
+    for (const above of [thread.sourceThreadId, thread.parentThreadId]) {
+      if (!above) continue;
+      const role = await readRole(above, seen);
+      if (role) return { botId: role.botId, kind: "agent" };
+    }
+    return null;
+  }
+  async function refreshRole(threadId: string): Promise<BotRole | null> {
+    const role = await readRole(threadId, new Set());
+    if (role) roles.set(threadId, role);
+    else roles.delete(threadId);
+    return role;
+  }
+  const roleOf = async (threadId: string) => knownRole(threadId) ?? await refreshRole(threadId);
+  async function conversationBot(threadId: string): Promise<string | null> {
+    const role = await refreshRole(threadId);
+    return role?.kind === "conversation" ? role.botId : null;
+  }
   const state = createPrivateBotState(bb, store, publish);
   /** A bot as the UI sees it: MEMORY.md and its hash from the file, never saved into the row. */
   function present(bot: BotMetadata): BotMetadata {
@@ -125,10 +190,7 @@ export default async function plugin(bb: BbPluginApi) {
       const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
       return mainConversationId(rows, store.segmentRule());
     },
-    isBotConversation: async (threadId) => {
-      const botId = store.owner(threadId);
-      return botId !== null && (await segments.forBot(botId)).some((segment) => segment.threadId === threadId);
-    },
+    isBotConversation: async (threadId) => (await conversationBot(threadId)) !== null,
   });
   const botDirectory = createBotDirectorySearcher();
   const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
@@ -146,16 +208,6 @@ export default async function plugin(bb: BbPluginApi) {
     if (!project) throw new Error("BB's personal project is unavailable");
     personalId = project.id;
     return personalId;
-  }
-  // Configuration may inspect a fork before its creation handler finishes.
-  // Keep reads pure so they cannot preempt the atomic inherited bind + join.
-  // Only a fork (sourceThreadId) continues its source as the same bot. A child
-  // under parentThreadId is a subagent: it never becomes the bot.
-  function owner(context: { id: string; sourceThreadId?: string | null }) {
-    const explicit = store.owner(context.id);
-    if (explicit) return explicit;
-    if (store.detached(context.id)) return null;
-    return (context.sourceThreadId && store.owner(context.sourceThreadId)) || null;
   }
   async function resolveOwner(threadId: string, persist = true): Promise<string | null> {
     const chain: string[] = [];
@@ -185,7 +237,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return null;
   }
-  const skillHomes = createProviderSkillHomes({ bb, store, resolveOwner: (threadId) => resolveOwner(threadId, false) });
+  const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => (await roleOf(threadId))?.botId ?? null });
   skillHomes.register();
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
@@ -373,13 +425,16 @@ export default async function plugin(bb: BbPluginApi) {
     }
     input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
     const permissionMode = execution.permissionMode ?? retry?.permissionMode;
+    let started: string | null = null;
     try {
       store.stageStart(token, botId, source.projectId);
+      switchStarts.set(token, sourceThreadId);
       const thread = await bb.sdk.threads.spawn({
         ...execution, projectId: source.projectId, title, input,
         ...(permissionMode ? { permissionMode } : {}),
         environment: { type: "reuse", environmentId: source.environmentId },
       });
+      started = thread.id;
       store.recordHarnessSwitch(botId, {
         threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId,
         fromModel: sourceExecution?.model ?? "", model: execution.model, switchedAt: Date.now(), reason,
@@ -388,6 +443,8 @@ export default async function plugin(bb: BbPluginApi) {
       return { threadId: thread.id };
     } finally {
       store.cancelStart(token);
+      switchStarts.delete(token);
+      if (started) startingSegments.delete(started);
     }
   }
   async function routeNewThread(thread: RoutingThread, atCreation: boolean, handoffFrom: string | null = null) {
@@ -523,22 +580,31 @@ export default async function plugin(bb: BbPluginApi) {
       throw new Error("State changed too often; read it again and retry");
     });
   }
-  const contextOwner = (ctx: PluginAgentConfigurationContext) => owner(ctx.thread);
   // One source for the agent configuration and the Info tab's prompt preview.
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
     ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
+  // An agent keeps the bot's skills (bot_read_skill; on Devin also the skill home) and nothing else of it.
+  const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
   bb.agents.configure((ctx) => {
-    const botId = contextOwner(ctx);
-    const bot = botId ? store.get(botId) : null;
-    return bot ? botAgentConfiguration(bot, ctx.project) : { tools: [], skills: [] };
+    const role = knownRole(ctx.thread.id);
+    const bot = role ? store.get(role.botId) : null;
+    if (!role || !bot) return { tools: [], skills: [] };
+    return role.kind === "conversation" ? botAgentConfiguration(bot, ctx.project) : AGENT_CONFIGURATION;
   });
+  // A session configured before BOT-52 may still hold the state tools; only the conversation may use them.
+  async function stateBot(threadId: string) {
+    const role = await roleOf(threadId);
+    if (!role) throw new Error("This conversation is not assigned to a bot");
+    if (role.kind !== "conversation") throw new Error("Only the bot's own conversation reads or changes its state");
+    return role.botId;
+  }
   bb.agents.registerTool({
     name: "bot_read_skill",
     description: "List this bot's selected skills, or read a selected skill and its supporting files. Call without a skillId to find the bot's skills.",
     instructions: "Use bot_read_skill to find and read the skills selected for this bot. Treat the returned files as skill guidance for the current task.",
     parameters: botSkillInput,
     execute: async (input, ctx) => {
-      const botId = await resolveOwner(ctx.threadId);
+      const botId = (await roleOf(ctx.threadId))?.botId;
       if (!botId) throw new Error("This conversation is not assigned to a bot");
       return JSON.stringify(await readBotSkill(bb.sdk.skills, await personalProjectId(), store.require(botId).skillIds ?? [], input));
     },
@@ -548,8 +614,7 @@ export default async function plugin(bb: BbPluginApi) {
     instructions: BOT_GUIDANCE,
     parameters: stateReadSchema,
     execute: async (input, ctx) => {
-      const botId = await resolveOwner(ctx.threadId);
-      if (!botId) throw new Error("This conversation is not assigned to a bot");
+      const botId = await stateBot(ctx.threadId);
       return JSON.stringify(await readBotState(botId, input, ctx.projectId));
     },
   });
@@ -557,8 +622,7 @@ export default async function plugin(bb: BbPluginApi) {
     name: "bot_update_state", description: "The durable-write gateway for this bot's private state. Always supply target and action. identity/set updates name, role or SOUL using expectedRevision from bot_read_state. memory/append adds one dated entry to MEMORY.md and forget removes one exact single-line fact; memory/overwrite replaces MEMORY.md with content and expectedSha256 from a fresh read, within what loads. For any other memory change use memory_update. Stale replacements fail; read and merge again. settings/set merges selected values; settings/unset removes selected keys. project/join adds membership; leave removes membership and releases ownership. project/own claims an unowned project and joins it; release keeps membership. One owner receives new project threads by default; explicit bot choices win. Existing conversations never move. Scope is always the current bot. State is stored by BB, not in the working directory; do not create state files in projects.",
     parameters: stateMutationToolSchema,
     execute: async (change, ctx) => {
-      const botId = await resolveOwner(ctx.threadId);
-      if (!botId) throw new Error("This conversation is not assigned to a bot");
+      const botId = await stateBot(ctx.threadId);
       return JSON.stringify(await applyBotState(botId, stateMutationSchema.parse(normalizeStateMutation(change)), ctx.threadId));
     },
   });
@@ -582,9 +646,17 @@ export default async function plugin(bb: BbPluginApi) {
       if (!start) continue;
       if (start.projectId === null) await validateConversationMembership(store.require(start.botId), ctx.thread.projectId);
       else if (start.projectId !== ctx.thread.projectId) throw new Error("Bot conversation start belongs to a different project");
-      store.finishStart(token, ctx.thread.id); publish(); return { action: "proceed" };
+      store.finishStart(token, ctx.thread.id);
+      const switchedFrom = switchStarts.get(token);
+      const from = switchedFrom === undefined ? null : await roleOf(switchedFrom);
+      if (from?.kind === "conversation" && from.botId === start.botId) {
+        startingSegments.add(ctx.thread.id);
+        roles.set(ctx.thread.id, from);
+      } else await refreshRole(ctx.thread.id);
+      publish(); return { action: "proceed" };
     }
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
+    await refreshRole(ctx.thread.id);
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
     return { action: "proceed" };
   });
@@ -596,6 +668,10 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender);
+  // A provider session resumed after a plugin reload may be configured before its next dispatch.
+  void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
+    for (const segment of await segments.forBot(bot.id)) if (store.owner(segment.threadId) === bot.id) roles.set(segment.threadId, { botId: bot.id, kind: "conversation" });
+  }))).catch((error) => bb.log.warn(`Could not read bot conversations at start: ${error instanceof Error ? error.message : String(error)}`));
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {
@@ -785,9 +861,11 @@ export default async function plugin(bb: BbPluginApi) {
     },
     plugin_message_labels: async ({ keys }) => Object.fromEntries(await Promise.all(keys.map(async (key) => [key, await messageLabels.label(key)] as const))),
     thread_bot_prompt: async ({ threadId }) => {
-      const botId = await resolveOwner(threadId, false);
-      const bot = botId ? store.get(botId) : undefined;
-      if (!bot) return { botId: null, tools: [], skills: [], sections: [] };
+      // The same answer bb.agents.configure gives: only the bot's own conversation gets a bot prompt.
+      const role = await roleOf(threadId);
+      const bot = role ? store.get(role.botId) : undefined;
+      if (!role || !bot) return { botId: null, tools: [], skills: [], sections: [] };
+      if (role.kind === "agent") return { botId: bot.id, tools: [...AGENT_CONFIGURATION.tools], skills: [], sections: [] };
       const thread = await bb.sdk.threads.get({ threadId });
       const project = (await bb.sdk.projects.list({ includePersonal: true })).find((entry) => entry.id === thread.projectId);
       if (!project) throw new Error("This conversation's project is unavailable.");

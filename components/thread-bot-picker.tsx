@@ -218,7 +218,8 @@ export function ThreadBotPromptSection({ threadId }: ExperimentalThreadInfoProps
     <InfoSection label="Bot prompt">
       <div className="flex flex-col">
         {value.sections.map((section) => <PromptBlock key={section.id} title={section.title} text={section.text} />)}
-        <p className="mt-1 text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")} · Skill: {value.skills.join(", ")}</p>
+        {value.sections.length ? null : <p className="text-xs text-muted-foreground">An agent of this bot: it can read the bot's skills, and gets none of its instructions or memory.</p>}
+        <p className="mt-1 text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")}{value.skills.length ? ` · Skill: ${value.skills.join(", ")}` : ""}</p>
       </div>
     </InfoSection>
   );
