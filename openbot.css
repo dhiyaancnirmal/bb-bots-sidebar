@@ -503,10 +503,10 @@
 .ob-flat-lead .bot-avatar { width: 22px; height: 22px; }
 .ob-flat-state { margin-inline-start: -2px; }
 .ob-flat-completed { margin-top: 4px; }
-/* BOT-48: a bot's counts. Red stuck, orange questions, green done, from BB's theme tokens. */
+/* BOT-48: a bot's counts. Red stuck, orange questions, green done; green stays the plugin green in every theme. */
 .ob-counts { display: inline-flex; flex: none; align-items: center; gap: 4px; align-self: center; }
 .ob-count {
-  --ob-count-tone: var(--success, var(--ob-success));
+  --ob-count-tone: var(--ob-success);
   display: inline-flex; height: 16px; min-width: 16px; align-items: center; gap: 3px; border-radius: var(--ob-radius-pill); padding: 0 5px 0 4px;
   background: color-mix(in srgb, var(--ob-count-tone) 16%, transparent); color: var(--ob-text-secondary);
   font-size: var(--ob-text-sm); font-weight: 500; line-height: 16px; font-variant-numeric: tabular-nums;
