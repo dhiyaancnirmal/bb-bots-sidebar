@@ -92,7 +92,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
       const summary = input.summary?.trim(); const proof = input.proof?.trim();
       if (!summary || !proof) throw new Error("done needs a one-line summary and proof (a PR link, recording or screenshot path).");
       if (input.leftOut === undefined || input.leftOut === null) throw new Error("done needs leftOut: the in-scope work that was not done. Pass an empty string only when nothing in scope is left.");
-      const refusal = doneRefusal({ leftOut: input.leftOut, pullRequests: input.leftOut.trim() ? [] : await deps.taskPullRequests(taskKey), existing: forTask(taskKey), botName });
+      const refusal = doneRefusal({ leftOut: input.leftOut, pullRequests: input.leftOut.trim() ? [] : await deps.taskPullRequests(taskKey).catch((): TaskPullRequest[] => [{ number: null, state: "unknown" }]), existing: forTask(taskKey), botName });
       if (refusal) throw new Error(refusal);
       // One green per task: the check and the write share a transaction.
       const created = db.transaction(() => {
