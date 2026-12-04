@@ -635,11 +635,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   registerMemoryTools(bb, {
     memory: state.memory,
-    resolveBot: async (threadId) => {
-      const botId = await resolveOwner(threadId);
-      if (!botId) throw new Error("This conversation is not assigned to a bot");
-      return botId;
-    },
+    resolveBot: stateBot,
     prepare: (botId) => serial(botId, () => state.prepare(botId)),
     serial,
     publish,

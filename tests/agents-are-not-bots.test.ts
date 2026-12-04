@@ -2,6 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
 import { avatar, backend, PERSONAL_ID, project, request } from "./backend-fixture";
+import { MEMORY_TOOL_NAMES } from "../lib/memory/tools";
 
 // BOT-52: only a bot's own conversation is the bot. An agent below it (started under the conversation or
 // one of its agents, or bound to the bot on purpose) keeps the bot's skills and nothing else. A thread
@@ -40,7 +41,7 @@ const devin = (host: Awaited<ReturnType<typeof backend>>, threadId: string) => h
 
 it("case 1: the bot's own conversation gets the bot: instructions, state tools, skill home and Info tab preview", async () => {
   const { host, bot, conversation } = await chief();
-  expect(host.initialConfigurations.find((entry) => entry.threadId === conversation)).toMatchObject({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state"] });
+  expect(host.initialConfigurations.find((entry) => entry.threadId === conversation)).toMatchObject({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES] });
   const config = await host.turn(conversation);
   expect(config.instructions).toContain("CHIEF-SOUL-MARK");
   expect(config.skills).toEqual(["bots-sidebar"]);
@@ -69,6 +70,7 @@ it("case 2: an agent below the bot keeps its skills (bot_read_skill, the Devin s
     expect(JSON.parse(String(await host.harness.behavior.callAgentTool("bot_read_skill", {}, { threadId: thread.id, projectId: "project" })))).toBeTruthy();
     // A session configured before BOT-52 may still hold the state tools; they refuse an agent.
     await expect(host.harness.behavior.callAgentTool("bot_read_state", { target: "memory" }, { threadId: thread.id, projectId: "project" })).rejects.toThrow(/own conversation/);
+    await expect(host.harness.behavior.callAgentTool("memory_read", {}, { threadId: thread.id, projectId: "project" })).rejects.toThrow(/own conversation/);
   }
 });
 
