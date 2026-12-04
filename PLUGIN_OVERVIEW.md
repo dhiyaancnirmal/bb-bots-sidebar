@@ -4,8 +4,8 @@ Give recurring work a named specialist without tying its identity to one reposit
 
 - Named bots with avatars, their own instructions, and up to 3,000 characters of durable memory.
 - Per-bot defaults for new conversations: harness, model, reasoning, permissions, starter prompt, checkout or worktree.
-- A sidebar that groups conversations by bot and folds older chats into trees; running workflows appear as children.
-- Drag-to-bot assignment, plus complete and archive controls. Idle chats complete after 3 days; a bot's first is kept.
+- A sidebar that lists bots and chats together, with one conversation per bot and View options to group by agent, project, machine or status.
+- Assign a chat to a bot, plus complete and archive controls. Idle chats complete after 3 days; a bot's conversation is kept.
 - Change a thread's bot from its header or Info tab, which also shows the bot's system-prompt additions. Handoffs stay with their bot.
 - Project membership and one optional owner per project to route new conversations.
 - `@` bot references and attributed coordination through `bb bots message`.

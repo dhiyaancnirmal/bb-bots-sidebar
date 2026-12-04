@@ -1,6 +1,6 @@
 # Bots Sidebar
 
-Requires BB 0.46.1 or newer (Plugin SDK 0.6.49). Conversation menus and archive
+Requires BB 0.47.1 or newer (Plugin SDK 0.6.79). Conversation menus and archive
 buttons use BB's native thread actions, including confirmation, Undo, and actions
 from other plugins. Rows follow native titles, links, draft indicators, plugin
 statuses, and keyboard shortcuts. Provider session options from the native new
@@ -46,7 +46,6 @@ Demo data only: [Sidebar](docs/screenshots/sidebar.png) ·
 [Activity badge](docs/screenshots/bot-activity.png) ·
 [Bot new-conversation action](docs/screenshots/bot-new-chat-hover.png) ·
 [Hover archive](docs/screenshots/conversation-hover.png) ·
-[Drag to assign](docs/screenshots/conversation-drop.png) ·
 [Create bot](docs/screenshots/bot-create.png) ·
 [Edit bot](docs/screenshots/bot-editor.png) ·
 [Project roles](docs/screenshots/bot-projects.png) ·
@@ -68,7 +67,7 @@ and are not execution workspaces. Agents do not need their physical locations.
 | `MEMORY.md` | Durable facts and preferences; at most 3,000 characters |
 | `settings.json` | Structured bot preferences; a JSON object up to 16,384 characters |
 
-**Edit bot** has three tabs: **Bot**, **Context**, and **Projects**. Context has
+**Edit bot** has four tabs: **Bot**, **Skills**, **Context**, and **Projects**. Context has
 one document picker for SOUL.md, MEMORY.md, and settings.json. Click the avatar
 for appearance controls, or the small dice beside it to randomize its appearance.
 Its explicit Save commits changes
@@ -161,102 +160,45 @@ in bot state.
 
 ## Sidebar interactions
 
-- Click a bot to open the **first conversation in its list**, without expanding
-  or collapsing it. The end chevron independently toggles the full list and
-  counts top-level conversations. There is no special main conversation.
-  Double-click the bot name/avatar to fold or unfold the list as well.
-  The subtitle keeps the bot's role, followed by its owned project names—not
-  the first conversation's title. Long labels truncate with full hover text.
-- Drag above or below a sibling to reorder conversations; **Move to top** in
-  the context menu is the keyboard/touch alternative. Shift-drop nests a thread.
-  Order is stored privately and shared across clients. Unordered conversations
-  appear newest-created first after manually placed ones; activity never reshuffles
-  them. Archiving the first conversation makes the next one the click target.
-- Hover a bot row to reveal **+** (also available on keyboard focus and touch).
-  It opens the native composer without opening a conversation or expanding the bot.
-  **+** and **New conversation…** default to an owned project on the bot's configured
-  machine. With multiple owned projects, prefer the first conversation's project if owned, then
-  the first owned project in link order. Mere membership does not change the
-  personal-workspace default. The project and machine remain editable.
-- Drag an unassigned conversation from **Chats** onto a bot, or use **Assign to
-  bot…** from its menu. Any bot can be chosen; it joins the conversation's work
-  project as a member if needed. Projectless chats need no project link. History,
-  project, environment and existing child assignments stay unchanged. A drop does
-  not navigate away; use the confirmation's **View** action to open it.
-  Dropping on a bot's face makes the conversation first; the rest of the row
-  appends it. Both unfold the list immediately after assignment and scroll the
-  added conversation into view. Hold Shift anywhere on the row to
-  put it first instead (also unfolding the list). Drop an
-  existing top-level conversation on its own bot row to move it to the top.
-- Hover a bot conversation row to reveal its **complete** checkbox at the right
-  edge; it takes no space otherwise, so titles use the full width. Hover the
-  checkbox to reveal **archive** just below it. On touch, both are in the
-  long-press menu. Archive uses BB's normal
-  archive action, including children. Chats rows show archive on hover.
-- Completing a conversation (and its children) removes it from the bot's list,
-  with Undo in the toast. **N completed** below the list shows them again. New
-  activity, a question, or queued input reopens it automatically.
-- In Settings → Plugins → Bots Sidebar: **Auto-complete** idle bot conversations
-  (on, 3 days) and **Auto-archive** completed ones (off, 7 days; 0 archives
-  immediately). Neither touches a bot's first conversation, pinned conversations,
-  or anything working. A parent waits until its whole subtree is idle.
-- Each conversation's leading chevron reveals only its own children, collapsed by
-  default (the tooltip gives the count).
-- Every thread's header and Info tab show which bot it belongs to. Pick another bot to
-  move it (with its child conversations), or **No bot** to take it out of the bot. This
-  works whichever sidebar you use. Below it, **Bot prompt** shows exactly what the bot
-  adds to the system prompt, folded until you open it.
-- A handoff of a bot conversation (BB's **Continue in new thread** or `bb handoff`)
-  stays with that bot and takes the continued conversation's place, so handing off
-  the main conversation makes the new thread the main one.
-- A running BB workflow shows as a virtual child of the conversation that started
-  it, e.g. **category-investigation · 3 running**. Click it to list its live agent
-  threads and open one. A new run unfolds its conversation once. Opening one of a bot's conversations, or the bot starting
-  work, unfolds the bot and reveals the viewed ancestor path. Fold it again and it
-  stays folded until the next of those events.
-  Chats retains its separate overflow.
-- The avatar's bottom-right spinner shows its **first conversation** working. Small pulsing dots
-  to the left show other working conversations—even when collapsed. Three slots
-  keep it compact; a **+** indicates overflow and the tooltip gives the exact count.
-  Other work never makes an idle first conversation look busy. Waiting/errors remain distinct.
-- Working conversation rows spin; completed ones are green dots while unviewed,
-  then smaller gray dots. Reduced motion disables all activity animations.
-- **Main** is the invisible default section. Explicit custom sections retain their
-  headings. Drag bots to reorder/move; the Section picker includes **Create New…**.
-- Create/Edit stays compact: small avatar with a dice button, name/role, Bot /
-  Context / Projects tabs, one file editor, and an always-visible footer.
-  New bots get a random appearance once per draft; existing bots stay unchanged.
-  Appearance offers **8 shapes, 16 expressions, 3 idle motions, and 14 coloured
-  presets**, with no black/white/neutral presets. **Randomize appearance** rerolls
-  explicitly. Existing/custom hex colours remain supported.
-- Sidebar faces occasionally show a brief idle expression (3–5 seconds, spaced
-  5–12 minutes apart). After 30 minutes without activity they look bored; after
-  two hours, sleepy. Work, pending input, and unread errors restore the chosen face.
-  These are display-only changes: saved appearance and editor previews stay intact.
-  Random bursts pause in hidden windows and are disabled by Still/reduced motion.
-  Machine is an execution default, never the state storage location.
-- All **New conversation** actions open the same native composer popup immediately,
-  without a separate project-selection step. **+** / **New conversation…** use
-  ownership-aware defaults; **in project** selects a checkout; **in worktree**
-  selects a fresh worktree. For explicit project/worktree actions, the current
-  work context or a linked project is preselected, and you can change
-  the project, machine, and harness inside the popup before sending.
-- **New conversation in worktree…** selects a fresh managed worktree on the
-  originating conversation's machine (or the bot's first-conversation/default machine), never
-  reuses the existing worktree. The picker remains editable; if that machine lacks
-  a project source, BB may fall back to an available source.
-- Save is explicit; Enter never submits text fields. Drafts survive tab changes.
-  No sidebar overlay toolbars or activity dates; the hidden toggle stays at bottom.
-- Chats contains unassigned conversations and is collapsible/resizable. Several
-  bots may share a project without sharing identity or conversation ownership.
-- The **Toggle Bots sidebar** footer button (robot icon) switches the sidebar
-  between this list and Cursor Sidebar by setting the server-synced
-  `sidebar.threadListProvider` preference. `__automatic__` counts as Bots.
+- Bots and ordinary chats share one list. The **View** menu in the sidebar header
+  groups it by Agent (bots, then chats), Project, Machine, Status (Needs you,
+  Working, Idle) or None, sorts it by Recent activity or Manual, and shows or hides
+  a **Needs you** strip, completed conversations and hidden groups. The choice is
+  kept per client. With Recent activity, a thread that finishes or needs input
+  moves to the top of its group; the order holds while the pointer is over the list.
+- The **Bots** header's **+** creates a bot and the **Chats** header's **+** starts a chat.
+- Each bot has one conversation. Clicking the bot opens its newest segment. The
+  subtitle says what the bot is doing, else its last message; rows show no role chip.
+- The chevron lists the threads that joined the bot later (a new thread in a project
+  it owns, a handoff of a side thread) and its background threads. A thread the bot
+  spawns is a background thread, shown on the row as "1 running in background", until
+  **Show in sidebar** lists it under the conversation.
+- Right-click a bot for **Edit bot**, its projects or **Delete bot**. Conversation
+  menus use BB's native actions; **Assign to bot…** moves a chat to a bot and joins
+  its work project as a member.
+- **Complete** hides a conversation and its children; View → Show → Completed lists
+  them again with **Reopen**. New activity, a question or queued input reopens one.
+  In Settings → Plugins → Bots Sidebar, **Auto-complete** (on, 72 hours) and
+  **Auto-archive** (off) never touch a bot's conversation, pinned threads or anything working.
+- Every thread's header and Info tab show which bot it belongs to. Pick another bot
+  to move it (with its child conversations), or **No bot** to take it out of the bot.
+  Below it, **Bot prompt** shows what the bot adds to the system prompt.
+- A model or reasoning change in the same harness happens in place. Another harness
+  starts the next segment with an agent-only handoff; the earlier segment shows only
+  **Continued →** to the newest. A BB handoff of the conversation becomes its next segment.
+- Edit bot has **Bot**, **Skills**, **Context** and **Projects** tabs, one document
+  editor and an explicit Save; Enter never submits text fields. New bots get a random
+  chromatic appearance once per draft; neutral presets stay available by hand.
+- Sidebar faces occasionally show a brief idle expression, then look bored after 30
+  minutes and sleepy after two hours. Work, pending input and unread errors restore
+  the chosen face. These are display-only and pause under reduced motion.
+- The **Toggle Bots sidebar** footer button switches the sidebar between this list
+  and Cursor Sidebar through the server-synced `sidebar.threadListProvider` preference.
 
 ## Plugin identity
 
 The runtime ID is **`bots-sidebar`**, derived from package **`bb-plugin-bots-sidebar`**.
-Use `bb plugin reload bots-sidebar` for this plugin. The community plugin named
+The community plugin named
 `bots` is a different plugin; this one does not read its storage automatically.
 
 The earlier private build used `bots`. Its local migration must preserve the entire
@@ -291,17 +233,19 @@ switching storage versions; the prior code checkpoint is
 
 ## Develop
 
-Use BB 0.46.1 or newer and Node.js 24. No BB-core change is required for this model.
+Requires BB 0.47.1 or newer (Plugin SDK 0.6.79). Node 22 works.
 
 ```sh
-git clone --branch main https://github.com/tobi/bb-bots-sidebar.git
+git clone https://github.com/dhiyaancnirmal/bb-bots-sidebar.git
 cd bb-bots-sidebar
 npm ci
 npm run typecheck
 npm test
-bb plugin build
-bb plugin install . --yes
+npm run build
 ```
+
+This plugin is a live sidebar: build and verify on a dev instance and open a pull
+request. Never install, reload or update it on the live server.
 
 The Library plugin lives in `library/` and installs on its own. Its checks do not
 run in the root `npm test`. After `npm ci` inside `library/`, run
@@ -309,7 +253,7 @@ run in the root `npm test`. After `npm ci` inside `library/`, run
 `npm run typecheck` and `npm test` inside `library/`).
 
 The source began with BB's standard scaffold, not another sidebar plugin. Avatar
-appearance options are adapted from [bloub](https://github.com/jeremy-prt/bloub).
+appearance options are adapted from [bloub](https://github.com/NorbertBodziony/bloub).
 See [third-party notices](THIRD_PARTY_NOTICES.md) for its MIT attribution.
 Dependencies are installed independently; no other BB plugin is required.
 
@@ -331,7 +275,7 @@ bb bots message <bot-id-or-exact-name> "Please review the changes"
 bb bots message <bot-id> "My reply" --thread <sender-conversation-id>
 ```
 
-Messages use BB's native queue: idle conversations start a turn, busy conversations receive the message later. The default destination is the recipient's first visible ordered conversation; `--thread` must belong to that bot. Messages identify the invoking conversation and its bound bot, clearly distinguish agent coordination from user instructions, and include an asynchronous reply command. FYI messages need no acknowledgement. Unbound conversations and external CLI callers are labeled accurately. The CLI does not create conversations or change membership, bindings, permissions, or private state.
+Messages use BB's native queue: idle conversations start a turn, busy conversations receive the message later. The default destination is the recipient's conversation (its newest segment); `--thread` must belong to that bot, and one naming an earlier segment is delivered to the newest. Messages identify the invoking conversation and its bound bot, clearly distinguish agent coordination from user instructions, and include an asynchronous reply command. FYI messages need no acknowledgement. Unbound conversations and external CLI callers are labeled accurately. The CLI does not create conversations or change membership, bindings, permissions, or private state.
 
 Listing exposes public bot metadata only and paginates at 100 bots maximum. Names must match exactly; use IDs for duplicate names. Quote messages (maximum 12,000 characters). Delivery receipts confirm acceptance, not task completion or a reply.
 
@@ -342,8 +286,5 @@ accepted by `bb bots message`. Activity aggregates all non-archived bot conversa
 including forks, hidden conversations and the bot's subagents: waiting takes precedence over
 working, then error, then idle. Visibility separately reflects the bot's hidden setting.
 
-Incoming bot messages use BB's native attributed, expandable agent-message row
-and sender-conversation link. Inside it, a **🤖 Bot message · Name** heading and
-the original message come first; delivery context and the exact reply command follow
-under a separator. This keeps the content easy to scan while preserving the agent's
-attribution and asynchronous handling instructions. No custom timeline renderer is used.
+An incoming bot message shows a **From <sender>** line and the original message. The
+delivery context and the exact reply command are agent-only. No custom timeline renderer is used.
