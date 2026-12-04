@@ -232,7 +232,7 @@ export interface StageChange {
  * The batched lead message: one line per stage, in a fixed order, listing every change.
  * "Ready for review: GRAIL-712 #1192. Blocked: CONF-38 thr_x4y2i73uwg (stalled 2h, no PR)".
  */
-export function formatLeadMessage(changes: readonly StageChange[]): string {
+export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = []): string {
   const order: Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
   const lines: string[] = [];
   for (const stage of order) {
@@ -245,6 +245,8 @@ export function formatLeadMessage(changes: readonly StageChange[]): string {
       return detail ? `${subject} (${printable(detail)})` : subject;
     }).join(", ")}.`);
   }
+  // Idle children of the lead attached to no task, listed once so the lead attaches or archives them.
+  if (untracked.length) lines.push(`Untracked: ${untracked.map((child) => `${child.threadId} ${printable(child.title)}`).join(", ")}.`);
   return lines.join("\n");
 }
 

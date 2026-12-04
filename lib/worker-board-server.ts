@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { sdkThreadBusy } from "./completion-server";
+import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import {
   asksForSignOff, decideStage, formatLeadMessage, planLeadMessages, prNumberFromText, SWEEP_CRON, taskStatusFor, worktreeDecision,
   type BoardRow, type PullRequestRead, type Stage, type StageRecord, type TaskStatus,
@@ -79,6 +80,8 @@ export interface WorkerBoardDeps {
   botName: (botId: string) => string | null;
   /** A bot's segment or main conversation: never archived by the sweep. */
   isBotConversation: (threadId: string) => Promise<boolean>;
+  /** Reads a PR named only in a title from GitHub. Defaults to the host's gh. */
+  githubPullRequest?: (repo: string, number: number) => Promise<GithubPullRequest | null>;
 }
 
 export interface SweepRow extends BoardRow {
@@ -97,7 +100,7 @@ export interface SweepRow extends BoardRow {
 export interface SweepPlan {
   rows: SweepRow[];
   taskUpdates: { taskId: string; taskKey: string; from: TaskStatus; to: TaskStatus }[];
-  messages: { leadThreadId: string; text: string; rows: SweepRow[] }[];
+  messages: { leadThreadId: string; text: string; rows: SweepRow[]; untracked: { threadId: string; title: string }[] }[];
   /** Rows the sweep closes this time: archive the worker; the worktree is considered. */
   closing: SweepRow[];
 }
@@ -127,6 +130,8 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     VALUES (@taskId, @threadId, @taskKey, @stage, @ticks, @reason, @prNumber, @leadThreadId, @notifiedStage, @notifiedTicks, @changedAt, @sweptAt, @closedAt)
     ON CONFLICT(task_id, thread_id) DO UPDATE SET task_key = excluded.task_key, stage = excluded.stage, ticks = excluded.ticks, reason = excluded.reason, pr_number = excluded.pr_number,
     lead_thread_id = excluded.lead_thread_id, changed_at = excluded.changed_at, swept_at = excluded.swept_at, closed_at = excluded.closed_at`);
+  const untrackedReported = db.prepare("SELECT 1 FROM worker_untracked_reported WHERE thread_id = ?");
+  const markUntracked = db.prepare("INSERT OR IGNORE INTO worker_untracked_reported(thread_id, reported_at) VALUES (?, ?)");
   const markNotified = db.prepare("UPDATE worker_stages SET notified_stage = ?, notified_ticks = ? WHERE task_id = ? AND thread_id = ?");
 
   const rpc = <T>(pluginId: string, method: string, input: unknown, outputSchema: z.ZodType<T>) =>
@@ -188,18 +193,36 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     return conversation && conversation !== thread.id ? conversation : null;
   }
 
-  function prRead(thread: SdkThread, task: Task, value: z.infer<typeof pullRequestsOutput>[string] | undefined): PullRequestRead {
+  const readGithub = deps.githubPullRequest ?? readGithubPullRequest;
+  async function projectRepo(projectId: string, cache: Map<string, Promise<string | null>>) {
+    let repo = cache.get(projectId);
+    if (!repo) cache.set(projectId, repo = bb.sdk.projects.get({ projectId }).then((project) => githubRepo(project.gitRemoteUrl), () => null));
+    return repo;
+  }
+
+  async function prRead(thread: SdkThread, task: Task, value: z.infer<typeof pullRequestsOutput>[string] | undefined, repos: Map<string, Promise<string | null>>): Promise<{ read: PullRequestRead; lastCommitAt: number | null }> {
     if (value && value.outcome === "available" && "pullRequest" in value) {
       const pr = value.pullRequest;
-      return { kind: "available", pr: { number: pr.number, url: pr.url, state: pr.state, checks: pr.checks.state, review: pr.review.state, mergeable: pr.mergeability.mergeable, mergeStateStatus: pr.mergeability.mergeStateStatus } };
+      return { read: { kind: "available", pr: { number: pr.number, url: pr.url, state: pr.state, checks: pr.checks.state, review: pr.review.state, mergeable: pr.mergeability.mergeable, mergeStateStatus: pr.mergeability.mergeStateStatus } }, lastCommitAt: null };
     }
-    // A worker pushing to an existing PR's branch is invisible to the environment lookup; a PR named
-    // in its title holds the stage instead of reading as "no PR".
+    // A worker pushing to an existing PR's branch is invisible to the environment lookup: read a PR
+    // named in its title from GitHub, and hold the stage when that fails instead of reading "no PR".
     const named = prNumberFromText(thread.title, thread.titleFallback, task.title);
-    if (named !== null) return { kind: "unknown", number: named };
-    if (value && value.outcome === "absent") return { kind: "absent" };
-    if (!thread.environmentId) return { kind: "absent" };
-    return { kind: "unknown", number: null };
+    if (named !== null) {
+      const repo = await projectRepo(thread.projectId, repos);
+      const github = repo ? await readGithub(repo, named).catch(() => null) : null;
+      return github ? { read: { kind: "available", pr: github.facts }, lastCommitAt: github.lastCommitAt } : { read: { kind: "unknown", number: named }, lastCommitAt: null };
+    }
+    if ((value && value.outcome === "absent") || !thread.environmentId) return { read: { kind: "absent" }, lastCommitAt: null };
+    return { read: { kind: "unknown", number: null }, lastCommitAt: null };
+  }
+
+  /** Idle children of a lead attached to no open task, not yet listed to it. */
+  async function untrackedChildren(leadThreadId: string, attachedIds: ReadonlySet<string>) {
+    const children = await bb.sdk.threads.list({ parentThreadId: leadThreadId, archived: false, includeHidden: true, limit: 200 }).catch(() => []);
+    return children
+      .filter((thread) => thread.parentThreadId === leadThreadId && !thread.archivedAt && !attachedIds.has(thread.id) && !sdkThreadBusy(thread) && thread.status === "idle" && !untrackedReported.get(thread.id))
+      .map((thread) => ({ threadId: thread.id, title: thread.title || thread.titleFallback || "Untitled" }));
   }
 
   /** Reads everything and decides every stage. Writes nothing. */
@@ -225,6 +248,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       keyed(GIT_PLUGIN_ID, "status", environments, gitStatusOutput),
     ]);
     const rows: SweepRow[] = [];
+    const repos = new Map<string, Promise<string | null>>();
     for (const { task, threadId } of attached) {
       const thread = threads.get(threadId);
       if (!thread) continue; // Archived or deleted workers leave the board.
@@ -232,7 +256,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       // A closed row stays until its lead has heard about it.
       if (prior?.closedAt != null && prior.notifiedStage === prior.stage) continue;
       const busy = sdkThreadBusy(thread);
-      const pr = prRead(thread, task, thread.environmentId ? prs.get(thread.environmentId) : undefined);
+      const { read: pr, lastCommitAt: prCommitAt } = await prRead(thread, task, thread.environmentId ? prs.get(thread.environmentId) : undefined, repos);
       const output = !busy && thread.status === "idle" ? await bb.sdk.threads.output({ threadId }).catch(() => ({ output: null })) : { output: null };
       const decision = decideStage(prior ? { stage: prior.stage, ticks: prior.ticks } : null, {
         taskStatus: task.status,
@@ -244,7 +268,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       const ownerBotId = (leadThreadId ? await ownerOf(leadThreadId) : null) ?? await ownerOf(threadId);
       const status = thread.environmentId ? git.get(thread.environmentId) : undefined;
       const commits = workspaceOf(status)?.mergeBase?.commits ?? [];
-      const commitTimes = commits.map((commit) => time(commit.authoredAt)).filter((at): at is number => at !== null);
+      const commitTimes = [...commits.map((commit) => time(commit.authoredAt)), prCommitAt].filter((at): at is number => at !== null);
       rows.push({
         taskId: task.id, taskKey: task.key, taskTitle: task.title, threadId,
         owner: (ownerBotId && deps.botName(ownerBotId)) || "-", ownerBotId,
@@ -266,7 +290,12 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       if (next) taskUpdates.push({ taskId: task.id, taskKey: task.key, from: task.status, to: next });
     }
     const closing = rows.filter((row) => row.close);
-    const messages = [...planLeadMessages(rows)].map(([leadThreadId, list]) => ({ leadThreadId, rows: list, text: formatLeadMessage(list) }));
+    const attachedIds = new Set(attached.map((row) => row.threadId));
+    const messages: SweepPlan["messages"] = [];
+    for (const [leadThreadId, list] of planLeadMessages(rows)) {
+      const untracked = await untrackedChildren(leadThreadId, attachedIds);
+      messages.push({ leadThreadId, rows: list, untracked, text: formatLeadMessage(list, untracked) });
+    }
     return { rows, taskUpdates, messages, closing };
   }
 
@@ -334,10 +363,11 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         for (const message of planned.messages) {
           const lead = await bb.sdk.threads.get({ threadId: message.leadThreadId }).catch(() => null);
           if (!lead || lead.archivedAt || lead.deletedAt) continue;
-          const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })));
+          const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked);
           try {
             await bb.sdk.threads.send({ threadId: message.leadThreadId, mode: "queue-if-active", input: frame(text) });
             for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
+            for (const child of message.untracked) markUntracked.run(child.threadId, now);
             result.sent.push(message.leadThreadId);
           } catch (error) { result.errors.push(`message ${message.leadThreadId}: ${errorText(error)}`); }
         }

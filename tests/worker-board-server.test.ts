@@ -1,6 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { backend, PERSONAL_ID } from "./backend-fixture";
+import { backend, PERSONAL_ID, project } from "./backend-fixture";
+import { readGithubPullRequest } from "../lib/github-pr";
+
+vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof import("../lib/github-pr")>(), readGithubPullRequest: vi.fn(async () => null) }));
 
 const HOUR = 60 * 60 * 1000;
 const instances: Awaited<ReturnType<typeof backend>>[] = [];
@@ -122,5 +125,27 @@ describe("worker board sweep", () => {
     await host.harness.behavior.setSettings({ workerBoardSweep: false });
     await sweep();
     expect(sent).toEqual([]);
+  });
+
+  it("reads a PR named only in the title from GitHub, and lists untracked children of the lead once", async () => {
+    const { host, sent, sweep, board } = await setup();
+    host.projects.splice(0, host.projects.length, { ...project(), gitRemoteUrl: "git@github.com:o/r.git" });
+    const w1 = host.threads.get("w1")!;
+    host.threads.set("w1", { ...w1, title: "#1188 Drawer fix" });
+    host.pluginRpcHandlers.set("bb--github-pr-status/pullRequests", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "absent" }])));
+    vi.mocked(readGithubPullRequest).mockImplementation(async (repo, number) => repo === "o/r" && number === 1188
+      ? { facts: { number, url: null, state: "merged", checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", review: "none" }, lastCommitAt: Date.UTC(2026, 11, 3, 16, 0) }
+      : null);
+    const now = Date.now();
+    host.threads.set("loose", makeThreadResponse({ id: "loose", projectId: "project", parentThreadId: "lead", title: "Battles (design)", status: "idle", createdAt: now, updatedAt: now, latestAttentionAt: now }));
+    expect((await board()).rows[0]).toMatchObject({ task: "GRAIL-712", stage: "done", pr: 1188, lastCommitAt: "2026-12-03T17:00:00.000Z" });
+    await sweep();
+    expect(sent.map((message) => message.text)).toEqual([expect.stringMatching(/^\*\*Worker board\*\*\n\nDone: GRAIL-712 #1188 \(#1188 merged; worktree .*\)\.\nUntracked: loose Battles \(design\)\.$/)]);
+    // Later messages to the same lead do not repeat it.
+    sent.length = 0;
+    host.threads.set("w3", Object.assign(makeThreadResponse({ id: "w3", projectId: "project", parentThreadId: "lead", environmentId: "env-3", status: "error", createdAt: now, updatedAt: now, latestAttentionAt: now }), { environmentProviderId: "git-worktree" }));
+    host.pluginRpcHandlers.set("tasks/listTaskThreads", (input) => ({ taskThreads: ({ "task-712": ["w1"], "task-38": ["w2", "w3"] } as Record<string, string[]>)[(input as { taskId: string }).taskId]!.map((threadId) => ({ threadId })) }));
+    await sweep();
+    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w3 (thread in error)."]);
   });
 });

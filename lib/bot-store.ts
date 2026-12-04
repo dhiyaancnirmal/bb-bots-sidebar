@@ -34,6 +34,8 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE IF NOT EXISTS brain_cursors (thread_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0, last_created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)",
     // The worker board (BOT-36): one stage per (BB Task, attached worker thread), moved by the 30-minute sweep.
     "CREATE TABLE IF NOT EXISTS worker_stages (task_id TEXT NOT NULL, thread_id TEXT NOT NULL, task_key TEXT NOT NULL, stage TEXT NOT NULL, ticks INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', pr_number INTEGER, lead_thread_id TEXT, notified_stage TEXT, notified_ticks INTEGER NOT NULL DEFAULT 0, changed_at INTEGER NOT NULL, swept_at INTEGER NOT NULL, closed_at INTEGER, PRIMARY KEY (task_id, thread_id))",
+    // Idle children of a lead with no task, listed once in a lead message as "Untracked".
+    "CREATE TABLE IF NOT EXISTS worker_untracked_reported (thread_id TEXT PRIMARY KEY, reported_at INTEGER NOT NULL)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();

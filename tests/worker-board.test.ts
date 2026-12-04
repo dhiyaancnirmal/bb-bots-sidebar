@@ -184,3 +184,31 @@ describe("signals read from text", () => {
     expect(text.split("\n")[1]).toMatch(/^CONF-38\s+Fixer\s+Blocked\s+-\s+thr_x4y2i73uwg\s+2026-12-02 21:06Z\s+stalled 26h, no PR$/);
   });
 });
+
+describe("GitHub reads for title-named PRs", () => {
+  it("maps gh pr view output to PR facts and the newest commit", async () => {
+    const { githubPullRequestFacts, githubRepo } = await import("../lib/github-pr");
+    const base = { number: 1192, url: "https://github.com/o/r/pull/1192", state: "OPEN", isDraft: true, mergeable: "MERGEABLE", mergeStateStatus: "DRAFT", reviewDecision: null,
+      commits: [{ committedDate: "2026-12-03T10:00:00Z" }, { committedDate: "2026-12-03T17:30:00Z" }] };
+    const passing = [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "StatusContext", state: "SUCCESS" }];
+    expect(githubPullRequestFacts({ ...base, statusCheckRollup: passing })).toEqual({
+      facts: { number: 1192, url: base.url, state: "draft", checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "DRAFT", review: "none" },
+      lastCommitAt: Date.UTC(2026, 11, 3, 17, 30),
+    });
+    expect(githubPullRequestFacts({ ...base, statusCheckRollup: [...passing, { status: "IN_PROGRESS", conclusion: null }] })?.facts.checks).toBe("pending");
+    expect(githubPullRequestFacts({ ...base, statusCheckRollup: [...passing, { status: "COMPLETED", conclusion: "FAILURE" }] })?.facts.checks).toBe("failing");
+    expect(githubPullRequestFacts({ ...base, statusCheckRollup: [] })?.facts.checks).toBe("no_checks");
+    expect(githubPullRequestFacts({ ...base, state: "MERGED", reviewDecision: "CHANGES_REQUESTED" })?.facts).toMatchObject({ state: "merged", review: "changes_requested" });
+    expect(githubPullRequestFacts({ message: "not found" })).toBeNull();
+    expect(githubRepo("git@github.com:dhiyaancnirmal/Grailstreet.git")).toBe("dhiyaancnirmal/Grailstreet");
+    expect(githubRepo("https://github.com/o/r")).toBe("o/r");
+    expect(githubRepo("https://gitlab.com/o/r.git")).toBeNull();
+  });
+});
+
+describe("untracked children", () => {
+  it("lists them on their own line after the stage changes", () => {
+    expect(formatLeadMessage([{ taskKey: "GRAIL-712", threadId: "w1", prNumber: 1192, stage: "ready", ticks: 4, reason: "PR clean" }], [{ threadId: "thr_a", title: "#1181 Auto drawer" }, { threadId: "thr_b", title: "Battles" }]))
+      .toBe("Ready for review: GRAIL-712 #1192 (PR clean).\nUntracked: thr_a #1181 Auto drawer, thr_b Battles.");
+  });
+});
