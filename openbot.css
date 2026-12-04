@@ -491,3 +491,23 @@
   .ob-needs { animation: ob-needs-in var(--ob-duration-slow) var(--ob-ease-out) both; }
 }
 @keyframes ob-needs-in { from { opacity: 0; } }
+
+/* ---- Archived section (BOT-63) ---- */
+.ob-archived { margin-top: 6px; }
+.ob-archived-list { display: flex; flex-direction: column; gap: 1px; }
+.ob-archived-item { display: flex; min-width: 0; align-items: center; gap: 8px; border-radius: var(--ob-radius-md); padding: 5px 4px 5px 8px; }
+.ob-archived-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
+.ob-archived-title { overflow: hidden; color: var(--ob-text-secondary); font-size: var(--ob-text-md); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.ob-archived-meta { overflow: hidden; color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.ob-archived-reason { color: var(--ob-text-muted); font-size: var(--ob-text-sm); line-height: 16px; text-wrap: pretty; }
+.ob-archived-reason[data-kind="failed"] { color: var(--ob-danger-text); }
+.ob-archived-item .ob-small-button { position: relative; }
+/* Busy: the spinner takes the label's place, so the button keeps its width and the row does not reflow. */
+.ob-archived-item .ob-small-button[disabled] .ob-archived-label { visibility: hidden; }
+.ob-archived-spinner { position: absolute; inset: 0; width: 12px; height: 12px; margin: auto; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: var(--ob-radius-pill); }
+.ob-archived-more { margin-top: 1px; }
+.ob-archived-more:disabled { color: var(--ob-text-dim); }
+@media (prefers-reduced-motion: no-preference) {
+  .ob-archived-spinner { animation: ob-archived-spin 700ms linear infinite; }
+}
+@keyframes ob-archived-spin { to { transform: rotate(360deg); } }
