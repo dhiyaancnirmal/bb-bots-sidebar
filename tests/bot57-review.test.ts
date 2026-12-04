@@ -6,9 +6,9 @@ import {
 import { backend, PERSONAL_ID } from "./backend-fixture";
 import { isTyped } from "../lib/message-lanes";
 
-// BOT-57's review repros (PR #47). The first two run BB 0.50.1's queue logic, read from a bb-app
+// BOT-57's review repros (PR #47). All but the failover one run BB 0.50.1's queue logic, read from a bb-app
 // package (BOT57_BB_SERVER=<bb-app>/server/dist/start-server.js), with disposable in-memory storage;
-// without it they are skipped, and tests/message-lanes.test.ts covers the same rules on the fake host.
+// without it they are skipped. tests/message-lanes.test.ts covers the held-steer and unseen-row rules on the fake host.
 const server = process.env.BOT57_BB_SERVER;
 const core = server ? readFileSync(server, "utf8") : "";
 function coreFunctions(names: string[], bindings: Record<string, unknown>) {
@@ -158,3 +158,65 @@ it("keeps an agent-authored failed turn out of the user's lane when switching ha
   expect(isUser).toBe(false);
 });
 
+it.skipIf(!server)("keeps a typed message separate from a senderless plugin message in an existing BB group", async () => {
+  const { host, thread, hook } = await fixture();
+  const rows = [
+    makeQueueEntry({ id: "user", threadId: thread.id, content: input("My own message"), state: "waiting", waitingOn: { kind: "thread-busy" } }),
+    makeQueueEntry({ id: "plugin", threadId: thread.id, content: input("Plugin report"), origin: "plugin", originPluginId: "bots-sidebar", state: "waiting", waitingOn: { kind: "thread-busy" } }),
+  ];
+  host.queuedMessages.set(thread.id, rows);
+  await host.harness.behavior.emitThreadEvent("message.queued", { entry: rows[0]! });
+  await host.harness.behavior.emitThreadEvent("message.queued", { entry: rows[1]! });
+  const { applyQueuedThreadMessageGroupBoundary } = coreFunctions([
+    "applyQueuedThreadMessageGroupBoundary", "queuedMessageGroupingEnvelopeMatches", "stringArraysEqual",
+  ], {
+    listQueuedThreadMessages: () => rows,
+    queuedThreadMessages: { id: "id" },
+    eq: (_column: unknown, id: string) => id,
+  });
+  const result = applyQueuedThreadMessageGroupBoundary({
+    update: () => ({
+      set: ({ groupWithNext }: { groupWithNext: boolean }) => ({
+        where: (id: string) => ({ run: () => { rows.find((row) => row.id === id)!.groupWithNext = groupWithNext; } }),
+      }),
+    }),
+  }, ["user", "plugin"], thread.id, "plugin");
+  expect(result.kind).toBe("updated");
+  const another = agent(thread.id);
+  rows.push(another);
+  await host.harness.behavior.emitThreadEvent("message.queued", { entry: another });
+  host.threads.set(thread.id, { ...thread, status: "idle" });
+  const claimed = idleDrain(rows)!;
+  const decision = await hook({ attempt: "start-turn", queuedMessages: claimed });
+  const dispatched = decision.action === "proceed" ? claimed.map(({ id }) => id) : [];
+  console.log({ groupResult: result.kind, dispatched });
+  expect(dispatched).toEqual(["user"]);
+});
+
+it.skipIf(!server)("groups ready same-sender reports while the user has a draft scheduled for tomorrow", async () => {
+  const { host, thread, hook } = await fixture();
+  const scheduled = makeQueueEntry({
+    id: "tomorrow", threadId: thread.id, state: "scheduled", waitingOn: { kind: "time" },
+    sendAt: Date.now() + 86_400_000, content: input("Tomorrow's draft"),
+  });
+  const rows = [scheduled];
+  host.queuedMessages.set(thread.id, rows);
+  await host.harness.behavior.emitThreadEvent("message.queued", { entry: scheduled });
+  for (const id of ["report-1", "report-2", "report-3"]) {
+    const report = { ...agent(thread.id), id, content: input(id) };
+    rows.push(report);
+    await host.harness.behavior.emitThreadEvent("message.queued", { entry: report });
+  }
+  host.threads.set(thread.id, { ...thread, status: "idle" });
+  const turns: string[][] = [];
+  for (let i = 0; i < 3; i++) {
+    const claimed = idleDrain(rows);
+    if (!claimed) break;
+    expect(await hook({ attempt: "start-turn", queuedMessages: claimed })).toEqual({ action: "proceed" });
+    turns.push(claimed.map(({ id }) => id));
+    for (const { id } of claimed) rows.splice(rows.findIndex((row) => row.id === id), 1);
+    await host.harness.behavior.emitThreadEvent("message.dispatched", { entry: claimed[0]! });
+  }
+  console.log({ pending: rows.map(({ id }) => id), turns });
+  expect(turns).toEqual([["report-1", "report-2", "report-3"]]);
+});

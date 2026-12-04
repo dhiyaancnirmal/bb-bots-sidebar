@@ -46,17 +46,23 @@ export function createMessageLanes(bb: BbPluginApi) {
    */
   function order(threadId: string, retries = 0): Promise<void> {
     return onThread(threadId, async () => {
-      const rows = await bb.sdk.threads.queuedMessages.list({ threadId });
+      let rows = await bb.sdk.threads.queuedMessages.list({ threadId });
       const gone = refresh(threadId, rows);
-      for (const op of lanePlan(rows, bb.pluginId, Date.now())) {
-        if (op.kind === "move") { const { kind: _, ...move } = op; await bb.sdk.threads.queuedMessages.reorder({ threadId, ...move }); }
-        else {
-          const { kind: _, ...group } = op;
-          // Grouping only saves turns; a queue that changed under it is laid out again on the next event.
-          await bb.sdk.threads.queuedMessages.setGroupBoundary({ threadId, ...group }).catch((error: unknown) => {
-            bb.log.debug(`Message lanes: ${threadId}: group skipped: ${error instanceof Error ? error.message : String(error)}`);
-          });
+      // Moves clear every group, so plan once more after them to group what is now at the head.
+      for (let pass = 0; pass < 2; pass++) {
+        const ops = lanePlan(rows, bb.pluginId, Date.now());
+        for (const op of ops) {
+          if (op.kind === "move") { const { kind: _, ...move } = op; await bb.sdk.threads.queuedMessages.reorder({ threadId, ...move }); }
+          else {
+            const { kind: _, ...group } = op;
+            // Grouping only saves turns; a queue that changed under it is laid out again on the next event.
+            await bb.sdk.threads.queuedMessages.setGroupBoundary({ threadId, ...group }).catch((error: unknown) => {
+              bb.log.debug(`Message lanes: ${threadId}: group skipped: ${error instanceof Error ? error.message : String(error)}`);
+            });
+          }
         }
+        if (!ops.some((op) => op.kind === "move")) break;
+        rows = await bb.sdk.threads.queuedMessages.list({ threadId });
       }
       if (gone) await released();
       if (retries > 0 && rows.some((row) => row.state === "claimed") && rows.some((row) => row.state !== "claimed")) {

@@ -104,9 +104,12 @@ export function lanePlan(rows: readonly QueueRow[], pluginId: string, now: numbe
   const claimed = rows.filter((row) => row.state === "claimed").length;
   if (rows.slice(0, claimed).some((row) => row.state !== "claimed") || rows.slice(claimed).some((row) => row.state === "claimed")) return [];
   const rest = rows.slice(claimed);
-  const his = (row: QueueRow) => isTyped(row, pluginId);
-  if (rest.some(his)) {
-    const target = [...rows.slice(0, claimed), ...rest.filter(his), ...rest.filter((row) => !his(row))].map((row) => row.id);
+  // A row scheduled for later goes last: it cannot be sent yet, and at the head it would stop theirs from
+  // grouping. Once it is due, the hook holds theirs behind it.
+  const later = (row: QueueRow) => row.sendAt !== null && row.sendAt > now;
+  const his = (row: QueueRow) => isTyped(row, pluginId) && !later(row);
+  const target = [...rows.slice(0, claimed), ...rest.filter(his), ...rest.filter((row) => !his(row) && !later(row)), ...rest.filter(later)].map((row) => row.id);
+  if (target.some((id, index) => rows[index]!.id !== id)) {
     const order = rows.map((row) => row.id);
     const moves: LaneOp[] = [];
     for (let index = 0; index < target.length; index++) {
@@ -119,6 +122,8 @@ export function lanePlan(rows: readonly QueueRow[], pluginId: string, now: numbe
     return moves;
   }
   if (claimed) return [];
+  // His row starts a turn alone: clear any group that begins with it (a boundary at the head ungroups all).
+  if (rest.some(his)) return rest[0]!.groupWithNext ? [{ kind: "group", groupBoundaryQueuedMessageId: rest[0]!.id, expectedGroupedPrefixQueuedMessageIds: [rest[0]!.id] }] : [];
   // BB groups only rows that share the head's sender thread and execution options; it refuses the rest.
   const head = rest[0];
   const joins = (row: QueueRow) => ["queued", "waiting"].includes(row.state) && (row.sendAt === null || row.sendAt <= now)

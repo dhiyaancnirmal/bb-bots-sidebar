@@ -17,6 +17,9 @@ export function request(projectId = "project"): NewThreadRequest {
   return { projectId, providerId: "pi", model: "test", reasoningLevel: "high", permissionMode: "accept-edits", executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit", permissionMode: "explicit" }, environment: projectId === PERSONAL_ID ? { type: "host", hostId: "host-home", workspace: { type: "personal" } } : { type: "project-default" }, input: [{ type: "text", text: "Review @Main", mentions: [{ start: 7, end: 12, resource: { kind: "thread", label: "Main", threadId: "main" } }] }, { type: "localFile", path: "attachments/spec.md", name: "spec.md" }] };
 }
 
+type QueueRow = { id: string; groupWithNext: boolean; senderThreadId: string | null; model: string; reasoningLevel: string; permissionMode: string; serviceTier: string };
+const GROUP_ENVELOPE = ["senderThreadId", "model", "reasoningLevel", "permissionMode", "serviceTier"] as const;
+
 export async function backend(initialProjects: Project[] = [project()], fakeOptions: Omit<CreateFakePluginHostOptions, "pluginId" | "agentSkillIds" | "sdk"> = {}) {
   const projects = [...initialProjects];
   const personal = { ...project(PERSONAL_ID), kind: "personal" as const, sources: [] };
@@ -92,6 +95,29 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
         list: async ({ threadId }: { threadId: string }) => queuedMessages.get(threadId) ?? [],
         delete: async ({ threadId, queuedMessageId }: { threadId: string; queuedMessageId: string }) => {
           queuedMessages.set(threadId, (queuedMessages.get(threadId) as { id: string }[] ?? []).filter((row) => row.id !== queuedMessageId)); return { ok: true };
+        },
+        // BB 0.50.1's queue order (applyQueuedThreadMessageGroupBoundary, reorder), applied to the stored rows in
+        // place: a move is checked against its neighbours and clears every group; a boundary needs the expected
+        // prefix, groups only one sender with the same options, and a boundary at the head ungroups all.
+        reorder: async ({ threadId, queuedMessageId, previousQueuedMessageId, nextQueuedMessageId }: { threadId: string; queuedMessageId: string; previousQueuedMessageId: string | null; nextQueuedMessageId: string | null }) => {
+          const rows = queuedMessages.get(threadId) as QueueRow[] ?? [];
+          const from = rows.findIndex((row) => row.id === queuedMessageId);
+          if (from < 0) throw new Error("HTTP 404: Queued message not found");
+          const [row] = rows.splice(from, 1);
+          const at = nextQueuedMessageId === null ? rows.length : rows.findIndex((entry) => entry.id === nextQueuedMessageId);
+          if (at < 0 || (rows[at - 1]?.id ?? null) !== previousQueuedMessageId) { rows.splice(from, 0, row!); throw new Error("HTTP 409: Queued message order changed"); }
+          rows.splice(at, 0, row!);
+          for (const entry of rows) entry.groupWithNext = false;
+          return rows;
+        },
+        setGroupBoundary: async ({ threadId, groupBoundaryQueuedMessageId, expectedGroupedPrefixQueuedMessageIds }: { threadId: string; groupBoundaryQueuedMessageId: string; expectedGroupedPrefixQueuedMessageIds: string[] }) => {
+          const rows = queuedMessages.get(threadId) as QueueRow[] ?? [];
+          const end = rows.findIndex((row) => row.id === groupBoundaryQueuedMessageId);
+          if (end < 0) throw new Error("HTTP 404: Queued message not found");
+          if (rows.slice(0, end + 1).map((row) => row.id).join() !== expectedGroupedPrefixQueuedMessageIds.join()) throw new Error("HTTP 409: Queued message order changed");
+          if (rows.slice(0, end + 1).some((row) => GROUP_ENVELOPE.some((key) => row[key] !== rows[0]![key]))) throw new Error("HTTP 409: Queued messages from different senders cannot be grouped");
+          rows.forEach((row, index) => { row.groupWithNext = index < end; });
+          return rows;
         },
       },
       archive: async ({ threadId }: { threadId: string }) => { const found = threads.get(threadId)!; const archived = { ...found, archivedAt: Date.now() }; threads.set(threadId, archived); return archived; },

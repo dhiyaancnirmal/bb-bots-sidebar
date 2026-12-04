@@ -68,8 +68,10 @@ describe("queue lanes", () => {
     expect(lanePlan([agent("a1"), agent("a2", { model: "another-model" })], "bots-sidebar", NOW)).toEqual([]);
   });
 
-  it("groups only rows ready now, and nothing while a row is dispatching", () => {
-    expect(nextTurn(laidOut([agent("a1"), agent("a2"), agent("later", { state: "scheduled", sendAt: NOW + 60_000 }), agent("a3")]))).toEqual(["a1", "a2"]);
+  it("groups only rows ready now, moves a row scheduled for later last, and groups nothing while a row is dispatching", () => {
+    const moved = laidOut([agent("a1"), agent("a2"), agent("later", { state: "scheduled", sendAt: NOW + 60_000 }), agent("a3")]);
+    expect(ids(moved)).toEqual(["a1", "a2", "a3", "later"]);
+    expect(nextTurn(laidOut(moved))).toEqual(["a1", "a2", "a3"]);
     expect(lanePlan([agent("a0", { state: "claimed" }), agent("a1"), agent("a2")], "bots-sidebar", NOW)).toEqual([]);
     expect(ids(laidOut([agent("a0", { state: "claimed" }), agent("a1"), typed("u1")]))).toEqual(["a0", "u1", "a1"]);
   });
