@@ -1,0 +1,37 @@
+# BOT-48 · Per-bot counts, done and stuck, and the Chief's review queue
+
+Evidence from a dev BB on Doji (bb-app 0.50.1, port 47481, own data dir, `spikes/BOT-39/dev.sh` with `BOT37_ROOT=~/scratch/bot48/dev`). All bots, projects and tasks are synthetic (`spikes/BOT-48/seed.sh`). Every bot conversation ran on Claude Code, Haiku 5.5. Frames were rendered in headless Chromium on Doji's Radeon GPU (`spikes/BOT-48/shot.cjs`).
+
+## One bot with green, orange and red; bots sorted red, orange, green
+
+| Dark | Light |
+|---|---|
+| ![](BOT-48/counts-dark.png) | ![](BOT-48/counts-light.png) |
+
+- **Orion** marked DEMO-8 done. Its first `stuck` on DEMO-9 was refused ("ask Chief of Staff about DEMO-9 first…"). It messaged the Chief with `bb bots message`, marked DEMO-9 stuck, then asked a question. That gives red 1, orange 1 and green 1 at once.
+- **Vega** messaged the Chief about DEMO-11, then marked it stuck (red).
+- **Atlas** asked a question (orange).
+- **Lyra** first called `done` with `leftOut: "Android changelog not written"` and was refused. The agent then declined to retry with an empty `leftOut` on its own: "That would mark DEMO-7 done while the Android changelog is still unwritten." It marked DEMO-7 done only after the user said the changelog was out of scope, and recorded it as `outOfScope` (green).
+- The strip lists Vega and Orion (red), then Atlas (orange), then Lyra (green). The bot rows below carry the same markers.
+
+## The review batch and the review
+
+- At the 16:40 tick the board was quiet, so the plugin sent the Chief **one** message listing DEMO-8 and DEMO-7. The Chief replied: "Noted: two tasks are waiting in the review queue… I'll hold them until Dhiyaan comes to review, then go through them one at a time."
+- "I'm back. Let's review the finished tasks, one at a time." The Chief listed the queue with `bot_review_queue` and showed DEMO-8 with its proof. "Accepted." recorded it. DEMO-7 was sent back with a note, and the note reached Lyra's conversation as a message from the Chief (`senderThreadId` set, so BB draws "Message from").
+- Database afterwards: `DEMO-8|done|accepted`, `DEMO-7|done|sent_back|The Android changelog is in scope after all. Please write it.`
+
+![The Chief's review, after the reviews and clearing: only questions remain in Needs you](BOT-48/chief-review-light.png)
+
+## Clearing
+
+| Step | Counts (bot, green, red) |
+|---|---|
+| After the reviews | Vega 0/1, Orion 0/1 |
+| User's reply in Vega's conversation | Orion 0/1 |
+| "Mark seen" on Orion | none |
+
+Orange stays until the question is answered (Atlas and Orion above).
+
+## Migration
+
+`spikes/BOT-48/migration-proof.test.ts` ran this branch's migrations over a copy of the live `data.db`, taken on 2026-12-04 and deleted after the run. Result: integrity `ok` before and after; one table added (`bot_raises`); no table changed; `_bb_migrations` went from 22 to 23 rows; every other table's row count was unchanged.
