@@ -541,9 +541,12 @@ function groupStatus(view: BotView): ThreadStatus {
  * status, or list them flat. A bot appears in every project where it has
  * conversations, each time with only that project's conversations.
  */
-export function buildGroupedView(input: GroupedViewInput): GroupedView {
+export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
+  // A hidden bot stays out of every grouping until it has a live conversation again, unless the view shows hidden items.
+  const active = new Set(conversationOwners(viewInput.threads.filter((thread) => !thread.isArchived && !thread.isHidden), viewInput.bindings, viewInput.detached).values());
+  const input = viewInput.prefs.showHidden ? viewInput : { ...viewInput, bots: viewInput.bots.filter((bot) => !bot.hiddenUntilActivity || active.has(bot.id)) };
   const { prefs } = input;
-  const base = { bots: input.bots, bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, lateJoins: input.lateJoins, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
+  const base = { bots: input.bots,bindings: input.bindings, detached: input.detached, completions: input.completions, harnessLinks: input.harnessLinks, segmentsSince: input.segmentsSince, lateJoins: input.lateJoins, activeThreadId: input.activeThreadId, visibleSubagents: input.visibleSubagents };
   const agent = buildBotView({ ...base, threads: input.threads });
   const flat = flatThreads(agent);
   const live = flat.filter((item) => !item.completed);

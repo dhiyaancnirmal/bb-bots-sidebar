@@ -108,12 +108,12 @@ it("shows no Needs you strip when nothing waits or failed", async () => {
   expect(slot.queryByRole("region", { name: "Needs you" })).toBeNull();
 });
 
-it("keeps groups BB hides out of the list until Show > Hidden groups", async () => {
+it("keeps groups BB hides out of the list until Show > Hidden bots and groups", async () => {
   const { slot } = await mount({ hidden: ["project:scratch"] });
   await chooseView(slot, "Project");
   await waitFor(() => expect(slot.getByRole("region", { name: "docs-site" })).toBeTruthy());
   expect(slot.queryByRole("region", { name: "scratch-notes" })).toBeNull();
-  await chooseView(slot, "Hidden groups", "menuitemcheckbox");
+  await chooseView(slot, "Hidden bots and groups", "menuitemcheckbox");
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   expect(await slot.findByRole("region", { name: "scratch-notes" })).toBeTruthy();
 });

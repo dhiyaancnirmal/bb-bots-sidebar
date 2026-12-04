@@ -466,7 +466,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       {agentMode ? <>
         <div className="ob-section-head">
           <button type="button" className="ob-section-toggle" aria-expanded={!botsCollapsed} onClick={() => toggleSection("bots")}>
-            <span className="ob-section-name">Bots</span><SectionCount count={bots.length} collapsed={botsCollapsed} noun="bots" />
+            <span className="ob-section-name">Bots</span><SectionCount count={view.rows.length} collapsed={botsCollapsed} noun="bots" />
             <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} /></span>
           </button>
           {createMenu}
