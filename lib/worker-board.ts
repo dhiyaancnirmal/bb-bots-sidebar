@@ -257,8 +257,11 @@ export interface StageChange {
  * The batched lead message: one line per stage, in a fixed order, listing every change.
  * "Ready for review: GRAIL-712 #1192. Blocked: CONF-38 thr_x4y2i73uwg (stalled 2h, no PR)".
  */
+/** The order a lead message lists stages in. */
+export const LEAD_MESSAGE_ORDER: readonly Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
+
 export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = []): string {
-  const order: Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
+  const order = LEAD_MESSAGE_ORDER;
   const lines: string[] = [];
   for (const stage of order) {
     const items = changes.filter((change) => change.stage === stage);

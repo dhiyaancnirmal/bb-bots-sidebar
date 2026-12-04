@@ -44,7 +44,9 @@ A lead (the worker's parent, else the "Report to" thread in its dispatch, else
 its bot's conversation) gets one queued message per sweep, and only when a row
 reaches Ready, Holding, Blocked, Done or Cancelled. Earlier Watching steps ride
 along, and idle children of the lead that no task tracks appear once under
-"Untracked": attach them with `bb tasks attach` or archive them. Turn the sweep
+"Untracked": attach them with `bb tasks attach` or archive them. BB shows the
+message as coming from one of the listed workers; the sweep wrote it, and that
+worker may already be archived (a reply to it is refused). Turn the sweep
 off with the `workerBoardSweep` plugin setting.
 
 ## Route messages
@@ -60,7 +62,8 @@ Bot messages go to the bot's conversation (its newest segment) unless you supply
 `--thread`. A `--thread` that names an earlier segment of that conversation, such
 as a reply address from before a harness switch, is delivered to the newest
 segment; the receipt shows `redirectedFrom`. BB queues them while the recipient is busy and records the invoking
-thread as sender. For a reply to a plain thread, use its thread ID with
+thread as sender. Run from a command line with no thread, the sender is a hidden,
+archived stand-in thread titled "bb bots message" that never runs and refuses replies. For a reply to a plain thread, use its thread ID with
 `bb thread tell --mode queue`. Use `--mode steer` only for an urgent correction
 to a worker you supervise. When BB relays your final response to the parent,
 report there once. If BB reports `queued`, let the message dispatch when ready.

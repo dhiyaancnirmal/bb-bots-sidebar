@@ -136,6 +136,8 @@ export function createBotStore(bb: BbPluginApi) {
     skillHomePin, pinSkillHome,
     skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
     segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
+    /** The hidden thread `bb bots message` names as sender when run from a bare command line (lib/plugin-send.ts). */
+    standInSender: { get: () => state<string>("cli_sender_thread"), set: (threadId: string) => setState("cli_sender_thread", threadId) },
     /** Threads that joined their bot at or after segments_since. */
     lateBoundIds: (): string[] => (db.prepare("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?").all(state<number>(segmentsSinceKey) ?? 0) as { id: string }[]).map((row) => row.id),
     /** The inputs of conversationSegments for this store (lib/segments.ts). */
