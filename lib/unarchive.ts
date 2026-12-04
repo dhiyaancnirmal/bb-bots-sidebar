@@ -13,6 +13,11 @@
 
 type Thread = { canRestoreEnvironment: boolean; environmentId: string | null; status: string };
 type Environment = {
+  hostId: string;
+  projectId: string;
+  branchName?: string | null;
+  mergeBaseBranch?: string | null;
+  defaultBranch?: string | null;
   status: string;
   lifecycle: { phase: string };
   hostLifecycle: string;
@@ -30,7 +35,27 @@ export interface UnarchiveSdk {
     events: { list(args: { threadId: string; types: readonly ["system/error"]; order: "desc"; limit: string }): Promise<readonly ErrorEvent[]> };
   };
   environments: { get(args: { environmentId: string }): Promise<Environment> };
+  projects: { branches(args: { projectId: string; hostId: string; query: string; limit: string }): Promise<{ branches: readonly string[] }> };
 }
+
+/** What `continueInNewThread` also needs. */
+export interface ContinueSdk extends UnarchiveSdk {
+  threads: UnarchiveSdk["threads"] & {
+    defaultExecutionOptions(args: { threadId: string }): Promise<{ model: string; reasoningLevel: string; permissionMode: string } | null>;
+    spawn(args: ContinueSpawn): Promise<{ id: string }>;
+  };
+}
+
+type ContinueSpawn = {
+  projectId: string;
+  title?: string;
+  prompt: string;
+  providerId?: string;
+  model?: string;
+  reasoningLevel?: string;
+  permissionMode?: "accept-edits" | "auto" | "full";
+  environment: { type: "project-default" } | { type: "host"; hostId: string; workspace: { type: "personal" } };
+};
 
 export type UnarchiveStep = "unarchiving" | "restoring";
 
@@ -38,17 +63,44 @@ export type UnarchiveResult =
   /** The workspace was still there, or BB rebuilt it: the thread is ready to open. */
   | { workspace: "kept" | "restored" }
   /** The thread is unarchived, but it has no workspace and BB could not give it one. */
-  | { workspace: "lost"; reason: string };
+  | { workspace: "lost"; reason: string }
+  /**
+   * Nothing changed yet: the removed worktree's branch is gone too, so the rebuilt copy would start empty
+   * (on the dev instance, commits only on that branch did not come back). Call again with `branchLossConfirmed`.
+   */
+  | { workspace: "confirm"; branch: string };
 
 function removed(environment: Environment) {
   return environment.lifecycle.phase === "destroyed" || environment.status === "destroyed";
 }
 
-/** Why BB cannot rebuild this workspace, in words for the row. */
+/** Why BB cannot rebuild this workspace, in one short line. */
 function unrestorableReason(environment: Environment) {
-  if (environment.hostLifecycle !== "active") return "Its machine is no longer connected to BB, so its workspace can't be rebuilt.";
-  if (environment.workspaceProvisionType === "personal") return "Its personal workspace was removed, and BB can't rebuild a personal workspace.";
-  return "Its workspace was removed, and BB can't rebuild this kind of workspace.";
+  if (environment.hostLifecycle !== "active") return "Its machine is gone.";
+  if (environment.workspaceProvisionType === "personal") return "Its personal workspace was removed.";
+  return "Its workspace was removed and can't be rebuilt.";
+}
+
+/**
+ * Known before unarchiving: BB never rebuilds a removed personal workspace or one whose machine is gone
+ * (`canRestoreEnvironment` is false for them once unarchived, and stays false while archived for everyone).
+ * Null when Unarchive can bring the workspace back, or the workspace is still there.
+ */
+export async function cannotRebuild(sdk: Pick<UnarchiveSdk, "environments">, environmentId: string) {
+  const environment = await sdk.environments.get({ environmentId });
+  if (!removed(environment)) return null;
+  return environment.hostLifecycle !== "active" || environment.workspaceProvisionType === "personal" ? unrestorableReason(environment) : null;
+}
+
+/** The removed worktree's branch, when it no longer exists in the project's repository. */
+async function goneBranch(sdk: UnarchiveSdk, environmentId: string | null) {
+  if (!environmentId) return null;
+  const environment = await sdk.environments.get({ environmentId });
+  const branch = environment.branchName;
+  if (!removed(environment) || environment.workspaceProvisionType !== "managed-worktree" || !branch) return null;
+  // Can't tell (machine offline, repo moved): let the restore run and report its own failure.
+  const listed = await sdk.projects.branches({ projectId: environment.projectId, hostId: environment.hostId, query: branch, limit: "50" }).catch(() => null);
+  return listed && !listed.branches.includes(branch) ? branch : null;
 }
 
 /** BB's own message, without the transport prefix ("HTTP 409: "). */
@@ -79,7 +131,12 @@ async function latestError(sdk: UnarchiveSdk, threadId: string) {
   return { seq: event.seq, text };
 }
 
-export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onStep: (step: UnarchiveStep) => void = () => {}): Promise<UnarchiveResult> {
+export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onStep: (step: UnarchiveStep) => void = () => {}, options: { branchLossConfirmed?: boolean } = {}): Promise<UnarchiveResult> {
+  if (!options.branchLossConfirmed) {
+    const archived = await sdk.threads.get({ threadId });
+    const branch = await goneBranch(sdk, archived.environmentId);
+    if (branch) return { workspace: "confirm", branch };
+  }
   onStep("unarchiving");
   await sdk.threads.unarchive({ threadId });
   const thread = await sdk.threads.get({ threadId });
@@ -100,4 +157,36 @@ export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onSte
   if (!thread.environmentId) return { workspace: "kept" };
   const environment = await sdk.environments.get({ environmentId: thread.environmentId });
   return removed(environment) ? { workspace: "lost", reason: unrestorableReason(environment) } : { workspace: "kept" };
+}
+
+/**
+ * The first message of the continuation, in BB's own "Continue in new thread" shape: BB links the mention,
+ * and this plugin's handoff routing keeps a bot's conversation with its bot (lib/handoff-source.ts).
+ */
+export function continuePrompt(threadId: string) {
+  return `Continue from @thread:${threadId}\n\nThat thread's workspace was removed and BB can't rebuild it. Read that conversation first (bb thread log ${threadId}), then carry on from where it stopped.`;
+}
+
+/**
+ * When BB can't give a thread a workspace back, nothing can: a thread with no workspace takes no message,
+ * can't be forked, and no call gives it a new environment (docs/spikes/BOT-63.md). So start a new thread in
+ * the Personal project (always, even for a project thread), on the old thread's harness and model, whose first
+ * message links the old one, then unarchive the old one so it leaves the Archived list as readable history.
+ */
+export async function continueInNewThread(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }) {
+  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null };
+  const environment = old.environmentId ? await sdk.environments.get({ environmentId: old.environmentId }).catch(() => null) : null;
+  const hostId = environment?.hostLifecycle === "active" ? environment.hostId : personal.hostId;
+  const execution = await sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
+  const title = old.title || old.titleFallback || undefined;
+  const created = await sdk.threads.spawn({
+    projectId: personal.projectId,
+    ...(title ? { title } : {}),
+    prompt: continuePrompt(threadId),
+    ...(old.providerId ? { providerId: old.providerId } : {}),
+    ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, permissionMode: execution.permissionMode as ContinueSpawn["permissionMode"] } : {}),
+    environment: hostId ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
+  });
+  await sdk.threads.unarchive({ threadId }).catch(() => {});
+  return created.id;
 }

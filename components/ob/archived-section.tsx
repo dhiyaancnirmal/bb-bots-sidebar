@@ -1,19 +1,29 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { experimental_useSidebarThreads, useSdk } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarProject, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { sidebarTime } from "../../lib/bot-view";
-import { unarchiveThread, type UnarchiveStep } from "../../lib/unarchive";
+import { cannotRebuild, continueInNewThread, unarchiveThread, type UnarchiveStep } from "../../lib/unarchive";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Button } from "../ui/button";
 import { ChevronDown } from "./icons";
+import "../../openbot-forms.css";
 
-/** A row's Unarchive in flight or finished. The row stays after its thread leaves the archived list. */
-type Run = { thread: PluginSidebarThread; state: UnarchiveStep | "lost" | "failed"; reason?: string };
+/**
+ * A row's action in flight, the one-line confirmation for a deleted branch, or the one line left when nothing
+ * worked. The row stays after its thread leaves the list.
+ */
+type Run = { thread: PluginSidebarThread; state: UnarchiveStep | "continuing" | "confirm" | "failed" | "lost" };
+type BusyState = UnarchiveStep | "continuing";
 
-const STEP_TEXT: Record<UnarchiveStep, string> = { unarchiving: "Unarchiving…", restoring: "Restoring workspace…" };
+const STEP_TEXT: Record<BusyState, string> = { unarchiving: "Unarchiving…", restoring: "Restoring workspace…", continuing: "Starting a new thread…" };
+const isBusy = (state: Run["state"] | undefined): state is BusyState => state === "unarchiving" || state === "restoring" || state === "continuing";
 
 /**
  * The Archived section at the bottom of the sidebar. Collapsed by default; the archived threads load
- * only once it is opened, newest archived first, a page at a time. Each row's one action is Unarchive,
- * which also rebuilds a removed workspace BB can restore, then opens the thread. Nothing here archives.
+ * only once it is opened, newest archived first, a page at a time. Each row has one action. Unarchive
+ * unarchives, rebuilds a removed workspace and opens the thread; a worktree whose branch was deleted asks
+ * once, in one line, first. A row whose workspace BB can't rebuild offers Continue in a new thread instead,
+ * which starts a linked thread in Personal and opens it. Nothing here archives.
  */
 export function ArchivedSection({ onOpen }: { onOpen: (threadId: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -27,7 +37,7 @@ export function ArchivedSection({ onOpen }: { onOpen: (threadId: string) => void
       </button>
     </div>
     <div className="ob-collapse" data-collapsed={open ? undefined : ""} inert={!open}><div>
-      {opened ? <ArchivedList onOpen={onOpen} /> : null}
+      {opened ? <TooltipProvider><ArchivedList onOpen={onOpen} /></TooltipProvider> : null}
     </div></div>
   </section>;
 }
@@ -55,19 +65,45 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
     return [...listed, ...left].sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
   }, [sidebar.threads, runs]);
 
-  const unarchive = async (thread: PluginSidebarThread) => {
-    setRun(thread.id, { thread, state: "unarchiving" });
+  // Which rows BB can't rebuild. Only a personal workspace or a gone machine qualifies, so only those rows are
+  // looked up; a restore that fails after the click joins them too.
+  const [blocked, setBlocked] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const block = useCallback((id: string, reason: string) => setBlocked((current) => new Map([...current, [id, reason]])), []);
+  const looked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const thread of rows) {
+      const environment = thread.environment;
+      if (!environment?.id || looked.current.has(thread.id)) continue;
+      if (environment.providerId !== "personal-workspace" && thread.host) continue;
+      looked.current.add(thread.id);
+      void cannotRebuild(sdk, environment.id).then((reason) => { if (reason) block(thread.id, reason); }, () => {});
+    }
+  }, [rows, sdk, block]);
+
+  const personal = useMemo(() => sidebar.projects.find((project) => project.isPersonal)?.id ?? null, [sidebar.projects]);
+  const continueThread = async (thread: PluginSidebarThread) => {
+    if (!personal) { setRun(thread.id, { thread, state: "failed" }); return; }
+    setRun(thread.id, { thread, state: "continuing" });
     try {
-      const result = await unarchiveThread(sdk, thread.id, (state) => setRun(thread.id, { thread, state }));
-      if (result.workspace === "lost") { setRun(thread.id, { thread, state: "lost", reason: result.reason }); return; }
+      const next = await continueInNewThread(sdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
       setRun(thread.id, null);
-      onOpen(thread.id);
-    } catch (cause) {
-      const message = (cause instanceof Error ? cause.message : String(cause)).replace(/^(?:Error: )?HTTP \d+:\s*/, "");
-      setRun(thread.id, { thread, state: "failed", reason: `Could not unarchive it: ${message}` });
+      onOpen(next);
+    } catch {
+      setRun(thread.id, { thread, state: "failed" });
     }
   };
-  const openLost = (thread: PluginSidebarThread) => { setRun(thread.id, null); onOpen(thread.id); };
+  const unarchive = async (thread: PluginSidebarThread, branchLossConfirmed = false) => {
+    setRun(thread.id, { thread, state: "unarchiving" });
+    try {
+      const result = await unarchiveThread(sdk, thread.id, (state) => setRun(thread.id, { thread, state }), { branchLossConfirmed });
+      if (result.workspace === "confirm") { setRun(thread.id, { thread, state: "confirm" }); return; }
+      if (result.workspace === "lost") { block(thread.id, result.reason); setRun(thread.id, { thread, state: "lost" }); return; }
+      setRun(thread.id, null);
+      onOpen(thread.id);
+    } catch {
+      setRun(thread.id, { thread, state: "failed" });
+    }
+  };
 
   const status = pages?.status ?? sidebar.status;
   if (status === "loading" && !rows.length) return <p className="ob-note">Loading…</p>;
@@ -77,21 +113,32 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
     <ul className="ob-archived-list">
       {rows.map((thread) => {
         const run = runs.get(thread.id);
-        const busy = run?.state === "unarchiving" || run?.state === "restoring";
-        const archived = sidebarTime(thread.archivedAt ?? 0);
-        const meta = `${projectName(sidebar.projects, thread.projectId)} · ${archived}`;
+        const busy = isBusy(run?.state);
+        const title = thread.displayTitle;
+        const reason = blocked.get(thread.id);
+        const line = run?.state === "failed" ? "Couldn’t unarchive. Try again."
+          : run?.state === "confirm" ? "Its branch was deleted. The rebuilt copy starts empty."
+          : busy ? STEP_TEXT[run!.state as BusyState] : null;
         return <li key={thread.id} className="ob-archived-item" aria-busy={busy || undefined}>
           <div className="ob-archived-copy">
-            <span className="ob-archived-title" dir="auto" title={thread.displayTitle}>{thread.displayTitle}</span>
-            {run && run.state !== "unarchiving" && run.state !== "restoring"
-              ? <span className="ob-archived-reason" role="alert" data-kind={run.state}>{run.reason}</span>
-              : <span className="ob-archived-meta" role={busy ? "status" : undefined}>{busy ? STEP_TEXT[run.state as UnarchiveStep] : <>{meta}<span className="ob-sr-only">, archived</span></>}</span>}
+            <span className="ob-archived-title" dir="auto" title={title}>{title}</span>
+            {line
+              ? <span className="ob-archived-meta" role={run?.state === "failed" || run?.state === "confirm" ? "alert" : "status"} data-kind={run?.state}>{line}</span>
+              : <span className="ob-archived-meta">{projectName(sidebar.projects, thread.projectId)} · {sidebarTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived</span></span>}
           </div>
-          {run?.state === "lost"
-            ? <button type="button" className="ob-small-button" aria-label={`Open ${thread.displayTitle}`} onClick={() => openLost(thread)}>Open</button>
-            : <button type="button" className="ob-small-button" disabled={busy} aria-label={`Unarchive ${thread.displayTitle}`} onClick={() => void unarchive(thread)}>
-              <span className="ob-archived-label">Unarchive</span>{busy ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
-            </button>}
+          {reason ? <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={`Continue ${title} in a new thread`} onClick={() => void continueThread(thread)}>
+                <span className="ob-archived-label">Continue in a new thread</span>{busy ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{reason}</TooltipContent>
+          </Tooltip>
+            : run?.state === "confirm"
+              ? <Button type="button" variant="secondary" size="sm" className="ob-archived-button" aria-label={`Restore ${title} anyway`} onClick={() => void unarchive(thread, true)}>Restore anyway</Button>
+              : <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={`Unarchive ${title}`} onClick={() => void unarchive(thread)}>
+                <span className="ob-archived-label">Unarchive</span>{busy ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
+              </Button>}
         </li>;
       })}
     </ul>

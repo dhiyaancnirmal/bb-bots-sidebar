@@ -1,6 +1,6 @@
 // BOT-63: frames of the Archived section on a dev BB, in headless Chromium on Doji's GPU (BOT-48's shot.cjs flags).
 //   node shot.cjs <base url> <out dir> [unarchive title] [lost title] [scheme]
-// Frame 1: the section open. Frame 2: the row while Unarchive rebuilds its workspace. Frame 3: a row whose workspace BB can't rebuild.
+// Frame 1: the section open. Frame 2: the row while Unarchive rebuilds its workspace. Frame 3: a Continue in a new thread row among ordinary rows.
 const { chromium } = require(process.env.PLAYWRIGHT ?? "/home/dhiyaan/.npm-global/lib/node_modules/playwright");
 const [base, out, restoreTitle, lostTitle, scheme = "dark"] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,10 +44,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await page.getByRole("button", { name: "Archived", exact: true }).waitFor();
     }
     if (lostTitle && lostTitle !== "-") {
-      await page.getByRole("button", { name: `Unarchive ${lostTitle}` }).click();
-      await page.locator('.ob-archived-reason').first().waitFor({ timeout: 30000 });
-      await sleep(400);
-      await shot("archived-lost");
+      // A row BB can't rebuild: Continue in a new thread opens a linked thread in Personal.
+      await page.goto(base + "/", { waitUntil: "load" }); await sleep(4000);
+      await page.getByRole("button", { name: "Archived", exact: true }).click();
+      const go = page.getByRole("button", { name: `Continue ${lostTitle} in a new thread` });
+      await go.waitFor({ timeout: 20000 }); await sleep(600);
+      await shot("archived-continue");
+      await go.click();
+      await page.waitForURL(/threads\//, { timeout: 90000 });
+      console.log("continued", page.url());
     }
   } finally { await browser.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });
