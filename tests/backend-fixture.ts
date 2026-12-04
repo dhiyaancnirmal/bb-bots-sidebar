@@ -83,6 +83,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       defaultExecutionOptions: async ({ threadId }: { threadId: string }) => executionOptions.get(threadId) ?? { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" },
       events: {
         list: async ({ threadId, types, order = "asc", limit = "100" }: { threadId: string; types?: readonly string[]; order?: "asc" | "desc"; limit?: string }) => {
+          if (Number(limit) > 100) throw new Error("Thread event limit cannot exceed 100");
           const rows = (turnEvents.get(threadId) ?? []) as { type: string; seq: number }[];
           return rows.filter((row) => !types || types.includes(row.type)).sort((a, b) => order === "desc" ? b.seq - a.seq : a.seq - b.seq).slice(0, Number(limit));
         },

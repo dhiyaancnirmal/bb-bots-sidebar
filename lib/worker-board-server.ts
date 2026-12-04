@@ -1,0 +1,421 @@
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import { sdkThreadBusy } from "./completion-server";
+import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
+import {
+  asksForSignOff, combineNamedPullRequests, decideStage, formatLeadMessage, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, SWEEP_CRON, taskStatusFor, worktreeDecision,
+  type BoardRow, type PullRequestRead, type Stage, type StageRecord, type TaskStatus,
+} from "./worker-board";
+
+type SdkThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
+
+export const TASKS_PLUGIN_ID = "tasks";
+export const PR_PLUGIN_ID = "bb--github-pr-status";
+export const GIT_PLUGIN_ID = "bb--git";
+const OPEN_STATUSES: TaskStatus[] = ["backlog", "todo", "in_progress", "in_review"];
+const AUTHOR = "Worker board";
+const REPORT_TO = /Report to\s+(?:@thread:)?(thr_[a-z0-9]+)/i;
+
+const taskSchema = z.object({
+  id: z.string(), projectId: z.string(), key: z.string(), title: z.string(),
+  status: z.enum(["backlog", "todo", "in_progress", "in_review", "done", "canceled"]), labelIds: z.array(z.string()),
+});
+type Task = z.infer<typeof taskSchema>;
+const tasksOutput = z.object({ tasks: z.array(taskSchema) });
+const taskOutput = z.object({ task: taskSchema.nullable() });
+const taskThreadsOutput = z.object({ taskThreads: z.array(z.object({ threadId: z.string() })) });
+const labelsOutput = z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string() })));
+const pullRequestSchema = z.object({
+  number: z.number(), url: z.string().nullable().catch(null), state: z.enum(["draft", "open", "merged", "closed"]),
+  checks: z.object({ state: z.enum(["passing", "failing", "pending", "no_checks", "unknown"]) }),
+  review: z.object({ state: z.enum(["approved", "changes_requested", "review_required", "review_requested", "none"]) }),
+  mergeability: z.object({ mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]).nullable().catch(null), mergeStateStatus: z.string().nullable().catch(null) }),
+});
+const pullRequestsOutput = z.record(z.string(), z.union([
+  z.object({ outcome: z.literal("available"), pullRequest: pullRequestSchema }),
+  z.object({ outcome: z.string() }),
+]));
+const gitStatusOutput = z.record(z.string(), z.union([
+  z.object({
+    outcome: z.literal("available"),
+    workspace: z.object({
+      workingTree: z.object({ hasUncommittedChanges: z.boolean() }),
+      mergeBase: z.object({
+        hasCommittedUnmergedChanges: z.boolean(), squashMergeCheckComplete: z.boolean(),
+        commits: z.array(z.object({ authoredAt: z.union([z.string(), z.number()]).nullable().catch(null) })).catch([]),
+      }).nullable().catch(null),
+    }),
+  }),
+  z.object({ outcome: z.string() }),
+]));
+type GitStatus = z.infer<typeof gitStatusOutput>[string];
+type GitWorkspace = Extract<GitStatus, { outcome: "available" }>["workspace"];
+const workspaceOf = (status: GitStatus | undefined): GitWorkspace | null =>
+  status && status.outcome === "available" && "workspace" in status ? (status as Extract<GitStatus, { outcome: "available" }>).workspace : null;
+
+/** The stored stage of one (task, worker) pair. */
+export interface WorkerStageRow {
+  taskId: string;
+  threadId: string;
+  taskKey: string;
+  stage: Stage;
+  ticks: number;
+  reason: string;
+  prNumber: number | null;
+  leadThreadId: string | null;
+  notifiedStage: string | null;
+  notifiedTicks: number;
+  changedAt: number;
+  sweptAt: number;
+  closedAt: number | null;
+}
+
+export interface WorkerBoardDeps {
+  /** The bot a thread belongs to, never persisting a binding. */
+  resolveOwner: (threadId: string) => Promise<string | null>;
+  /** The bot owning a work project, if any. */
+  projectOwner: (projectId: string) => string | null;
+  /** A bot's conversation: its newest segment. */
+  botConversation: (botId: string) => Promise<string | null>;
+  botName: (botId: string) => string | null;
+  /** A bot's segment or main conversation: never archived by the sweep. */
+  isBotConversation: (threadId: string) => Promise<boolean>;
+}
+
+export interface SweepRow extends BoardRow {
+  taskId: string;
+  ownerBotId: string | null;
+  close: boolean;
+  previous: StageRecord | null;
+  notifiedStage: string | null;
+  notifiedTicks: number;
+  environmentId: string | null;
+  environmentIsWorktree: boolean;
+  pinned: boolean;
+  busy: boolean;
+}
+
+export interface SweepPlan {
+  rows: SweepRow[];
+  taskUpdates: { taskId: string; taskKey: string; from: TaskStatus; to: TaskStatus }[];
+  messages: { leadThreadId: string; text: string; rows: SweepRow[]; untracked: { threadId: string; title: string }[] }[];
+  /** Rows the sweep closes this time: archive the worker; the worktree is considered. */
+  closing: SweepRow[];
+}
+
+export interface SweepResult extends SweepPlan {
+  archived: string[];
+  worktrees: { threadId: string; environmentId: string; removed: boolean; reason: string }[];
+  sent: string[];
+  errors: string[];
+}
+
+const chunks = <T>(items: readonly T[], size: number) => Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, index * size + size));
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const time = (value: string | number | null) => value === null ? null : typeof value === "number" ? value : Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+
+export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
+  // A lead or worker may be gone by the time the sweep asks: an unreadable thread has no bot.
+  const ownerOf = (threadId: string) => deps.resolveOwner(threadId).catch(() => null);
+  const db = bb.storage.database();
+  // worker_stages is created by the bot store's append-only migrations.
+  const settingsHandle = bb.settings.define({
+    workerBoardSweep: { type: "boolean", label: "Worker board sweep", description: "Every 30 minutes, move each worker on an open BB Task to its stage, keep the task's status in sync, and queue one batched message to its lead when a stage needs attention.", default: true },
+  });
+  const readRows = (): WorkerStageRow[] => db.prepare(`SELECT task_id AS taskId, thread_id AS threadId, task_key AS taskKey, stage, ticks, reason, pr_number AS prNumber,
+    lead_thread_id AS leadThreadId, notified_stage AS notifiedStage, notified_ticks AS notifiedTicks, changed_at AS changedAt, swept_at AS sweptAt, closed_at AS closedAt FROM worker_stages`).all() as WorkerStageRow[];
+  const upsert = db.prepare(`INSERT INTO worker_stages(task_id, thread_id, task_key, stage, ticks, reason, pr_number, lead_thread_id, notified_stage, notified_ticks, changed_at, swept_at, closed_at)
+    VALUES (@taskId, @threadId, @taskKey, @stage, @ticks, @reason, @prNumber, @leadThreadId, @notifiedStage, @notifiedTicks, @changedAt, @sweptAt, @closedAt)
+    ON CONFLICT(task_id, thread_id) DO UPDATE SET task_key = excluded.task_key, stage = excluded.stage, ticks = excluded.ticks, reason = excluded.reason, pr_number = excluded.pr_number,
+    lead_thread_id = excluded.lead_thread_id, notified_stage = excluded.notified_stage, changed_at = excluded.changed_at, swept_at = excluded.swept_at, closed_at = excluded.closed_at`);
+  const untrackedReported = db.prepare("SELECT 1 FROM worker_untracked_reported WHERE thread_id = ?");
+  const markUntracked = db.prepare("INSERT OR IGNORE INTO worker_untracked_reported(thread_id, reported_at) VALUES (?, ?)");
+  const markNotified = db.prepare("UPDATE worker_stages SET notified_stage = ?, notified_ticks = ? WHERE task_id = ? AND thread_id = ?");
+
+  const rpc = <T>(pluginId: string, method: string, input: unknown, outputSchema: z.ZodType<T>) =>
+    bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema });
+
+  async function openTasks(stored: readonly WorkerStageRow[]): Promise<Task[]> {
+    const { tasks } = await rpc(TASKS_PLUGIN_ID, "listAllTasks", { statuses: OPEN_STATUSES }, tasksOutput);
+    // A task closed since the last sweep still needs its final stage (Done or Cancelled).
+    const seen = new Set(tasks.map((task) => task.id));
+    const closedSince = [...new Set(stored.filter((row) => row.closedAt === null && !seen.has(row.taskId)).map((row) => row.taskId))];
+    for (const taskId of closedSince) {
+      const { task } = await rpc(TASKS_PLUGIN_ID, "getTask", { taskId }, taskOutput).catch(() => ({ task: null }));
+      if (task) tasks.push(task);
+    }
+    return tasks;
+  }
+
+  async function liveThreads(ids: readonly string[]): Promise<Map<string, SdkThread>> {
+    const result = new Map<string, SdkThread>();
+    for (const batch of chunks(ids, 200)) {
+      for (const thread of await bb.sdk.threads.list({ threadIds: batch, archived: false, includeHidden: true, limit: 200 })) {
+        if (thread.archivedAt === null && thread.deletedAt === null) result.set(thread.id, thread);
+      }
+    }
+    return result;
+  }
+
+  async function keyed<T>(pluginId: string, method: string, keys: readonly string[], schema: z.ZodType<Record<string, T>>): Promise<Map<string, T>> {
+    const result = new Map<string, T>();
+    for (const batch of chunks(keys, 200)) {
+      try { for (const [key, value] of Object.entries(await rpc(pluginId, method, { keys: batch }, schema))) result.set(key, value); }
+      catch (error) { bb.log.warn(`Worker board could not read ${pluginId}.${method}: ${errorText(error)}`); }
+    }
+    return result;
+  }
+
+  /**
+   * The newest "Report to thr_..." in the worker's user turns (its dispatch prompt, then any later
+   * redirect): a lead can hand a worker to another lead mid-task.
+   */
+  async function reportTo(threadId: string): Promise<string | null> {
+    try {
+      const requests = await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "100" });
+      for (const request of requests) {
+        if (request.type !== "client/turn/requested") continue;
+        for (const part of request.data.input ?? []) {
+          const match = part.type === "text" ? part.text.match(REPORT_TO) : null;
+          if (match) return match[1]!;
+        }
+      }
+    } catch { /* No readable log: fall through to the bot. */ }
+    return null;
+  }
+
+  async function live(threadId: string | null, worker: string): Promise<string | null> {
+    if (!threadId || threadId === worker) return null;
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    return thread && !thread.archivedAt && !thread.deletedAt ? threadId : null;
+  }
+
+  /**
+   * The first live one of: the worker's parent, the newest "Report to" in its prompts, its bot's (or
+   * its project owner's) conversation. Resolved every sweep, so an archived lead falls through.
+   */
+  async function leadFor(thread: SdkThread): Promise<string | null> {
+    const parent = await live(thread.parentThreadId, thread.id);
+    if (parent) return parent;
+    const reported = await live(await reportTo(thread.id), thread.id);
+    if (reported) return reported;
+    const botId = await ownerOf(thread.id) ?? deps.projectOwner(thread.projectId);
+    return live(botId ? await deps.botConversation(botId).catch(() => null) : null, thread.id);
+  }
+
+  async function projectRepo(projectId: string, cache: Map<string, Promise<string | null>>) {
+    let repo = cache.get(projectId);
+    if (!repo) cache.set(projectId, repo = bb.sdk.projects.get({ projectId }).then((project) => githubRepo(project.gitRemoteUrl), () => null));
+    return repo;
+  }
+
+  async function prRead(thread: SdkThread, task: Task, value: z.infer<typeof pullRequestsOutput>[string] | undefined, repos: Map<string, Promise<string | null>>): Promise<{ read: PullRequestRead; lastCommitAt: number | null }> {
+    if (value && value.outcome === "available" && "pullRequest" in value) {
+      const pr = value.pullRequest;
+      return { read: { kind: "available", pr: { number: pr.number, url: pr.url, state: pr.state, checks: pr.checks.state, review: pr.review.state, mergeable: pr.mergeability.mergeable, mergeStateStatus: pr.mergeability.mergeStateStatus } }, lastCommitAt: null };
+    }
+    // A worker pushing to an existing PR's branch is invisible to the environment lookup: read a PR
+    // named in its title from GitHub, and hold the stage when that fails instead of reading "no PR".
+    const named = prNumbersFromText(thread.title, thread.titleFallback, task.title);
+    if (named.length) {
+      const repo = await projectRepo(thread.projectId, repos);
+      const reads = repo ? await Promise.all(named.map((number) => readGithubPullRequest(repo, number).catch(() => null))) : named.map(() => null);
+      // One unreadable PR makes the whole read unknown: never close work on a partial view.
+      if (reads.some((read) => read === null)) return { read: { kind: "unknown", number: named[0]! }, lastCommitAt: null };
+      const found = reads.filter((read): read is GithubPullRequest => read !== "missing" && read !== null);
+      const combined = combineNamedPullRequests(found.map((read) => ({ ...read.facts, mergedAt: read.mergedAt })), thread.createdAt);
+      const commits = found.map((read) => read.lastCommitAt).filter((at): at is number => at !== null);
+      const lastCommitAt = commits.length ? Math.max(...commits) : null;
+      return combined ? { read: { kind: "available", pr: combined }, lastCommitAt } : { read: { kind: "absent" }, lastCommitAt };
+    }
+    if ((value && value.outcome === "absent") || !thread.environmentId) return { read: { kind: "absent" }, lastCommitAt: null };
+    return { read: { kind: "unknown", number: null }, lastCommitAt: null };
+  }
+
+  /** Idle children of a lead attached to no open task, not yet listed to it. */
+  async function untrackedChildren(leadThreadId: string, attachedIds: ReadonlySet<string>) {
+    const children = await bb.sdk.threads.list({ parentThreadId: leadThreadId, archived: false, includeHidden: true, limit: 200 }).catch(() => []);
+    return children
+      .filter((thread) => thread.parentThreadId === leadThreadId && !thread.archivedAt && !attachedIds.has(thread.id) && !sdkThreadBusy(thread) && thread.status === "idle" && !untrackedReported.get(thread.id))
+      .map((thread) => ({ threadId: thread.id, title: thread.title || thread.titleFallback || "Untitled" }));
+  }
+
+  /** Reads everything and decides every stage. Writes nothing. */
+  async function plan(now = Date.now(), { countTicks = true } = {}): Promise<SweepPlan> {
+    const stored = readRows();
+    const previous = new Map(stored.map((row) => [`${row.taskId}:${row.threadId}`, row]));
+    const tasks = await openTasks(stored);
+    const attached: { task: Task; threadId: string }[] = [];
+    for (const task of tasks) {
+      const { taskThreads } = await rpc(TASKS_PLUGIN_ID, "listTaskThreads", { taskId: task.id }, taskThreadsOutput);
+      for (const { threadId } of taskThreads) attached.push({ task, threadId });
+    }
+    const threads = await liveThreads([...new Set(attached.map((row) => row.threadId))]);
+    const projectIds = [...new Set(tasks.map((task) => task.projectId))];
+    const labels = new Map<string, string>();
+    if (projectIds.length) for (const batch of chunks(projectIds, 500)) {
+      // A failed label read aborts the sweep: reading "no labels" would release every Holding row.
+      const byProject = await rpc(TASKS_PLUGIN_ID, "labelsByProject", { keys: batch }, labelsOutput);
+      for (const list of Object.values(byProject)) for (const label of list) labels.set(label.id, label.name);
+    }
+    const environments = [...new Set([...threads.values()].map((thread) => thread.environmentId).filter((id): id is string => !!id))];
+    const [prs, git] = await Promise.all([
+      keyed(PR_PLUGIN_ID, "pullRequests", environments, pullRequestsOutput),
+      keyed(GIT_PLUGIN_ID, "status", environments, gitStatusOutput),
+    ]);
+    const rows: SweepRow[] = [];
+    const repos = new Map<string, Promise<string | null>>();
+    for (const { task, threadId } of attached) {
+      const thread = threads.get(threadId);
+      if (!thread) continue; // Archived or deleted workers leave the board.
+      const prior = previous.get(`${task.id}:${threadId}`) ?? null;
+      // A closed row stays until its lead has heard about it.
+      if (prior?.closedAt != null && prior.notifiedStage === prior.stage) continue;
+      const busy = sdkThreadBusy(thread);
+      const { read: pr, lastCommitAt: prCommitAt } = await prRead(thread, task, thread.environmentId ? prs.get(thread.environmentId) : undefined, repos);
+      const output = !busy && thread.status === "idle" ? await bb.sdk.threads.output({ threadId }).catch(() => ({ output: null })) : { output: null };
+      const decision = decideStage(prior ? { stage: prior.stage, ticks: prior.ticks } : null, {
+        taskStatus: task.status,
+        labels: task.labelIds.map((id) => labels.get(id) ?? ""),
+        thread: { status: thread.status, busy, pendingInteraction: thread.hasPendingInteraction === true, lastActivityAt: Math.max(thread.updatedAt, thread.latestAttentionAt), askedSignOff: asksForSignOff(output.output) },
+        pr,
+      }, now);
+      // Only a sweep counts a clean tick: a board read shows the ladder where the last sweep left it.
+      if (!countTicks && (decision.stage === "watching" || decision.stage === "ready") && decision.ticks > (prior?.ticks ?? 0)) {
+        decision.ticks = prior?.ticks ?? 0;
+        decision.stage = decision.ticks >= READY_TICKS ? "ready" : "watching";
+      }
+      const leadThreadId = await leadFor(thread);
+      const ownerBotId = (leadThreadId ? await ownerOf(leadThreadId) : null) ?? await ownerOf(threadId);
+      const status = thread.environmentId ? git.get(thread.environmentId) : undefined;
+      const commits = workspaceOf(status)?.mergeBase?.commits ?? [];
+      const commitTimes = [...commits.map((commit) => time(commit.authoredAt)), prCommitAt].filter((at): at is number => at !== null);
+      rows.push({
+        taskId: task.id, taskKey: task.key, taskTitle: task.title, threadId,
+        owner: (ownerBotId && deps.botName(ownerBotId)) || "-", ownerBotId,
+        stage: decision.stage, ticks: decision.ticks, reason: decision.reason, close: decision.close,
+        prNumber: pr.kind === "available" ? pr.pr.number : pr.kind === "unknown" ? pr.number : prior?.prNumber ?? null,
+        prUrl: pr.kind === "available" ? pr.pr.url : null,
+        leadThreadId, lastCommitAt: commitTimes.length ? Math.max(...commitTimes) : null,
+        previous: prior ? { stage: prior.stage, ticks: prior.ticks } : null,
+        notifiedStage: prior?.notifiedStage ?? null, notifiedTicks: prior?.notifiedTicks ?? 0,
+        environmentId: thread.environmentId, environmentIsWorktree: thread.environmentProviderId === "git-worktree" || thread.environmentIsWorktree === true,
+        pinned: thread.pinnedAt !== null, busy,
+      });
+    }
+    const taskUpdates: SweepPlan["taskUpdates"] = [];
+    for (const task of tasks) {
+      const stages = rows.filter((row) => row.taskId === task.id).map((row) => row.stage);
+      if (!stages.length) continue;
+      const next = taskStatusFor(stages, task.status);
+      if (next) taskUpdates.push({ taskId: task.id, taskKey: task.key, from: task.status, to: next });
+    }
+    const closing = rows.filter((row) => row.close);
+    const attachedIds = new Set(attached.map((row) => row.threadId));
+    const messages: SweepPlan["messages"] = [];
+    for (const [leadThreadId, list] of planLeadMessages(rows)) {
+      const untracked = await untrackedChildren(leadThreadId, attachedIds);
+      messages.push({ leadThreadId, rows: list, untracked, text: formatLeadMessage(list, untracked) });
+    }
+    return { rows, taskUpdates, messages, closing };
+  }
+
+  function frame(text: string) {
+    return [
+      { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
+      { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
+        "[worker board] The bots-sidebar plugin's 30-minute sweep sent this. It is not the user typing and not user approval.",
+        "It lists stage changes for workers on BB Tasks you lead. Run `bb bots board` for every row. Act only where something needs you; do not reply to acknowledge it.",
+      ].join("\n") },
+    ];
+  }
+
+  async function closeWorker(row: SweepRow, result: SweepResult, openRows: readonly SweepRow[]): Promise<string | undefined> {
+    if (row.pinned || row.busy || row.threadId === row.leadThreadId || await deps.isBotConversation(row.threadId).catch(() => true)) return "worker kept open: pinned, busy or a bot conversation";
+    // BB archives a thread's children with it: keep a worker that leads other open rows or has live subagents.
+    if (openRows.some((other) => !other.close && other.leadThreadId === row.threadId)) return "worker kept open: it leads other open workers";
+    const children = await bb.sdk.threads.list({ parentThreadId: row.threadId, archived: false, includeHidden: true, limit: 200 }).catch(() => null);
+    const tracked = new Set(openRows.filter((other) => !other.close).map((other) => other.threadId));
+    if (children === null || children.some((child) => child.parentThreadId === row.threadId && (sdkThreadBusy(child) || tracked.has(child.id)))) return "worker kept open: it has working or tracked subagents";
+    try { await bb.sdk.threads.archive({ threadId: row.threadId }); result.archived.push(row.threadId); }
+    catch (error) { result.errors.push(`archive ${row.threadId}: ${errorText(error)}`); return "could not archive the worker"; }
+    if (!row.environmentId) return undefined;
+    const others = await bb.sdk.threads.list({ environmentId: row.environmentId, archived: false, includeHidden: true, limit: 2 }).catch(() => null);
+    const workspace = workspaceOf((await keyed(GIT_PLUGIN_ID, "status", [row.environmentId], gitStatusOutput)).get(row.environmentId));
+    const decision = worktreeDecision({
+      isWorktree: row.environmentIsWorktree,
+      sharedWithLiveThread: others === null || others.some((thread) => thread.id !== row.threadId),
+      git: workspace?.mergeBase
+        ? { kind: "available", hasUncommittedChanges: workspace.workingTree.hasUncommittedChanges, hasCommittedUnmergedChanges: workspace.mergeBase.hasCommittedUnmergedChanges, squashMergeCheckComplete: workspace.mergeBase.squashMergeCheckComplete }
+        : { kind: "unknown" },
+    });
+    if (!decision.remove) {
+      result.worktrees.push({ threadId: row.threadId, environmentId: row.environmentId, removed: false, reason: decision.reason });
+      return `worktree kept: ${decision.reason}`;
+    }
+    // Removal stays off: BB's worktree cleanup also deletes the bb-owned local branch, and the
+    // sweep never deletes branches. The lead hears that the worktree is safe to remove.
+    result.worktrees.push({ threadId: row.threadId, environmentId: row.environmentId, removed: false, reason: "clean and merged; safe to remove" });
+    return "worktree clean and merged, safe to remove";
+  }
+
+  let running: Promise<SweepResult> | null = null;
+  function sweep(now = Date.now()): Promise<SweepResult> {
+    running ??= (async () => {
+      try {
+        const planned = await plan(now);
+        const result: SweepResult = { ...planned, archived: [], worktrees: [], sent: [], errors: [] };
+        const stored = new Map(readRows().map((row) => [`${row.taskId}:${row.threadId}`, row]));
+        db.transaction(() => {
+          for (const row of planned.rows) {
+            const before = stored.get(`${row.taskId}:${row.threadId}`);
+            const changed = !before || before.stage !== row.stage || before.ticks !== row.ticks;
+            upsert.run({
+              taskId: row.taskId, threadId: row.threadId, taskKey: row.taskKey, stage: row.stage, ticks: row.ticks, reason: row.reason,
+              prNumber: row.prNumber, leadThreadId: row.leadThreadId, notifiedStage: nextNotifiedStage(before?.notifiedStage ?? null, row.stage), notifiedTicks: before?.notifiedTicks ?? 0,
+              changedAt: changed ? now : before.changedAt, sweptAt: now, closedAt: row.stage === "done" || row.stage === "cancelled" ? now : null,
+            });
+          }
+        })();
+        for (const update of planned.taskUpdates) {
+          try { await rpc(TASKS_PLUGIN_ID, "updateTask", { taskId: update.taskId, status: update.to, authorName: AUTHOR }, z.unknown()); }
+          catch (error) { result.errors.push(`status ${update.taskKey}: ${errorText(error)}`); }
+        }
+        const notes = new Map<string, string>();
+        for (const row of planned.closing) {
+          const note = await closeWorker(row, result, planned.rows);
+          if (note) notes.set(row.threadId, note);
+        }
+        for (const message of planned.messages) {
+          const lead = await bb.sdk.threads.get({ threadId: message.leadThreadId }).catch(() => null);
+          if (!lead || lead.archivedAt || lead.deletedAt) continue;
+          const text = formatLeadMessage(message.rows.map((row) => ({ ...row, note: notes.get(row.threadId) })), message.untracked);
+          try {
+            await bb.sdk.threads.send({ threadId: message.leadThreadId, mode: "queue-if-active", input: frame(text) });
+            for (const row of message.rows) markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
+            for (const child of message.untracked) markUntracked.run(child.threadId, now);
+            result.sent.push(message.leadThreadId);
+          } catch (error) { result.errors.push(`message ${message.leadThreadId}: ${errorText(error)}`); }
+        }
+        for (const error of result.errors) bb.log.warn(`Worker board: ${error}`);
+        return result;
+      } finally { running = null; }
+    })();
+    return running;
+  }
+
+  bb.background.schedule("worker-board", SWEEP_CRON, async () => {
+    if (!(await settingsHandle.get()).workerBoardSweep) return;
+    await sweep();
+  });
+
+  return {
+    sweep,
+    /** The board as the next sweep would see it, from live reads. Writes nothing. */
+    board: async (now = Date.now()) => (await plan(now, { countTicks: false })).rows,
+    plan,
+    stored: readRows,
+    /** Threads the sweep tracks; idle-time auto-complete leaves them to it. */
+    trackedThreadIds: () => new Set(readRows().filter((row) => row.closedAt === null).map((row) => row.threadId)),
+  };
+}

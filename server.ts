@@ -21,7 +21,8 @@ import { listBotConversations } from "./lib/bot-conversations";
 import { botProjectContext } from "./lib/project-context";
 import { BOT_GUIDANCE, botInstructions, memoryPromptBudget, memoryPromptBudgetError } from "./lib/bot-instructions";
 import { MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
-import { createCompletion } from "./lib/completion-server";
+import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
+import { createWorkerBoard } from "./lib/worker-board-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
@@ -96,7 +97,23 @@ export default async function plugin(bb: BbPluginApi) {
   const importLegacy = createLegacyImporter(bb, store);
   // Late-bound: workflow events reopen completions; completion asks for live runs.
   const workflowRuns = createWorkflowRuns(bb, (ownerThreadId) => completion.reopenForActivity(ownerThreadId));
-  const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners);
+  // Late-bound: idle-time auto-complete leaves workers on open BB Tasks to the worker board's sweep.
+  const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners, () => workerBoard.trackedThreadIds());
+  const workerBoard = createWorkerBoard(bb, {
+    resolveOwner: (threadId) => resolveOwner(threadId, false),
+    projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
+    botName: (botId) => store.get(botId)?.name ?? null,
+    botConversation: async (botId) => {
+      const bot = store.get(botId);
+      if (!bot) return null;
+      const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
+      return mainConversationId(rows, store.segmentRule());
+    },
+    isBotConversation: async (threadId) => {
+      const botId = store.owner(threadId);
+      return botId !== null && (await segments.forBot(botId)).some((segment) => segment.threadId === threadId);
+    },
+  });
   const botDirectory = createBotDirectorySearcher();
   let personalId: string | null = null;
   const locks = new Map<string, Promise<unknown>>();
@@ -533,7 +550,7 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot);
+  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board);
   registerBotMentions(bb, store);
 
   bb.rpc.register(rpcContract, {

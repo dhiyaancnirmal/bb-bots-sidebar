@@ -132,12 +132,14 @@ export interface CompletionDecision {
  * cascades to children in BB, so only fully completed top-most subtrees that
  * do not contain the main conversation are archived.
  */
-export function decideCompletion({ threads, records, mainId, now, settings }: {
+export function decideCompletion({ threads, records, mainId, now, settings, exempt = new Set() }: {
   threads: readonly CompletionThread[];
   records: ReadonlyMap<string, CompletionRecord>;
   mainId: string | null;
   now: number;
   settings: CompletionSettings;
+  /** Workers on open BB Tasks: the worker board's sweep closes them, not idle time. */
+  exempt?: ReadonlySet<string>;
 }): CompletionDecision {
   const children = childrenIndex(threads);
   const completed = (thread: CompletionThread) => isCompleted(records.get(thread.id), thread);
@@ -150,7 +152,7 @@ export function decideCompletion({ threads, records, mainId, now, settings }: {
       if (cached !== undefined) return cached;
       if (path.has(thread.id)) return false;
       path.add(thread.id);
-      const self = completed(thread) || (thread.id !== mainId && !thread.pinned && !thread.busy && idleSince(thread, records.get(thread.id)) < cutoff);
+      const self = completed(thread) || (thread.id !== mainId && !thread.pinned && !thread.busy && !exempt.has(thread.id) && idleSince(thread, records.get(thread.id)) < cutoff);
       const result = self && (children.get(thread.id) ?? []).every((child) => qualifies(child, path));
       path.delete(thread.id);
       candidate.set(thread.id, result);
@@ -168,12 +170,12 @@ export function decideCompletion({ threads, records, mainId, now, settings }: {
     const completedAt = (thread: CompletionThread) => completing.has(thread.id) ? now : completed(thread) ? records.get(thread.id)!.completedAt! : null;
     const byId = new Map(threads.map((thread) => [thread.id, thread]));
     const archivable = (thread: CompletionThread): boolean => {
-      if (thread.id === mainId || thread.pinned || thread.busy) return false;
+      if (thread.id === mainId || thread.pinned || thread.busy || exempt.has(thread.id)) return false;
       const at = completedAt(thread);
       if (at === null || at > cutoff) return false;
       return descendantIds(threads, thread.id).every((id) => {
         const child = byId.get(id)!;
-        return id !== mainId && !child.pinned && !child.busy && completedAt(child) !== null;
+        return id !== mainId && !child.pinned && !child.busy && !exempt.has(id) && completedAt(child) !== null;
       });
     };
     for (const thread of threads) {
