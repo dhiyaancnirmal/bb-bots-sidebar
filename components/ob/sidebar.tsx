@@ -30,6 +30,7 @@ import { ViewRow, ViewRowButton } from "./view-menu";
 import { ArchivedSection } from "./archived-section";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
 import { useViewPrefs } from "../../hooks/use-view-prefs";
+import { useWindowFocused } from "../../hooks/use-window-focused";
 import { useHiddenGroups } from "../../hooks/use-hidden-groups";
 import { useFlip } from "../../hooks/use-flip";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -304,6 +305,15 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
 
   // Viewing a bot's background thread selects that bot.
   const activeOwner = activeThreadId ? grouped.agent.owners.get(activeThreadId) ?? grouped.agent.anchors.get(activeThreadId)?.botId ?? null : null;
+  const windowFocused = useWindowFocused();
+  useEffect(() => {
+    if (!windowFocused || !activeThreadId || ![...raiseCounts.values()].some((counts) => counts.done > 0)) return;
+    let cancelled = false;
+    data.rpc.call("raises_conversation_opened", { threadId: activeThreadId, openedAt: Date.now() }).then((result) => {
+      if (!cancelled && result.cleared) void data.refresh();
+    }, reportError);
+    return () => { cancelled = true; };
+  }, [windowFocused, activeThreadId, activeOwner, raiseCounts, data.rpc, data.refresh, reportError]);
   const loading = sidebar.status === "loading" || !loaded;
   const chatActivePathKey = [...grouped.agent.chatActivePath].sort().join("\u001f");
   const revealedChatPaths = useRef<string | null>(null);

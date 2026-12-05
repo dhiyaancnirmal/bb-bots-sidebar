@@ -147,10 +147,30 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     db.transaction(() => { for (const taskKey of keys) add({ botId: fromBotId, taskKey, kind: "escalation", threadId, summary: text.slice(0, 300) }, now); })();
   }
 
+  function markGreensSeen(botId: string, openedAt: number, now = Date.now()) {
+    const changed = db.prepare("UPDATE bot_raises SET seen_at = ? WHERE bot_id = ? AND seen_at IS NULL AND kind = 'done' AND reviewed_at IS NULL AND raised_at <= ?").run(now, botId, openedAt).changes;
+    if (changed) deps.publish();
+    return { cleared: changed };
+  }
+
   function markSeen(botId: string, now = Date.now()) {
     const changed = db.prepare("UPDATE bot_raises SET seen_at = ? WHERE bot_id = ? AND seen_at IS NULL AND ((kind = 'done' AND reviewed_at IS NULL) OR (kind = 'stuck' AND cleared_at IS NULL))").run(now, botId).changes;
     if (changed) deps.publish();
     return { cleared: changed };
+  }
+
+  /** Opening or focusing a bot's conversation marks only its greens seen. Never throws into navigation. */
+  async function conversationOpened(threadId: string, openedAt?: number, now = Date.now()) {
+    try {
+      const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'done' AND seen_at IS NULL AND reviewed_at IS NULL LIMIT 1").get();
+      if (!open) return { cleared: 0 };
+      const botId = await deps.resolveOwner(threadId);
+      if (!botId || !await deps.isConversation(botId, threadId)) return { cleared: 0 };
+      return markGreensSeen(botId, Math.min(openedAt ?? now, now), now);
+    } catch (error) {
+      bb.log.warn(`Raises: could not clear green on open: ${error instanceof Error ? error.message : String(error)}`);
+      return { cleared: 0 };
+    }
   }
 
   /** His reply in a bot's conversation clears that bot's reds. Never throws into his send. */
@@ -228,7 +248,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   bb.background.schedule("review-batch", REVIEW_BATCH_CRON, async () => { await batch(); });
 
   return {
-    raise, review, recordMessage, markSeen, onDispatch, batch, all,
+    raise, review, recordMessage, markSeen, conversationOpened, onDispatch, batch, all,
     /** Per-bot sidebar counts. */
     counts: () => [...raiseCounts(all())].map(([botId, counts]) => ({ botId, ...counts })),
     reviewerId: () => reviewer()?.id ?? null,
