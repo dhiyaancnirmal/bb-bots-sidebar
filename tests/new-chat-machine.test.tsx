@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import type { NewThreadComposerProps, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -8,12 +8,15 @@ import { renderSlot } from "./sidebar-host";
 import { rpcContract } from "../contract";
 import { personalProjectId, thread } from "./fixtures";
 
-const composer = vi.hoisted(() => ({ props: null as NewThreadComposerProps | null }));
+const composer = vi.hoisted(() => ({ props: null as NewThreadComposerProps | null, simulateProject: null as ((projectless: boolean) => void) | null }));
 vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
   const sdk = await importOriginal<typeof import("@get-bb/plugin-sdk/app")>();
   return { ...sdk, experimental_NewThreadComposer: (props: NewThreadComposerProps) => {
     composer.props = props;
-    return createElement("div", { "data-testid": "new-thread-composer" });
+    const [projectless, setProjectless] = useState(props.defaultProjectId === "personal");
+    composer.simulateProject = setProjectless;
+    return createElement("div", { "data-testid": "new-thread-composer" },
+      createElement("button", { "aria-label": `Project: ${projectless ? "No project" : "Synthetic"}`, onClick: () => setProjectless((current) => !current) }, projectless ? "No project" : "Synthetic"));
   } };
 });
 const app = await loadPluginApp(() => import("../app"));
@@ -67,6 +70,15 @@ it("New chat in a project group seeds the configured machine for that project", 
   const props = await openChat(slot, "New chat in Synthetic");
   expect(props.defaultProjectId).toBe(project.id);
   expect(props.defaultEnvironment).toEqual(projectCheckout);
+});
+
+it("changing the project inside the dialog re-seeds the same machine with a project checkout", async () => {
+  const slot = await mount();
+  await openChat(slot, "New chat");
+  expect(composer.props?.defaultEnvironment).toEqual(personalOnMacbook);
+  if (!composer.simulateProject) throw new Error("Missing composer project control");
+  fireEvent.click(slot.getByRole("button", { name: "Project: No project" }));
+  await waitFor(() => expect(composer.props?.defaultEnvironment).toEqual(projectCheckout));
 });
 
 it("New chat in a machine group keeps that machine rather than the configured one", async () => {
