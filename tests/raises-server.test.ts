@@ -303,7 +303,7 @@ describe("clearing", () => {
     await message(lead.id, chief.id, "OPS-2: blocked on DNS");
     await raise(lead.id, { action: "stuck", taskKey: "OPS-2", tried: "Two registrars", needed: "Registrar login" });
     expect((await counts())[lead.id]).toEqual([1, 1]);
-    expect(await host.harness.behavior.callRpc("raises_conversation_opened", { threadId: lead.id })).toEqual({ cleared: 1 });
+    expect(await host.harness.behavior.callRpc("raises_conversation_opened", { threadId: lead.id, openedAt: Date.now() })).toEqual({ cleared: 1 });
     expect((await counts())[lead.id]).toEqual([0, 1]);
     expect(host.bb.storage.database().prepare("SELECT reviewed_at AS reviewedAt FROM bot_raises WHERE id = ?").get(item.id)).toEqual({ reviewedAt: null });
     expect((await review(chief.id, { action: "list" })).total).toBe(1);

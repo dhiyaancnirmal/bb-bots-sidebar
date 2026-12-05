@@ -147,8 +147,8 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     db.transaction(() => { for (const taskKey of keys) add({ botId: fromBotId, taskKey, kind: "escalation", threadId, summary: text.slice(0, 300) }, now); })();
   }
 
-  function markGreensSeen(botId: string, now = Date.now()) {
-    const changed = db.prepare("UPDATE bot_raises SET seen_at = ? WHERE bot_id = ? AND seen_at IS NULL AND kind = 'done' AND reviewed_at IS NULL").run(now, botId).changes;
+  function markGreensSeen(botId: string, openedAt: number, now = Date.now()) {
+    const changed = db.prepare("UPDATE bot_raises SET seen_at = ? WHERE bot_id = ? AND seen_at IS NULL AND kind = 'done' AND reviewed_at IS NULL AND raised_at <= ?").run(now, botId, openedAt).changes;
     if (changed) deps.publish();
     return { cleared: changed };
   }
@@ -160,13 +160,13 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   }
 
   /** Opening or focusing a bot's conversation marks only its greens seen. Never throws into navigation. */
-  async function conversationOpened(threadId: string, now = Date.now()) {
+  async function conversationOpened(threadId: string, openedAt?: number, now = Date.now()) {
     try {
       const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'done' AND seen_at IS NULL AND reviewed_at IS NULL LIMIT 1").get();
       if (!open) return { cleared: 0 };
       const botId = await deps.resolveOwner(threadId);
       if (!botId || !await deps.isConversation(botId, threadId)) return { cleared: 0 };
-      return markGreensSeen(botId, now);
+      return markGreensSeen(botId, Math.min(openedAt ?? now, now), now);
     } catch (error) {
       bb.log.warn(`Raises: could not clear green on open: ${error instanceof Error ? error.message : String(error)}`);
       return { cleared: 0 };

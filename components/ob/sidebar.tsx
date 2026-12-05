@@ -307,9 +307,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const activeOwner = activeThreadId ? grouped.agent.owners.get(activeThreadId) ?? grouped.agent.anchors.get(activeThreadId)?.botId ?? null : null;
   const windowFocused = useWindowFocused();
   useEffect(() => {
-    if (!windowFocused || !activeThreadId || !activeOwner || !raiseCounts.get(activeOwner)?.done) return;
+    if (!windowFocused || !activeThreadId || ![...raiseCounts.values()].some((counts) => counts.done > 0)) return;
     let cancelled = false;
-    data.rpc.call("raises_conversation_opened", { threadId: activeThreadId }).then((result) => {
+    data.rpc.call("raises_conversation_opened", { threadId: activeThreadId, openedAt: Date.now() }).then((result) => {
       if (!cancelled && result.cleared) void data.refresh();
     }, reportError);
     return () => { cancelled = true; };
