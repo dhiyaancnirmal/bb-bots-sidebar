@@ -384,16 +384,27 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     }
   };
   const newChatIn = (group: ViewGroup | null) => {
+    const preference = typeof pluginSettings?.newChatMachine === "string" ? pluginSettings.newChatMachine.trim() : "";
+    const preferred = preference
+      ? data.hosts.find((candidate) => candidate.connected && (candidate.id === preference || candidate.name === preference))
+      : undefined;
+    const preferredEnvironment = (projectId: string | undefined): ChatTarget["environment"] => {
+      if (!preferred || !projectId) return undefined;
+      if (projectId === data.personalProjectId) return { type: "host", hostId: preferred.id, workspace: { type: "personal" } };
+      return { type: "provider", environmentProviderId: "project-checkout", inputs: {}, machine: { type: "existing", hostId: preferred.id } };
+    };
     if (!group) {
       const projectId = activeProjectId ?? data.personalProjectId ?? undefined;
-      const preference = typeof pluginSettings?.newChatMachine === "string" ? pluginSettings.newChatMachine.trim() : "";
-      const host = preference && projectId === data.personalProjectId
-        ? data.hosts.find((candidate) => candidate.connected && (candidate.id === preference || candidate.name === preference))
-        : undefined;
-      setChat({ where: "", projectId, ...(host ? { environment: { type: "host" as const, hostId: host.id, workspace: { type: "personal" as const } } } : {}) });
+      const environment = preferredEnvironment(projectId);
+      setChat({ where: "", projectId, ...(environment ? { environment } : {}) });
       return;
     }
-    if (group.kind === "project") { setChat({ where: group.label, projectId: group.id ?? data.personalProjectId ?? undefined }); return; }
+    if (group.kind === "project") {
+      const projectId = group.id ?? data.personalProjectId ?? undefined;
+      const environment = preferredEnvironment(projectId);
+      setChat({ where: group.label, projectId, ...(environment ? { environment } : {}) });
+      return;
+    }
     // A machine: the personal project runs anywhere, so seed its host.
     setChat({ where: group.label, projectId: data.personalProjectId ?? undefined, environment: group.id ? { type: "host", hostId: group.id, workspace: { type: "personal" } } : undefined });
   };
