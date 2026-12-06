@@ -2,6 +2,7 @@ import {
   definePluginApp,
   experimental_THREAD_ACTION_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
+  experimental_THREAD_INFO_SECTION_GROUPS,
 } from "@get-bb/plugin-sdk/app";
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { BotsList } from "./components/ob/sidebar";
@@ -15,6 +16,7 @@ import { ProviderRailPill } from "./components/provider-rail-pill";
 import { SwitchDivider } from "./components/switch-divider";
 import { switchBlockCopy } from "./lib/harness-copy";
 import { useCompactViewport } from "./hooks/use-compact";
+import { BotQuestionsBannerDetails, BotQuestionsBannerSummary, BotQuestionsSection, useBotQuestionsVisible } from "./components/bot-questions";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
 function HomeSidebar({ activeThreadId, activeProjectId, isCompactViewport, onNavigate }: PluginThreadListProps) {
@@ -102,6 +104,15 @@ export default definePluginApp((app) => {
   app.slots.experimental_threadInfoRow({ id: "thread-bot", group: experimental_THREAD_INFO_ROW_GROUPS.thread, component: ThreadBotInfoRow });
   // "0_bot" sorts before bb's own sections, so it sits right below the details rows.
   app.slots.experimental_threadInfoSection({ id: "thread-bot-prompt", group: "0_bot", component: ThreadBotPromptSection });
+  // The Questions panel: every decision the bot is waiting on, answered in one go. In the context card it
+  // sits right under Child threads (bb's "related" sections); narrow panes get a pill in the context row,
+  // and phones reach it in the Info tab. It renders nothing unless the bot is waiting on Dhiyaan.
+  app.slots.experimental_threadContextItem({
+    id: "bot-questions", title: "Bot questions", group: experimental_THREAD_INFO_SECTION_GROUPS.related, order: 1000,
+    card: { section: BotQuestionsSection },
+    banner: { summary: BotQuestionsBannerSummary, details: BotQuestionsBannerDetails, useVisible: useBotQuestionsVisible },
+  });
+  app.slots.experimental_threadInfoSection({ id: "bot-questions-info", group: experimental_THREAD_INFO_SECTION_GROUPS.related, order: 1000, component: BotQuestionsSection });
   app.slots.experimental_threadList({
     id: "bot-projects",
     title: "Bots Sidebar",
