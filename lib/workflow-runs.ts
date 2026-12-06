@@ -75,10 +75,3 @@ export function groupWorkflowRuns(threads: readonly WorkflowAgentThread[]): Work
   for (const run of result) run.agents.sort((a, b) => a.createdAt - b.createdAt === 0 ? a.threadId.localeCompare(b.threadId) : a.createdAt - b.createdAt);
   return result.sort((a, b) => a.startedAt - b.startedAt === 0 ? a.key.localeCompare(b.key) : a.startedAt - b.startedAt);
 }
-
-export function workflowRunSummary(run: WorkflowRun): string {
-  // Finished agents are archived by the workflows plugin, so only live agents are known.
-  const working = run.agents.filter((agent) => agent.status === "working" || agent.status === "waiting").length;
-  const total = run.agents.length;
-  return working > 0 ? `${working} running` : `${total} ${total === 1 ? "agent" : "agents"}`;
-}

@@ -446,7 +446,7 @@ export const parseViewPrefs = (raw: unknown): ViewPrefs => viewPrefsSchema.parse
  * Never `updatedAt`: BB also moves it when someone merely views the thread, which
  * would lift a row because it was read. A thread that has not settled yet counts from its creation.
  */
-export function threadActivity(thread: Pick<PluginSidebarThread, "latestAttentionAt" | "createdAt">): number {
+function threadActivity(thread: Pick<PluginSidebarThread, "latestAttentionAt" | "createdAt">): number {
   return firstNonZero(thread.latestAttentionAt, thread.createdAt);
 }
 
@@ -478,7 +478,7 @@ export type ViewGroup = {
 
 /** A bot in the Needs you strip, carrying every non-zero count. */
 export type NeedsBotItem = { type: "bot"; key: string; row: BotViewRow; activity: number };
-export type NeedsItem = FlatItem | NeedsBotItem;
+type NeedsItem = FlatItem | NeedsBotItem;
 
 export type GroupedView = {
   groupBy: ViewGroupBy;

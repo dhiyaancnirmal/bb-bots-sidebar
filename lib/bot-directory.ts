@@ -17,7 +17,7 @@ function text(value: unknown, maxLength: number) {
   return trimmed !== "" && trimmed.length <= maxLength ? trimmed : null;
 }
 
-export function normalizeDirectoryCategory(value: string) {
+function normalizeDirectoryCategory(value: string) {
   return value.toLowerCase().replace(/&/g, " and ").split(/[^a-z0-9]+/).filter((part) => part !== "" && part !== "and").join("-");
 }
 

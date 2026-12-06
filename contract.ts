@@ -9,7 +9,7 @@ import { pluginMessageLabelSchema } from "./lib/plugin-messages";
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
 
 const id = z.string().min(1);
-export const harnessSelectionSchema = z.object({
+const harnessSelectionSchema = z.object({
   providerId: id.max(160), model: z.string().max(240),
   reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
   permissionMode: permissionModeSchema.optional(),
@@ -17,7 +17,7 @@ export const harnessSelectionSchema = z.object({
 export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
 const skillIdsSchema = z.array(id.max(512)).max(50).refine((ids) => new Set(ids).size === ids.length, "Select each skill once.").optional();
-export const FAVORITE_MODELS_MAX = 12;
+const FAVORITE_MODELS_MAX = 12;
 /**
  * Pinned rail entries, `<providerId>|<model>`. Part of the bot's API shape, but stored in
  * bot_switchable_prefs (#30), never in bots.data, so main's strict decoder reads every row after a rollback.
@@ -46,7 +46,7 @@ export const avatarSchema = z.object({
 export type BotAvatar = z.infer<typeof avatarSchema>;
 export const stateFileSchema = z.enum(["SOUL.md", "MEMORY.md", "settings.json"]);
 export type BotStateFile = z.infer<typeof stateFileSchema>;
-export const stateHashesSchema = z.object({ "SOUL.md": z.string().nullable(), "AGENTS.md": z.string().nullable(), "MEMORY.md": z.string().nullable(), "settings.json": z.string().nullable() }).strict();
+const stateHashesSchema = z.object({ "SOUL.md": z.string().nullable(), "AGENTS.md": z.string().nullable(), "MEMORY.md": z.string().nullable(), "settings.json": z.string().nullable() }).strict();
 export const metadataSchema = z.object({
   ...botOptions,
   id, name: z.string().min(1).max(120), role: z.string().max(80), avatar: avatarSchema,
@@ -64,7 +64,7 @@ export type BotMetadata = z.infer<typeof metadataSchema>;
 export const sectionSchema = z.object({ id, name: z.string().min(1).max(80), order: z.number().int().nonnegative() }).strict();
 export type BotSection = z.infer<typeof sectionSchema>;
 /** Which bot a thread belongs to, for the thread Info row and header picker. */
-export const threadBotSchema = z.object({
+const threadBotSchema = z.object({
   botId: id.nullable(),
   /** False when the bot comes from the parent or fork source rather than a binding. */
   explicit: z.boolean(),
@@ -74,7 +74,7 @@ export const threadBotSchema = z.object({
 }).strict();
 export type ThreadBot = z.infer<typeof threadBotSchema>;
 /** What the thread's bot adds to the agent's system prompt, exactly as configured. */
-export const threadBotPromptSchema = z.object({
+const threadBotPromptSchema = z.object({
   botId: id.nullable(),
   /** Set for an agent below the bot (BOT-52): it reads the bot's skills and gets no bot prompt. */
   agentOf: z.string().max(240).optional(),
@@ -83,7 +83,6 @@ export const threadBotPromptSchema = z.object({
   /** Dynamic per-conversation instructions, then the static guidance BB appends with the bot's tools. */
   sections: z.array(z.object({ id: z.enum(["bot", "tools"]), title: z.string(), text: z.string() }).strict()),
 }).strict();
-export type ThreadBotPrompt = z.infer<typeof threadBotPromptSchema>;
 /** Why a conversation changed harness or model; "picker" is BB's own model picker on a switchable thread. */
 const switchReasonSchema = z.enum(["manual", "usage-limit", "provider-error", "model-removed", "picker"]);
 const linkReasonSchema = switchReasonSchema.exclude(["picker"]);
@@ -94,7 +93,7 @@ const harnessLinkSchema = z.object({
   reason: linkReasonSchema.optional(),
 }).strict();
 export type HarnessLink = z.infer<typeof harnessLinkSchema>;
-export const switchHistorySchema = z.object({
+const switchHistorySchema = z.object({
   id, threadId: id, botId: id.nullable(), at: z.number(), clientRequestId: z.string().nullable(),
   fromHarness: z.string(), fromModel: z.string(), toHarness: z.string(), toModel: z.string(),
   reason: switchReasonSchema, noteChars: z.number().int().nonnegative(),
@@ -106,26 +105,26 @@ export type SwitchHistory = z.infer<typeof switchHistorySchema>;
 const hostSchema = z.object({ id, name: z.string(), connected: z.boolean() }).strict();
 const projectSchema = z.object({ id, name: z.string() }).strict();
 const hostPathSchema = z.string().trim().min(1).max(4096).refine((value) => !value.includes("\0"), "Path must not contain NUL");
-export const projectCreateInputSchema = z.object({
+const projectCreateInputSchema = z.object({
   requestId: z.uuid(), name: z.string().trim().min(1).max(120), hostId: id, path: hostPathSchema,
 }).strict();
 export type ProjectCreateInput = z.infer<typeof projectCreateInputSchema>;
-export const projectBrowseInputSchema = z.object({ hostId: id, path: hostPathSchema.optional() }).strict();
-export const projectBrowseOutputSchema = z.object({
+const projectBrowseInputSchema = z.object({ hostId: id, path: hostPathSchema.optional() }).strict();
+const projectBrowseOutputSchema = z.object({
   directory: z.string(), parent: z.string().nullable(),
   entries: z.array(z.object({ name: z.string(), path: z.string() }).strict()), truncated: z.boolean(),
 }).strict();
-export const projectOwnerSchema = z.object({ projectId: id, botId: id }).strict();
+const projectOwnerSchema = z.object({ projectId: id, botId: id }).strict();
 export type ProjectOwner = z.infer<typeof projectOwnerSchema>;
 const settingsObjectSchema = z.record(z.string(), z.json()).refine((value) => `${JSON.stringify(value, null, 2)}\n`.length <= 16384, "settings.json is too large");
 const memoryInputSchema = z.string().max(MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR);
 const editFields = { ...botOptions, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(SOUL_MAX_CHARS), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
 const stateOutput = z.object({ botId: id, file: stateFileSchema, content: z.string(), sha256: z.string() }).strict();
-export const stateUpdateSchema = z.object({ file: stateFileSchema, content: z.string(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().superRefine((value, ctx) => {
+const stateUpdateSchema = z.object({ file: stateFileSchema, content: z.string(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().superRefine((value, ctx) => {
   const limit = value.file === "MEMORY.md" ? MEMORY_MAX_CHARS : value.file === "SOUL.md" ? SOUL_MAX_CHARS : 16384;
   if (value.content.length > limit) ctx.addIssue({ code: "custom", path: ["content"], message: value.file === "MEMORY.md" ? MEMORY_LIMIT_ERROR : `${value.file} is too large` });
 });
-export const stateTargetSchema = z.enum(["identity", "memory", "settings", "project"]);
+const stateTargetSchema = z.enum(["identity", "memory", "settings", "project"]);
 export const stateReadSchema = z.object({ target: stateTargetSchema }).strict();
 const settingKey = z.string().min(1).max(120).refine((key) => !["__proto__", "prototype", "constructor"].includes(key), "Reserved setting key");
 export const stateMutationSchema = z.union([
@@ -158,7 +157,7 @@ export const stateMutationToolSchema = z.object({
 export const stateMutationResultSchema = z.object({ botId: id, target: stateTargetSchema, changed: z.boolean(), revision: z.number(), state: z.json() }).strict();
 
 const workflowStatusSchema = z.enum(["working", "waiting", "error", "idle"]);
-export const workflowRunSchema = z.object({
+const workflowRunSchema = z.object({
   key: z.string().min(1), ownerThreadId: id, name: z.string(), runId: z.string().nullable(), status: workflowStatusSchema, startedAt: z.number(),
   agents: z.array(z.object({ threadId: id, title: z.string(), status: workflowStatusSchema, createdAt: z.number() }).strict()),
 }).strict();
@@ -166,7 +165,7 @@ export const workflowRunSchema = z.object({
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 
 /** A bot's unreviewed greens and open reds (BOT-48), with when the newest of each was raised. */
-export const raiseCountSchema = z.object({ botId: id, done: z.number().int().nonnegative(), stuck: z.number().int().nonnegative(), doneAt: z.number(), stuckAt: z.number(), decide: z.number().int().nonnegative().optional(), decideAt: z.number().optional() }).strict();
+const raiseCountSchema = z.object({ botId: id, done: z.number().int().nonnegative(), stuck: z.number().int().nonnegative(), doneAt: z.number(), stuckAt: z.number(), decide: z.number().int().nonnegative().optional(), decideAt: z.number().optional() }).strict();
 export type RaiseCount = z.infer<typeof raiseCountSchema>;
 
 // ── Wave 3: routines, check-backs and pause holds ──
@@ -175,15 +174,15 @@ const routineTriggerSchema = z.discriminatedUnion("triggerType", [
   z.object({ triggerType: z.literal("once"), runAt: z.number().int().positive() }).strict(),
 ]);
 export type RoutineTrigger = z.infer<typeof routineTriggerSchema>;
-export const routineExecutionSchema = harnessSelectionSchema.extend({ model: id.max(240), permissionMode: permissionModeSchema });
+const routineExecutionSchema = harnessSelectionSchema.extend({ model: id.max(240), permissionMode: permissionModeSchema });
 export type RoutineExecution = z.infer<typeof routineExecutionSchema>;
 /** main: the run arrives in the bot's conversation; fresh: each run is a new thread under the bot. */
 const routineTargetSchema = z.enum(["main", "fresh"]);
 export type RoutineTarget = z.infer<typeof routineTargetSchema>;
-export const routineRunStatusSchema = z.enum(["running", "quiet", "reported", "failed", "skipped"]);
+const routineRunStatusSchema = z.enum(["running", "quiet", "reported", "failed", "skipped"]);
 export type RoutineRunStatus = z.infer<typeof routineRunStatusSchema>;
 const routineLastRunSchema = z.object({ status: routineRunStatusSchema, at: z.number(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable() }).strict();
-export const routineViewSchema = z.object({
+const routineViewSchema = z.object({
   automationId: id, name: z.string(), prompt: z.string(), enabled: z.boolean(), pausedByHold: z.boolean(), quietEnabled: z.boolean(),
   trigger: routineTriggerSchema.nullable(), target: routineTargetSchema, projectId: id, targetThreadId: id.nullable(),
   execution: routineExecutionSchema.nullable(), nextRunAt: z.number().nullable(), lastRun: routineLastRunSchema.nullable(),
@@ -199,13 +198,13 @@ const routineFields = {
 const routineRef = { botId: id, automationId: id };
 export const routineRunViewSchema = z.object({ runKey: id, status: routineRunStatusSchema, quiet: z.boolean(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable(), startedAt: z.number(), finishedAt: z.number().nullable() }).strict();
 export type RoutineRunView = z.infer<typeof routineRunViewSchema>;
-export const checkBackStatusSchema = z.enum(["pending", "firing", "done", "cancelled", "failed"]);
+const checkBackStatusSchema = z.enum(["pending", "firing", "done", "cancelled", "failed"]);
 export type CheckBackStatus = z.infer<typeof checkBackStatusSchema>;
 export const checkBackViewSchema = z.object({ id, botId: id, threadId: id, messageId: id.nullable(), dueAt: z.number(), note: z.string(), status: checkBackStatusSchema, finishedAt: z.number().nullable() }).strict();
 export type CheckBackView = z.infer<typeof checkBackViewSchema>;
 export const pauseScopeSchema = z.enum(["bot", "routines", "section", "all"]);
 export type PauseScope = z.infer<typeof pauseScopeSchema>;
-export const pauseStateSchema = z.object({
+const pauseStateSchema = z.object({
   holds: z.array(z.object({ kind: pauseScopeSchema, targetId: id, pausedAt: z.number() }).strict()),
   /** Bots that are paused by their own hold, their section's, or the global one. */
   pausedBotIds: z.array(id),
@@ -221,7 +220,7 @@ const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const memoryPath = z.string().min(1).max(260);
 const memoryKind = z.enum(["index", "topic", "log", "thread"]);
 const memoryFileInfo = z.object({ path: z.string(), name: z.string(), bytes: z.number().int().nonnegative(), modifiedAt: z.number() }).strict();
-export const memoryOverviewSchema = z.object({
+const memoryOverviewSchema = z.object({
   botId: id,
   index: z.object({ lines: z.number().int(), chars: z.number().int(), maxLines: z.number().int(), maxChars: z.number().int(), loadedLines: z.number().int(), loadedChars: z.number().int(), truncated: z.boolean(), hash: sha }).strict(),
   topics: z.array(memoryFileInfo.extend({ title: z.string().nullable(), description: z.string().nullable(), aliases: z.array(z.string()) }).strict()),
@@ -229,10 +228,10 @@ export const memoryOverviewSchema = z.object({
   threads: z.array(memoryFileInfo.extend({ threadId: id }).strict()),
 }).strict();
 export type MemoryOverview = z.infer<typeof memoryOverviewSchema>;
-export const memoryDocSchema = z.object({ path: z.string(), kind: memoryKind, text: z.string(), hash: sha, exists: z.boolean(), editable: z.boolean(), maxChars: z.number().int().nullable(), maxLines: z.number().int().nullable() }).strict();
+const memoryDocSchema = z.object({ path: z.string(), kind: memoryKind, text: z.string(), hash: sha, exists: z.boolean(), editable: z.boolean(), maxChars: z.number().int().nullable(), maxLines: z.number().int().nullable() }).strict();
 export type MemoryPanelDoc = z.infer<typeof memoryDocSchema>;
 /** A whole-file save: saved, or the file as it is now when someone (usually the bot) wrote first. */
-export const memorySaveSchema = z.discriminatedUnion("status", [
+const memorySaveSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), doc: memoryDocSchema }).strict(),
   z.object({ status: z.literal("conflict"), doc: memoryDocSchema }).strict(),
 ]);
@@ -247,7 +246,7 @@ export const memoryJournalEntrySchema = z.object({
   restorable: z.boolean(),
 }).strict();
 export type MemoryJournalView = z.infer<typeof memoryJournalEntrySchema>;
-export const teamItemSchema = z.object({
+const teamItemSchema = z.object({
   id: z.string(), source: z.enum(["worker", "raise"]), status: z.enum(["needs-you", "working", "in-review", "done", "stopped"]),
   taskKey: z.string(), threadId: id, botId: id.nullable(), botName: z.string().nullable(), title: z.string().nullable(),
   label: z.string(), detail: z.string(), prNumber: z.number().int().nullable(), at: z.number(),
@@ -258,7 +257,7 @@ export type TeamItemView = z.infer<typeof teamItemSchema>;
 const teamPath = z.string().max(2400).refine((value) => !value.includes("\0"), "Path must not contain NUL");
 const teamEntrySchema = z.object({ name: z.string(), path: z.string(), kind: z.enum(["file", "folder"]), bytes: z.number().int().nonnegative(), modifiedAt: z.number() }).strict();
 export type TeamEntry = z.infer<typeof teamEntrySchema>;
-export const teamFileSchema = z.object({ path: z.string(), text: z.string(), hash: z.string(), bytes: z.number().int().nonnegative(), modifiedAt: z.number(), binary: z.boolean() }).strict();
+const teamFileSchema = z.object({ path: z.string(), text: z.string(), hash: z.string(), bytes: z.number().int().nonnegative(), modifiedAt: z.number(), binary: z.boolean() }).strict();
 export type TeamFileView = z.infer<typeof teamFileSchema>;
 const teamSaveSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), file: teamFileSchema }).strict(),
@@ -267,7 +266,7 @@ const teamSaveSchema = z.discriminatedUnion("status", [
 export type TeamSave = z.infer<typeof teamSaveSchema>;
 
 /** One open decision as the Questions panel shows it (bot_raise "decide", PR #71's bot_decisions). */
-export const openDecisionSchema = z.object({
+const openDecisionSchema = z.object({
   id, taskKey: z.string().nullable(), lane: z.string().nullable(), question: z.string(), context: z.string().nullable(),
   options: z.array(z.string()), recommendation: z.string().nullable(), createdAt: z.number(), answeredAt: z.number().nullable(),
 }).strict();

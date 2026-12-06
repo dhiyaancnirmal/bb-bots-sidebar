@@ -76,17 +76,9 @@ export function sql(db: Db) {
     },
   };
 }
-export type Sql = ReturnType<typeof sql>;
 
 /** SQLite stores booleans as 0/1. */
 export const sqlBool = z.number().transform((value) => value !== 0);
-/** A JSON text column, parsed with its own schema. */
-export const jsonText = <T>(schema: z.ZodType<T>) => z.string().transform((text, ctx): T => {
-  const parsed = schema.safeParse(safeJson(text));
-  if (parsed.success) return parsed.data;
-  ctx.addIssue({ code: "custom", message: "Stored JSON does not match its schema" });
-  return z.NEVER;
-});
 
 /** JSON.parse that yields `undefined` for malformed text instead of throwing. */
 export function safeJson(text: string): unknown {

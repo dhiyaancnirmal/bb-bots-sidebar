@@ -3,7 +3,7 @@ import { useRealtime, useRealtimeConnectionState } from "@get-bb/plugin-sdk/app"
 import { errorText } from "../lib/utils";
 
 /** The server's realtime event after any bot, binding or section change. */
-export const BOTS_CHANGED = "project-bots-changed";
+const BOTS_CHANGED = "project-bots-changed";
 
 /** Calls `refresh` on every bots-changed event and, unless told not to, when the realtime connection comes back. */
 export function useBotsChanged(refresh: () => void, reconnect = true) {

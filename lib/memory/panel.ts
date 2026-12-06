@@ -125,4 +125,3 @@ export function createMemoryPanel({ memory, prepare, serial, publish, threadAliv
     },
   };
 }
-export type MemoryPanel = ReturnType<typeof createMemoryPanel>;

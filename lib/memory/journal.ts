@@ -13,7 +13,7 @@ import { unifiedDiff } from "./diff";
 import { redactSecretsInText } from "./redact";
 import { MEMORY_INDEX, MemoryStoreError, deleteMemoryDoc, readMemoryDoc, writeMemoryDoc, type MemoryDoc, type MemoryFolder } from "./store";
 
-export { DIFF_CAP, unifiedDiff } from "./diff";
+export { unifiedDiff } from "./diff";
 
 /** bot: a bot's tool call. person: the editor, a raw-state RPC or the CLI. import: the move from the bot row. */
 export type MemoryActor = "bot" | "person" | "import";
@@ -161,4 +161,3 @@ export function createMemoryJournal(rows: MemoryJournalRows, log: (line: string)
 
   return { write, remove, revert, record, list: (botId: string, limit = 50) => rows.list(botId, limit), get: (botId: string, id: string) => rows.get(botId, id) };
 }
-export type MemoryJournal = ReturnType<typeof createMemoryJournal>;

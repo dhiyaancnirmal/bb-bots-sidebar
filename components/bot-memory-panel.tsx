@@ -13,11 +13,11 @@ import { Input } from "@/components/ui/input";
 import "../memory-panel.css";
 
 /** sha256 of the empty string: the hash a file that does not exist yet has. */
-export const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const ARCHIVE = "memory/archive.md";
 const TOPIC_NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,196}$/u;
 
-export type GaugeTone = "calm" | "near" | "over";
+type GaugeTone = "calm" | "near" | "over";
 /** How full a file with a load budget is: the larger of its line and character share. Amber from 80%. */
 export function memoryGauge(text: string, maxLines: number, maxChars: number) {
   const lines = memoryLineCount(text);

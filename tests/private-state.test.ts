@@ -4,10 +4,12 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BotMetadata, BotStateFile } from "../contract";
+import { stateFileSchema, type BotMetadata, type BotStateFile } from "../contract";
 import { createBotStore, EMPTY_HASHES } from "../lib/bot-store";
-import { applyState, BotStateConflictError, createPrivateBotState, exportedStateFiles, stateContent, stateFiles, legacyStateFiles } from "../lib/private-state";
+import { applyState, BotStateConflictError, createPrivateBotState, exportedStateFiles, stateContent, legacyStateFiles } from "../lib/private-state";
 import { MEMORY_MAX_CHARS } from "../lib/memory-limit";
+
+const stateFiles = stateFileSchema.options;
 
 const hash = (content: string) => createHash("sha256").update(content).digest("hex");
 function bot(overrides: Partial<BotMetadata> = {}): BotMetadata {

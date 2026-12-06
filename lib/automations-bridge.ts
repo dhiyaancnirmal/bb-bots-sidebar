@@ -184,4 +184,3 @@ export function createAutomationsBridge(bb: Pick<BbPluginApi, "sdk" | "log">) {
     },
   };
 }
-export type AutomationsBridge = ReturnType<typeof createAutomationsBridge>;

@@ -5,7 +5,7 @@ export const SLEEPY_AFTER_MS = 2 * 60 * 60_000;
 export const GLANCE_MIN_MS = 5 * 60_000;
 export const GLANCE_MAX_MS = 12 * 60_000;
 export const GLANCE_DURATION_MIN_MS = 3_000;
-export const GLANCE_DURATION_MAX_MS = 5_000;
+const GLANCE_DURATION_MAX_MS = 5_000;
 
 const RECENT_EXPRESSIONS: BotAvatar["expression"][] = ["curieux", "neutre", "heureux", "surpris", "confus", "fier", "timide"];
 const IDLE_EXPRESSIONS: BotAvatar["expression"][] = ["blase", "somnolent"];

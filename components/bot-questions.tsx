@@ -14,7 +14,7 @@ const BOTS_CHANGED = "project-bots-changed";
 const CONTEXT_FOLD_CHARS = 140;
 
 /** The open decisions of the bot whose conversation `threadId` is, kept live. Per thread, per mount. */
-export function useBotQuestions(threadId: string) {
+function useBotQuestions(threadId: string) {
   const rpc = useRpc<typeof rpcContract>();
   const [decisions, setDecisions] = useState<OpenDecision[] | null>(null);
   const sequence = useRef(0);

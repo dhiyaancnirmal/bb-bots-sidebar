@@ -11,7 +11,7 @@ export const MEMORY_TOOL_NAMES = ["memory_update", "memory_read", "memory_log", 
 // Native function-calling providers send null for an omitted field; the schemas accept it and drop it.
 const optional = <T extends z.ZodType>(schema: T) => schema.nullish().transform((value) => value ?? undefined);
 
-export const memoryUpdateInput = z.object({
+const memoryUpdateInput = z.object({
   action: z.enum(["append", "replace", "remove", "supersede"]).describe("append adds one dated entry; supersede strikes an old entry through and adds its replacement; replace edits an exact passage; remove deletes one."),
   text: optional(z.string().min(1).max(MEMORY_ENTRY_MAX_CHARS)).describe("The fact itself, without a date or bullet, for append, replace and supersede. Omit for remove."),
   old_text: optional(z.string().min(1).max(4000)).describe("An exact passage that appears once in the file, for replace, supersede and remove. Omit for append."),
@@ -22,18 +22,18 @@ export const memoryUpdateInput = z.object({
   thread: optional(z.boolean()).describe("true writes this conversation's own note instead, memory/threads/<this thread>.md: a few facts that matter only here (one client or matter), loaded only into this conversation and deleted with it."),
 }).strict();
 
-export const memoryReadInput = z.object({
+const memoryReadInput = z.object({
   topic: optional(z.string().min(1).max(200)).describe("Read memory/<topic>.md, for example \"clients\" or \"archive\"."),
   day: optional(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).describe("Read that day's work log, YYYY-MM-DD."),
   thread: optional(z.boolean()).describe("true reads this conversation's own note, memory/threads/<this thread>.md."),
   offset: optional(z.number().int().nonnegative()).describe("Character offset for a long file: the nextOffset of the previous read."),
 }).strict();
 
-export const memoryLogInput = z.object({
+const memoryLogInput = z.object({
   text: z.string().trim().min(1).max(MEMORY_ENTRY_MAX_CHARS).describe("One line about what happened, in plain words."),
 }).strict();
 
-export const memorySearchInput = z.object({
+const memorySearchInput = z.object({
   query: z.string().trim().min(1).max(200).describe("A few words; a line matches when it holds every one, ignoring case."),
   limit: optional(z.number().int().min(1).max(SEARCH_MAX_HITS)).describe(`Most lines to return, up to ${SEARCH_MAX_HITS}; default 20.`),
 }).strict();

@@ -13,7 +13,6 @@ export class BotStateConflictError extends Error {
   override name = "BotStateConflictError";
 }
 
-export const stateFiles = stateFileSchema.options;
 /** The files the row exports. MEMORY.md is not one: its file is the source of truth (lib/memory/), never rewritten from
  * the row's frozen copy. */
 export const exportedStateFiles = ["SOUL.md", "settings.json"] as const;
@@ -281,4 +280,3 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
   }
   return { prepare, read, update, mirror, warnings, directory, remove, memory };
 }
-export type PrivateBotState = ReturnType<typeof createPrivateBotState>;

@@ -36,7 +36,7 @@ export function sendUserWords(bb: BbPluginApi, request: Omit<SendArgs, "senderTh
 }
 
 /** Title of the stand-in sender: BB shows it on the message row while the thread is listed. */
-export const STAND_IN_SENDER_TITLE = "bb bots message";
+const STAND_IN_SENDER_TITLE = "bb bots message";
 const STAND_IN_PROMPT = "This thread only stands in as the sender of messages sent with bb bots message from a command line, where no agent thread is sending. It never runs.";
 // The stand-in's only input is scheduled this far ahead and deleted at once, so it never runs a turn.
 const NEVER_MS = 10 * 365 * 24 * 60 * 60 * 1000;

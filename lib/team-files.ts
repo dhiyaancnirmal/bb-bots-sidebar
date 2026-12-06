@@ -15,7 +15,7 @@ const SEGMENT = /^[^/\\.][^/\\]{0,199}$/;
 /** A plain name: no slash or backslash, no leading dot, no control character, at most 200 characters. */
 const plainName = (name: string) => SEGMENT.test(name) && !name.split("").some((character) => character < " ");
 
-export class TeamFilesError extends Error {
+class TeamFilesError extends Error {
   override name = "TeamFilesError";
 }
 /** The file or folder is not what the person saw: a save answers with the file as it is now instead of failing. */

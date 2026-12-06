@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, PERSONAL_ID, project } from "./backend-fixture";
 import { conversationOwners } from "../lib/conversations";
-import type { ThreadBot, ThreadBotPrompt } from "../contract";
+import type { z } from "zod";
+import type { rpcContract, ThreadBot } from "../contract";
+
+type ThreadBotPrompt = z.infer<typeof rpcContract.thread_bot_prompt.output>;
 import { BOT_GUIDANCE } from "../lib/bot-instructions";
 
 const instances: Awaited<ReturnType<typeof backend>>[] = [];

@@ -27,7 +27,7 @@ export const validateMemory = (content: string) => within(content, MEMORY_MAX_LI
  */
 export const THREAD_NOTE_MAX_LINES = 40;
 export const THREAD_NOTE_MAX_CHARS = 1_400;
-export const THREAD_NOTE_LIMIT_ERROR = `This conversation's note would be over what loads (${THREAD_NOTE_MAX_LINES} lines, ${THREAD_NOTE_MAX_CHARS.toLocaleString("en-US")} characters). Keep it to the few facts this conversation needs; put longer notes in a topic.`;
+const THREAD_NOTE_LIMIT_ERROR = `This conversation's note would be over what loads (${THREAD_NOTE_MAX_LINES} lines, ${THREAD_NOTE_MAX_CHARS.toLocaleString("en-US")} characters). Keep it to the few facts this conversation needs; put longer notes in a topic.`;
 export const validateThreadNote = (content: string) => within(content, THREAD_NOTE_MAX_LINES, THREAD_NOTE_MAX_CHARS, THREAD_NOTE_LIMIT_ERROR);
 /**
  * SOUL.md (a bot's instructions) cap. The prompt budget in bot-instructions.ts holds the largest SOUL.md beside the

@@ -13,7 +13,7 @@ import { handoffSourceFromText } from "./handoff-source";
  */
 export type SegmentThread = { id: string; parentThreadId: string | null; createdAt: number; providerId?: string | null; titleFallback?: string | null; originPluginId?: string | null };
 /** BB's automations plugin spawns a fresh routine's run thread: the bot's work, never its conversation (Wave 3). */
-export const isRoutineRunThread = (thread: Pick<SegmentThread, "originPluginId">) => thread.originPluginId === "automations";
+const isRoutineRunThread = (thread: Pick<SegmentThread, "originPluginId">) => thread.originPluginId === "automations";
 
 /** A thread is one of the bot's top-level threads when it is not below another of the bot's threads. */
 /** Oldest first; ties by id. */

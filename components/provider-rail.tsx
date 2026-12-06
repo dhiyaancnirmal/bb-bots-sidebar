@@ -22,7 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dial
 import "../provider-rail.css";
 
 type RailContext = z.infer<typeof rpcContract.provider_rail_context.output>;
-export const PROVIDER_RAIL_EVENT = "bots-sidebar:open-provider-rail";
+const PROVIDER_RAIL_EVENT = "bots-sidebar:open-provider-rail";
 
 export type ProviderRailRequest = { threadId: string; harness?: Harness };
 /** Opens the rail for a thread, optionally on one harness (the failed-turn bar opens the bot's fallback). */

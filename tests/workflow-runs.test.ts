@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { groupWorkflowRuns, parseWorkflowTitle, workflowRunSummary, type WorkflowAgentThread } from "../lib/workflow-runs";
+import { groupWorkflowRuns, parseWorkflowTitle, type WorkflowAgentThread } from "../lib/workflow-runs";
 import { backend, PERSONAL_ID, request } from "./backend-fixture";
 
 const RUN = "wfr_a5537c09-6f10-47d5-bd1a-dd88d603a533";
@@ -30,8 +30,6 @@ describe("workflow run grouping", () => {
       ["owner", "category-investigation", "waiting", ["c", "b", "a"]],
       ["owner-2", "fixers", "error", ["other"]],
     ]);
-    expect(workflowRunSummary(runs[0]!)).toBe("2 running");
-    expect(workflowRunSummary(runs[1]!)).toBe("1 agent");
   });
 });
 

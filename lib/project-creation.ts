@@ -67,14 +67,14 @@ async function hostHome(bb: BbPluginApi, hostId: string) {
   return { home: directory, kind: pathKindFromHome(directory) };
 }
 
-export async function requireConnectedHost(bb: BbPluginApi, hostId: string, action: "browse folders" | "create a project") {
+async function requireConnectedHost(bb: BbPluginApi, hostId: string, action: "browse folders" | "create a project") {
   const host = (await bb.sdk.hosts.list()).find((entry) => entry.id === hostId);
   if (!host) throw new Error("Choose an enrolled execution machine");
   if (host.status !== "connected") throw new Error(`Connect this machine before you ${action}`);
   return host;
 }
 
-export async function resolveHostPath(bb: BbPluginApi, hostId: string, path: string, options: { allowRoot?: boolean } = {}) {
+async function resolveHostPath(bb: BbPluginApi, hostId: string, path: string, options: { allowRoot?: boolean } = {}) {
   const trimmed = path.trim();
   const { home, kind } = await hostHome(bb, hostId);
   if (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {

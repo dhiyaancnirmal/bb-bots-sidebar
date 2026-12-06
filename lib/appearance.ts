@@ -146,15 +146,6 @@ export function normalizeAvatar(value: unknown): BotAvatar {
   };
 }
 
-export function isNeutralPresetColor(hex: string): boolean {
-  const value = Number.parseInt(hex.slice(1), 16);
-  if (!Number.isFinite(value)) return false;
-  const r = (value >> 16) & 255;
-  const g = (value >> 8) & 255;
-  const b = value & 255;
-  return Math.max(r, g, b) - Math.min(r, g, b) < 14;
-}
-
 export function paletteColorForSeed(seed: string): (typeof AVATAR_AUTOMATIC_COLORS)[number] {
   const n = Number.parseInt(seed.slice(-2), 16);
   const index = Number.isFinite(n) ? n : 0;

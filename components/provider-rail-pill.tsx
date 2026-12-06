@@ -22,7 +22,7 @@ const platform: unknown = typeof navigator === "undefined" ? null : Reflect.get(
 const SHORTCUT = typeof platform === "string" && /Mac|iPhone|iPad/.test(platform) ? "⌘⇧H" : "Ctrl+Shift+H";
 
 /** "Codex · GPT-6.2 Sol" for the current execution: the bridge's own label, else the catalog's name, else the id. */
-export function currentLabel(execution: { providerId: string; model: string }, lastSwitchLabel: string | null, catalogName: string | null = null): string {
+function currentLabel(execution: { providerId: string; model: string }, lastSwitchLabel: string | null, catalogName: string | null = null): string {
   if (execution.providerId === SWITCHABLE_PROVIDER_ID) {
     if (lastSwitchLabel !== null && lastSwitchLabel !== "") return lastSwitchLabel;
     // The switchable catalog already names models "Devin · SWE-2.1".

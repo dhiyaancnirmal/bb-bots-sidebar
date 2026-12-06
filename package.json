@@ -36,7 +36,6 @@
   },
   "dependencies": {
     "@norbert_bodziony/bloub": "0.7.0",
-    "@radix-ui/react-slot": "^1.3.0",
     "@solidjs/web": "2.0.3",
     "solid-js": "2.0.3",
     "zod": "^4.3.6"

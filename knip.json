@@ -22,9 +22,6 @@
   "ignoreBinaries": [
     "bb"
   ],
-  "ignoreWorkspaces": [
-    "library"
-  ],
   "ignore": [
     "tests/fixtures/senderless-sends.ts"
   ]

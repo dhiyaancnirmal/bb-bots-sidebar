@@ -16,11 +16,11 @@ import {
 import { newTopicText, parseTopicHeader, readTopicHead, renderTopicIndex } from "./topics";
 
 export { MemoryStoreError } from "./store";
-export type { MemoryJournalEntry, MemoryWho } from "./journal";
+export type { MemoryWho } from "./journal";
 
 /** Where the migration marker lives: one bot_state key per bot. */
 export const memoryMarkerKey = (botId: string) => `memory-files:${botId}`;
-export type MemoryMarker = { migratedAt: number; rowSha256: string; fileSha256: string };
+type MemoryMarker = { migratedAt: number; rowSha256: string; fileSha256: string };
 const MIGRATION_ROW = "This row moved the bot's memory out of the database into MEMORY.md. Undoing it would empty the bot's memory; the database copy is kept.";
 
 export type BotMemoryDeps = {

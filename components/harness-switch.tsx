@@ -52,7 +52,7 @@ export function useHarnessContext(threadId: string) {
   return { context, loaded, refresh };
 }
 
-export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
+function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   threadId: string;
   context: HarnessContext;
   onClose: () => void;

@@ -7,7 +7,6 @@ import {
   AVATAR_MOTION_IDS,
   AVATAR_SHAPE_IDS,
   AVATAR_SHAPES,
-  isNeutralPresetColor,
   normalizeAvatar,
   normalizeAvatarColor,
   normalizeAvatarExpression,
@@ -15,6 +14,17 @@ import {
   paletteColorForSeed,
   randomAvatar,
 } from "../lib/appearance";
+
+
+/** A grey: its channels sit within 14 of each other. */
+function isNeutralPresetColor(hex: string): boolean {
+  const value = Number.parseInt(hex.slice(1), 16);
+  if (!Number.isFinite(value)) return false;
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return Math.max(r, g, b) - Math.min(r, g, b) < 14;
+}
 
 describe("avatar appearance", () => {
   it("uses OpenBot's complete Bloub vocabulary", () => {

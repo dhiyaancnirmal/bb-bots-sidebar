@@ -21,7 +21,7 @@ export const ARCHIVE_PATH = "memory/archive.md";
 /** A bot's folder: the plugin's private state/<bot id>/ directory, holding bot.json, SOUL.md and the memory files. */
 export type MemoryFolder = { botId: string; dir: string };
 
-export type MemoryDocKind = "index" | "topic" | "log" | "thread";
+type MemoryDocKind = "index" | "topic" | "log" | "thread";
 export type MemoryDocRef = { path: string; kind: MemoryDocKind; name: string };
 
 export class MemoryStoreError extends Error {

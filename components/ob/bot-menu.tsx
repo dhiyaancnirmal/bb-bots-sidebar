@@ -14,10 +14,10 @@ import { botPauseActions, everyBotAction, type PauseAction } from "../../lib/pau
 import type { PauseState } from "../../contract";
 
 /** Groups in menu order, separated by a line. "state" is reserved for Pause / Resume (Wave 3). */
-export const BOT_MENU_GROUPS = ["organize", "open", "conversation", "state", "share", "danger"] as const;
-export type BotMenuGroup = typeof BOT_MENU_GROUPS[number];
+const BOT_MENU_GROUPS = ["organize", "open", "conversation", "state", "share", "danger"] as const;
+type BotMenuGroup = typeof BOT_MENU_GROUPS[number];
 
-export type BotMenuChoice = { id: string; label: string; checked: boolean; run: () => void };
+type BotMenuChoice = { id: string; label: string; checked: boolean; run: () => void };
 export type BotMenuItem = {
   id: string;
   group: BotMenuGroup;
@@ -88,7 +88,7 @@ const share: BotMenuContributor = ({ row: { bot, primary }, actions }) => [
 const danger: BotMenuContributor = ({ row: { bot }, actions }) => [{ id: "delete", group: "danger", label: "Delete bot…", danger: true, run: () => actions.delete(bot) }];
 
 /** Append a contributor here to add items; its group decides where they sit. */
-export const BOT_MENU_CONTRIBUTORS: readonly BotMenuContributor[] = [organize, open, conversation, state, share, danger];
+const BOT_MENU_CONTRIBUTORS: readonly BotMenuContributor[] = [organize, open, conversation, state, share, danger];
 
 /** Every item for one row, grouped in BOT_MENU_GROUPS order; contributors keep their own order within a group. */
 export function botMenuItems(context: BotMenuContext, contributors: readonly BotMenuContributor[] = BOT_MENU_CONTRIBUTORS): BotMenuItem[][] {

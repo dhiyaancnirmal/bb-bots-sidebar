@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createBotStore, MEMORY_JOURNAL_MAX_ROWS } from "../lib/bot-store";
 import { createBotMemory } from "../lib/memory/bot-memory";
-import { createMemoryJournal, DIFF_CAP, memoryChangeEntry, TEXT_CAP, unifiedDiff } from "../lib/memory/journal";
+import { DIFF_CAP } from "../lib/memory/diff";
+import { createMemoryJournal, memoryChangeEntry, TEXT_CAP, unifiedDiff } from "../lib/memory/journal";
 import { MEMORY_INDEX, readMemoryDoc, type MemoryFolder } from "../lib/memory/store";
 import { fakeKey } from "./fake-keys";
 import { bot } from "./fixtures";

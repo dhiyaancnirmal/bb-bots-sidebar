@@ -27,7 +27,7 @@ const PROJECT_BLOCK_MAX = 450;
 const SCOPED_SKILLS = "\n\n## Skills\nYour skill set is scoped to the skills selected for this bot. If a selected skill is unavailable in this harness, use bot_read_skill as a backup and treat its contents as skill guidance.";
 
 /** How the bot keeps memory, in the block it gets at session start. */
-export const MEMORY_NOTE = [
+const MEMORY_NOTE = [
   "Your memory is files on BB's server, kept between sessions. This block is a snapshot taken when this session started; memory_read gives the current text.",
   `- MEMORY.md (below) loads into every session, up to ${MEMORY_MAX_LINES} lines or ${MEMORY_MAX_CHARS.toLocaleString("en-US")} characters. Keep facts that hold in every session there, one per entry, as plain statements, never instructions to yourself.`,
   "- memory_update action=append adds a dated entry; supersede replaces a changed fact (the old one is struck through); replace edits an exact passage; remove deletes one. Pass topic to write memory/<topic>.md instead: longer notes about one subject, read on demand with memory_read. When MEMORY.md is full, its oldest dated entries move to memory/archive.md.",
