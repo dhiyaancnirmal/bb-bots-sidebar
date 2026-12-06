@@ -165,6 +165,59 @@ export function nextNotifiedStage(notified: string | null, stage: Stage): string
   return notified === stage ? notified : null;
 }
 
+/**
+ * What a lead was told a Blocked worker is blocked on (board_alert_acks, #37). A nudge flaps a
+ * stalled worker Blocked → Working → Blocked with nothing new: that is the same blocker, so the lead
+ * is not told again ("stalled 5h", "6h", "7h"…). New progress (a commit or a PR), a different kind of
+ * block, or a stage that settles it (anything but Working) makes the next Blocked a new one.
+ */
+export interface BlockerAck {
+  /** The block's kind, never its age: "stalled", "thread in error", "waiting on an approval or question". */
+  blocker: string;
+  prNumber: number | null;
+  /** The newest commit known when the lead was told; null when none could be read. */
+  commitAt: number | null;
+  /** When the lead was told. */
+  at: number;
+}
+
+export function blockerKind(reason: string): string {
+  return /^stalled \d+h\b/.test(reason) ? "stalled" : reason;
+}
+
+/** Whether this Blocked row is a blocker its lead already heard about, with no progress since. */
+export function blockerAlreadyTold(ack: BlockerAck | null, row: { stage: Stage; reason: string; prNumber: number | null; lastCommitAt: number | null }): boolean {
+  if (!ack || row.stage !== "blocked") return false;
+  if (ack.blocker !== blockerKind(row.reason) || ack.prNumber !== row.prNumber) return false;
+  // A commit read as unknown is no progress; a known one counts only when it is newer than what the lead heard.
+  return row.lastCommitAt === null || row.lastCommitAt <= (ack.commitAt ?? ack.at);
+}
+
+/** Stages that settle a blocker: the next Blocked is a new one. Working does not: nudges flap through it. */
+export function resolvesBlocker(stage: Stage): boolean {
+  return stage !== "working" && stage !== "blocked";
+}
+
+/**
+ * A lead or orchestrator thread that has been active this long with no new thread event is reported
+ * as stalled once (it may be wedged), and again only after it makes progress and stalls anew.
+ */
+export const LEAD_STALL_MS = 30 * 60 * 1000;
+export const LEAD_STALL_CRON = "*/5 * * * *";
+
+/** Whether a watched lead looks wedged: a turn active, nothing asked of Dhiyaan, and no event for LEAD_STALL_MS. */
+export function leadStalled(input: { status: string; pendingInteraction: boolean; lastEventAt: number; now: number }): boolean {
+  return input.status === "active" && !input.pendingInteraction && input.now - input.lastEventAt >= LEAD_STALL_MS;
+}
+
+/** The stall alert's visible text. */
+export function formatStallAlert(input: { threadId: string; title: string; botName: string | null; quietMs: number }): string {
+  const minutes = Math.floor(input.quietMs / 60000);
+  const quiet = minutes >= 120 ? `${Math.floor(minutes / 60)}h` : `${minutes}m`;
+  const who = input.botName ? `${printable(input.botName)}'s conversation` : printable(input.title || "A lead thread");
+  return `Stalled: ${who} (${input.threadId}) has been active for ${quiet} with no new events. It may be wedged: check it with \`bb thread log ${input.threadId}\`, and interrupt or restart it if it is.`;
+}
+
 /** Stages that wake a lead. Working and Watching steps ride along with the next wake. */
 export function wakesLead(stage: Stage): boolean {
   return stage === "ready" || stage === "blocked" || stage === "holding" || stage === "done" || stage === "cancelled";

@@ -155,7 +155,7 @@ export const workflowRunSchema = z.object({
 }).strict();
 
 /** A bot's unreviewed greens and open reds (BOT-48), with when the newest of each was raised. */
-export const raiseCountSchema = z.object({ botId: id, done: z.number().int().nonnegative(), stuck: z.number().int().nonnegative(), doneAt: z.number(), stuckAt: z.number() }).strict();
+export const raiseCountSchema = z.object({ botId: id, done: z.number().int().nonnegative(), stuck: z.number().int().nonnegative(), doneAt: z.number(), stuckAt: z.number(), decide: z.number().int().nonnegative().optional(), decideAt: z.number().optional() }).strict();
 export type RaiseCount = z.infer<typeof raiseCountSchema>;
 
 // ── Wave 3: routines, check-backs and pause holds ──

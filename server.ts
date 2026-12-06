@@ -28,6 +28,7 @@ import { createWorkerBoard } from "./lib/worker-board-server";
 import { createStandInSender } from "./lib/plugin-send";
 import { createRaises, raiseToolSchema, REVIEW_GUIDANCE, reviewToolSchema } from "./lib/raises-server";
 import { reviewerBot } from "./lib/raises";
+import { createMainDigest } from "./lib/main-digest-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
@@ -227,9 +228,18 @@ export default async function plugin(bb: BbPluginApi) {
   // Late-bound: idle-time auto-complete leaves workers on open BB Tasks to the worker board's sweep.
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners, () => workerBoard.trackedThreadIds());
   const standInSender = createStandInSender(bb, store.standInSender);
+  /** A bot's conversation: its newest segment. */
+  const conversationOf = async (botId: string) => {
+    const bot = store.get(botId);
+    if (!bot) return null;
+    const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
+    return mainConversationId(rows, store.segmentRule());
+  };
   const workerBoard = createWorkerBoard(bb, {
     standInSender,
     publish: () => publish(),
+    mainConversation: async () => { const chief = reviewerBot(store.list()); return chief ? conversationOf(chief.id) : null; },
+    botConversations: async () => (await Promise.all(store.list().map((bot) => conversationOf(bot.id).catch(() => null)))).filter((id): id is string => id !== null),
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
     botName: (botId) => store.get(botId)?.name ?? null,
@@ -275,6 +285,13 @@ export default async function plugin(bb: BbPluginApi) {
   const retargetRoutines = (botId: string) => {
     void routines.retargetMain(botId).catch((error) => bb.log.warn(`Could not retarget ${botId}'s routines after a harness switch: ${error instanceof Error ? error.message : String(error)}`));
   };
+  const digest = createMainDigest(bb, {
+    bots: () => store.list(),
+    resolveOwner: (threadId) => resolveOwner(threadId, false),
+    botConversation: conversationOf,
+    isConversation: async (botId, threadId) => (await segments.forBot(botId)).some((segment) => segment.threadId === threadId),
+    standInSender,
+  });
   const botDirectory = createBotDirectorySearcher();
   const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
   let personalId: string | null = null;
@@ -803,7 +820,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.agents.registerTool({
     name: "bot_raise",
-    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message.",
+    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message. decide hands Dhiyaan a product call or one-way door only he can make: question, 2-4 plain-English options, your recommendation, optional context, and the taskKey or lane it is about; it shows a red decision card on your row until he replies, and raising the same one again returns the open card.",
     parameters: raiseToolSchema,
     execute: async (input, ctx) => JSON.stringify(await raises.raise(ctx.threadId, input)),
   });
@@ -830,7 +847,9 @@ export default async function plugin(bb: BbPluginApi) {
   const lanes = createMessageLanes(bb);
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
-    await raises.onDispatch(ctx);
+    // His reply clears open decisions and schedules the digest, but only for a message that is accepted:
+    // the Pause refusal below runs first, so a refused message to a paused bot clears and flushes nothing.
+    const onAccepted = async () => { await raises.onDispatch(ctx); await digest.onDispatch(ctx); };
     await noteDispatchedModel(ctx.thread, ctx.requestedExecution.model).catch((error) => bb.log.warn(`Could not record a model switch: ${error instanceof Error ? error.message : String(error)}`));
     for (const block of ctx.input.blocks) {
       if (block.type !== "text" || block.visibility !== "agent-only") continue;
@@ -847,6 +866,7 @@ export default async function plugin(bb: BbPluginApi) {
         startingSegments.add(ctx.thread.id);
         roles.set(ctx.thread.id, from);
       } else await refreshRole(ctx.thread.id);
+      await onAccepted();
       publish(); return { action: "proceed" };
     }
     // A bot's routine or check-back run (Wave 3): binds a fresh routine thread to its bot, refuses a paused one.
@@ -857,6 +877,7 @@ export default async function plugin(bb: BbPluginApi) {
     // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
     const owner = role?.botId ?? null;
     if (owner && routines.isPaused(owner)) return { action: "reject", message: pausedMessage(store.get(owner)?.name ?? "This bot") };
+    await onAccepted();
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
     return lanes.decide(ctx);
   });
@@ -876,7 +897,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender,
     (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message),
-    { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) });
+    { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) }, digest);
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
     for (const segment of await segments.forBot(bot.id)) await refreshRole(segment.threadId);

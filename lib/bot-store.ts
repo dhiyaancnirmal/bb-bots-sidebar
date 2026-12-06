@@ -70,6 +70,14 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE IF NOT EXISTS bot_check_backs (id TEXT PRIMARY KEY, automation_id TEXT NOT NULL UNIQUE, bot_id TEXT NOT NULL, thread_id TEXT NOT NULL, project_id TEXT NOT NULL, message_id TEXT, due_at INTEGER NOT NULL, note TEXT NOT NULL, condition TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','firing','done','cancelled','failed')), paused_by_hold INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, finished_at INTEGER); CREATE INDEX IF NOT EXISTS bot_check_backs_by_thread ON bot_check_backs(thread_id, status); CREATE INDEX IF NOT EXISTS bot_check_backs_by_bot ON bot_check_backs(bot_id, status)",
     // #34: pause holds. A bot is paused by its own hold, its section's, or the global one; 'routines' pauses only its schedules.
     "CREATE TABLE IF NOT EXISTS pause_holds (kind TEXT NOT NULL CHECK (kind IN ('bot','routines','section','all')), target_id TEXT NOT NULL, paused_at INTEGER NOT NULL, reason TEXT, PRIMARY KEY (kind, target_id))",
+    // Quiet Main (docs/quiet-main-posture.md). Additive tables with no foreign keys: a code-only rollback
+    // ignores them and can still delete any bot.
+    // #35: bot_raise action "decide", a product decision card waiting on Dhiyaan (red on the bot's row).
+    "CREATE TABLE IF NOT EXISTS bot_decisions (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, task_key TEXT, lane TEXT, thread_id TEXT NOT NULL, question TEXT NOT NULL, options TEXT NOT NULL, recommendation TEXT, context TEXT, raised_at INTEGER NOT NULL, seen_at INTEGER, cleared_at INTEGER)",
+    // #36: routine bb bots message relays to Main, held for one digest instead of a wake each.
+    "CREATE TABLE IF NOT EXISTS bot_digest_items (id TEXT PRIMARY KEY, to_bot_id TEXT NOT NULL, thread_id TEXT NOT NULL, from_bot_id TEXT, sender_thread_id TEXT NOT NULL, text TEXT NOT NULL, dedup_key TEXT NOT NULL, repeats INTEGER NOT NULL DEFAULT 1, queued_at INTEGER NOT NULL, last_at INTEGER NOT NULL, flushed_at INTEGER)",
+    // #37: what the worker board already told a lead (a Blocked worker's blocker) or Main (a stalled lead), by key.
+    "CREATE TABLE IF NOT EXISTS board_alert_acks (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, alerted_at INTEGER NOT NULL)",
   ]);
   const routineRecords = createRoutineStore(db);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
