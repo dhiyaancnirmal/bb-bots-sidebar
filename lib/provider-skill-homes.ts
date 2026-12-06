@@ -169,6 +169,11 @@ export function createProviderSkillHomes({
     const view = providerView(providerId);
     if (!view) return [];
     const threadId = ctx.threadId;
+    const existing = store.skillHomePin(threadId);
+    const ours = existing && existing.homePath && existing.hostId === ctx.hostId && existing.providerId === providerId;
+    // A legacy pin's folder holds transcripts the real store lacks. Copy them first, whatever
+    // the thread is now, so it resumes in any setup.
+    if (ours && isLegacyPin(providerId, existing.homePath) && !await adoptLegacySessions(providerId, threadId, ctx.hostId, existing.homePath)) return [];
 
     // The bot's conversation and the agents below it share its skills (BOT-52). A thread bound only
     // by project ownership runs with the normal setup, even one pinned to the bot's view before; every
@@ -176,13 +181,11 @@ export function createProviderSkillHomes({
     const botId = await skillBot(threadId);
     if (!botId) return [];
     const bot = store.get(botId);
-    const existing = store.skillHomePin(threadId);
     let thread: Awaited<ReturnType<typeof bb.sdk.threads.get>> | null = null;
     if (existing) {
-      if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId) return [];
+      if (!ours) return [];
       // Like its new threads, a bot with no selected skills runs a thread moved to it in the normal setup.
       if (!bot || (existing.botId !== botId && !bot.skillIds?.length)) return [];
-      if (isLegacyPin(providerId, existing.homePath) && !await adoptLegacySessions(providerId, threadId, ctx.hostId, existing.homePath)) return [];
     } else {
       if (!bot?.skillIds?.length) return [];
       thread = await bb.sdk.threads.get({ threadId });

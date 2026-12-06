@@ -16,6 +16,9 @@ import path from "node:path";
 
 const NEVER_LINK = new Set([".credentials.json", "auth.json", ".env", "credentials.json"]);
 const HARNESS_SKILL_DIRS = new Set([".claude", ".codex", ".cursor", ".windsurf", ".gemini", ".opencode"]);
+// Mirrored in the shadow HOME without their skills/: the harness folders, and Antigravity's
+// global ~/.gemini/config/skills.
+const MIRRORED_DIRS = [...HARNESS_SKILL_DIRS, path.join(".gemini", "config")];
 
 // A bot's skill views. Every one shares the provider's real sign-in and session
 // stores by symlink and differs from the normal setup only in its skill folders:
@@ -201,11 +204,14 @@ function prepareShadowHome(home: string, realHome: string, baseDir: string, sele
     if (path.resolve(source) !== baseDir) top.set(entry, source);
   }
   syncLinks(home, top);
-  for (const entry of HARNESS_SKILL_DIRS) {
+  // agy-pool would create its shared store here under the shadow HOME, where a refresh
+  // could never replace it; make the real one first so the view links it.
+  mkdir(path.join(realHome, ".gemini", "antigravity-cli"));
+  for (const entry of MIRRORED_DIRS) {
     const source = path.join(realHome, entry);
     const mirror = path.join(home, entry);
     if (!existsSync(source) && !existsSync(mirror)) continue;
-    syncLinks(mirror, childLinks(source, (name) => name === "skills"));
+    syncLinks(mirror, childLinks(source, (name) => name === "skills" || MIRRORED_DIRS.includes(path.join(entry, name))));
   }
   syncLinks(path.join(home, ".agents"), childLinks(path.join(realHome, ".agents"), (name) => name === "skills"));
   return syncLinks(path.join(home, ".agents", "skills"), selected);

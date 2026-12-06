@@ -175,6 +175,15 @@ it("keeps a legacy-pinned Claude thread in its normal setup while its sessions c
   expect(host.store.skillHomePin(threadId)?.homePath).toBe(legacy);
 });
 
+it("carries a legacy pin's sessions over even once its thread is no longer the bot's", async () => {
+  const { host, hostCalls, resolve } = await scope();
+  const legacy = "/remote-skill-homes/bot_gone/codex";
+  host.store.pinSkillHome({ threadId: "thr_detached", botId: "bot_gone", hostId: "host-home", providerId: "codex", homePath: legacy });
+
+  expect(await resolve("codex", "thr_detached")).toEqual([]);
+  expect(hostCalls.filter((call) => call.method === "adoptSessions").map((call) => call.input)).toEqual([{ providerId: "codex", homePath: legacy }]);
+});
+
 it("does not treat an unisolated pin on a fork's source as an isolated home", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);

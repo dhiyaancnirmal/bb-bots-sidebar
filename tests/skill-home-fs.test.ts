@@ -67,6 +67,20 @@ it("builds a shadow HOME that isolates skill roots without linking credential fi
   expect(existsSync(path.join(result.home, "credentials.json"))).toBe(false);
 });
 
+it("hides Antigravity's global skills and links its real store, creating it first on a fresh host", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, ".gemini", "config", "mcp_config.json"), "{}");
+  w.write(path.join(w.realHome, ".gemini", "config", "skills", "gemini-only", "SKILL.md"), "# gemini");
+
+  const result = await prepare(w.baseDir, w.realHome, ["alpha"]);
+
+  expect(lstatSync(path.join(result.home, ".gemini", "config", "mcp_config.json")).isSymbolicLink()).toBe(true);
+  expect(existsSync(path.join(result.home, ".gemini", "config", "skills"))).toBe(false);
+  expect(readlinkSync(path.join(result.home, ".gemini", "antigravity-cli"))).toBe(path.join(w.realHome, ".gemini", "antigravity-cli"));
+  expect(lstatSync(path.join(w.realHome, ".gemini", "antigravity-cli")).isDirectory()).toBe(true);
+});
+
 it("builds a Claude Code config view with only the bot's skills that shares every store and links no credential", async () => {
   const w = world();
   const alpha = w.skill(".agents", "alpha");
