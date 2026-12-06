@@ -15,7 +15,7 @@ function world() {
   const realHome = path.join(temp, "real-home");
   const baseDir = path.join(temp, "skill-homes");
   mkdirSync(realHome, { recursive: true });
-  const skill = (root: ".agents" | ".claude" | ".codex", name: string) => {
+  const skill = (root: string, name: string) => {
     const dir = path.join(realHome, root, "skills", name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "SKILL.md"), `# ${name}\n`);
@@ -79,6 +79,15 @@ it("hides Antigravity's global skills and links its real store, creating it firs
   expect(existsSync(path.join(result.home, ".gemini", "config", "skills"))).toBe(false);
   expect(readlinkSync(path.join(result.home, ".gemini", "antigravity-cli"))).toBe(path.join(w.realHome, ".gemini", "antigravity-cli"));
   expect(lstatSync(path.join(w.realHome, ".gemini", "antigravity-cli")).isDirectory()).toBe(true);
+});
+
+it("links a selected skill that lives only in Antigravity's global folders", async () => {
+  const w = world();
+  const configOnly = w.skill(path.join(".gemini", "config"), "config-only");
+  const geminiOnly = w.skill(".gemini", "gemini-only");
+  const result = await prepare(w.baseDir, w.realHome, ["config-only", "gemini-only"]);
+  expect(readlinkSync(path.join(result.home, ".agents", "skills", "config-only"))).toBe(configOnly);
+  expect(readlinkSync(path.join(result.home, ".agents", "skills", "gemini-only"))).toBe(geminiOnly);
 });
 
 it("builds a Claude Code config view with only the bot's skills that shares every store and links no credential", async () => {

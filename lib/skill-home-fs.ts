@@ -173,7 +173,7 @@ function isLinkTo(file: string, target: string) {
 }
 
 function skillRoots(realHome: string) {
-  return [path.join(realHome, ".agents", "skills"), path.join(realHome, ".claude", "skills"), path.join(realHome, ".codex", "skills")];
+  return [".agents", ".claude", ".codex", path.join(".gemini", "config"), ".gemini"].map((dir) => path.join(realHome, dir, "skills"));
 }
 
 function discoverSkills(realHome: string, skillNames: readonly string[]) {
