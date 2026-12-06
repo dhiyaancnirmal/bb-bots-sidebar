@@ -11,7 +11,7 @@ export const sectionPaused = (state: PauseState, sectionId: string) => has(state
 /** Why a bot is paused, for its row and the editor: its own hold first, then its section's, then everyone's. */
 export function pauseReason(state: PauseState, botId: string, sectionId: string | null): "bot" | "section" | "all" | null {
   if (has(state, "bot", botId)) return "bot";
-  if (sectionId && has(state, "section", sectionId)) return "section";
+  if (sectionId !== null && has(state, "section", sectionId)) return "section";
   if (allPaused(state)) return "all";
   return null;
 }
@@ -19,15 +19,13 @@ export function pauseReason(state: PauseState, botId: string, sectionId: string 
 /** Pause bot / routines for one bot. A bot held by its section or by Pause every bot says so instead of offering Resume. */
 export function botPauseActions(state: PauseState, botId: string, sectionId: string | null): PauseAction[] {
   const reason = pauseReason(state, botId, sectionId);
-  const own = reason === "bot";
   const actions: PauseAction[] = [];
-  if (own) actions.push({ key: "bot", label: "Resume bot", scope: "bot", targetId: botId, paused: false });
-  else if (reason) actions.push({ key: "bot", label: reason === "section" ? "Paused with its section" : "Every bot is paused", scope: "bot", targetId: botId, paused: true, disabled: true });
+  if (reason === "bot") actions.push({ key: "bot", label: "Resume bot", scope: "bot", targetId: botId, paused: false });
+  else if (reason !== null) actions.push({ key: "bot", label: reason === "section" ? "Paused with its section" : "Every bot is paused", scope: "bot", targetId: botId, paused: true, disabled: true });
   else actions.push({ key: "bot", label: "Pause bot", scope: "bot", targetId: botId, paused: true });
   // A paused bot's routines are already held; the routines hold is still shown so it can be lifted.
-  const routines = has(state, "routines", botId);
-  if (routines) actions.push({ key: "routines", label: "Resume routines", scope: "routines", targetId: botId, paused: false });
-  else if (!reason) actions.push({ key: "routines", label: "Pause routines", scope: "routines", targetId: botId, paused: true });
+  if (has(state, "routines", botId)) actions.push({ key: "routines", label: "Resume routines", scope: "routines", targetId: botId, paused: false });
+  else if (reason === null) actions.push({ key: "routines", label: "Pause routines", scope: "routines", targetId: botId, paused: true });
   return actions;
 }
 

@@ -39,7 +39,6 @@ import { commandSettings, registerSwitchableProvider, switchableSettings } from 
 import { SWITCHABLE_PROVIDER_ID, harnessOf } from "./lib/switchable/harnesses";
 import { toggleFavorite } from "./lib/switchable/rail";
 import { SWITCHES_KIND, switchesExtensionKind, switchesStateSchema } from "./lib/switchable/records";
-import { createAutomationsBridge } from "./lib/automations-bridge";
 import { createRoutines, pausedMessage } from "./lib/routines-server";
 import { CHECK_BACK_GUIDANCE, checkBackInputSchema, ROUTINE_GUIDANCE } from "./lib/routines";
 import { z as zod } from "zod";
@@ -287,13 +286,7 @@ export default async function plugin(bb: BbPluginApi) {
     return mainConversationId(rows, store.segmentRule());
   }
   // Wave 3: routines and check-backs on BB's automations plugin, and pause holds.
-  const automations = createAutomationsBridge(bb);
-  const routines = createRoutines(bb, {
-    store, bridge: automations, publish: () => publish(), serial, mainConversation,
-    personalProjectId: () => personalProjectId(),
-    roleOf: (threadId) => roleOf(threadId),
-    onRoutineThread: (threadId, botId) => { roles.set(threadId, { botId, kind: "routine" }); },
-  });
+  const routines = createRoutines(bb, { store, publish: () => publish(), mainConversation, personalProjectId: () => personalProjectId() });
   /** After a harness switch: point the bot's conversation routines at its new conversation thread. */
   const retargetRoutines = (botId: string) => {
     void routines.retargetMain(botId).catch((error) => bb.log.warn(`Could not retarget ${botId}'s routines after a harness switch: ${error instanceof Error ? error.message : String(error)}`));
@@ -879,7 +872,7 @@ export default async function plugin(bb: BbPluginApi) {
     description: "Schedule one follow-up in this same conversation: you are woken here later with your note. when: \"in 15m\", \"in 2h\", \"in 3d\" or an ISO-8601 time with an offset, 1 minute to 90 days ahead. At most 10 pending per conversation. Not available in routine runs or subagents.",
     instructions: CHECK_BACK_GUIDANCE,
     parameters: checkBackInputSchema,
-    execute: async (input, ctx) => JSON.stringify(await routines.checkBack(ctx.threadId, input)),
+    execute: async (input, ctx) => JSON.stringify(await routines.checkBack(ctx.threadId, await roleOf(ctx.threadId), input)),
   });
   const lanes = createMessageLanes(bb);
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
@@ -908,9 +901,10 @@ export default async function plugin(bb: BbPluginApi) {
     }
     // A bot's routine or check-back run (Wave 3): binds a fresh routine thread to its bot, refuses a paused one.
     const scheduled = await routines.onDispatch(ctx);
-    if (scheduled.decision) return scheduled.decision;
+    if (scheduled?.action === "reject") return scheduled;
+    if (scheduled) roles.set(ctx.thread.id, { botId: scheduled.botId, kind: "routine" });
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
-    const role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine" ? knownRole(ctx.thread.id) : await refreshRole(ctx.thread.id);
+    const role = scheduled && knownRole(ctx.thread.id)?.kind === "routine" ? knownRole(ctx.thread.id) : await refreshRole(ctx.thread.id);
     // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
     const owner = role?.botId ?? null;
     if (owner && routines.isPaused(owner)) return { action: "reject", message: pausedMessage(store.get(owner)?.name ?? "This bot") };
@@ -921,8 +915,9 @@ export default async function plugin(bb: BbPluginApi) {
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
   bb.events.on("experimental_thread.settled", (event) => routines.onSettled(event));
   // Pause also holds turns that skip message.dispatch (BB's Send now on a queued message): they are stopped as they start.
-  bb.events.on("message.dispatched", ({ entry }) => { void routines.enforceHold(entry.threadId); });
-  bb.events.on("thread.active", ({ thread }) => { void routines.enforceHold(thread.id); });
+  const holdTurn = async (threadId: string) => { await routines.enforceHold(threadId, await roleOf(threadId).catch(() => null)); };
+  bb.events.on("message.dispatched", ({ entry }) => { void holdTurn(entry.threadId); });
+  bb.events.on("thread.active", ({ thread }) => { void holdTurn(thread.id); });
   // Schedules of deleted bots that BB could not delete at the time, and holds or conversation targets that drifted.
   bb.background.schedule("routines-sweep", "*/10 * * * *", () => routines.sweep());
   void routines.cleanupOrphans().catch((error) => bb.log.warn(`Routine cleanup at start failed: ${error instanceof Error ? error.message : String(error)}`));

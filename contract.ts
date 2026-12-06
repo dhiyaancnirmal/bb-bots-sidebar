@@ -164,15 +164,14 @@ const routineTriggerSchema = z.discriminatedUnion("triggerType", [
   z.object({ triggerType: z.literal("once"), runAt: z.number().int().positive() }).strict(),
 ]);
 export type RoutineTrigger = z.infer<typeof routineTriggerSchema>;
-export const routineExecutionSchema = z.object({
-  providerId: id.max(160), model: id.max(240), reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
-  permissionMode: z.enum(["accept-edits", "auto", "full"]),
-}).strict();
+export const permissionModeSchema = harnessSelectionSchema.shape.permissionMode.unwrap();
+export const routineExecutionSchema = harnessSelectionSchema.extend({ model: id.max(240), permissionMode: permissionModeSchema });
 export type RoutineExecution = z.infer<typeof routineExecutionSchema>;
 /** main: the run arrives in the bot's conversation; fresh: each run is a new thread under the bot. */
-export const routineTargetSchema = z.enum(["main", "fresh"]);
+const routineTargetSchema = z.enum(["main", "fresh"]);
 export type RoutineTarget = z.infer<typeof routineTargetSchema>;
-const routineRunStatusSchema = z.enum(["running", "quiet", "reported", "failed", "skipped"]);
+export const routineRunStatusSchema = z.enum(["running", "quiet", "reported", "failed", "skipped"]);
+export type RoutineRunStatus = z.infer<typeof routineRunStatusSchema>;
 const routineLastRunSchema = z.object({ status: routineRunStatusSchema, at: z.number(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable() }).strict();
 export const routineViewSchema = z.object({
   automationId: id, name: z.string(), prompt: z.string(), enabled: z.boolean(), pausedByHold: z.boolean(), quietEnabled: z.boolean(),
@@ -183,7 +182,6 @@ export const routineViewSchema = z.object({
   revision: z.number(),
 }).strict();
 export type RoutineView = z.infer<typeof routineViewSchema>;
-export type RoutineLastRunView = z.infer<typeof routineLastRunSchema>;
 const routineFields = {
   botId: id, name: z.string().trim().min(1).max(200), prompt: z.string().trim().min(1).max(20_000), trigger: routineTriggerSchema,
   target: routineTargetSchema, projectId: id.optional(), execution: routineExecutionSchema.optional(), quietEnabled: z.boolean(),
@@ -191,7 +189,9 @@ const routineFields = {
 const routineRef = { botId: id, automationId: id };
 export const routineRunViewSchema = z.object({ runKey: id, status: routineRunStatusSchema, quiet: z.boolean(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable(), startedAt: z.number(), finishedAt: z.number().nullable() }).strict();
 export type RoutineRunView = z.infer<typeof routineRunViewSchema>;
-export const checkBackViewSchema = z.object({ id, botId: id, threadId: id, messageId: id.nullable(), dueAt: z.number(), note: z.string(), status: z.enum(["pending", "firing", "done", "cancelled", "failed"]), finishedAt: z.number().nullable() }).strict();
+export const checkBackStatusSchema = z.enum(["pending", "firing", "done", "cancelled", "failed"]);
+export type CheckBackStatus = z.infer<typeof checkBackStatusSchema>;
+export const checkBackViewSchema = z.object({ id, botId: id, threadId: id, messageId: id.nullable(), dueAt: z.number(), note: z.string(), status: checkBackStatusSchema, finishedAt: z.number().nullable() }).strict();
 export type CheckBackView = z.infer<typeof checkBackViewSchema>;
 export const pauseScopeSchema = z.enum(["bot", "routines", "section", "all"]);
 export type PauseScope = z.infer<typeof pauseScopeSchema>;
