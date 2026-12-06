@@ -352,7 +352,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function validateConversationMembership(bot: BotMetadata, projectId: string) {
     if (projectId !== await personalProjectId() && !bot.linkedProjectIds.includes(projectId)) throw new Error("Choose a projectless conversation or link this project to the bot first");
   }
-  function saveBotIdentity({ botId, expectedUpdatedAt, expectedStateHashes, ownedProjectIds, memory, settings, ...fields }: z.infer<typeof rpcContract.bot_update.input>) {
+  function saveBotIdentity({ botId, expectedUpdatedAt, expectedStateHashes, ownedProjectIds, memory, settings, hostId, ...fields }: z.infer<typeof rpcContract.bot_update.input>) {
     return serial("registry", () => serial(botId, async () => {
       const bot = await state.prepare(botId);
       if (bot.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Reopen the editor or read identity again to avoid overwriting newer changes.");
@@ -362,7 +362,7 @@ export default async function plugin(bb: BbPluginApi) {
         const existingOwned = new Set(store.ownedProjects(botId));
         await validateLinks(ownedProjectIds.filter((id) => !existingOwned.has(id)));
       }
-      if (fields.hostId !== undefined && fields.hostId !== bot.hostId && !(await bb.sdk.hosts.list()).some((host) => host.id === fields.hostId)) throw new Error("Choose an enrolled execution machine");
+      if (hostId !== undefined && hostId !== bot.hostId && !(await bb.sdk.hosts.list()).some((host) => host.id === hostId)) throw new Error("Choose an enrolled execution machine");
       validateSection(fields.sectionId);
       // MEMORY.md is its file, not the row: check it against the hash the editor read before either write.
       let memoryChange: string | null = null;
@@ -380,7 +380,7 @@ export default async function plugin(bb: BbPluginApi) {
       const next = bb.storage.database().transaction(() => {
         const saved = store.mutateWithProjects(botId, (current) => {
           if (current.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Read the current identity before saving.");
-          let next = { ...current, ...fields };
+          let next = { ...current, ...fields, hostId: hostId ?? current.hostId };
           if (settings !== undefined) next = applyState(next, "settings.json", stateContent({ ...next, settings }, "settings.json"));
           for (const file of ["SOUL.md", "settings.json"] as const) {
             if (stateContent(next, file) === stateContent(current, file)) continue;
@@ -937,7 +937,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     bot_skill_catalog: async () => botSkillCatalog(bb.sdk.skills, await personalProjectId()),
     bot_directory_search: async (input) => (await botDirectory.search(input)).entries,
-    project_browse: ({ hostId, path }) => browseProjectDirectory(bb, { hostId, path }),
+    project_browse: (input) => browseProjectDirectory(bb, input),
     project_create: (input) => serial("project-create", () => serial(`project-create:${input.requestId}`, () => createWorkProject(bb, store, input))),
     workflow_runs: async () => ({ runs: await workflowRuns.list() }),
     harness_context: async ({ threadId }) => {

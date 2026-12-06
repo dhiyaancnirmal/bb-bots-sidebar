@@ -30,7 +30,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const turnEvents = new Map<string, unknown[]>();
   const queuedMessages = new Map<string, unknown[]>();
   const executionOptions = new Map<string, unknown>();
-  const updates: { threadId: string; model?: string; reasoningLevel?: string }[] = [];
+  const updates: { threadId: string; model?: string | undefined; reasoningLevel?: string | undefined }[] = [];
   const contexts = new Map<string, { usedTokens: number; capturedAt: number }>();
   const compactions: string[] = [];
   const installedPlugins: unknown[] = [];
@@ -39,7 +39,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const offline = new Set<string>();
   const initialConfigurations: { threadId: string; instructions: string | null; tools: string[] }[] = [];
   const forks: { threadId: string; sourceThreadId: string; environment: unknown; input: unknown }[] = [];
-  const spawnInputs: { threadId: string; input: unknown[]; permissionMode?: string; providerId?: string; model?: string; reasoningLevel?: string; serviceTier?: string }[] = [];
+  const spawnInputs: { threadId: string; input: unknown[]; permissionMode?: string | undefined; providerId?: string | undefined; model?: string | undefined; reasoningLevel?: string | undefined; serviceTier?: string | undefined }[] = [];
   const key = (hostId: string | undefined, path: string) => `${hostId}:${path}`;
   const put = (hostId: string, path: string, content: string) => files.set(key(hostId, path), content);
   const get = (hostId: string, path: string) => files.get(key(hostId, path));
@@ -82,8 +82,8 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
         && Boolean(t.archivedAt) === archived
         && (includeHidden || t.visibility !== "hidden")
       ).slice(offset, offset + limit),
-      conversationOutline: async ({ threadId, role }: { threadId: string; role?: string }) => ({ items: ((timelines.get(threadId) ?? []) as { id: string; role?: string; text?: string }[]).filter((row) => !role || row.role === role).map((row) => ({ id: row.id, role: row.role, preview: row.text ?? "" })) }),
-      update: async ({ threadId, model, reasoningLevel }: { threadId: string; model?: string | null; reasoningLevel?: string | null }) => { updates.push({ threadId, model: model ?? undefined, reasoningLevel: reasoningLevel ?? undefined }); executionOptions.set(threadId, { ...(executionOptions.get(threadId) as object ?? {}), model, reasoningLevel }); return threads.get(threadId); },
+      conversationOutline: async ({ threadId, role }: { threadId: string; role?: string | undefined }) => ({ items: ((timelines.get(threadId) ?? []) as { id: string; role: string; text?: string }[]).filter((row) => !role || row.role === role).map((row) => ({ id: row.id, role: row.role, preview: row.text ?? "" })) }),
+      update: async ({ threadId, model, reasoningLevel }: { threadId: string; model?: string | null | undefined; reasoningLevel?: string | null | undefined }) => { updates.push({ threadId, model: model ?? undefined, reasoningLevel: reasoningLevel ?? undefined }); executionOptions.set(threadId, { ...(executionOptions.get(threadId) as object ?? {}), model, reasoningLevel }); return threads.get(threadId); },
       context: async ({ threadId }: { threadId: string }) => { const usage = contexts.get(threadId); return { usage: usage ? { usedTokens: usage.usedTokens, snapshot: { capturedAt: new Date(usage.capturedAt).toISOString() } } : null }; },
       compact: async ({ threadId }: { threadId: string }) => { compactions.push(threadId); const usage = contexts.get(threadId); if (usage) contexts.set(threadId, { ...usage, usedTokens: 20_000 }); return { ok: true }; },
       timeline: async ({ threadId }: { threadId: string }) => ({ rows: timelines.get(threadId) ?? [] }),
@@ -139,7 +139,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       spawn: async (args) => {
         if (failSpawn) throw new Error("Spawn failed");
         const value = makeThreadResponse({
-          id: `thread-${++sequence}`, projectId: args.projectId, providerId: args.providerId, title: args.title ?? "",
+          id: `thread-${++sequence}`, projectId: args.projectId, ...(args.providerId !== undefined ? { providerId: args.providerId } : {}), title: args.title ?? "",
           originPluginId: host.bb.pluginId, parentThreadId: args.parentThreadId ?? null, createdAt: Date.now(),
           ...(args.visibility ? { visibility: args.visibility } : {}),
         });

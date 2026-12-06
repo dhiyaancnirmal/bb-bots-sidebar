@@ -39,7 +39,7 @@ async function setup() {
     workingTree: { hasUncommittedChanges: false },
     mergeBase: { hasCommittedUnmergedChanges: key === "env-2", squashMergeCheckComplete: true, commits: [{ authoredAt: "2026-12-03T17:00:00Z" }] },
   } }])));
-  const sent: { threadId: string; mode: string; sender?: string; text: string }[] = [];
+  const sent: { threadId: string; mode: string; sender?: string | undefined; text: string }[] = [];
   host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; mode: string; senderThreadId?: string; input: { text: string; visibility?: string }[] }) => {
     sent.push({ threadId: args.threadId, mode: args.mode, sender: args.senderThreadId, text: args.input.filter((part) => part.visibility !== "agent-only").map((part) => part.text).join("\n") });
     return { ok: true, delivery: "queued" };

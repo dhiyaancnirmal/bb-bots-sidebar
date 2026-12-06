@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { avatar, backend, project, request } from "./backend-fixture";
 import type { BotMetadata } from "../contract";
 

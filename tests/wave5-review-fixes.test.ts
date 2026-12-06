@@ -1,5 +1,4 @@
 // Regression tests for the adversarial review of PR #72 (Wave 5): one block per finding.
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +25,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 const EMPTY = hash("");
-const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 async function setup() {
   const host = await backend(); hosts.push(host);

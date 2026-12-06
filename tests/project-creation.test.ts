@@ -18,19 +18,16 @@ function allowProjectApis(host: Awaited<ReturnType<typeof backend>>, options: { 
   const dirs = new Set(options.existingDirs ?? []);
   const files = new Set(options.existingFiles ?? []);
   const created: { mkdir: string[]; create: unknown[] } = { mkdir: [], create: [] };
-  host.harness.inspection.sdk.stub("hosts.directory", async (...args: never[]) => {
-    const { path } = args[0] as { hostId: string; path?: string };
+  host.harness.inspection.sdk.stub("hosts.directory", async ({ path }: { hostId: string; path?: string }) => {
     const directory = path ?? home;
     if (path && files.has(path)) throw new Error(`Path "${path}" is not a directory`);
     if (path && !dirs.has(path)) throw new Error(`ENOENT: ${path}`);
     return { directory, parent: directory === "/" ? null : directory.replace(/\/[^/]+$/, "") || "/", entries: options.entries ?? [] };
   });
-  host.harness.inspection.sdk.stub("files.mkdir", async (...args: never[]) => {
-    const { path } = args[0] as { path: string };
+  host.harness.inspection.sdk.stub("files.mkdir", async ({ path }: { path: string }) => {
     created.mkdir.push(path); dirs.add(path); return { ok: true };
   });
-  host.harness.inspection.sdk.stub("projects.create", async (...args: never[]) => {
-    const { name, source } = args[0] as { name: string; source: { hostId: string; path: string } };
+  host.harness.inspection.sdk.stub("projects.create", async ({ name, source }: { name: string; source: { hostId: string; path: string } }) => {
     created.create.push({ name, source });
     const value = listed(`created-${created.create.length}`, name, source.hostId, source.path);
     host.projects.push(value);
@@ -149,8 +146,7 @@ describe("project_create", () => {
   it("expands ~ on the target host and freezes that path if home later changes", async () => {
     const host = await setup();
     const apis = allowProjectApis(host, { home: "/remote/home" });
-    host.harness.inspection.sdk.stub("files.mkdir", async (...args: never[]) => {
-      const { path } = args[0] as { path: string };
+    host.harness.inspection.sdk.stub("files.mkdir", async ({ path }: { path: string }) => {
       apis.created.mkdir.push(path);
       throw new Error("mkdir failed");
     });
@@ -190,8 +186,7 @@ describe("project_create", () => {
   it("re-checks duplicates after mkdir and refuses core reuse of an existing project", async () => {
     const host = await setup();
     const apis = allowProjectApis(host);
-    host.harness.inspection.sdk.stub("files.mkdir", async (...args: never[]) => {
-      const { path } = args[0] as { path: string };
+    host.harness.inspection.sdk.stub("files.mkdir", async ({ path }: { path: string }) => {
       apis.created.mkdir.push(path);
       apis.dirs.add(path);
       host.projects.push(listed("sneak", "Sneak", "host-home", path, Date.now()));
@@ -228,8 +223,7 @@ describe("project_create", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let creates = 0;
     allowProjectApis(host, { existingDirs: ["/work/notes"] });
-    host.harness.inspection.sdk.stub("projects.create", async (...args: never[]) => {
-      const { name, source } = args[0] as { name: string; source: { hostId: string; path: string } };
+    host.harness.inspection.sdk.stub("projects.create", async ({ name, source }: { name: string; source: { hostId: string; path: string } }) => {
       creates += 1;
       await gate;
       const value = listed("created-1", name, source.hostId, source.path);
@@ -247,8 +241,7 @@ describe("project_create", () => {
   it("reconciles a lost create response only after create was attempted", async () => {
     const host = await setup([project("taken", "host-home", "/work/preexisting")]);
     allowProjectApis(host, { existingDirs: ["/work/notes", "/work/preexisting"] });
-    host.harness.inspection.sdk.stub("projects.create", async (...args: never[]) => {
-      const { name, source } = args[0] as { name: string; source: { hostId: string; path: string } };
+    host.harness.inspection.sdk.stub("projects.create", async ({ name, source }: { name: string; source: { hostId: string; path: string } }) => {
       const value = listed("lost-create", name, source.hostId, source.path);
       host.projects.push(value);
       throw new Error("Connection lost after creation");

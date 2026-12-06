@@ -65,7 +65,7 @@ describe("automatic completion", () => {
   });
 
   it("keeps the newest segment as the bot's default recipient, completed or not", async () => {
-    const { host, bot, ids, main } = await setup();
+    const { host, bot, main } = await setup();
     await host.harness.behavior.callRpc("conversation_complete", { threadId: main, completed: true });
     const listed = await host.harness.behavior.runCli(["list", "--json"]);
     const entry = (JSON.parse(listed.stdout) as { bots: { id: string; mainThreadId: string | null }[] }).bots.find((row) => row.id === bot.id);

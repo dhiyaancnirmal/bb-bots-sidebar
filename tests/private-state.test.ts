@@ -223,7 +223,7 @@ describe("one-time read-only v2 import", () => {
     expect([...f.files]).toEqual(originalFiles);
     const calls = f.harness.inspection.sdk.callsTo("files.read");
     expect(calls).toHaveLength(6);
-    expect(calls[0][0]).toEqual({ hostId: cached.hostId, rootPath: "/legacy/atlas", path: "/legacy/atlas/bot.json" });
+    expect(calls[0]?.[0]).toEqual({ hostId: cached.hostId, rootPath: "/legacy/atlas", path: "/legacy/atlas/bot.json" });
     expect(f.harness.inspection.sdk.calls).toHaveLength(calls.length);
     expect(memoryFile(f, cached.id)).toBe("- Latest legacy memory\n");
     await f.state.update(cached.id, "MEMORY.md", "- New private fact\n", hash(prepared.memory));
@@ -261,7 +261,7 @@ describe("one-time read-only v2 import", () => {
     const calls = f.harness.inspection.sdk.callsTo("files.read");
     if (["wrong-id", "wrong-version", "bad-marker"].includes(failure)) {
       expect(calls).toHaveLength(1);
-      expect((calls[0][0] as { path: string }).path).toBe("/legacy/atlas/bot.json");
+      expect((calls[0]?.[0] as { path: string }).path).toBe("/legacy/atlas/bot.json");
     }
     expect(f.harness.inspection.sdk.calls).toHaveLength(calls.length);
     f.setOffline(false);

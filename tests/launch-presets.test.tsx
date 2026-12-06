@@ -1,4 +1,3 @@
-import { expandBot } from "./select-helper";
 // @vitest-environment jsdom
 import { createElement } from "react";
 import type { NewThreadComposerProps } from "@get-bb/plugin-sdk/app";
@@ -33,7 +32,7 @@ async function mount(launchPreset?: LaunchPreset | null, owned = false, bound = 
     rpc: {
       bots_list: () => ({ bots: [current], hosts: [{ id: "host", name: "Example machine", connected: true }], sections: [], projects: [{ id: "project", name: "Example project" }], threadBindings: bound ? [{ botId: bot.id, threadId: "main" }] : [], warnings: [], personalProjectId, projectOwners: owned ? [{ botId: bot.id, projectId: "project" }] : [] }),
       bot_prepare: () => current,
-      bot_update: raw => { const input = rpcContract.bot_update.input.parse(raw); current = { ...current, ...input }; return current; },
+      bot_update: raw => { const input = rpcContract.bot_update.input.parse(raw); current = { ...current, ...input, hostId: input.hostId ?? current.hostId, memory: input.memory ?? current.memory, settings: input.settings ?? current.settings }; return current; },
       conversation_create: () => ({ threadId: "created" }),
     },
   });

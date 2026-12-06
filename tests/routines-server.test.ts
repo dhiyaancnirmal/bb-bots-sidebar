@@ -2,7 +2,7 @@
 // host with an in-memory BB automations plugin (tests/fake-automations.ts).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import type { BotMetadata, PauseState, RoutineView } from "../contract";
+import type { PauseState, RoutineView } from "../contract";
 import { backend, PERSONAL_ID, project, request } from "./backend-fixture";
 import { installAutomations } from "./fake-automations";
 import { createAutomationsBridge, AutomationsUnavailableError } from "../lib/automations-bridge";

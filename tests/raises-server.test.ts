@@ -9,7 +9,7 @@ const HOUR = 60 * 60 * 1000;
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
 
-type Sent = { threadId: string; mode: string; senderThreadId?: string; visible: string; agentOnly: string };
+type Sent = { threadId: string; mode: string; senderThreadId?: string | undefined; visible: string; agentOnly: string };
 
 /**
  * The Chief of Staff, Grailstreet Lead and Design Lead, each with one conversation. GRAIL-712 has one

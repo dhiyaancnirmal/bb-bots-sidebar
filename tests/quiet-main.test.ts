@@ -15,7 +15,7 @@ const HOUR = 60 * MINUTE;
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { vi.useRealTimers(); await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
 
-type Sent = { threadId: string; mode: string; senderThreadId?: string; visible: string; agentOnly: string };
+type Sent = { threadId: string; mode: string; senderThreadId?: string | undefined; visible: string; agentOnly: string };
 
 /** Main (the Chief of Staff), an Eng Lead and a Design Lead, each with one conversation, and a peer orchestrator thread with no bot. */
 async function setup() {

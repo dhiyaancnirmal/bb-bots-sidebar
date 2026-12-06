@@ -17,7 +17,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 function fakeStream(returns = true) {
-  const writes: { data: string; encoding?: string }[] = [];
+  const writes: { data: string; encoding?: string | undefined }[] = [];
   const stream = {
     write(data: string, encodingOrCallback?: string | ((error?: Error | null) => void), maybeCallback?: (error?: Error | null) => void) {
       const encoding = typeof encodingOrCallback === "string" ? encodingOrCallback : undefined;

@@ -1,12 +1,12 @@
 import type { BbPluginApi, PluginCliContext } from "@get-bb/plugin-sdk";
 import type { BotMetadata, PauseScope, PauseState } from "../contract";
 import type { BotStore } from "./bot-store";
-import { errorText, shellQuote } from "./kernel";
+import { allThreads, errorText, shellQuote } from "./kernel";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
 import { pluginInput, sendFromThread, type StandInSender } from "./plugin-send";
 import { parseUrgentReason, sendMode, URGENT_REASONS, urgentLine, type UrgentReason } from "./message-lanes";
 import { listBotConversations } from "./bot-conversations";
-import { allThreads, mainConversationId, toCompletionThread } from "./completion-server";
+import { mainConversationId, toCompletionThread } from "./completion-server";
 import { formatBoard, type BoardRow } from "./worker-board";
 import { DIGEST_WINDOW_MS, PASS_MARKER_EXAMPLES } from "./main-digest";
 import type { MainDigest } from "./main-digest-server";

@@ -1,9 +1,8 @@
 import { frameBotMessageParts } from "../lib/bots-cli";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { makeMessageDispatchHookContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend, project } from "./backend-fixture";
 import { botProjectContext } from "../lib/project-context";
-import { BOT_GUIDANCE } from "../lib/bot-instructions";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); });

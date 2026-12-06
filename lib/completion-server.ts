@@ -1,23 +1,9 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { BotStore } from "./bot-store";
-import { errorText, sql } from "./kernel";
+import { allThreads, errorText, sql, type SdkThread } from "./kernel";
 import { conversationSegments, type SegmentRule } from "./segments";
 import { decideCompletion, descendantIds, normalizeCompletionSettings, type CompletionThread } from "./completion";
-
-type SdkThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
-type ListQuery = NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["list"]>[0]>;
-
-/** Every thread a query lists, 100 a page; a query's signal is checked before each page. */
-export async function allThreads(bb: BbPluginApi, query: Omit<ListQuery, "offset" | "limit">): Promise<SdkThread[]> {
-  const threads: SdkThread[] = [];
-  for (let offset = 0; ; offset += 100) {
-    query.signal?.throwIfAborted();
-    const page = await bb.sdk.threads.list({ ...query, offset, limit: 100 });
-    threads.push(...page);
-    if (page.length < 100) return threads;
-  }
-}
 
 const TURN_IN_FLIGHT = new Set(["active", "pending", "starting", "stopping"]);
 // Older hosts or partial rows may omit activity fields; absent means none.

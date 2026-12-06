@@ -12,7 +12,7 @@
 const NATIVE_PREFIX = /^\s*Continue from @thread:([A-Za-z0-9_-]+)/;
 const HANDOFF_FILE = /^handoff-(.+?)-\d{10,}/;
 
-type HandoffBlock = { type: string; text?: string; path?: string; name?: string };
+type HandoffBlock = { type: string; text?: string | undefined; path?: string | undefined; name?: string | undefined };
 
 export function handoffSourceFromText(text: string | null | undefined): string | null {
   return NATIVE_PREFIX.exec(text ?? "")?.[1] ?? null;

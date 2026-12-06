@@ -13,7 +13,7 @@ export function renderSlot<Props extends object>(registration: { component: Reac
       models: async () => ({ models: [], selectedOnlyModels: [], modelLoadError: null }) as never,
       ...options.sdk?.providers,
     }, threads: {
-      update: async ({ threadId, title }) => makeThreadResponse({ id: threadId, title }),
+      update: async ({ threadId, title }) => makeThreadResponse({ id: threadId, ...(title !== undefined ? { title } : {}) }),
       ...options.sdk?.threads,
     } },
     threadActions: options.threadActions ?? ((thread, { requestRename }) => [

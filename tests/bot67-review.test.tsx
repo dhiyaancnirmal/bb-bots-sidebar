@@ -39,7 +39,7 @@ function fixture({ personal = false, count = 1, fail = false, concurrent = false
     ...(personal ? { environment: { id: "old", providerId: "personal-workspace", name: null, branchName: null, path: null, isWorktree: false, workspaceDisplayKind: null } } : {}),
   });
   const db = makeThreadResponse({
-    id: oldId, title, projectId: row.projectId, environmentId: row.environment?.id, status: "idle", archivedAt: date, providerId: "pi",
+    id: oldId, title, projectId: row.projectId, environmentId: row.environment?.id ?? null, status: "idle", archivedAt: date, providerId: "pi",
   });
   const others = Array.from({ length: count - 1 }, (_, i) => thread(`thr_${i + 1}`, date - i - 1, {
     title: `Archived fixture ${i + 1}`, isArchived: true, archivedAt: date - i - 1,

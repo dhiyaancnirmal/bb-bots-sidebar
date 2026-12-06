@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { conversationOwners, subagentAnchors } from "../lib/conversations";
 import { thread } from "./fixtures";
 
-const rows = () => Array.from({ length: 10 }, (_, i) => thread(String(i), 100 - i));
-const ids = (threads: ReturnType<typeof rows>) => threads.map((thread) => thread.id);
 
 describe("explicit conversation ownership", () => {
   it("owns bound threads and forks of them; a parent never passes its bot to a child", () => {

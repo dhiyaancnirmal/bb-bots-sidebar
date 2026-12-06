@@ -196,13 +196,13 @@ type TimelineRow = {
   id: string;
   kind: string;
   /** The message's seq in its thread: what `bb thread log --message <seq>` and `#msg=` take. */
-  messageSeq?: number;
-  sourceSeqEnd?: number;
+  messageSeq?: number | undefined;
+  sourceSeqEnd?: number | undefined;
   createdAt: number | string;
-  role?: "user" | "assistant";
-  text?: string;
-  children?: TimelineRow[] | null;
-  presentation?: { label?: { completed?: string; pending?: string }; title?: string };
+  role?: "user" | "assistant" | undefined;
+  text?: string | undefined;
+  children?: TimelineRow[] | null | undefined;
+  presentation?: { label?: { completed?: string | undefined; pending?: string | undefined } | undefined; title?: string | undefined } | undefined;
 };
 
 const HANDOFF_LEAD = /^Continue from @thread:([A-Za-z0-9_-]+)/;

@@ -4,6 +4,19 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
 export type Db = ReturnType<BbPluginApi["storage"]["database"]>;
+export type SdkThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
+type ListQuery = NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["list"]>[0]>;
+
+/** Every thread a query lists, 100 a page; a query's signal is checked before each page. */
+export async function allThreads(bb: BbPluginApi, query: Omit<ListQuery, "offset" | "limit">): Promise<SdkThread[]> {
+  const threads: SdkThread[] = [];
+  for (let offset = 0; ; offset += 100) {
+    query.signal?.throwIfAborted();
+    const page = await bb.sdk.threads.list({ ...query, offset, limit: 100 });
+    threads.push(...page);
+    if (page.length < 100) return threads;
+  }
+}
 
 export const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 

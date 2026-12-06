@@ -1,6 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { allThreads } from "./completion-server";
-import { errorText } from "./kernel";
+import { allThreads, errorText } from "./kernel";
 import { groupWorkflowRuns, WORKFLOW_RUNS_CHANGED, WORKFLOWS_PLUGIN_ID, workflowOwner, type WorkflowAgentThread } from "./workflow-runs";
 
 const EVENTS = ["thread.created", "thread.active", "thread.idle", "thread.failed", "thread.archived", "thread.unarchived", "thread.deleted"] as const;

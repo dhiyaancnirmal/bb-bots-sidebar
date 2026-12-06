@@ -142,7 +142,7 @@ function claimableLostCreate(record: ProjectCreateRecord, project: ListedProject
     && project.createdAt >= record.startedAt && sourceMatches(project, record.hostId, record.resolvedPath, kind);
 }
 
-export async function browseProjectDirectory(bb: BbPluginApi, input: { hostId: string; path?: string }) {
+export async function browseProjectDirectory(bb: BbPluginApi, input: { hostId: string; path?: string | undefined }) {
   await requireConnectedHost(bb, input.hostId, "browse folders");
   const trimmed = input.path?.trim();
   const path = trimmed === undefined || trimmed === "" ? undefined : await resolveHostPath(bb, input.hostId, trimmed, { allowRoot: true });
