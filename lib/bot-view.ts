@@ -426,7 +426,7 @@ export const VIEW_GROUP_OPTIONS: readonly { id: ViewGroupBy; label: string }[] =
 const flag = (fallback: boolean) => z.boolean().catch(fallback);
 const viewPrefsSchema = z.object({
   groupBy: z.enum(["agent", "project", "machine", "status", "none"]).catch(DEFAULT_VIEW_PREFS.groupBy),
-  sort: z.literal("manual").catch("recent"),
+  sort: z.enum(["recent", "manual"]).catch("recent"),
   showNeedsYou: flag(DEFAULT_VIEW_PREFS.showNeedsYou),
   showCompleted: flag(DEFAULT_VIEW_PREFS.showCompleted),
   showHidden: flag(DEFAULT_VIEW_PREFS.showHidden),

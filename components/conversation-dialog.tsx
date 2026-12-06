@@ -1,52 +1,35 @@
-import { useRef, useState } from "react";
 import { experimental_NewThreadComposer as NewThreadComposer } from "@get-bb/plugin-sdk/app";
 import type { NewThreadRequest } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata } from "../contract";
 import { conversationDraftKey } from "../lib/worktree-launch";
 import { launchComposerSeeds } from "../lib/launch-preset";
+import { useAction } from "../hooks/use-action";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 
-export type ConversationTarget = {
-  bot: BotMetadata;
-  kind: "bot" | "project" | "worktree" | "fork";
-  projectId: string;
-  environment: NewThreadRequest["environment"];
-  makeMain: boolean;
-  sourceThreadId?: string;
-};
+/** Where a bot's new conversation starts: Personal, an owned project's checkout, or a fresh worktree in it. */
+export type ConversationTarget = { bot: BotMetadata; kind: "bot" | "project" | "worktree"; projectId: string; environment: NewThreadRequest["environment"] };
 
-export function ConversationDialog({ target, onClose, onCreate }: {
-  target: ConversationTarget;
-  onClose: () => void;
-  onCreate: (request: NewThreadRequest) => Promise<void>;
-}) {
-  // The target is captured when the popup opens. Let the host's own project
-  // picker handle changes without re-seeding and resetting the user's choices.
-  const projectId = target.projectId;
-  const seeds = target.kind === "fork" ? {} : launchComposerSeeds(target.bot.launchPreset, target.bot.preferSwitchableProvider === true);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submitting = useRef(false);
-  const title = target.kind === "bot" ? "New conversation" : target.kind === "worktree" ? "New conversation in worktree" : target.kind === "fork" ? "Fork conversation" : "New conversation in project";
-  const description = target.kind === "bot"
-    ? `Start a conversation with ${target.bot.name}. Choose the project, machine, and harness before sending.`
-    : target.kind === "worktree"
-      ? "Start in a fresh worktree. Choose the project, branch, machine, and harness before sending."
-      : target.kind === "fork"
-        ? "Continue this conversation in the same BB environment."
-      : "Start in a project checkout. Choose the project, machine, and harness before sending.";
-  return <Dialog open onOpenChange={(open) => { if (!open && !submitting.current) onClose(); }}>
+const COPY = {
+  bot: (name: string) => ["New conversation", `Start a conversation with ${name}. Choose the project, machine, and harness before sending.`],
+  project: () => ["New conversation in project", "Start in a project checkout. Choose the project, machine, and harness before sending."],
+  worktree: () => ["New conversation in worktree", "Start in a fresh worktree. Choose the project, branch, machine, and harness before sending."],
+} as const;
+
+/** A bot's new conversation in BB's own composer. The target is captured on open; the host's pickers own any change after. */
+export function ConversationDialog({ target, onClose, onCreate }: { target: ConversationTarget; onClose: () => void; onCreate: (request: NewThreadRequest) => Promise<void> }) {
+  const create = useAction();
+  const [title, description] = COPY[target.kind](target.bot.name);
+  return <Dialog open onOpenChange={(open) => { if (!open && !create.running.current) onClose(); }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" onOpenAutoFocus={(event) => event.preventDefault()}>
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
-      <NewThreadComposer {...seeds} defaultProjectId={projectId} defaultEnvironment={target.environment} layout="document" focusRequest={1} draftKey={conversationDraftKey({ botId: target.bot.id, kind: target.kind, makeMain: target.makeMain, projectId, environment: target.environment })} onSubmit={async (request) => {
-        if (submitting.current) throw new Error("A conversation is already being created.");
-        submitting.current = true; setPending(true); setError(null);
-        try { await onCreate(request); }
-        catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); throw cause; }
-        finally { submitting.current = false; setPending(false); }
-      }} />
-      {error ? <p role="alert" className="obf-error">{error}</p> : null}
-      {pending ? <p role="status" className="obf-hint">Creating conversation…</p> : null}
+      <NewThreadComposer {...launchComposerSeeds(target.bot.launchPreset, target.bot.preferSwitchableProvider === true)} defaultProjectId={target.projectId} defaultEnvironment={target.environment} layout="document" focusRequest={1}
+        draftKey={conversationDraftKey({ botId: target.bot.id, kind: target.kind, makeMain: false, projectId: target.projectId, environment: target.environment })}
+        onSubmit={async (request) => {
+          if (create.running.current) throw new Error("A conversation is already being created.");
+          await create.run(() => onCreate(request), true);
+        }} />
+      {create.error !== null ? <p role="alert" className="obf-error">{create.error}</p> : null}
+      {create.pending ? <p role="status" className="obf-hint">Creating conversation…</p> : null}
     </DialogContent>
   </Dialog>;
 }

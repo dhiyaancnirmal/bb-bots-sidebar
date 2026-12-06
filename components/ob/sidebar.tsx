@@ -16,7 +16,7 @@ import { useBotData } from "../../hooks/use-bot-data";
 import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
 import { useLastMessages } from "../../hooks/use-last-messages";
-import { botSubtitle, buildGroupedView, countsLabel, hasCounts, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
+import { botSubtitle, buildGroupedView, countsLabel, hasCounts, isBusy, orderGroupedView, ownedProjectNames, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { allPaused, botPauseActions, everyBotAction, pauseReason, sectionPauseAction, sectionPaused, type PauseAction } from "../../lib/pause-view";
@@ -271,7 +271,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const portalScope = usePortalScopeProps();
   const data = useBotData();
   const { values: pluginSettings } = useSettings();
-  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, loaded, error, warnings } = data;
+  const { bots, threadBindings, detachedThreadIds, visibleSubagentIds, completions, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, live, warnings } = data;
+  const loaded = live.state !== "loading";
+  const error = live.state === "failed" && live.error !== "" ? live.error : null;
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -470,7 +472,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const renderBotRow = (row: BotViewRow, scope: string | null) => {
     const lastMessage = row.primary ? lastMessages.get(row.primary.id) : null;
-    const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners), lastMessage) : scopedBotSubtitle(row, lastMessage);
+    const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners), lastMessage) : botSubtitle(row, [], lastMessage);
     const id = scope === null ? row.bot.id : `${scope}:${row.bot.id}`;
     const menu = botMenuItems({ row, sections: data.sections, pinned: pinnedIds.includes(row.bot.id), pause: data.pause, actions: botActions });
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} showCompleted={prefs.showCompleted} compact={compact}
@@ -651,8 +653,8 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       await data.rpc.call("conversation_assign", { botId, threadId: assigning.id });
       await data.refresh();
     }} /> : null}
-    {deleting ? <DeleteBotDialog bot={deleting} onClose={() => setDeleting(null)} onDelete={async (botId) => {
-      await data.rpc.call("bot_delete", { botId });
+    {deleting ? <DeleteBotDialog bot={deleting} onClose={() => setDeleting(null)} onDelete={async () => {
+      await data.rpc.call("bot_delete", { botId: deleting.id });
       await data.refresh();
     }} /> : null}
     {memoryBot ? <BotMemoryDialog bot={memoryBot} onClose={() => setMemoryBot(null)} onOpenThread={(threadId) => { setMemoryBot(null); navigate.toThread(threadId); onNavigate(); }} /> : null}
