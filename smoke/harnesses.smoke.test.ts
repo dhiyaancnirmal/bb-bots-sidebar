@@ -1,4 +1,5 @@
-// Live check that bot conversations on Claude Code and Codex keep their sign-in.
+// Live check that bot conversations on Claude Code and Codex keep their sign-in, natively and as
+// bots-switchable children.
 //   npm run smoke:harnesses
 // Env: SMOKE_REQUIRE=claude-code,codex  turn a skipped leg into a failure
 //      SMOKE_CLAUDE_MODEL (default claude-haiku-5-5)  SMOKE_CODEX_MODEL (optional)
@@ -18,6 +19,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { avatar, backend, project, request } from "../tests/backend-fixture";
 import type { BotMetadata } from "../contract";
 import { adoptProviderSessionsFs, prepareSkillHomeFs } from "../lib/skill-home-fs";
+import { childLaunch } from "../lib/switchable/env";
+import { HARNESSES, HARNESS_SPECS } from "../lib/switchable/harnesses";
 
 const required = new Set((process.env.SMOKE_REQUIRE ?? "").split(",").map((v) => v.trim()).filter(Boolean));
 const claudeModel = process.env.SMOKE_CLAUDE_MODEL ?? "claude-haiku-5-5";
@@ -155,6 +158,49 @@ describe("real harness replies under the plugin-computed environment", () => {
     const args = ["exec", "--skip-git-repo-check", ...(codexModel ? ["-m", codexModel] : []), "Reply with exactly: SMOKE-OK"];
     const reply = run("codex", args, env);
     report("codex", `${reply.status === 0 && reply.out.includes("SMOKE-OK") ? "PASS" : "FAIL"}${codexModel ? ` model=${codexModel}` : ""}`);
+    expect(reply.out).toContain("SMOKE-OK");
+  });
+});
+
+// bots-switchable runs every harness as an ACP child of one bridge. The bridge maps only the active
+// harness's BB_SWITCH_<HARNESS>_* vars into that child; nothing may move it off its own sign-in.
+describe("bots-switchable child environments", () => {
+  const SWITCHABLE = "bots-switchable";
+  const poolShaped: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[0].startsWith("BB_SWITCH_") && typeof entry[1] === "string")),
+    BB_SWITCH_CLAUDE_CLAUDE_CONFIG_DIR: path.join(work, "per-bot-claude"),
+    BB_SWITCH_CODEX_CODEX_HOME: path.join(work, "per-bot-codex"),
+  };
+
+  it("contributes nothing to bots-switchable and never maps CLAUDE_CONFIG_DIR or CODEX_HOME into any child", async () => {
+    const { thread, resolve } = await scope();
+    expect(await resolve(SWITCHABLE, await thread())).toEqual([]);
+    for (const harness of HARNESSES) {
+      const child = childLaunch(harness, HARNESS_SPECS[harness].acpLaunchSpec, poolShaped);
+      expect(child.acpLaunchSpec.env.CLAUDE_CONFIG_DIR, harness).toBeUndefined();
+      expect(child.acpLaunchSpec.env.CODEX_HOME, harness).toBeUndefined();
+      expect(Object.keys(child.envVars ?? {}).filter((name) => name.startsWith("BB_SWITCH_")), harness).toEqual([]);
+    }
+    report("bots-switchable environment", "no plugin contribution; no CLAUDE_CONFIG_DIR/CODEX_HOME in any of the four children");
+  });
+
+  it("Claude Code replies as a switchable child", async () => {
+    const child = childLaunch("claude", HARNESS_SPECS.claude.acpLaunchSpec, poolShaped);
+    const env = launchEnv([], child.acpLaunchSpec.env);
+    expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    if (!/"loggedIn":\s*true/.test(run("claude", ["auth", "status"], env, 60_000).out)) return skipOrFail("switchable-claude", "claude is not signed in on this host");
+    const reply = run("claude", ["-p", "Reply with exactly: SMOKE-OK", "--model", claudeModel, "--max-turns", "1"], env);
+    report("switchable-claude", `${reply.out.includes("SMOKE-OK") ? "PASS" : "FAIL"} model=${claudeModel}`);
+    expect(reply.out).toContain("SMOKE-OK");
+  });
+
+  it("Codex replies as a switchable child", async () => {
+    const child = childLaunch("codex", HARNESS_SPECS.codex.acpLaunchSpec, poolShaped);
+    const env = launchEnv([], child.acpLaunchSpec.env);
+    expect(env.CODEX_HOME).toBeUndefined();
+    if (run("codex", ["login", "status"], env, 60_000).out.includes("Not logged in")) return skipOrFail("switchable-codex", "codex is not signed in on this host");
+    const reply = run("codex", ["exec", "--skip-git-repo-check", ...(codexModel ? ["-m", codexModel] : []), "Reply with exactly: SMOKE-OK"], env);
+    report("switchable-codex", `${reply.out.includes("SMOKE-OK") ? "PASS" : "FAIL"}`);
     expect(reply.out).toContain("SMOKE-OK");
   });
 });

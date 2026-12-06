@@ -12,6 +12,7 @@ import type { rpcContract } from "../contract";
 import { switchBlockCopy } from "../lib/harness-copy";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
+import { ProviderRail } from "./provider-rail";
 
 export type HarnessContext = NonNullable<z.infer<typeof rpcContract.harness_context.output>>;
 export const BOTS_CHANGED = "project-bots-changed";
@@ -171,7 +172,7 @@ export function useHarnessSwitchActionData(threadIds: readonly string[]): Harnes
 export function HarnessSwitch({ threadId, compact }: { threadId: string; compact: boolean }) {
   const navigate = useBbNavigate();
   const { context, refresh } = useHarnessContext(threadId);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"rail" | "dialog" | null>(null);
   if (!context) return null;
 
   const previous = context.previous;
@@ -183,10 +184,12 @@ export function HarnessSwitch({ threadId, compact }: { threadId: string; compact
       onClick={() => navigate.toThread(previous.sourceThreadId)}>{compact ? "←" : cause ? "← Automatic switch" : "← Switched harness"}</Button> : null}
     {next ? <Button type="button" size="sm" variant="ghost" aria-label={`Continue in ${next.providerId}`}
       onClick={() => navigate.toThread(next.threadId)}>{compact ? "→" : "Continued →"}</Button> :
-      <Button type="button" size="sm" variant="ghost" aria-label="Switch harness" onClick={() => { void refresh(); setOpen(true); }}>
+      <Button type="button" size="sm" variant="ghost" aria-label="Switch harness" onClick={() => { void refresh(); setOpen("rail"); }}>
         {compact ? "⇄" : "Switch harness"}
       </Button>}
-    {open ? <SwitchDialog threadId={threadId} context={context} onClose={() => setOpen(false)}
-      onSwitch={(nextThreadId) => { setOpen(false); void refresh(); navigate.toThread(nextThreadId); }} /> : null}
+    {open === "rail" ? <ProviderRail threadId={threadId} context={context} onClose={() => setOpen(null)} onMoreOptions={() => setOpen("dialog")}
+      onSwitched={(result) => { setOpen(null); void refresh(); if (result.threadId !== threadId) navigate.toThread(result.threadId); }} /> : null}
+    {open === "dialog" ? <SwitchDialog threadId={threadId} context={context} onClose={() => setOpen(null)}
+      onSwitch={(nextThreadId) => { setOpen(null); void refresh(); navigate.toThread(nextThreadId); }} /> : null}
   </div>;
 }

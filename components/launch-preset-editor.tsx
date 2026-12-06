@@ -6,8 +6,13 @@ import type { LaunchPreset } from "../lib/launch-preset";
 import type { HarnessSelection } from "../contract";
 import { useId, type Dispatch, type SetStateAction } from "react";
 
-export function LaunchPresetEditor({ value, onChange, hostId, disabled, fallback, onFallbackChange }: {
+export type ConversationMode = "switchable" | "native";
+
+export function LaunchPresetEditor({ value, onChange, hostId, disabled, fallback, onFallbackChange, mode, onModeChange }: {
   value: LaunchPreset;
+  /** Switchable: new conversations run on bots-switchable, one thread across harnesses. */
+  mode?: ConversationMode;
+  onModeChange?: (mode: ConversationMode) => void;
   onChange: Dispatch<SetStateAction<LaunchPreset>>;
   hostId: string;
   disabled: boolean;
@@ -22,6 +27,15 @@ export function LaunchPresetEditor({ value, onChange, hostId, disabled, fallback
   const fallbackInvalid = Boolean(fallback && (!fallback.providerId || !fallback.model || fallback.providerId === execution?.providerId));
   return <fieldset disabled={disabled} className="obf-section">
     <legend className="obf-section-title">New conversations</legend>
+    {mode && onModeChange ? <label className="obf-field"><span className="obf-label">Mode</span>
+      <select aria-label="Mode" value={mode} onChange={(event) => onModeChange(event.target.value as ConversationMode)}>
+        <option value="native">Native provider</option>
+        <option value="switchable">Switchable (single thread)</option>
+      </select>
+      <span className="obf-hint">{mode === "switchable"
+        ? "Switch between Claude Code, Codex, Antigravity and Devin mid-conversation without leaving the thread. Runs each harness over ACP, so native extras such as service tiers and forks are off."
+        : "Runs on the harness's own provider with every native feature. Switching harness continues in a new thread in the same workspace."}</span>
+    </label> : null}
     <div className="obf-row-group">
       <label className="obf-check-row obf-settings-row">
         <div><span className="obf-check-label">Use a preferred model</span><span id={preferredDescriptionId} className="obf-check-description">Project defaults when off</span></div>

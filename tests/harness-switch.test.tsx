@@ -21,11 +21,20 @@ const context = (patch: Partial<HarnessContext> = {}): HarnessContext => ({
 });
 const props = { threadId: "thread", compact: false };
 const markerProps = { threadId: "thread", projectId: "project", environment: null };
-const rpcFor = (value: HarnessContext | null, extra: Record<string, unknown> = {}) => ({ harness_context: () => value, ...extra }) as never;
+const rpcFor = (value: HarnessContext | null, extra: Record<string, unknown> = {}) => ({
+  harness_context: () => value,
+  provider_rail_context: () => ({ botId: "bot", path: "native", favoriteModels: [], botDefault: null, fallbackHarness: null, history: [] }),
+  ...extra,
+}) as never;
+/** The Info row's Switch harness opens the Provider Rail; "More options…" there is BB's full picker. */
+async function openFullPicker(slot: ReturnType<typeof renderSlot>) {
+  fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+  fireEvent.click(await slot.findByRole("button", { name: "More options…" }));
+}
 
 describe("harness switch registration", () => {
   it("registers the header-row marker, menu action, and app dialog overlay", () => {
-    expect(app.threadHeaderRows.map((entry) => [entry.id, entry.order])).toEqual([["harness-switch-marker", 0]]);
+    expect(app.threadHeaderRows.map((entry) => [entry.id, entry.order])).toEqual([["harness-switch-marker", 0], ["provider-rail-pill", 1]]);
     expect(app.threadActions.some((entry) => entry.id === "harness-switch" && entry.placement !== "header")).toBe(true);
     expect(app.appOverlays.map((entry) => entry.id)).toContain("harness-switch-dialog");
   });
@@ -76,7 +85,7 @@ describe("HarnessSwitch dialog", () => {
         return { threadId: "next-thread" };
       },
     }) });
-    fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+    await openFullPicker(slot);
     const submit = await slot.findByRole("button", { name: "Change model" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     expect(slot.getByText("Choose another model, reasoning level or harness.")).toBeTruthy();
@@ -105,7 +114,7 @@ describe("HarnessSwitch dialog", () => {
     { label: "Reasoning level", value: "high", input: { model: "GPT-5", reasoningLevel: "high" } },
   ])("changes the $label in place in the same harness, with no new thread", async ({ label, value, input }) => {
     const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context(), { harness_switch: () => ({ threadId: "thread", inPlace: true }) }) });
-    fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+    await openFullPicker(slot);
     expect((await slot.findByRole("button", { name: "Change model" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(slot.getByLabelText(label), { target: { value } });
     fireEvent.click(slot.getByRole("button", { name: "Apply execution selection" }));
@@ -119,7 +128,7 @@ describe("HarnessSwitch dialog", () => {
 
   it("leaves a same-harness service tier change to the composer", async () => {
     const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context()) });
-    fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+    await openFullPicker(slot);
     fireEvent.change(await slot.findByLabelText("Service tier"), { target: { value: "fast" } });
     fireEvent.click(slot.getByRole("button", { name: "Apply execution selection" }));
     await waitFor(() => expect(slot.getByText(/Change the service tier from the composer/)).toBeTruthy());
@@ -128,7 +137,7 @@ describe("HarnessSwitch dialog", () => {
 
   it("disables submission while the conversation is not switchable", async () => {
     const slot = renderSlot({ component: HarnessSwitch }, props, { rpc: rpcFor(context({ canSwitch: false })) });
-    fireEvent.click(await slot.findByRole("button", { name: "Switch harness" }));
+    await openFullPicker(slot);
     expect((await slot.findByRole("button", { name: "Change model" }) as HTMLButtonElement).disabled).toBe(true);
     expect(slot.getByText(/Unavailable while this conversation is running/)).toBeTruthy();
   });

@@ -9,7 +9,10 @@ import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
 import { PluginMessageLabelLine } from "./components/plugin-message-label";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
-import { HarnessSwitchOverlay, requestHarnessSwitch, useHarnessSwitchActionData } from "./components/harness-switch";
+import { HarnessSwitchOverlay, useHarnessSwitchActionData } from "./components/harness-switch";
+import { ProviderRailOverlay, requestProviderRail } from "./components/provider-rail";
+import { ProviderRailPill } from "./components/provider-rail-pill";
+import { SwitchDivider } from "./components/switch-divider";
 import { switchBlockCopy } from "./lib/harness-copy";
 import { useCompactViewport } from "./hooks/use-compact";
 
@@ -77,13 +80,25 @@ export default definePluginApp((app) => {
         detail: context.canSwitch ? undefined : switchBlockCopy(context.switchBlock),
         icon: "ArrowLeftRight",
         disabled: !context.canSwitch,
-        run: () => { requestHarnessSwitch(thread.id); },
+        run: () => { requestProviderRail(thread.id); },
       };
     },
   });
   app.slots.experimental_messageMetadata({ id: "plugin-message-label", placement: "above", component: PluginMessageLabelLine });
+  app.slots.experimental_messageMetadata({ id: "switch-divider", placement: "above", component: SwitchDivider });
   app.slots.experimental_threadHeaderRow({ id: "harness-switch-marker", order: 0, component: HarnessSwitchMarker });
+  app.slots.experimental_threadHeaderRow({ id: "provider-rail-pill", order: 1, component: ProviderRailPill });
   app.slots.experimental_appOverlay({ id: "harness-switch-dialog", component: HarnessSwitchOverlay });
+  app.slots.experimental_appOverlay({ id: "provider-rail", component: ProviderRailOverlay });
+  // ⌘⇧H (Ctrl+Shift+H elsewhere; H for harness): the Provider Rail for the thread in view. Bot conversations only;
+  // on any other thread the rail closes itself because it has no bot context.
+  app.commands.register({
+    id: "provider-rail", title: "Bots: Switch harness or model",
+    // Not ⌘⇧M: BB core binds that to "Toggle model picker" and drops a conflicting plugin default.
+    defaultShortcut: { key: "h", mod: true, shift: true },
+    isAvailable: ({ threadId }) => Boolean(threadId),
+    run: ({ threadId }) => { if (threadId) requestProviderRail(threadId); },
+  });
   app.slots.experimental_threadInfoRow({ id: "thread-bot", group: experimental_THREAD_INFO_ROW_GROUPS.thread, component: ThreadBotInfoRow });
   // "0_bot" sorts before bb's own sections, so it sits right below the details rows.
   app.slots.experimental_threadInfoSection({ id: "thread-bot-prompt", group: "0_bot", component: ThreadBotPromptSection });

@@ -15,7 +15,12 @@ export const harnessSelectionSchema = z.object({
 export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
 const skillIdsSchema = z.array(id.max(512)).max(50).refine((ids) => new Set(ids).size === ids.length, "Select each skill once.").optional();
-const botOptions = { fallback: fallbackSchema, skillIds: skillIdsSchema };
+export const FAVORITE_MODELS_MAX = 12;
+/** Pinned rail entries, `<providerId>|<model>`: optional and additive, so rows written before Wave 1 parse unchanged. */
+const favoriteModelsSchema = z.array(z.string().min(3).max(400)).max(FAVORITE_MODELS_MAX, `Pin at most ${FAVORITE_MODELS_MAX} models.`).refine((ids) => new Set(ids).size === ids.length, "Pin each model once.").optional();
+/** New conversations launch on bots-switchable (one thread across harnesses). Absent means false: live bots never change provider silently. */
+const preferSwitchableSchema = z.boolean().optional();
+const botOptions = { fallback: fallbackSchema, skillIds: skillIdsSchema, favoriteModels: favoriteModelsSchema, preferSwitchableProvider: preferSwitchableSchema };
 const skillCatalogItem = z.object({ id, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
 export type BotSkill = z.infer<typeof skillCatalogItem>;
 const botDirectoryEntry = z.object({
@@ -80,6 +85,12 @@ const harnessLinkSchema = z.object({
   reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed"]).optional(),
 }).strict();
 export type HarnessLink = z.infer<typeof harnessLinkSchema>;
+export const switchHistorySchema = z.object({
+  id, threadId: id, botId: id.nullable(), at: z.number(), clientRequestId: z.string().nullable(),
+  fromHarness: z.string(), fromModel: z.string(), toHarness: z.string(), toModel: z.string(),
+  reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed", "picker"]), noteChars: z.number().int().nonnegative(),
+}).strict();
+export type SwitchHistory = z.infer<typeof switchHistorySchema>;
 const hostSchema = z.object({ id, name: z.string(), connected: z.boolean() }).strict();
 const projectSchema = z.object({ id, name: z.string() }).strict();
 const hostPathSchema = z.string().trim().min(1).max(4096).refine((value) => !value.includes("\0"), "Path must not contain NUL");
@@ -159,6 +170,25 @@ export const rpcContract = defineRpcContract({
     input: z.object({ sourceThreadId: id, execution: harnessSelectionSchema }).strict(),
     /** `inPlace`: the harness stayed the same, so the model or reasoning level changed on this thread. */
     output: z.object({ threadId: id, inPlace: z.boolean().optional() }).strict(),
+  },
+  /** What the Provider Rail needs for one thread: its path, the bot's pins and default, and recent switches. */
+  provider_rail_context: {
+    input: z.object({ threadId: id }).strict(),
+    output: z.object({
+      botId: id.nullable(),
+      /** "switchable": the thread runs on bots-switchable, so every harness change stays on this thread. */
+      path: z.enum(["switchable", "native"]),
+      favoriteModels: z.array(z.string()),
+      botDefault: harnessSelectionSchema.nullable(),
+      /** The bot's fallback harness, which the failed-turn bar opens the rail on. */
+      fallbackHarness: z.enum(["claude", "codex", "antigravity", "devin"]).nullable(),
+      history: z.array(switchHistorySchema),
+    }).strict(),
+  },
+  /** Pins or unpins one rail entry on the thread's bot. */
+  provider_rail_favorite: {
+    input: z.object({ botId: id, key: z.string().min(3).max(400), pinned: z.boolean() }).strict(),
+    output: z.object({ favoriteModels: z.array(z.string()) }).strict(),
   },
   /**
    * The bot conversation a thread belongs to, as segments (lib/segments.ts): every
