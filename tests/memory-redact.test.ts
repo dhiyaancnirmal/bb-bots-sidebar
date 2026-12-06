@@ -4,7 +4,7 @@
 // with fakeKey(); the structured redactSecrets cases are dropped with that function.
 import { describe, expect, it } from "vitest";
 
-import { holdsCredential, redactSecretsInText } from "../lib/memory/redact";
+import { redactSecretsInText } from "../lib/memory/redact";
 import { fakeKey } from "./fake-keys";
 
 describe("redactSecretsInText", () => {
@@ -117,21 +117,5 @@ describe("redactSecretsInText", () => {
       "- 2026-12-01 · from thread thr_abc · Dhiyaan prefers short PR titles",
       "sk-8",
     ]) expect(redactSecretsInText(s), s).toBe(s);
-  });
-});
-
-describe("holdsCredential", () => {
-  it("knows a provider key or a private key block, never a name, a placeholder or code that reads one", () => {
-    for (const text of [
-      `{"apiKey": "${fakeKey("sk-ant-api03-", "0123456789abcdefABCD")}"}`,
-      `GITHUB_TOKEN=${fakeKey("gh" + "p_", "0123456789abcdefghij0123")}`,
-      `-----BEGIN OPENSSH ${"PRIVATE KEY"}-----\nabc\n`,
-      `aws_access_key_id = ${fakeKey("AKIA", "ABCDEFGHIJKLMNOP")}`,
-      `stripe.secret = "${fakeKey("sk_" + "live_", "0123456789abcdefABCD")}"`,
-    ]) expect(holdsCredential(text), text).toBe(true);
-    for (const text of [
-      "token = os.environ['GITHUB_TOKEN']", "API_KEY=your-key-here", "Authorization: Bearer YOUR_TOKEN_HERE",
-      "Keep credentials out of the repo.", "-----BEGIN PUBLIC KEY-----", "GITLAB_TOKEN=glpat-your-token-here",
-    ]) expect(holdsCredential(text), text).toBe(false);
   });
 });

@@ -75,7 +75,6 @@ describe("private SQLite bot state", () => {
     f.setOffline(true);
     f.store.save(bot());
     const prepared = await f.state.prepare("bot_atlas");
-    expect(f.state.refresh).toBe(f.state.prepare);
     const directory = f.state.directory(prepared.id);
     expect(directory).toBe(join(dirname(f.store.databasePath), "state", prepared.id));
     expect(readFileSync(f.store.databasePath).subarray(0, 16).toString()).toBe("SQLite format 3\0");
@@ -127,7 +126,7 @@ describe("private SQLite bot state", () => {
     const reopened = createBotStore(f.bb);
     const state = createPrivateBotState(f.bb, reopened, f.publish);
     writeFileSync(path, "another manual edit");
-    await state.refresh(stale.id);
+    await state.prepare(stale.id);
     await state.mirror(stale);
     expect(reopened.require(stale.id).soul).toBe("Canonical DB write\n");
     expect(readFileSync(path, "utf8")).toBe("Canonical DB write\n");
@@ -143,7 +142,7 @@ describe("private SQLite bot state", () => {
     f.bb.storage.database().close();
     const reopened = createBotStore(f.bb);
     const state = createPrivateBotState(f.bb, reopened, f.publish);
-    await state.refresh(stale.id);
+    await state.prepare(stale.id);
     await state.mirror(stale);
     expect(memoryFile(f, stale.id)).toBe("- Written to the file\n");
     expectDocument(await state.read(stale, "MEMORY.md"), "- Written to the file\n");
@@ -269,7 +268,7 @@ describe("one-time read-only v2 import", () => {
     f.source(bot({ memory: "Recovered source, now obsolete" }));
     await f.state.update(cached.id, "MEMORY.md", "- Private after fallback\n", hash(cached.memory));
     const recreated = createPrivateBotState(f.bb, f.store, f.publish);
-    await recreated.refresh(cached.id);
+    await recreated.prepare(cached.id);
     expect(f.harness.inspection.sdk.callsTo("files.read")).toHaveLength(calls.length);
     expect(memoryFile(f, cached.id)).toBe("- Private after fallback\n");
     expect(recreated.warnings()).toHaveLength(1);

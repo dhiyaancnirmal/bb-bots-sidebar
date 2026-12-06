@@ -1,12 +1,13 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse } from "node:path";
 import { z } from "zod";
 import { stateFileSchema, type BotMetadata, type BotStateFile } from "../contract";
+import { errorCode, safeJson, sha256 } from "./kernel";
 import { SOUL_MAX_CHARS, validateMemory } from "./memory-limit";
 import { nextTimestamp, type BotStore, type LegacyBotStateSource } from "./bot-store";
-import { createBotMemory, type MemoryWho } from "./memory/bot-memory";
+import { createBotMemory, MemoryStoreError, type MemoryWho } from "./memory/bot-memory";
 
 export class BotStateConflictError extends Error {
   override name = "BotStateConflictError";
@@ -19,36 +20,41 @@ export const exportedStateFiles = ["SOUL.md", "settings.json"] as const;
 export const legacyStateFiles = ["SOUL.md", "AGENTS.md", "MEMORY.md", "settings.json"] as const;
 type StoredStateFile = typeof legacyStateFiles[number];
 const settingsSchema = z.record(z.string(), z.json());
-const hash = (content: string) => createHash("sha256").update(content, "utf8").digest("hex");
 export function stateContent(bot: BotMetadata, file: StoredStateFile): string {
-  if (!legacyStateFiles.includes(file)) throw new Error("Unknown state file");
-  return file === "SOUL.md" ? bot.soul : file === "AGENTS.md" ? bot.agents : file === "MEMORY.md" ? bot.memory : `${JSON.stringify(bot.settings, null, 2)}\n`;
+  switch (file) {
+    case "SOUL.md": return bot.soul;
+    case "AGENTS.md": return bot.agents;
+    case "MEMORY.md": return bot.memory;
+    case "settings.json": return `${JSON.stringify(bot.settings, null, 2)}\n`;
+  }
 }
 export function applyState(bot: BotMetadata, file: StoredStateFile, content: string, legacyImport = false): BotMetadata {
-  if (!legacyStateFiles.includes(file)) throw new Error("Unknown state file");
   if (file === "MEMORY.md" && !legacyImport) validateMemory(content);
   if (content.length > (file === "SOUL.md" ? SOUL_MAX_CHARS : file === "AGENTS.md" ? 4096 : 16384)) throw new Error(`${file} is too large`);
-  if (file === "SOUL.md") return { ...bot, soul: content };
-  if (file === "AGENTS.md") return { ...bot, agents: content };
-  if (file === "MEMORY.md") return { ...bot, memory: content };
-  const next = { ...bot, settings: settingsSchema.parse(JSON.parse(content)) };
-  if (stateContent(next, file).length > 16384) throw new Error(`${file} is too large`);
-  return next;
+  switch (file) {
+    case "SOUL.md": return { ...bot, soul: content };
+    case "AGENTS.md": return { ...bot, agents: content };
+    case "MEMORY.md": return { ...bot, memory: content };
+    case "settings.json": {
+      const next = { ...bot, settings: settingsSchema.parse(JSON.parse(content)) };
+      if (stateContent(next, file).length > 16384) throw new Error(`${file} is too large`);
+      return next;
+    }
+  }
 }
 
 function assertId(id: string) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) throw new Error("Invalid bot ID");
 }
 function withHashes(bot: BotMetadata): BotMetadata {
-  return { ...bot, stateHashes: { ...bot.stateHashes, ...Object.fromEntries(exportedStateFiles.map((file) => [file, hash(stateContent(bot, file))])) } as BotMetadata["stateHashes"] };
+  return { ...bot, stateHashes: { ...bot.stateHashes, "SOUL.md": sha256(stateContent(bot, "SOUL.md")), "settings.json": sha256(stateContent(bot, "settings.json")) } };
 }
 function document(bot: BotMetadata, file: Exclude<BotStateFile, "MEMORY.md">) {
   const content = stateContent(bot, file);
-  return { botId: bot.id, file, content, sha256: hash(content) };
+  return { botId: bot.id, file, content, sha256: sha256(content) };
 }
-function missing(error: unknown) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
 function stat(path: string) {
-  try { return lstatSync(path); } catch (error) { if (missing(error)) return null; throw error; }
+  try { return lstatSync(path); } catch (error) { if (errorCode(error) === "ENOENT") return null; throw error; }
 }
 function assertDirectory(path: string) {
   // Check ancestors as well: a safe-looking leaf below a symlink is not confined.
@@ -57,7 +63,7 @@ function assertDirectory(path: string) {
 }
 function ensureDirectory(path: string) {
   try { mkdirSync(path, { mode: 0o700 }); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
   assertDirectory(path);
 }
 function privateMode(path: string) {
@@ -86,14 +92,18 @@ function atomicExport(directory: string, file: string, content: string) {
     try { fchmodSync(fd, 0o600); writeFileSync(fd, content, "utf8"); } finally { closeSync(fd); }
     renameSync(temporary, join(directory, file));
   } finally {
-    try { unlinkSync(temporary); } catch (error) { if (!missing(error)) throw error; }
+    try { unlinkSync(temporary); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
   }
 }
+/** An ownership marker naming this bot, at the given version (2: a legacy source; 3: the private folder). */
+const ownedBy = (text: string, version: number, id: string) => z.object({ version: z.literal(version), id: z.literal(id) }).safeParse(safeJson(text)).success;
 
-type StateWarnings = Partial<Record<"source" | "export" | "memory", string>>;
+const stateWarningsSchema = z.object({ source: z.string(), export: z.string(), memory: z.string() }).partial();
+type StateWarnings = z.infer<typeof stateWarningsSchema>;
 export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish: () => void) {
   const preparing = new Map<string, Promise<BotMetadata>>();
   const localWarnings = new Map<string, StateWarnings>();
+  const storedWarnings = (botId: string) => stateWarningsSchema.nullable().catch(null).parse(store.state<unknown>(`private-state-warning:${botId}`));
   function directory(botId: string) {
     assertId(botId);
     if (!isAbsolute(store.databasePath)) throw new Error("Private state requires an absolute SDK storage database path");
@@ -107,17 +117,17 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     // Warning persistence/logging is itself best-effort, never a failed state write.
     const key = `private-state-warning:${botId}`;
     let previous = localWarnings.get(botId);
-    try { previous ??= store.state<StateWarnings>(key) ?? {}; } catch { /* Retain the in-memory warning if storage is unavailable. */ }
-    const next = { ...previous };
-    if (message) next[kind] = message; else delete next[kind];
+    try { previous ??= storedWarnings(botId) ?? {}; } catch { /* Retain the in-memory warning if storage is unavailable. */ }
+    const { [kind]: _old, ...rest } = previous ?? {};
+    const next: StateWarnings = message === undefined ? rest : { ...rest, [kind]: message };
     localWarnings.set(botId, next);
     try { store.setState(key, next); } catch { /* The canonical write has already committed. */ }
-    if (message && previous?.[kind] !== message) {
+    if (message !== undefined && previous?.[kind] !== message) {
       try { bb.log.warn(message); } catch { /* Logging cannot invalidate a committed write. */ }
     }
   }
   function warnings(): string[] {
-    return store.list().flatMap((bot) => Object.values(localWarnings.get(bot.id) ?? store.state<StateWarnings>(`private-state-warning:${bot.id}`) ?? {}));
+    return store.list().flatMap((bot) => Object.values(localWarnings.get(bot.id) ?? storedWarnings(bot.id) ?? {}));
   }
   async function mirror(input: BotMetadata) {
     try {
@@ -129,15 +139,13 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
       ensureDirectory(root);
       ensureDirectory(path);
       const markerPath = join(path, "bot.json");
-      const markerInfo = assertExport(markerPath);
-      if (markerInfo) {
+      if (assertExport(markerPath)) {
         const fd = openSync(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW);
         try {
           if (fstatSync(fd).size > 1024 * 1024) throw new Error("Private state ownership marker is too large");
-          const marker: unknown = JSON.parse(readFileSync(fd, "utf8"));
-          if (!marker || typeof marker !== "object" || !("version" in marker) || marker.version !== 3 || !("id" in marker) || marker.id !== bot.id) throw new Error("Private state ownership marker does not match this bot");
+          if (!ownedBy(readFileSync(fd, "utf8"), 3, bot.id)) throw new Error("Private state ownership marker does not match this bot");
         } finally { closeSync(fd); }
-      } else if (readdirSync(path).length) {
+      } else if (readdirSync(path).length > 0) {
         throw new Error("Private state directory has no ownership marker; refusing to adopt existing files");
       }
       // Preflight every destination before writing any exports. These bounded,
@@ -156,14 +164,13 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
   }
   async function importSource(bot: BotMetadata, source: LegacyBotStateSource) {
     const root = source.path.replace(/\/+$/, "");
-    if ((!root.startsWith("/") && !root.startsWith("~/")) || root.split("/").includes("..") || root.includes("\0") || !root) throw new Error("Invalid legacy source");
+    if ((!root.startsWith("/") && !root.startsWith("~/")) || root.split("/").includes("..") || root.includes("\0")) throw new Error("Invalid legacy source");
     const readSource = async (file: string) => {
       const result = await bb.sdk.files.read({ hostId: source.hostId, rootPath: root, path: `${root}/${file}` });
       return result.contentEncoding === "utf8" ? result.content : Buffer.from(result.content, "base64").toString("utf8");
     };
     const checkOwner = async () => {
-      const marker: unknown = JSON.parse(await readSource("bot.json"));
-      if (!marker || typeof marker !== "object" || !("version" in marker) || marker.version !== 2 || !("id" in marker) || marker.id !== bot.id) throw new Error("Legacy ownership mismatch");
+      if (!ownedBy(await readSource("bot.json"), 2, bot.id)) throw new Error("Legacy ownership mismatch");
     };
     // Never fetch any state document before proving that the source is this bot's.
     await checkOwner();
@@ -178,22 +185,20 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
   }
   async function initialize(botId: string) {
     const initial = store.require(botId);
-    let imported: Awaited<ReturnType<typeof importSource>> | undefined;
-    let sourceFailed = false;
+    let imported: Awaited<ReturnType<typeof importSource>> | null = null;
     if (!initial.stateReady) {
       try {
         const source = store.legacySource(botId);
-        if (!source) throw new Error("No legacy source");
-        imported = await importSource(initial, source);
-      } catch { sourceFailed = true; }
+        if (source) imported = await importSource(initial, source);
+      } catch { /* the fallback below */ }
     }
     let changed = false;
     let usedFallback = false;
     const bot = store.mutate(botId, (current) => {
       let next = current;
       if (!current.stateReady) {
-        if (imported) for (const state of imported) next = applyState(next, state.file, state.content, true);
-        usedFallback = sourceFailed;
+        for (const state of imported ?? []) next = applyState(next, state.file, state.content, true);
+        usedFallback = !initial.stateReady && imported === null;
         next = { ...next, stateReady: true };
       }
       next = withHashes(next);
@@ -204,7 +209,7 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     await mirror(bot);
     // After the mirror: the folder and its ownership marker exist before any memory file does.
     try {
-      if (memory.migrate(store.require(botId)).changed) changed = true;
+      if (memory.migrate(store.require(botId))) changed = true;
       warning(botId, "memory");
     } catch {
       warning(botId, "memory", `Bot ${botId}: memory could not be moved into its files yet. Sessions keep loading the database copy; the move is retried.`);
@@ -241,7 +246,7 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
         publish();
         return { botId, file, content: written.doc.text, sha256: written.doc.hash };
       } catch (error) {
-        if ((error as { code?: string }).code === "conflict") throw new BotStateConflictError(`${file} changed. Read it again and merge your update.`);
+        if (error instanceof MemoryStoreError && error.code === "conflict") throw new BotStateConflictError(`${file} changed. Read it again and merge your update.`);
         throw error;
       }
     }
@@ -249,7 +254,7 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     applyState(initial, file, content);
     if (!initial.stateReady) await prepare(botId);
     const bot = store.mutate(botId, (current) => {
-      if (hash(stateContent(current, file)) !== expectedSha256) throw new BotStateConflictError(`${file} changed. Read it again and merge your update.`);
+      if (sha256(stateContent(current, file)) !== expectedSha256) throw new BotStateConflictError(`${file} changed. Read it again and merge your update.`);
       return withHashes({ ...applyState(current, file, content), updatedAt: nextTimestamp(current.updatedAt) });
     });
     await mirror(bot);
@@ -265,6 +270,6 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     // A symlink here would point outside the plugin's data directory: unlink the link only.
     if (info.isSymbolicLink()) unlinkSync(path); else rmSync(path, { recursive: true, force: true });
   }
-  return { prepare, refresh: prepare, read, update, mirror, warnings, directory, remove, memory };
+  return { prepare, read, update, mirror, warnings, directory, remove, memory };
 }
 export type PrivateBotState = ReturnType<typeof createPrivateBotState>;

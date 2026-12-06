@@ -38,27 +38,27 @@ export const memorySearchInput = z.object({
   limit: optional(z.number().int().min(1).max(SEARCH_MAX_HITS)).describe(`Most lines to return, up to ${SEARCH_MAX_HITS}; default 20.`),
 }).strict();
 
-export interface MemoryToolDeps {
+export type MemoryToolDeps = {
   memory: BotMemory;
   resolveBot: (threadId: string) => Promise<string>;
-  /** Who may read (memory_read, memory_search): the conversation, and a routine run of the bot. Defaults to resolveBot. */
-  resolveReader?: (threadId: string) => Promise<string>;
+  /** Who may read (memory_read, memory_search): the conversation, and a routine run of the bot. */
+  resolveReader: (threadId: string) => Promise<string>;
   prepare: (botId: string) => Promise<unknown>;
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
   publish: () => void;
   /** A thread BB has reported deleted: a write queued from it must not land (its note is already pruned). */
-  threadDeleted?: (threadId: string) => boolean;
-}
+  threadDeleted: (threadId: string) => boolean;
+};
 
 export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
   /** The calling conversation's bot, its memory moved into files, writes serialised per bot. */
   async function forThread<T>(threadId: string, run: (botId: string) => T, signal?: AbortSignal, read = false): Promise<T> {
-    const botId = await (read && deps.resolveReader ? deps.resolveReader : deps.resolveBot)(threadId);
+    const botId = await (read ? deps.resolveReader : deps.resolveBot)(threadId);
     if (!deps.memory.migrated(botId)) await deps.prepare(botId);
     return deps.serial(botId, async () => {
       // A write queued behind another may outlive its call: a cancelled call or a deleted thread changes nothing.
-      if (signal?.aborted) throw new Error("This tool call was cancelled before memory changed.");
-      if (deps.threadDeleted?.(threadId)) throw new Error("This conversation was deleted; memory was not changed.");
+      if (signal?.aborted === true) throw new Error("This tool call was cancelled before memory changed.");
+      if (deps.threadDeleted(threadId)) throw new Error("This conversation was deleted; memory was not changed.");
       return run(botId);
     });
   }
@@ -79,12 +79,12 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
         ...(input.topic !== undefined ? { topic: input.topic } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.thread ? { thread: true } : {}),
+        ...(input.thread === true ? { thread: true } : {}),
       }, who(ctx.threadId, "memory_update"));
       deps.publish();
       return JSON.stringify({
-        saved: result.path, ...(result.entry ? { entry: result.entry } : {}),
-        ...(result.moved.length ? { movedToArchive: result.moved.slice(0, 3), movedCount: result.moved.length, note: "These oldest entries moved to memory/archive.md to keep MEMORY.md within what loads. Add back anything that must stay loaded." } : {}),
+        saved: result.path, ...(result.entry === null || result.entry === "" ? {} : { entry: result.entry }),
+        ...(result.moved.length > 0 ? { movedToArchive: result.moved.slice(0, 3), movedCount: result.moved.length, note: "These oldest entries moved to memory/archive.md to keep MEMORY.md within what loads. Add back anything that must stay loaded." } : {}),
         ...(result.truncated ? { warning: "MEMORY.md is still over what loads each session: the lines that never move (undated lines, health and safety facts) fill it. Ask the person to trim it." } : {}),
       });
     }, ctx.signal),
@@ -96,14 +96,13 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
     presentation: { label: { pending: "Reading memory", completed: "Read memory" } },
     parameters: memoryReadInput,
     execute: async (input, ctx) => forThread(ctx.threadId, (botId) => {
-      if ([input.topic !== undefined, input.day !== undefined, Boolean(input.thread)].filter(Boolean).length > 1) throw new Error("Give one of topic, day or thread.");
-      const path = input.topic !== undefined ? topicPath(input.topic) : input.day !== undefined ? logPath(input.day) : input.thread ? threadNotePath(ctx.threadId) : "MEMORY.md";
+      const thread = input.thread === true;
+      if ([input.topic !== undefined, input.day !== undefined, thread].filter((given) => given).length > 1) throw new Error("Give one of topic, day or thread.");
+      const path = input.topic !== undefined ? topicPath(input.topic) : input.day !== undefined ? logPath(input.day) : thread ? threadNotePath(ctx.threadId) : "MEMORY.md";
       const doc = deps.memory.read(botId, path);
       const slice = readSlice(doc.text, input.offset ?? 0);
-      const listing = input.topic === undefined && input.day === undefined && !input.thread ? (() => {
-        const overview = deps.memory.overview(botId);
-        return { topics: overview.topics.map((file) => file.path), logDays: overview.logs.map((file) => file.name.slice(0, -3)).reverse().slice(0, 30) };
-      })() : {};
+      const overview = input.topic === undefined && input.day === undefined && !thread ? deps.memory.overview(botId) : null;
+      const listing = overview ? { topics: overview.topics.map((file) => file.path), logDays: overview.logs.map((file) => file.name.slice(0, -3)).reverse().slice(0, 30) } : {};
       return JSON.stringify({ path, exists: doc.exists, sha256: doc.hash, ...slice, ...listing });
     }, ctx.signal, true),
   });

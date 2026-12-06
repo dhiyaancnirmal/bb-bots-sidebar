@@ -11,7 +11,7 @@
  * marker would change its reported length (and any hash over the payload). */
 const REDACTION_MARKER = /^«redacted \d+ chars»$/;
 
-export const mask = (value: string) => (REDACTION_MARKER.test(value) ? value : `«redacted ${value.length} chars»`);
+const mask = (value: string) => (REDACTION_MARKER.test(value) ? value : `«redacted ${value.length} chars»`);
 
 // High precision on purpose: a generic "long hex/base64" heuristic would
 // rewrite real code in the transcript, so only shapes that are unmistakably
@@ -41,8 +41,6 @@ const KEY_PREFIXES: RegExp[] = [
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // sendgrid api keys
   /\bbak_[A-Za-z0-9_-]{20,}/g, // Bot API keys
 ];
-const KEY_PREFIX_TESTS = KEY_PREFIXES.map((re) => new RegExp(re.source));
-const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
 // A JWT: `eyJ` at a word boundary, then three runs of base64url of 8 or more, joined by dots, ending at a word boundary
 // (`/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/`). Found by a scan, not that pattern: the pattern
@@ -56,7 +54,7 @@ function* jwtSpans(text: string): Generator<[number, number]> {
   for (let from = 0; ;) {
     const at = text.indexOf("eyJ", from);
     if (at < 0) return;
-    if (at > 0 && WORD.test(text[at - 1]!)) { from = at + 1; continue; }
+    if (WORD.test(text.charAt(at - 1))) { from = at + 1; continue; }
     const first = runEnd(text, at);
     if (first - at - 3 < 8 || text[first] !== ".") { from = Math.max(first, at + 1); continue; }
     const second = runEnd(text, first + 1);
@@ -95,11 +93,6 @@ function maskPemBlocks(text: string): string {
   return last === 0 ? text : out + text.slice(last);
 }
 
-/** Only shapes that are unmistakably a credential (a provider's key prefix, a private key block), never a name or a
- * placeholder: text holding one is a credential store, not instructions. */
-export function holdsCredential(text: string): boolean {
-  return PRIVATE_KEY_BLOCK.test(text) || KEY_PREFIX_TESTS.some((re) => re.test(text)) || !jwtSpans(text).next().done;
-}
 const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})/g;
 /** `Authorization: Basic dXNlcjpwYXNz`: the base64 is `user:password` in the clear. Only after an
  * Authorization header, so prose like "Basic configuration" stays. */
@@ -127,7 +120,7 @@ const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-ke
 const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
 
 export function redactSecretsInText(text: string): string {
-  if (!text || text.length < 8) return text;
+  if (text.length < 8) return text;
   let out = text;
   out = maskPemBlocks(out);
   for (const re of KEY_PREFIXES) out = out.replace(re, (m) => mask(m));

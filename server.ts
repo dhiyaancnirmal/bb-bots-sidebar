@@ -745,7 +745,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (change.action === "append") {
           if (memoryFacts(current.content).includes(change.fact)) return { ...documentView(store.require(botId), "memory", current), changed: false };
           state.memory.appendFact(botId, change.fact, { ...who, ...(threadId ? { source: `thread ${threadId}` } : {}) });
-        } else if (!state.memory.forget(botId, change.fact, who).changed) return { ...documentView(store.require(botId), "memory", current), changed: false };
+        } else if (!state.memory.forget(botId, change.fact, who)) return { ...documentView(store.require(botId), "memory", current), changed: false };
         publish();
         return { ...documentView(store.require(botId), "memory", await state.read(store.require(botId), "MEMORY.md")), changed: true };
       }
@@ -941,7 +941,7 @@ export default async function plugin(bb: BbPluginApi) {
     const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
     return thread !== null && thread.deletedAt === null;
   };
-  const memoryPanel = createMemoryPanel({ memory: state.memory, folder: state.directory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish, threadAlive, threadDeleted: (threadId) => deletedThreads.has(threadId) });
+  const memoryPanel = createMemoryPanel({ memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish, threadAlive, threadDeleted: (threadId) => deletedThreads.has(threadId) });
   const teamFiles = createTeamFiles(store.databasePath);
   const TEAM_CHANGED = "team-files-changed";
   /** A team-files operation; a stale hash returns the file as it is now (or null when it is gone) instead of failing. */
