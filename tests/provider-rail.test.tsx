@@ -13,7 +13,8 @@ import { LaunchPresetEditor } from "../components/launch-preset-editor";
 import type { HarnessContext } from "../components/harness-switch";
 import { emptyLaunchPreset, launchComposerSeeds } from "../lib/launch-preset";
 import { buildRailRows, switchOutcome } from "../lib/switchable/rail-options";
-import { switchFor } from "../lib/switchable/divider";
+import { previewDigest, switchFor } from "../lib/switchable/divider";
+import { messageKey } from "../lib/switchable/bridge";
 import type { SwitchRecord } from "../lib/switchable/records";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -111,6 +112,23 @@ describe("Provider Rail", () => {
     await waitFor(() => expect(slot.inspection.rpcCalls.find((call) => call.method === "harness_switch")?.input).toMatchObject({ execution: { model: "antigravity::gemini-4-neon", reasoningLevel: "high" } }));
   });
 
+  it("leaves Enter on a focused effort or pin button to that button", async () => {
+    const slot = renderRail({ switchResult: { threadId: "thread", inPlace: true } });
+    const defaults = await slot.findByRole("region", { name: "pstack defaults" });
+    const pin = await within(defaults).findByRole("button", { name: "Pin GPT-6.2 Sol" });
+    const effort = within(pin.closest("[role=option]") as HTMLElement).getByRole("button", { name: "High" });
+    // The active row is a real switch (GPT-6.2 Sol), so a stray list Enter would switch.
+    fireEvent.keyDown(slot.getByLabelText("Search models"), { key: "ArrowDown" });
+    expect(slot.getByRole("status").textContent).toMatch(/runs on Codex/);
+    fireEvent.keyDown(effort, { key: "Enter" });
+    fireEvent.keyDown(pin, { key: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(slot.inspection.rpcCalls.filter((call) => call.method === "harness_switch")).toEqual([]);
+    // Enter in the list itself picks the active row.
+    fireEvent.keyDown(slot.getByRole("listbox", { name: "Models" }), { key: "Enter" });
+    await waitFor(() => expect(slot.inspection.rpcCalls.filter((call) => call.method === "harness_switch")).toHaveLength(1));
+  });
+
   it("pins a model to the bot", async () => {
     const slot = renderRail();
     const defaults = await slot.findByRole("region", { name: "pstack defaults" });
@@ -173,6 +191,16 @@ describe("header pill", () => {
     await slot.findByRole("button", { name: /^Running on Devin · SWE-2\.1, Medium effort/ });
   });
 
+  it("shows what the bridge actually runs when a switch has not happened (yet)", async () => {
+    const slot = renderSlot({ component: ProviderRailPill }, props, {
+      rpc: { harness_context: () => switchableContext({ execution: { providerId: SWITCHABLE, model: "antigravity::gemini-4-neon", reasoningLevel: "high" } }) } as never,
+      threadExtensionStates: { thread: { switches: { switches: [], active: { harness: "claude", model: "claude::claude-opus-5-5", label: "Claude Code · Opus 5.5" } } } },
+      threads: { thread: thread("error").thread },
+    });
+    const pill = await slot.findByRole("button", { name: /^Running on Claude Code · Opus 5\.5, High effort\. The next message runs on Antigravity · gemini-4-neon\./ });
+    expect(pill.textContent).toContain("→ Antigravity · gemini-4-neon");
+  });
+
   it("offers the bot's fallback harness after a failed turn", async () => {
     const slot = renderSlot({ component: ProviderRailPill }, props, {
       rpc: { harness_context: () => switchableContext(), provider_rail_context: () => railContext({ fallbackHarness: "codex" }) } as never,
@@ -196,7 +224,7 @@ describe("header pill", () => {
 
 describe("switch divider", () => {
   const at = Date.UTC(2026, 11, 5, 21, 41);
-  const record: SwitchRecord = { at, clientRequestId: "r1", userPreview: "now on codex", fromHarness: "claude", fromLabel: "Claude Code · Opus", toHarness: "codex", toModel: "codex::gpt-6.2-sol", toLabel: "Codex · GPT-6.2 Sol", text: "Switched to Codex · GPT-6.2 Sol", noteChars: 900 };
+  const record: SwitchRecord = { at, clientRequestId: "r1", messageKey: messageKey("now on codex"), fromHarness: "claude", fromLabel: "Claude Code · Opus", toHarness: "codex", toModel: "codex::gpt-6.2-sol", toLabel: "Codex · GPT-6.2 Sol", text: "Switched to Codex · GPT-6.2 Sol", noteChars: 900 };
   const message = (id: string, createdAt: number) => ({ id, threadId: "thread", messageSeq: 1, createdAt, turnId: null, role: "user" as const, initiator: "user" as const });
   const outline = { thread: { user: [{ id: "m2", messageSeq: 2, role: "user" as const, preview: "now on codex", senderThreadId: null, attachmentSummary: { imageCount: 0, fileCount: 0 } }] } };
 
@@ -212,11 +240,13 @@ describe("switch divider", () => {
     expect(other.queryByRole("note")).toBeNull();
   });
 
-  it("matches by preview within ten minutes, else by time for records without one", () => {
-    expect(switchFor([record], at - 60_000, "now on codex")).toBe(record);
-    expect(switchFor([record], at - 700_000, "now on codex")).toBeNull();
-    expect(switchFor([record], at, "something else")).toBeNull();
-    const legacy = { ...record, userPreview: undefined };
+  it("matches by the preview's digest within ten minutes, else by time for records without one", async () => {
+    const key = await previewDigest("now  on\ncodex");
+    expect(key).toBe(messageKey("now on codex"));
+    expect(switchFor([record], at - 60_000, key)).toBe(record);
+    expect(switchFor([record], at - 700_000, key)).toBeNull();
+    expect(switchFor([record], at, await previewDigest("something else"))).toBeNull();
+    const legacy = { ...record, messageKey: undefined };
     expect(switchFor([legacy], at - 3_000, null)).toBe(legacy);
     expect(switchFor([legacy], at - 60_000, null)).toBeNull();
   });

@@ -1,7 +1,7 @@
 // The bots-switchable bridge against a fake stock ACP kit: the switch state machine across all
 // four harnesses, per-harness env isolation, redacted handoff notes and failure rollback.
 import { describe, expect, it } from "vitest";
-import { createSwitchableBridge, type BridgePersistence, type ThreadState } from "../lib/switchable/bridge";
+import { MAX_STREAMS, STREAM_MAX_CHARS, createSwitchableBridge, messageKey, type BridgePersistence, type ThreadState } from "../lib/switchable/bridge";
 import { HARNESSES, HARNESS_SPECS, joinModel, type Harness } from "../lib/switchable/harnesses";
 import { SWITCH_ENV_PREFIX } from "../lib/switchable/env";
 import { harnessBridgeOptions } from "../lib/switchable/provider";
@@ -34,11 +34,11 @@ function pooledEnv(): Record<string, string> {
 const OTHER_TOKENS = (harness: Harness) => (["claude-token", "codex-token", "devin-token", "agy-token"] as const).filter((token) => !token.startsWith(harness === "antigravity" ? "agy" : harness));
 
 function memoryPersistence(initial: Record<string, ThreadState> = {}) {
-  let threads: Record<string, ThreadState> = structuredClone(initial);
+  const threads: Record<string, ThreadState> = structuredClone(initial);
   let names: Record<string, string> = {};
   const persistence: BridgePersistence = {
-    loadThreads: () => structuredClone(threads),
-    saveThreads: (value) => { threads = structuredClone(value); },
+    loadThread: (threadId) => threads[threadId] ? structuredClone(threads[threadId]) : null,
+    saveThread: (threadId, value) => { threads[threadId] = structuredClone(value); },
     loadModelNames: () => ({ ...names }),
     saveModelNames: (value) => { names = { ...value }; },
   };
@@ -46,7 +46,15 @@ function memoryPersistence(initial: Record<string, ThreadState> = {}) {
 }
 
 /** A stand-in for the stock ACP kit: one session per BB thread, replies written to its stdout. */
-function harness(options: { failStart?: Harness[]; failList?: Harness[]; health?: Partial<Record<Harness, string>>; persistence?: BridgePersistence } = {}) {
+function harness(options: {
+  failStart?: Harness[]; failList?: Harness[]; health?: Partial<Record<Harness, string>>; persistence?: BridgePersistence;
+  /** Harnesses whose session starts but which refuse the turn itself. */
+  failTurn?: Harness[];
+  /** Session starts answer on a later tick, as a real agent does. */
+  slowStart?: boolean;
+  /** Assistant text per reply, and whether the turn ends without closing it. */
+  reply?: { text?: string; unclosed?: boolean };
+} = {}) {
   const calls: Json[] = [];
   const out: Json[] = [];
   const sessions = new Map<string, string>();
@@ -74,16 +82,19 @@ function harness(options: { failStart?: Harness[]; failList?: Harness[]; health?
         if (which && options.failStart?.includes(which)) return stdout({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: `${which} exited` } });
         const providerThreadId = msg.method === "thread/resume" ? msg.params.providerThreadId : `${which}-session-${++sessionSeq}`;
         sessions.set(msg.params.threadId, providerThreadId);
-        return stdout({ jsonrpc: "2.0", id: msg.id, result: { providerThreadId, sessionRestorable: true } });
+        const answer = () => stdout({ jsonrpc: "2.0", id: msg.id, result: { providerThreadId, sessionRestorable: true } });
+        if (options.slowStart) { setTimeout(answer, 5); return; }
+        return answer();
       }
       if (msg.method === "turn/start") {
         const threadId = msg.params.threadId;
         if (!sessions.has(threadId)) return stdout({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "No active ACP session" } });
+        if (which && options.failTurn?.includes(which)) return stdout({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: `${which} refused the prompt` } });
         const key = { providerItemId: `msg-${calls.length}` };
         stdout({ jsonrpc: "2.0", method: "thread/delta", params: { threadId, deltas: [
           { kind: "turn.open" },
-          { kind: "item.textDelta", channel: "agentMessage", key, text: `reply from ${which}` },
-          { kind: "item.textClose", channel: "agentMessage", key },
+          { kind: "item.textDelta", channel: "agentMessage", key, text: options.reply?.text ?? `reply from ${which}` },
+          ...(options.reply?.unclosed ? [] : [{ kind: "item.textClose", channel: "agentMessage", key }]),
           { kind: "extension.state", extensionKind: "bb/session-options", payload: { options: [{ id: "speed" }] } },
         ] } });
         return stdout({ jsonrpc: "2.0", id: msg.id, result: {} });
@@ -103,18 +114,24 @@ function harness(options: { failStart?: Harness[]; failList?: Harness[]; health?
   async function request(method: string, params: Json) {
     const id = ++requestId;
     await bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, options.slowStart ? 20 : 0));
     return out.find((msg) => msg.id === id);
   }
+  const extensionStates = () => out.filter((msg) => msg.method === "thread/delta").flatMap((msg) => msg.params.deltas).filter((delta: Json) => delta.extensionKind === `${PLUGIN_ID}/switches`);
   return {
     bridge, calls, out, saved: memory.saved,
     start: (model: string, threadId = "thread-1") => request("thread/start", { threadId, cwd: "/work", options: options_(model) }),
     resume: (model: string, providerThreadId: string, threadId = "thread-1") => request("thread/resume", { threadId, cwd: "/work", providerThreadId, options: options_(model) }),
-    turn: (model: string, text: string, threadId = "thread-1") => request("turn/start", { threadId, clientRequestId: `req-${requestId + 1}`, input: [{ type: "text", text, mentions: [] }], options: options_(model) }),
+    turn: (model: string, text: string, threadId = "thread-1", extra: Json[] = []) => request("turn/start", { threadId, clientRequestId: `req-${requestId + 1}`, input: [...extra, { type: "text", text, mentions: [] }], options: options_(model) }),
+    /** Sends without waiting, for ordering tests. */
+    fire: (method: string, params: Json) => { const id = ++requestId; void bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params })); return id; },
+    options: options_,
+    reply: (id: number) => out.find((msg) => msg.id === id),
+    active: () => extensionStates().at(-1)?.payload.active,
     modelList: () => request("model/list", { envVars: pooledEnv(), providerOptions }),
     health: () => request("provider/health", { envVars: pooledEnv(), providerOptions }),
     lastCall: (method: string) => calls.filter((call) => call.method === method).at(-1),
-    switches: () => out.filter((msg) => msg.method === "thread/delta").flatMap((msg) => msg.params.deltas).filter((delta: Json) => delta.extensionKind === `${PLUGIN_ID}/switches`).at(-1)?.payload.switches ?? [],
+    switches: () => extensionStates().at(-1)?.payload.switches ?? [],
   };
 }
 
@@ -183,7 +200,7 @@ describe("switchable bridge", () => {
     }
     const switches = h.switches();
     expect(switches.map((record: Json) => `${record.fromHarness}->${record.toHarness}`)).toEqual(["claude->codex", "codex->antigravity", "antigravity->devin"]);
-    expect(switches[0]).toMatchObject({ toModel: MODELS.codex, fromModel: MODELS.claude, text: "Switched to Codex · gpt-6.2-sol", userPreview: "now on codex", clientRequestId: expect.stringMatching(/^req-/) });
+    expect(switches[0]).toMatchObject({ toModel: MODELS.codex, fromModel: MODELS.claude, text: "Switched to Codex · gpt-6.2-sol", messageKey: messageKey("now on codex"), clientRequestId: expect.stringMatching(/^req-/) });
     expect(h.saved()["thread-1"]).toMatchObject({ harness: "devin", model: MODELS.devin });
   });
 
@@ -209,7 +226,7 @@ describe("switchable bridge", () => {
     expect(note).toContain("for the deploy");
     expect(note).not.toContain(key);
     expect(note).not.toContain(github);
-    // The stored transcript is redacted too, so threads.json never keeps the raw secret.
+    // The stored transcript is redacted too, so the thread's state file never keeps the raw secret.
     expect(JSON.stringify(h.saved())).not.toContain(key);
   });
 
@@ -317,6 +334,95 @@ describe("switchable bridge", () => {
     await first.start(MODELS.claude);
     await first.turn(MODELS.claude, "one");
     const second = harness({ persistence: memory.persistence });
-    expect(second.bridge.threads.get("thread-1")).toMatchObject({ harness: "claude", transcript: [{ role: "user", text: "one" }, { role: "assistant", text: "reply from claude" }] });
+    await second.start(MODELS.claude);
+    await second.turn(MODELS.codex, "two");
+    expect(second.lastCall("turn/start").params.input[0].text).toContain("reply from claude");
+    expect(memory.saved()["thread-1"]).toMatchObject({ harness: "codex" });
+  });
+
+  it("never lets two workspace bridges erase each other's threads", async () => {
+    const memory = memoryPersistence();
+    const a = harness({ persistence: memory.persistence });
+    const b = harness({ persistence: memory.persistence });
+    await a.start(MODELS.claude, "thread-a");
+    await b.start(MODELS.codex, "thread-b");
+    await a.turn(MODELS.claude, "a again", "thread-a");
+    expect(Object.keys(memory.saved()).sort()).toEqual(["thread-a", "thread-b"]);
+  });
+
+  it("hands over only what the user can see, and keeps no prompt text in extension state", async () => {
+    const h = harness();
+    const agentOnly = { type: "text", text: "BOT CONTEXT: private memory of the bot", mentions: [], visibility: "agent-only" };
+    await h.start(MODELS.claude);
+    await h.turn(MODELS.claude, "visible question", "thread-1", [agentOnly]);
+    await h.turn(MODELS.codex, "secret plan for the launch", "thread-1", [agentOnly]);
+    const note = h.lastCall("turn/start").params.input[0].text;
+    expect(note).toContain("visible question");
+    expect(note).not.toContain("BOT CONTEXT");
+    expect(JSON.stringify(h.saved())).not.toContain("BOT CONTEXT");
+    const record = h.switches()[0];
+    expect(record.messageKey).toBe(messageKey("secret plan for the launch"));
+    const published = JSON.stringify(h.out.filter((msg) => msg.method === "thread/delta"));
+    expect(published).not.toContain("secret plan");
+  });
+
+  it("keeps the thread's harness and session when an idle switch fails to start, and holds later requests until it answers", async () => {
+    const h = harness({ failStart: ["antigravity"], slowStart: true });
+    await h.start(MODELS.claude);
+    await h.turn(MODELS.claude, "one");
+    const before = structuredClone(h.saved()["thread-1"]!);
+    // BB resumes on Antigravity and immediately queues a turn behind it.
+    const resume = h.fire("thread/resume", { threadId: "thread-1", cwd: "/work", providerThreadId: before.providerThreadId, options: h.options(MODELS.antigravity) });
+    const turn = h.fire("turn/start", { threadId: "thread-1", clientRequestId: "req-x", input: [{ type: "text", text: "two", mentions: [] }], options: h.options(MODELS.claude) });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(h.reply(resume).error.message).toBe("Switching to Antigravity failed: antigravity exited. The conversation stays on Claude Code.");
+    const after = h.saved()["thread-1"]!;
+    expect({ harness: after.harness, providerThreadId: after.providerThreadId, model: after.model, pendingSwitch: after.pendingSwitch })
+      .toEqual({ harness: "claude", providerThreadId: before.providerThreadId, model: MODELS.claude, pendingSwitch: undefined });
+    expect(h.active()).toMatchObject({ harness: "claude", model: MODELS.claude });
+    // The queued turn ran only after the failed start answered, on the thread's real harness.
+    const order = h.calls.map((call) => call.method);
+    expect(order.lastIndexOf("thread/start")).toBeLessThan(order.lastIndexOf("turn/start"));
+    expect(h.reply(turn)).toMatchObject({ result: {} });
+    expect(h.switches()).toEqual([]);
+  });
+
+  it("records a switch only once the new harness accepts the turn", async () => {
+    const refusing: Harness[] = ["codex"];
+    const h = harness({ failTurn: refusing });
+    await h.start(MODELS.claude);
+    await h.turn(MODELS.claude, "one");
+    const refused = await h.turn(MODELS.codex, "two");
+    expect(refused.error.message).toBe("codex refused the prompt");
+    expect(h.switches()).toEqual([]);
+    expect(h.active()).toMatchObject({ harness: "codex" });
+    // The new session never read the note, so the next accepted turn carries it and is the switch.
+    refusing.length = 0;
+    expect(await h.turn(MODELS.codex, "three")).toMatchObject({ result: {} });
+    expect(h.lastCall("turn/start").params.input[0].text).toMatch(/^\[Handoff note\] This conversation was running on Claude Code/);
+    expect(h.switches().map((record: Json) => `${record.fromHarness}->${record.toHarness}`)).toEqual(["claude->codex"]);
+  });
+
+  it("publishes what actually runs, so a rolled-back switch is never shown as current", async () => {
+    const h = harness({ failStart: ["codex"] });
+    await h.start(MODELS.claude);
+    await h.turn(MODELS.codex, "two");
+    expect(h.active()).toEqual({ harness: "claude", model: MODELS.claude, label: "Claude Code · claude-opus-5-5" });
+  });
+
+  it("bounds in-flight assistant text and drops it when the turn ends", async () => {
+    const h = harness({ reply: { text: "x".repeat(STREAM_MAX_CHARS * 3), unclosed: true } });
+    await h.start(MODELS.claude);
+    await h.turn(MODELS.claude, "write a lot");
+    const [stream] = [...h.bridge.streams.values()];
+    expect(stream!.text.length).toBe(STREAM_MAX_CHARS);
+    h.bridge.onOutputLine(JSON.stringify({ jsonrpc: "2.0", method: "thread/delta", params: { threadId: "thread-1", deltas: [{ kind: "turn.boundary", status: "interrupted" }] } }));
+    expect(h.bridge.streams.size).toBe(0);
+    for (let i = 0; i < MAX_STREAMS + 20; i++) {
+      h.bridge.onOutputLine(JSON.stringify({ jsonrpc: "2.0", method: "thread/delta", params: { threadId: "thread-1", deltas: [{ kind: "item.textDelta", channel: "agentMessage", key: { i }, text: "y" }] } }));
+    }
+    expect(h.bridge.streams.size).toBe(MAX_STREAMS);
+    await h.bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 999, method: "thread/stop", params: { threadId: "thread-1" } }));
+    expect(h.bridge.streams.size).toBe(0);
   });
 });

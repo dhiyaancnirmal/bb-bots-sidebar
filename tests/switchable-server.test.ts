@@ -40,6 +40,17 @@ describe("bots-switchable provider", () => {
     expect(JSON.stringify(declaration)).not.toMatch(/CLAUDE_CONFIG_DIR|CODEX_HOME/);
   });
 
+  it("launches the same configured command for model discovery, health and sessions, and follows a settings change", async () => {
+    const host = await setup();
+    const declaration = () => host.harness.inspection.registrations.providerRegistrations.find((entry) => entry.id === SWITCHABLE_PROVIDER_ID)!;
+    const sessionless = () => (declaration().experimental_bridgeOptions as { harnesses: Record<string, { acpLaunchSpec: { command: string; args: string[] } }> }).harnesses;
+    expect(sessionless().devin!.acpLaunchSpec.command).toBe("devin");
+    await host.harness.behavior.setSettings({ switchableDevinCommand: "/opt/devin-custom acp" });
+    expect(sessionless().devin!.acpLaunchSpec).toMatchObject({ command: "/opt/devin-custom", args: ["acp"] });
+    const derived = declaration().deriveProviderOptions!({ threadId: "t", projectId: "p", model: "devin::x", permissionMode: "full", settings: { switchableDevinCommand: "/opt/devin-custom acp" } }) as { harnesses: unknown };
+    expect(derived.harnesses).toEqual(sessionless());
+  });
+
   it("contributes no environment of its own to bots-switchable (sign-in stays with each harness)", async () => {
     const host = await setup();
     expect(host.harness.inspection.registrations.providerEnvResolvers.has(SWITCHABLE_PROVIDER_ID)).toBe(false);
@@ -55,7 +66,7 @@ describe("switch history", () => {
     expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
     // Requested, not yet made: the next turn's bridge does the switch or rolls it back.
     expect(host.store.switchHistory.forThread(source.id)).toEqual([]);
-    bridgeRecords(host, source.id, [record("r1", "claude::claude-opus-5-5", "codex::gpt-6.2-sol", 10)]);
+    bridgeRecords(host, source.id, [record("r1", "claude::claude-opus-5-5", "codex::gpt-6.2-sol", Date.now() + 1_000)]);
     const context = await host.harness.behavior.callRpc("provider_rail_context", { threadId: source.id }) as { history: unknown[] };
     expect(context.history).toEqual([expect.objectContaining({
       threadId: source.id, botId: bot.id, fromHarness: "claude", fromModel: "claude::claude-opus-5-5", toHarness: "codex", toModel: "codex::gpt-6.2-sol", reason: "manual", noteChars: 120,
@@ -88,6 +99,27 @@ describe("switch history", () => {
     bridgeRecords(host, source.id, [record("r1", "claude::claude-opus-5-5", "codex::gpt-6.2-sol", 10), record("r2", "codex::gpt-6.2-sol", "devin::swe-2-1-medium", 20)]);
     await dispatch();
     expect(host.store.switchHistory.forThread(source.id).map((entry) => entry.toHarness)).toEqual(["devin", "codex"]);
+  });
+
+  it("never lets a stale Provider Rail request label a later switch as manual", async () => {
+    const host = await setup();
+    const { source } = await conversation(host, SWITCHABLE_PROVIDER_ID, "claude::claude-opus-5-5");
+    const dispatch = (model: string) => host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({
+      thread: host.threads.get(source.id)!, project: { id: PERSONAL_ID },
+      requestedExecution: { providerId: SWITCHABLE_PROVIDER_ID, model, reasoningLevel: "medium", serviceTier: null, permissionMode: null },
+    }));
+    // The rail asked for Codex, then the composer picked Devin before sending: the rail request is void.
+    await host.harness.behavior.callRpc("harness_switch", { sourceThreadId: source.id, execution: { providerId: SWITCHABLE_PROVIDER_ID, model: "codex::gpt-6.2-sol", reasoningLevel: "high" } });
+    await dispatch("devin::swe-2-1-medium");
+    bridgeRecords(host, source.id, [record("r1", "claude::claude-opus-5-5", "devin::swe-2-1-medium", Date.now() + 1_000)]);
+    await dispatch("devin::swe-2-1-medium");
+    // Later the user picks Codex in the composer: still the picker, not the old rail request.
+    bridgeRecords(host, source.id, [
+      record("r1", "claude::claude-opus-5-5", "devin::swe-2-1-medium", Date.now() + 1_000),
+      record("r2", "devin::swe-2-1-medium", "codex::gpt-6.2-sol", Date.now() + 2_000),
+    ]);
+    await dispatch("codex::gpt-6.2-sol");
+    expect(host.store.switchHistory.forThread(source.id).map((entry) => `${entry.toHarness}:${entry.reason}`)).toEqual(["codex:picker", "devin:picker"]);
   });
 
   it("ignores dispatches on native threads", async () => {

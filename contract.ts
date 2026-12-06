@@ -16,7 +16,10 @@ export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
 const skillIdsSchema = z.array(id.max(512)).max(50).refine((ids) => new Set(ids).size === ids.length, "Select each skill once.").optional();
 export const FAVORITE_MODELS_MAX = 12;
-/** Pinned rail entries, `<providerId>|<model>`: optional and additive, so rows written before Wave 1 parse unchanged. */
+/**
+ * Pinned rail entries, `<providerId>|<model>`. Part of the bot's API shape, but stored in
+ * bot_switchable_prefs (#30), never in bots.data, so main's strict decoder reads every row after a rollback.
+ */
 const favoriteModelsSchema = z.array(z.string().min(3).max(400)).max(FAVORITE_MODELS_MAX, `Pin at most ${FAVORITE_MODELS_MAX} models.`).refine((ids) => new Set(ids).size === ids.length, "Pin each model once.").optional();
 /** New conversations launch on bots-switchable (one thread across harnesses). Absent means false: live bots never change provider silently. */
 const preferSwitchableSchema = z.boolean().optional();

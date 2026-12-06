@@ -50,7 +50,18 @@ function fallbackModel(harness: Harness, native: string, displayName: string, is
   };
 }
 
-export function registerSwitchableProvider(bb: BbPluginApi) {
+/** The command settings only, for comparing two settings snapshots. */
+export function commandSettings(settings: Readonly<Record<string, unknown>>): string {
+  return JSON.stringify(HARNESSES.map((harness) => settings[COMMAND_SETTING[harness]] ?? ""));
+}
+
+/**
+ * Registers bots-switchable with launches resolved from `settings`. Sessionless requests (model
+ * discovery, health) carry only the declaration's bridge options, and sessions carry
+ * deriveProviderOptions: both come from harnessBridgeOptions over the same settings, so all three
+ * launch the same command. Call again (after disposing) when a command setting changes.
+ */
+export function registerSwitchableProvider(bb: BbPluginApi, settings: Readonly<Record<string, unknown>> = {}) {
   return bb.providers.register({
     id: SWITCHABLE_PROVIDER_ID,
     displayName: "Switchable",
@@ -61,7 +72,7 @@ export function registerSwitchableProvider(bb: BbPluginApi) {
       expiredHint: "A harness sign-in expired. Sign in to it on the machine, then reload.",
       installUrl: "https://agentclientprotocol.com",
     },
-    experimental_bridgeOptions: { harnesses: harnessBridgeOptions() },
+    experimental_bridgeOptions: { harnesses: harnessBridgeOptions(settings) },
     maintenance: { health: true, usage: false, installation: false },
     capabilities: {
       supportsServiceTier: false,

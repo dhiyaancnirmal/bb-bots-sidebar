@@ -34,7 +34,7 @@ import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
 import { createMessageLanes } from "./lib/message-lanes-server";
 import { userWordsPart } from "./lib/message-lanes";
-import { registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
+import { commandSettings, registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
 import { SWITCHABLE_PROVIDER_ID, harnessOf } from "./lib/switchable/harnesses";
 import { toggleFavorite } from "./lib/switchable/rail";
 import { SWITCHES_KIND, switchesExtensionKind, switchesStateSchema } from "./lib/switchable/records";
@@ -79,11 +79,19 @@ function registerPlushAssets(bb: BbPluginApi) {
 
 export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
-  bb.settings.define({
+  const pluginSettings = bb.settings.define({
     newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
     ...switchableSettings(),
   });
-  registerSwitchableProvider(bb);
+  // Model discovery and health use the declaration's launches, so they follow the command settings
+  // the same way sessions do: re-declare when one changes.
+  const initialSettings: Readonly<Record<string, unknown>> = await pluginSettings.get().catch(() => ({}));
+  let switchableProvider = registerSwitchableProvider(bb, initialSettings);
+  pluginSettings.onChange((next, prev) => {
+    if (commandSettings(next) === commandSettings(prev)) return;
+    switchableProvider.dispose();
+    switchableProvider = registerSwitchableProvider(bb, next);
+  });
   const store = createBotStore(bb);
   const segments = createConversationSegments(bb, {
     bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentRule: () => store.segmentRule(), resolveOwner: (threadId) => resolveOwner(threadId, false),
@@ -417,8 +425,10 @@ export default async function plugin(bb: BbPluginApi) {
   const railPendingKey = (threadId: string) => `switch-rail-pending:${threadId}`;
   /**
    * On bots-switchable the bridge decides whether a switch happened (a target that fails to start
-   * rolls back), so history mirrors the bridge's own records instead of what was requested. A
-   * record whose target the Provider Rail asked for is "manual"; anything else came from BB's picker.
+   * rolls back), so history mirrors the bridge's own records instead of what was requested. The
+   * first record after a Provider Rail request, if it went where the rail asked, is "manual";
+   * anything else came from BB's picker. Either way that first record ends the rail request, so a
+   * stale one never labels a later switch.
    */
   async function syncBridgeSwitches(threadId: string) {
     const head = await bb.sdk.threads.experimental_headState({ threadId });
@@ -426,24 +436,27 @@ export default async function plugin(bb: BbPluginApi) {
     const parsed = switchesStateSchema.safeParse(states[switchesExtensionKind(bb.pluginId)] ?? states[SWITCHES_KIND]);
     if (!parsed.success || !parsed.data.switches.length) return false;
     const botId = await resolveOwner(threadId, false).catch(() => null);
-    const pending = store.state<{ model: string }>(railPendingKey(threadId));
+    let pending = store.state<{ model: string; at: number }>(railPendingKey(threadId));
     let added = false;
     for (const entry of parsed.data.switches) {
-      const manual = pending?.model === entry.toModel;
+      const answersRail = pending !== null && entry.at >= pending.at;
+      const manual = answersRail && pending!.model === entry.toModel;
+      if (answersRail) { store.deleteState(railPendingKey(threadId)); pending = null; }
       const row = store.switchHistory.record({
         threadId, botId, at: entry.at, clientRequestId: entry.clientRequestId,
         fromHarness: entry.fromHarness, fromModel: entry.fromModel ?? "", toHarness: entry.toHarness, toModel: entry.toModel ?? "",
         reason: manual ? "manual" : "picker", noteChars: entry.noteChars,
       });
-      if (!row) continue;
-      added = true;
-      if (manual) store.deleteState(railPendingKey(threadId));
+      if (row) added = true;
     }
     return added;
   }
   /** Each dispatch on a switchable thread picks up the switches the bridge made on earlier turns. */
-  async function noteDispatchedModel(thread: { id: string; providerId: string }) {
+  async function noteDispatchedModel(thread: { id: string; providerId: string }, model: string | null) {
     if (thread.providerId !== SWITCHABLE_PROVIDER_ID) return;
+    // A rail request the composer has since overridden no longer describes the next switch.
+    const intent = store.state<{ model: string }>(railPendingKey(thread.id));
+    if (intent && model && intent.model !== model) store.deleteState(railPendingKey(thread.id));
     if (await syncBridgeSwitches(thread.id)) publish();
   }
 
@@ -488,7 +501,7 @@ export default async function plugin(bb: BbPluginApi) {
       await bb.sdk.threads.update({ threadId: sourceThreadId, model: execution.model, reasoningLevel: execution.reasoningLevel });
       // On bots-switchable the switch happens (or rolls back) in the bridge on the next turn;
       // history picks it up from there. A native model change applies here and now.
-      if (source.providerId === SWITCHABLE_PROVIDER_ID) store.setState(railPendingKey(sourceThreadId), { model: execution.model });
+      if (source.providerId === SWITCHABLE_PROVIDER_ID) store.setState(railPendingKey(sourceThreadId), { model: execution.model, at: Date.now() });
       else recordSwitch(sourceThreadId, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, "manual");
       publish();
       return { threadId: sourceThreadId, inPlace: true };
@@ -759,7 +772,7 @@ export default async function plugin(bb: BbPluginApi) {
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     await raises.onDispatch(ctx);
-    await noteDispatchedModel(ctx.thread).catch((error) => bb.log.warn(`Could not record a model switch: ${error instanceof Error ? error.message : String(error)}`));
+    await noteDispatchedModel(ctx.thread, ctx.requestedExecution.model).catch((error) => bb.log.warn(`Could not record a model switch: ${error instanceof Error ? error.message : String(error)}`));
     for (const block of ctx.input.blocks) {
       if (block.type !== "text" || block.visibility !== "agent-only") continue;
       const token = block.text.match(START_MARKER)?.[1];

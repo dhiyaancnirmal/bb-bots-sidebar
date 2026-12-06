@@ -1,15 +1,16 @@
 // The switchable bridge's process edges: stdout framing, atomic 0600 state files, env helpers,
 // composite ids and the Provider Rail's pstack defaults.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { installStdoutTap } from "../lib/switchable/stdout-tap";
-import { filePersistence } from "../lib/switchable/persistence";
-import { childLaunch, harnessEnv, takeSwitchEnv } from "../lib/switchable/env";
+import { MAX_THREAD_FILES, filePersistence, threadFileName } from "../lib/switchable/persistence";
+import { childLaunch, harnessEnv, routingOwner, takeRoutingEnv, takeSwitchEnv } from "../lib/switchable/env";
 import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessForProvider, harnessOf, joinModel, splitModel } from "../lib/switchable/harnesses";
 import { PSTACK_DEFAULTS, isCappedEffort, isCappedModel, matchCatalogModel, parsePstackTuples, presetExecution, toggleFavorite } from "../lib/switchable/rail";
-import { handoffNote, NOTE_MAX_CHARS, pushTurn, TRANSCRIPT_KEEP, type Turn } from "../lib/switchable/handoff-note";
+import { handoffNote, NOTE_MAX_CHARS, pushTurn, TRANSCRIPT_KEEP, TURN_MAX_CHARS, type Turn } from "../lib/switchable/handoff-note";
+import { fakeKey } from "./fake-keys";
 import { parseCommandOverride } from "../lib/switchable/provider";
 
 const dirs: string[] = [];
@@ -77,26 +78,63 @@ describe("stdout tap", () => {
 });
 
 describe("bridge state files", () => {
-  it("writes threads.json and model-names.json atomically with 0600 and leaves no temp files", () => {
-    const dir = mkdtempSync(join(tmpdir(), "switchable-state-"));
-    dirs.push(dir);
-    writeFileSync(join(dir, "threads.json"), "{}", { mode: 0o644 });
+  const thread = (harness: "codex" | "claude", updatedAt = 1) => ({ harness, model: `${harness}::m`, transcript: [], switches: [], updatedAt });
+  function stateDir() { const dir = mkdtempSync(join(tmpdir(), "switchable-state-")); dirs.push(dir); return dir; }
+
+  it("writes one 0600 file per thread atomically and leaves no temp files", () => {
+    const dir = stateDir();
     const persistence = filePersistence(dir);
-    const state = { "thread-1": { harness: "codex" as const, model: "codex::gpt-6.2-sol", transcript: [], switches: [], updatedAt: 1 } };
-    persistence.saveThreads(state);
+    persistence.saveThread("thr_one", thread("codex"));
     persistence.saveModelNames({ "codex::gpt-6.2-sol": "Codex · GPT-6.2 Sol" });
-    expect(readdirSync(dir).sort()).toEqual(["model-names.json", "threads.json"]);
-    for (const name of ["threads.json", "model-names.json"]) expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600);
-    expect(persistence.loadThreads()).toEqual(state);
-    expect(JSON.parse(readFileSync(join(dir, "model-names.json"), "utf8"))).toEqual({ "codex::gpt-6.2-sol": "Codex · GPT-6.2 Sol" });
+    expect(readdirSync(dir).sort()).toEqual(["model-names.json", "threads"]);
+    expect(readdirSync(join(dir, "threads"))).toEqual(["thr_one.json"]);
+    for (const path of [join(dir, "threads", "thr_one.json"), join(dir, "model-names.json")]) expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(persistence.loadThread("thr_one")).toEqual(thread("codex"));
   });
 
-  it("starts empty from a missing or torn file instead of failing", () => {
-    const dir = mkdtempSync(join(tmpdir(), "switchable-state-"));
-    dirs.push(dir);
-    expect(filePersistence(dir).loadThreads()).toEqual({});
-    writeFileSync(join(dir, "threads.json"), '{"thread-1": {"harn');
-    expect(filePersistence(dir).loadThreads()).toEqual({});
+  it("lets two workspace bridges sharing the data dir save different threads without erasing either", () => {
+    const dir = stateDir();
+    const a = filePersistence(dir);
+    const b = filePersistence(dir);
+    a.saveThread("thr_a", thread("claude"));
+    b.saveThread("thr_b", thread("codex"));
+    a.saveThread("thr_a", thread("claude", 2));
+    expect(filePersistence(dir).loadThread("thr_b")).toEqual(thread("codex"));
+    expect(filePersistence(dir).loadThread("thr_a")).toEqual(thread("claude", 2));
+    // Model names merge rather than overwrite.
+    a.saveModelNames({ "claude::x": "X" });
+    b.saveModelNames({ "codex::y": "Y" });
+    expect(JSON.parse(readFileSync(join(dir, "model-names.json"), "utf8"))).toEqual({ "claude::x": "X", "codex::y": "Y" });
+  });
+
+  it("reads an older build's threads.json until the thread is saved on its own, and tolerates torn files", () => {
+    const dir = stateDir();
+    writeFileSync(join(dir, "threads.json"), JSON.stringify({ thr_old: thread("claude") }));
+    const persistence = filePersistence(dir);
+    expect(persistence.loadThread("thr_old")).toEqual(thread("claude"));
+    persistence.saveThread("thr_old", thread("codex"));
+    expect(persistence.loadThread("thr_old")).toEqual(thread("codex"));
+    expect(persistence.loadThread("thr_missing")).toBeNull();
+    writeFileSync(join(dir, "threads", "thr_torn.json"), '{"harn');
+    expect(persistence.loadThread("thr_torn")).toBeNull();
+  });
+
+  it("names files only from safe ids and keeps a bounded number of them", () => {
+    expect(threadFileName("thr_abc-1")).toBe("thr_abc-1.json");
+    for (const unsafe of ["../x", "a/b", "..", "x".repeat(200), "thr one"]) expect(threadFileName(unsafe)).toMatch(/^h-[0-9a-f]{32}\.json$/);
+    const dir = stateDir();
+    mkdirSync(join(dir, "threads"), { recursive: true });
+    for (let i = 0; i < MAX_THREAD_FILES + 10; i++) {
+      const path = join(dir, "threads", `old_${i}.json`);
+      writeFileSync(path, "{}");
+      utimesSync(path, 1_000 + i, 1_000 + i);
+    }
+    const persistence = filePersistence(dir);
+    for (let i = 0; i < 50; i++) persistence.saveThread(`new_${i}`, thread("codex"));
+    const names = readdirSync(join(dir, "threads"));
+    expect(names).toHaveLength(MAX_THREAD_FILES);
+    expect(names).not.toContain("old_0.json");
+    expect(names).toContain("new_49.json");
   });
 });
 
@@ -135,6 +173,30 @@ describe("env isolation helpers", () => {
     expect(childLaunch("devin", HARNESS_SPECS.devin.acpLaunchSpec, {}).acpLaunchSpec.command).toBe("devin");
   });
 
+  it("fences every source of a child's environment to its own harness", () => {
+    const inherited: Record<string, string | undefined> = {
+      PATH: "/bin", HOME: "/home/u", ANTHROPIC_API_KEY: "host-claude", OPENAI_API_KEY: "host-openai", CODEX_SANDBOX: "x",
+      BB_UNIFIED_POOL_URL: "http://pool", BB_UNIFIED_POOL_PARENT_TOKEN: "p", BB_ACCOUNT_POOL_PARENT_ID: "a", CLAUDE_CONFIG_DIR: "/per-bot",
+    };
+    const routing = takeRoutingEnv(inherited);
+    expect(inherited).toEqual({ PATH: "/bin", HOME: "/home/u" });
+    expect(routing).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+    const request = {
+      BB_THREAD_ID: "t", ANTHROPIC_BASE_URL: "http://sibling", CODEX_HOME: "/per-bot", CLAUDE_CONFIG_DIR: "/per-bot",
+      BB_UNIFIED_POOL_DEVIN_URL: "http://unmapped", OPENAI_BASE_URL: "http://request", BB_SWITCH_CODEX_OPENAI_BASE_URL: "http://mapped",
+    };
+    const launch = { ...HARNESS_SPECS.codex.acpLaunchSpec, env: { ANTHROPIC_AUTH_TOKEN: "sibling", CODEX_HOME: "/x", KEEP: "1" } };
+    const child = childLaunch("codex", launch, request, {}, routing);
+    // Codex keeps its host sign-in and its own mapped routing, which beats the request's unprefixed value.
+    expect(child.acpLaunchSpec.env).toEqual({ OPENAI_API_KEY: "host-openai", CODEX_SANDBOX: "x", KEEP: "1", OPENAI_BASE_URL: "http://mapped" });
+    expect(child.envVars).toEqual({ BB_THREAD_ID: "t" });
+    const claude = childLaunch("claude", HARNESS_SPECS.claude.acpLaunchSpec, request, {}, routing);
+    expect(claude.acpLaunchSpec.env).toEqual({ ANTHROPIC_API_KEY: "host-claude" });
+    expect(claude.envVars).toEqual({ BB_THREAD_ID: "t", ANTHROPIC_BASE_URL: "http://sibling" });
+    expect(routingOwner("BB_ACCOUNT_POOL_PARENT_X")).toBe("pool");
+    expect(routingOwner("PATH")).toBeNull();
+  });
+
   it("parses settings command overrides and ignores blank ones", () => {
     expect(parseCommandOverride("devin", "  devin-pool acp --process-model in-process ")).toMatchObject({ command: "devin-pool", args: ["acp", "--process-model", "in-process"] });
     expect(parseCommandOverride("codex", "")).toEqual(HARNESS_SPECS.codex.acpLaunchSpec);
@@ -148,11 +210,22 @@ describe("handoff note", () => {
     for (let i = 0; i < TRANSCRIPT_KEEP + 10; i++) pushTurn(transcript, { role: i % 2 ? "assistant" : "user", text: `turn ${i} ${"x".repeat(1_000)}`, by: "Claude Code · opus" });
     expect(transcript).toHaveLength(TRANSCRIPT_KEEP);
     const note = handoffNote(transcript, "Claude Code · opus", "Codex");
-    expect(note.length).toBeLessThan(NOTE_MAX_CHARS + 1_000);
+    expect(note.length).toBeLessThanOrEqual(NOTE_MAX_CHARS);
     expect(note).toContain(`turn ${TRANSCRIPT_KEEP + 9}`);
     expect(note).not.toContain("turn 0 ");
     expect(note.indexOf(`turn ${TRANSCRIPT_KEEP + 8}`)).toBeLessThan(note.indexOf(`turn ${TRANSCRIPT_KEEP + 9}`));
     expect(handoffNote([], "A", "B")).toContain("(no earlier messages)");
+  });
+
+  it("caps the whole note, wrapper and labels included, and still redacts a secret at the cut", () => {
+    const transcript: Turn[] = [];
+    for (let i = 0; i < TRANSCRIPT_KEEP; i++) pushTurn(transcript, { role: "user", text: "z".repeat(TURN_MAX_CHARS * 2) });
+    expect(transcript.every((turn) => turn.text.length === TURN_MAX_CHARS)).toBe(true);
+    expect(handoffNote(transcript, "L".repeat(5_000), "M".repeat(5_000)).length).toBeLessThanOrEqual(NOTE_MAX_CHARS);
+    const key = fakeKey("sk-ant-", "api03-abcdefghijklmnopqrstuvwxyz0123456789");
+    const straddling: Turn[] = [];
+    pushTurn(straddling, { role: "user", text: `${"a".repeat(TURN_MAX_CHARS - 10)}${key}` });
+    expect(straddling[0]!.text).not.toContain(key.slice(0, 12));
   });
 });
 

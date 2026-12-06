@@ -1,4 +1,4 @@
-// Migrations #28–29 (GrokBots v2 Wave 1) dry-run against the 27-migration baseline schema that
+// Migrations #28–30 (GrokBots v2 Wave 1) dry-run against the 27-migration baseline schema that
 // is live on Doji today, filled with synthetic rows shaped like the live ones.
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
@@ -42,8 +42,8 @@ const TABLES = ["bots", "bot_threads", "harness_switches", "memory_journal", "bo
 const snapshot = (db: ReturnType<ReturnType<typeof createFakePluginHost>["bb"]["storage"]["database"]>) =>
   Object.fromEntries(TABLES.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
 
-describe("migrations #28–29 on the 27-migration baseline", () => {
-  it("appends switch_history and its index, keeps every existing row and statement, and runs twice safely", async () => {
+describe("migrations #28–30 on the 27-migration baseline", () => {
+  it("appends switch_history, its index and bot_switchable_prefs, keeps every existing row and statement, and runs twice safely", async () => {
     const { host, db } = seededBaseline();
     expect(baseline).toHaveLength(27);
     const schemaBefore = db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as { name: string; sql: string }[];
@@ -57,10 +57,10 @@ describe("migrations #28–29 on the 27-migration baseline", () => {
     for (const row of rowsBefore.bot_state!) expect(migrated.bot_state).toContainEqual(row);
     await plugin(host.bb);
 
-    expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 29 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 30 });
     const schemaAfter = db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as { name: string; sql: string }[];
     for (const before of schemaBefore) expect(schemaAfter).toContainEqual(before);
-    expect(schemaAfter.filter((row) => !schemaBefore.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(["switch_history", "switch_history_by_thread"]);
+    expect(schemaAfter.filter((row) => !schemaBefore.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(["bot_switchable_prefs", "switch_history", "switch_history_by_thread"]);
     expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'switch_history_by_thread'").pluck().get()).toContain("ON switch_history(thread_id, at)");
     // Starting the plugin adds its bookkeeping keys and refreshes bot rows as it always has; everything else is untouched.
     const rowsAfter = snapshot(db);
@@ -89,6 +89,24 @@ describe("migrations #28–29 on the 27-migration baseline", () => {
     expect(kept[0]!.at).toBe(100 + SWITCH_HISTORY_MAX_PER_THREAD + 4);
     expect(store.switchHistory.last("thread-main")?.at).toBe(100 + SWITCH_HISTORY_MAX_PER_THREAD + 4);
     expect(store.switchHistory.forThread("thread-other")).toEqual([]);
+  });
+
+  it("keeps pins and Mode out of bots.data, so main's strict decoder still reads every edited bot after a code-only rollback", () => {
+    const { host, db } = seededBaseline();
+    const store = createBotStore(host.bb);
+    store.mutate(legacyBot.id, (bot) => ({ ...bot, favoriteModels: ["bots-switchable|codex::gpt-6.2-sol"], preferSwitchableProvider: true }));
+    // Main (56c79f5) decodes bots.data with this schema, minus the two Wave 1 fields, and skips a row that fails it.
+    const mainSchema = metadataSchema.omit({ favoriteModels: true, preferSwitchableProvider: true }).strict();
+    const raw = JSON.parse((db.prepare("SELECT data FROM bots WHERE id = ?").get(legacyBot.id) as { data: string }).data);
+    expect(mainSchema.safeParse(raw).success).toBe(true);
+    expect(raw).not.toHaveProperty("favoriteModels");
+    expect(raw).not.toHaveProperty("preferSwitchableProvider");
+    // This build reads them back from bot_switchable_prefs (#30), and clearing them removes the row.
+    expect(store.require(legacyBot.id)).toMatchObject({ favoriteModels: ["bots-switchable|codex::gpt-6.2-sol"], preferSwitchableProvider: true });
+    expect(store.list().find((bot) => bot.id === legacyBot.id)?.preferSwitchableProvider).toBe(true);
+    store.mutate(legacyBot.id, ({ favoriteModels: _f, preferSwitchableProvider: _p, ...bot }) => bot);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM bot_switchable_prefs").get()).toEqual({ n: 0 });
+    expect(store.require(legacyBot.id).favoriteModels).toBeUndefined();
   });
 
   it("accepts the new optional bot fields and refuses more than 12 pins", () => {

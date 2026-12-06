@@ -9,18 +9,31 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { HARNESS_SPECS } from "../lib/switchable/harnesses";
 import { SWITCHES_KIND, switchesStateSchema } from "../lib/switchable/records";
-import { dividerHarness, dividerTime, switchFor } from "../lib/switchable/divider";
+import { dividerHarness, dividerTime, previewDigest, switchFor } from "../lib/switchable/divider";
+import { useEffect, useState } from "react";
 import "../provider-rail.css";
+
+function usePreviewDigest(preview: string | null): string | null {
+  const [digest, setDigest] = useState<{ preview: string; value: string } | null>(null);
+  useEffect(() => {
+    if (preview === null) return;
+    let live = true;
+    void previewDigest(preview).then((value) => { if (live) setDigest({ preview, value }); }, () => {});
+    return () => { live = false; };
+  }, [preview]);
+  return digest && digest.preview === preview ? digest.value : null;
+}
 
 export function SwitchDivider({ message }: ExperimentalMessageMetadataProps) {
   const raw = experimental_useThreadExtensionState(message.threadId, SWITCHES_KIND);
   const outline = experimental_useConversationOutline(message.threadId, "user");
   const { providers } = experimental_useProviders();
+  const preview = outline.items.find((item) => item.id === message.id)?.preview ?? null;
+  const key = usePreviewDigest(preview);
   if (message.role !== "user" || raw === undefined || raw === null) return null;
   const parsed = switchesStateSchema.safeParse(raw);
   if (!parsed.success || !parsed.data.switches.length) return null;
-  const preview = outline.items.find((item) => item.id === message.id)?.preview ?? null;
-  const record = switchFor(parsed.data.switches, message.createdAt, preview);
+  const record = switchFor(parsed.data.switches, message.createdAt, key);
   if (!record) return null;
   const harness = dividerHarness(record);
   const providerId = harness ? HARNESS_SPECS[harness].nativeProviderId : null;

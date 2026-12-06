@@ -83,8 +83,13 @@ export function ProviderRailPill({ threadId }: ExperimentalThreadHeaderRowProps)
   if (!context || context.next) return null;
   const execution = context.execution;
   const last = switches.success ? switches.data.switches.at(-1) ?? null : null;
-  const label = currentLabel(execution, last && last.toModel === execution.model ? last.toLabel : null, catalogName);
-  const harness = harnessOf(execution);
+  const requestedLabel = currentLabel(execution, last && last.toModel === execution.model ? last.toLabel : null, catalogName);
+  // BB's thread holds the requested model; the bridge reports what actually runs. They differ
+  // until the next turn switches, and stay different after a switch that failed and rolled back.
+  const active = execution.providerId === SWITCHABLE_PROVIDER_ID && switches.success ? switches.data.active ?? null : null;
+  const pendingSwitch = active !== null && active.model !== execution.model;
+  const label = pendingSwitch ? active.label : requestedLabel;
+  const harness = harnessOf(pendingSwitch ? { providerId: execution.providerId, model: active.model } : execution);
   const providerId = harness ? HARNESS_SPECS[harness].nativeProviderId : execution.providerId;
   const provider = providers.find((entry) => entry.id === providerId) ?? { id: providerId };
   const target = fallback && fallback !== harness && isHarness(fallback) ? fallback : undefined;
@@ -96,11 +101,12 @@ export function ProviderRailPill({ threadId }: ExperimentalThreadHeaderRowProps)
       </button>
     </div> : null}
     <button type="button" className="bpr-pill" onClick={() => requestProviderRail(threadId)}
-      aria-label={`Running on ${label}, ${effortLabel(execution.reasoningLevel)} effort. Switch harness or model (${SHORTCUT})`}
+      aria-label={`Running on ${label}, ${effortLabel(execution.reasoningLevel)} effort.${pendingSwitch ? ` The next message runs on ${requestedLabel}.` : ""} Switch harness or model (${SHORTCUT})`}
       title={`Switch harness or model (${SHORTCUT})`} aria-keyshortcuts="Meta+Shift+H Control+Shift+H">
       <ProviderIcon providerKind="agent" provider={provider} className="bpr-glyph" aria-hidden />
       <span className="bpr-pill-label">{label}</span>
       <span className="bpr-pill-effort">{effortLabel(execution.reasoningLevel)}</span>
+      {pendingSwitch ? <span className="bpr-pill-next" aria-hidden>→ {requestedLabel}</span> : null}
       {execution.providerId === SWITCHABLE_PROVIDER_ID ? <span className="bpr-pill-badge" title="One thread across harnesses">Switchable</span> : null}
     </button>
   </div>;

@@ -167,7 +167,14 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
     }
   }
 
+  /**
+   * List navigation for the search box and the list only. A focused button inside the list (an
+   * effort, a pin) keeps its own Enter and Space; arrows there still move the active row.
+   */
   function onKeyDown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement;
+    const onControl = target !== event.currentTarget && target.closest("button, a, select, textarea, input") !== null;
+    if (onControl && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(index + 1, flat.length - 1)); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
     else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -185,7 +192,7 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
   let index = -1;
 
   return <Dialog open onOpenChange={(open) => { if (!open && !submitting.current) onClose(); }}>
-    <DialogContent className="bpr-dialog sm:max-w-[600px]" onKeyDown={onKeyDown}>
+    <DialogContent className="bpr-dialog sm:max-w-[600px]">
       <div className="bpr-root" data-path={path ?? "loading"}>
         <nav className="bpr-rail" aria-label="Harnesses">
           {HARNESSES.map((harness) => {
@@ -207,8 +214,8 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
             <DialogDescription className="bpr-subtitle">{path === "switchable" ? "Switchable · one thread across harnesses" : "Native provider"}</DialogDescription>
           </header>
           <input className="bpr-search" type="search" autoFocus placeholder="Search models" aria-label="Search models" value={query}
-            onChange={(event) => setQuery(event.target.value)} aria-controls="bpr-list" />
-          <div className="bpr-list" id="bpr-list" ref={listRef} role="listbox" aria-label="Models" aria-activedescendant={flat[active] ? `bpr-row-${active}` : undefined}>
+            onChange={(event) => setQuery(event.target.value)} aria-controls="bpr-list" onKeyDown={onKeyDown} />
+          <div className="bpr-list" id="bpr-list" ref={listRef} role="listbox" onKeyDown={onKeyDown} aria-label="Models" aria-activedescendant={flat[active] ? `bpr-row-${active}` : undefined}>
             {!rows ? <p className="bpr-empty">Loading models…</p> : sections.map((section) => <section key={section.id} className="bpr-section" aria-label={section.title}>
               <h3 className="bpr-section-title">{section.title}</h3>
               {section.id === "models" && rows.status[selected].loading ? <p className="bpr-empty">Loading {HARNESS_SPECS[selected].label} models…</p> : null}

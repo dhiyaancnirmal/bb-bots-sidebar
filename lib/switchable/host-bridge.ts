@@ -6,7 +6,7 @@ import { experimental_defineProviderBridge } from "@get-bb/plugin-sdk/provider-b
 import { experimental_acpProviderBridge as acp } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { createSwitchableBridge } from "./bridge";
 import { filePersistence, STATE_MODE } from "./persistence";
-import { takeSwitchEnv } from "./env";
+import { takeRoutingEnv, takeSwitchEnv } from "./env";
 import { installStdoutTap } from "./stdout-tap";
 
 let bridge: ReturnType<typeof createSwitchableBridge> | null = null;
@@ -21,11 +21,13 @@ export const switchableProviderBridge = experimental_defineProviderBridge({
     };
     // Children inherit the bridge's environment; prefixed pool vars must reach only their own harness.
     const processSwitchEnv = takeSwitchEnv(process.env);
+    // Harness sign-in and pool routing too: each child gets back only its own harness's.
+    const processRoutingEnv = takeRoutingEnv(process.env);
     let current: ReturnType<typeof createSwitchableBridge> | null = null;
     const tap = installStdoutTap(process.stdout, (line) => current ? current.onOutputLine(line) : [line], (error) => log(`output transform failed: ${String(error)}`));
-    current = createSwitchableBridge({ inner: acp, emit: (line) => { tap.emit(line); }, persistence: filePersistence(dir), log, pluginId, processSwitchEnv });
+    current = createSwitchableBridge({ inner: acp, emit: (line) => { tap.emit(line); }, persistence: filePersistence(dir), log, pluginId, processSwitchEnv, processRoutingEnv });
     bridge = current;
-    log(`bridge started, ${current.threads.size} threads restored`);
+    log("bridge started");
     for (const line of early.splice(0)) void current.handleLine(line);
   },
   handleLine(line) {

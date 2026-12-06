@@ -54,6 +54,9 @@ export function createBotStore(bb: BbPluginApi) {
     // bridge's own state drives the switch, so a rollback of this build loses nothing but history.
     "CREATE TABLE IF NOT EXISTS switch_history (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, bot_id TEXT, at INTEGER NOT NULL, client_request_id TEXT, from_harness TEXT NOT NULL, from_model TEXT NOT NULL, to_harness TEXT NOT NULL, to_model TEXT NOT NULL, reason TEXT NOT NULL DEFAULT 'manual', note_chars INTEGER NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS switch_history_by_thread ON switch_history(thread_id, at)",
+    // #30: the Provider Rail's per-bot preferences. Kept out of bots.data on purpose: main's strict bot
+    // decoder skips a row with keys it does not know, so a code-only rollback must find bots.data unchanged.
+    "CREATE TABLE IF NOT EXISTS bot_switchable_prefs (bot_id TEXT PRIMARY KEY, favorite_models TEXT NOT NULL DEFAULT '[]', prefer_switchable INTEGER NOT NULL DEFAULT 0)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
@@ -65,14 +68,26 @@ export function createBotStore(bb: BbPluginApi) {
     const { homePath: _path, homeProjectId, ...legacy } = legacySchema.parse(parsed);
     return { ...legacy, legacyHomeProjectId: homeProjectId, stateReady: false };
   }
+  type PrefsRow = { favorite_models: string; prefer_switchable: number };
+  /** The Wave 1 fields live in bot_switchable_prefs (#30); bots.data never carries them. */
+  function withPrefs(bot: BotMetadata): BotMetadata {
+    const row = db.prepare("SELECT favorite_models, prefer_switchable FROM bot_switchable_prefs WHERE bot_id = ?").get(bot.id) as PrefsRow | undefined;
+    if (!row) return bot;
+    let favorites: unknown = [];
+    try { favorites = JSON.parse(row.favorite_models); } catch { /* a torn value reads as no pins */ }
+    const out: BotMetadata = { ...bot };
+    if (Array.isArray(favorites) && favorites.length) out.favoriteModels = favorites.filter((key): key is string => typeof key === "string");
+    if (row.prefer_switchable) out.preferSwitchableProvider = true;
+    return out;
+  }
   const get = (id: string): BotMetadata | null => {
     const row = raw(id);
-    return row ? decode(row.data) : null;
+    return row ? withPrefs(decode(row.data)) : null;
   };
   const list = (): BotMetadata[] => (db.prepare("SELECT id, data FROM bots").all() as { id: string; data: string }[])
     .flatMap((row) => {
       try {
-        return [decode(row.data)];
+        return [withPrefs(decode(row.data))];
       } catch (error) {
         bb.log.warn(`Skipping corrupt bot row ${row.id}: ${error instanceof Error ? error.message : String(error)}`);
         return [];
@@ -88,7 +103,12 @@ export function createBotStore(bb: BbPluginApi) {
         if (!state(`legacy-record:${bot.id}`)) setState(`legacy-record:${bot.id}`, legacy.data);
       }
     }
-    db.prepare("INSERT INTO bots(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(value.id, JSON.stringify(value));
+    const { favoriteModels, preferSwitchableProvider, ...base } = value;
+    db.prepare("INSERT INTO bots(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(value.id, JSON.stringify(base));
+    if (favoriteModels?.length || preferSwitchableProvider) {
+      db.prepare("INSERT INTO bot_switchable_prefs(bot_id,favorite_models,prefer_switchable) VALUES (?,?,?) ON CONFLICT(bot_id) DO UPDATE SET favorite_models=excluded.favorite_models, prefer_switchable=excluded.prefer_switchable")
+        .run(value.id, JSON.stringify(favoriteModels ?? []), preferSwitchableProvider ? 1 : 0);
+    } else db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(value.id);
     return value;
   }).immediate();
   const state = <T>(key: string): T | null => {
@@ -217,6 +237,7 @@ export function createBotStore(bb: BbPluginApi) {
         // The legacy importer must not bring back a bot the user deleted.
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
+        db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();
