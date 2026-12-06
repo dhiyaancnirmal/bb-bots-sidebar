@@ -273,7 +273,7 @@ export default async function plugin(bb: BbPluginApi) {
       const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
       return mainConversationId(rows, store.segmentRule());
     },
-    isConversation: async (botId, threadId) => (await segments.forBot(botId)).some((segment) => segment.threadId === threadId),
+    isConversation: async (botId, threadId) => (await conversationBot(threadId)) === botId,
     taskPullRequests: workerBoard.taskPullRequests,
     agentsRunning: workerBoard.agentsRunning,
     workStartedAt: workerBoard.workStartedAt,
@@ -968,7 +968,8 @@ export default async function plugin(bb: BbPluginApi) {
     { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) }, digest);
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
-    for (const segment of await segments.forBot(bot.id)) await refreshRole(segment.threadId);
+    const threadIds = new Set([...(await segments.forBot(bot.id)).map((segment) => segment.threadId), ...store.branchThreadIds(bot.id)]);
+    for (const threadId of threadIds) await refreshRole(threadId);
   }))).catch((error) => bb.log.warn(`Could not read bot conversations at start: ${error instanceof Error ? error.message : String(error)}`));
   registerBotMentions(bb, store);
 
@@ -1328,7 +1329,7 @@ export default async function plugin(bb: BbPluginApi) {
       store.require(botId);
       const source = await bb.sdk.threads.get({ threadId });
       if (source.archivedAt !== null || source.deletedAt !== null) throw new Error("The source conversation is archived or deleted.");
-      if (await resolveOwner(threadId, false) !== botId) throw new Error("The source conversation does not belong to this bot.");
+      if ((await conversationBot(threadId)) !== botId) throw new Error("The source conversation does not belong to this bot.");
       if (!source.environmentId) throw new Error("This conversation has no environment to branch from yet. Send it a message first.");
       const thread = await bb.sdk.threads.fork({ sourceThreadId: threadId, environment: { type: "reuse", environmentId: source.environmentId } });
       // Recorded before the bind, so the role the bind's refresh reads is already "conversation": the branch gets the

@@ -203,6 +203,22 @@ export function createBotStore(bb: BbPluginApi) {
       const branch = state<{ botId: string; sourceThreadId: string; at: number }>(`${BRANCH_KEY}${threadId}`);
       return branch && owner(threadId) === branch.botId ? branch : null;
     },
+    /** Thread ids of branched conversations still bound to their bot (optionally filtered to one bot). */
+    branchThreadIds(botId?: string): string[] {
+      const rows = db.prepare("SELECT key, data FROM bot_state WHERE substr(key, 1, ?) = ?").all(BRANCH_KEY.length, BRANCH_KEY) as { key: string; data: string }[];
+      const ids: string[] = [];
+      for (const row of rows) {
+        const threadId = row.key.slice(BRANCH_KEY.length);
+        if (!threadId) continue;
+        try {
+          const branch = JSON.parse(row.data) as { botId?: unknown };
+          if (typeof branch?.botId !== "string") continue;
+          if (botId !== undefined && branch.botId !== botId) continue;
+          if (owner(threadId) === branch.botId) ids.push(threadId);
+        } catch { /* ignore a corrupt bot_state entry */ }
+      }
+      return ids;
+    },
     recordBranch(threadId: string, botId: string, sourceThreadId: string) { setState(`${BRANCH_KEY}${threadId}`, { botId, sourceThreadId, at: Date.now() }); },
     forgetBranch(threadId: string) { db.prepare("DELETE FROM bot_state WHERE key = ?").run(`${BRANCH_KEY}${threadId}`); },
     /** Pinned bot ids, first pinned first; ids of deleted bots are dropped. */

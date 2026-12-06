@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 
 import { rpcContract, type BotMetadata } from "../contract";
 import { botInstructions, DYNAMIC_MAX_CHARS } from "../lib/bot-instructions";
@@ -167,6 +167,60 @@ describe("P2-6 a branched conversation is a whole conversation of the bot", () =
     // The branch survives a reload of the plugin's role cache: it is recorded outside bots.data.
     expect(host.store.branchOf(threadId)).toMatchObject({ botId: bot.id, sourceThreadId: bot.id });
     expect(Object.keys(host.store.get(bot.id)!)).not.toContain("branches");
+  });
+
+  it("can raise done/stuck, review queue, clear stuck on human reply, and clear green when opened", async () => {
+    const { host, bot, rpc, tool } = await setup();
+    host.store.setState("segments_since", 1);
+    const chief = await host.create("Chief of Staff");
+    host.threads.set(chief.id, makeThreadResponse({ id: chief.id, projectId: "project", environmentId: "env-chief", createdAt: 10 }));
+    host.store.bind(chief.id, chief.id);
+    host.threads.set(bot.id, makeThreadResponse({ id: bot.id, projectId: "project", environmentId: "env-1", createdAt: 10 }));
+    host.pluginRpcHandlers.set("tasks/listAllTasks", () => ({ tasks: [] }));
+    const { threadId }: { threadId: string } = await rpc("conversation_branch", { botId: bot.id, threadId: bot.id });
+    host.harness.inspection.sdk.stub("threads.send", async () => ({ ok: true, delivery: "queued", queuedMessage: { id: "q", waitingOn: null } }));
+    await host.harness.behavior.runCli(["message", chief.id, "OPS-9: blocked"], { threadId });
+    expect(await tool("bot_raise", { action: "stuck", taskKey: "OPS-9", tried: "Tried A", needed: "Need B" }, { threadId })).toMatchObject({ marked: "stuck" });
+    await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({
+      thread: host.threads.get(threadId)!, input: { blocks: [{ type: "text", text: "Unblocked", mentions: [] }], text: "Unblocked" }, initiator: "user", senderThreadId: null,
+    }));
+    expect((await rpc("bots_list", null) as { raiseCounts: unknown[] }).raiseCounts).toEqual([]);
+    expect(await tool("bot_raise", { action: "done", taskKey: "OPS-9", summary: "Shipped", proof: "https://github.com/o/r/pull/1", leftOut: "" }, { threadId })).toMatchObject({ marked: "done" });
+    expect(await rpc("raises_conversation_opened", { threadId })).toEqual({ cleared: 1 });
+    const { threadId: chiefBranch }: { threadId: string } = await rpc("conversation_branch", { botId: chief.id, threadId: chief.id });
+    expect(await tool("bot_review_queue", { action: "list" }, { threadId: chiefBranch })).toMatchObject({ total: 1 });
+  });
+
+  it("refuses to branch a project-default thread or an agent thread", async () => {
+    const { host, bot, rpc } = await setup();
+    host.store.setState("segments_since", 1);
+    host.threads.set(bot.id, makeThreadResponse({ id: bot.id, projectId: "project", environmentId: "env-1", createdAt: 10 }));
+    await rpc("state_apply", { botId: bot.id, change: { target: "project", action: "own", projectId: "project" } });
+    const projThread = makeThreadResponse({ id: "proj-default", projectId: "project", environmentId: "env-2", createdAt: Date.now() + 10 });
+    host.threads.set(projThread.id, projThread);
+    await host.harness.behavior.emitThreadEvent("thread.created", { thread: projThread });
+    expect(host.store.owner(projThread.id)).toBe(bot.id);
+    await expect(rpc("conversation_branch", { botId: bot.id, threadId: projThread.id })).rejects.toThrow(/does not belong/);
+    const agentThread = makeThreadResponse({ id: "agent-thread", projectId: "project", environmentId: "env-3", createdAt: Date.now() + 20 });
+    host.threads.set(agentThread.id, agentThread);
+    host.store.bind(agentThread.id, bot.id);
+    await expect(rpc("conversation_branch", { botId: bot.id, threadId: agentThread.id })).rejects.toThrow(/does not belong/);
+    expect(host.forks).toEqual([]);
+  });
+
+  it("warms branched conversations into the role cache on plugin reload before any dispatch", async () => {
+    const { host, bot, rpc, tool } = await setup();
+    host.store.setState("segments_since", 1);
+    await tool("memory_update", { action: "append", text: "Survives reload" });
+    host.threads.set(bot.id, makeThreadResponse({ id: bot.id, projectId: "project", environmentId: "env-1", createdAt: 10 }));
+    const { threadId }: { threadId: string } = await rpc("conversation_branch", { botId: bot.id, threadId: bot.id });
+    await host.reload();
+    await vi.waitFor(async () => {
+      const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: threadId }, project: { id: "project" } }));
+      expect(config.instructions).toContain("## Identity (SOUL.md)");
+      expect(config.instructions).toContain("Survives reload");
+      expect(config.tools.map((entry) => entry.name)).toContain("memory_update");
+    }, { timeout: 500 });
   });
 });
 
