@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as Popover from "@radix-ui/react-popover";
 import {
   experimental_copyToClipboard,
@@ -67,23 +68,23 @@ function CardThreadRow({ thread, current, onOpen, items }: { thread: PluginSideb
   </li>;
 }
 
-<<<<<<< HEAD
 /** Pause items for a context menu: one group per call, disabled entries explain a hold set elsewhere. */
 function PauseMenuItems({ actions, onPause }: { actions: readonly PauseAction[]; onPause: (action: PauseAction) => void }) {
   return <>{actions.map((action) => <ContextMenu.Item key={action.key} className="ob-menu-item" disabled={action.disabled} onSelect={() => onPause(action)}>{action.label}</ContextMenu.Item>)}</>;
-=======
+}
+
 /** Focuses a bot's row once it shows in the Pinned strip (or, unpinned, back in its section). */
 function focusMovedRow(botId: string, pinned: boolean, frames = 20) {
   const id = botId.replace(/["\\]/g, "");
   const row = Array.from(document.querySelectorAll<HTMLElement>(`.agent-row[data-bot-id="${id}"]`)).find((element) => Boolean(element.closest(".ob-pinned-bots")) === pinned);
   if (row) { row.focus(); return; }
   if (frames > 0) window.requestAnimationFrame(() => focusMovedRow(botId, pinned, frames - 1));
->>>>>>> 918337b (Wave 5 review fixes: confinement, deleted-note guards, ordered answers, safe Team deletes, brief bounds)
 }
 
-function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, menu, onToggle, onOpenBot, onOpenThread, onComplete, onSubagentVisibility, onMenuOpenChange }: {
+function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, pause, menu, onToggle, onOpenBot, onOpenThread, onComplete, onSubagentVisibility, onMenuOpenChange }: {
   row: BotViewRow; subtitle: string; showCompleted: boolean; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string;
   visibleSubagents: ReadonlySet<string>;
+  pause: PauseState;
   /** The row's menu (bot-menu.tsx), shared by right-click and the "…" button. */
   menu: BotMenuItem[][];
   onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void;
@@ -159,13 +160,8 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
     <li className="ob-item">
       <div className="agent-row-top" data-flip-key={flipKey}>
         <BotContextMenu groups={menu} label={`${bot.name} actions`}>
-<<<<<<< HEAD
-        <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
-          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}${paused ? ". Paused" : ""}`}
-=======
         <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} data-bot-id={bot.id} aria-pressed={selected}
-          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}`}
->>>>>>> 918337b (Wave 5 review fixes: confinement, deleted-note guards, ordered answers, safe Team deletes, brief bounds)
+          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}${paused ? ". Paused" : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
             <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} paused={paused} />
@@ -445,10 +441,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     memory: setMemoryBot,
     delete: setDeleting,
     markSeen,
-<<<<<<< HEAD
     pause: setPause,
-    pin: (bot, pinned) => { setActionError(null); data.rpc.call("bot_pin_set", { botId: bot.id, pinned }).then(() => data.refresh(), reportError); },
-=======
     // Pinning moves the row to another list, which unmounts the menu's trigger: keyboard focus follows the row to
     // its new place (waiting a few frames for the list to re-render).
     pin: (bot, pinned) => {
@@ -458,7 +451,6 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
         if (hadFocus) focusMovedRow(bot.id, pinned);
       }, reportError);
     },
->>>>>>> 918337b (Wave 5 review fixes: confinement, deleted-note guards, ordered answers, safe Team deletes, brief bounds)
     moveToSection: (bot, sectionId) => { setActionError(null); data.rpc.call("bot_section_set", { botId: bot.id, sectionId }).then(() => data.refresh(), reportError); },
     markRead: (row) => {
       setActionError(null);
@@ -483,7 +475,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     const menu = botMenuItems({ row, sections: data.sections, pinned: pinnedIds.includes(row.bot.id), pause: data.pause, actions: botActions });
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} showCompleted={prefs.showCompleted} compact={compact}
       open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
-      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} menu={menu} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
+      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} pause={data.pause} menu={menu} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
       onOpenThread={openThread} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} onMenuOpenChange={setMenuOpen} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {

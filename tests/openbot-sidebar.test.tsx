@@ -227,7 +227,7 @@ it("has no New conversation in the bot context menu: a bot has one conversation"
   await slot.findByRole("menuitem", { name: "Edit bot…" });
   expect(slot.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Pin bot", "Mark as unread", "Edit bot…", "Memory & journal…", "Add / manage projects…",
-    "Branch conversation", "Copy bot ID", "Copy conversation ID", "Duplicate bot", "Delete bot…",
+    "Branch conversation", "Pause bot", "Pause routines", "Pause every bot", "Copy bot ID", "Copy conversation ID", "Duplicate bot", "Delete bot…",
   ]);
   expect(slot.queryByRole("menuitem", { name: /New conversation/ })).toBeNull();
 });
