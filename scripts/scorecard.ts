@@ -1,5 +1,6 @@
 // Before/after scorecard for the shipped plugin source.
 // Run: node scripts/scorecard.ts [--root <checkout>] [--full] [--json | --compare <before.json>]
+// --compare prints tool rows (lint, knip, strict tsc) only when both reports were made with --full.
 // Scope: tracked .ts/.tsx outside tests/, smoke/, spikes/, library/, docs/, scripts/ and *.config.ts.
 // SLOC counts lines holding a code token; "formatted" SLOC reprints each file with Prettier first,
 // so a denser line style cannot lower it.
@@ -175,7 +176,10 @@ function knipCounts(production: boolean) {
   }
   return counts;
 }
-const tools = args.includes("--full") ? { lint: lintCounts(), knip: knipCounts(false), knipProduction: knipCounts(true) } : undefined;
+/** Errors from tsc with the strict flags this branch turns on, applied to either tree. */
+const STRICT_FLAGS = ["--noUncheckedIndexedAccess", "--exactOptionalPropertyTypes", "--noUnusedLocals", "--noUnusedParameters", "--noImplicitReturns", "--noFallthroughCasesInSwitch", "--noImplicitOverride"];
+const strictTscErrors = () => capture("npx", ["tsc", "--noEmit", "-p", ".", ...STRICT_FLAGS]).split("\n").filter((line) => / error TS\d+:/.test(line)).length;
+const tools = args.includes("--full") ? { lint: lintCounts(), knip: knipCounts(false), knipProduction: knipCounts(true), strictTscErrors: strictTscErrors() } : undefined;
 const report = { root, files: files.length, total, cyclomaticSum, cssLines: cssLines(), bundle: bundle(), tools };
 
 const compareFlag = args.indexOf("--compare");
@@ -200,7 +204,8 @@ if (compareFlag !== -1) {
   }
   if (before.tools && tools) {
     row("lint errors", before.tools.lint.errors, tools.lint.errors);
-    row("lint warnings", before.tools.lint.warnings, tools.lint.warnings);
+    row("lint warnings (complexity/size)", before.tools.lint.warnings, tools.lint.warnings);
+    row("strict-flag tsc errors", before.tools.strictTscErrors, tools.strictTscErrors);
     for (const kind of new Set([...Object.keys(before.tools.knip), ...Object.keys(tools.knip)])) row(`knip ${kind}`, before.tools.knip[kind] ?? 0, tools.knip[kind] ?? 0);
     for (const kind of new Set([...Object.keys(before.tools.knipProduction), ...Object.keys(tools.knipProduction)])) row(`knip --production ${kind}`, before.tools.knipProduction[kind] ?? 0, tools.knipProduction[kind] ?? 0);
   }
