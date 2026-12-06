@@ -15,6 +15,7 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
   test: {
+    setupFiles: ["tests/setup-orb-env.ts"],
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"], restoreMocks: true,
     // The SDK harness uses durable SQLite and filesystem exports. Bound parallel
     // workers and allow disk contention without weakening behavioral assertions.
