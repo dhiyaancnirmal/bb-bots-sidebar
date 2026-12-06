@@ -10,6 +10,10 @@ export const errorText = (error: unknown): string => error instanceof Error ? er
 /** SHA-256 hex of a string's UTF-8 bytes: every content hash the plugin stores or compares. */
 export const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
+/** The first value that is a non-empty string, or null. */
+export const firstText = (...values: (string | null | undefined)[]): string | null =>
+  values.find((value) => value !== undefined && value !== null && value !== "") ?? null;
+
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
 const httpStatus = z.object({ status: z.number() });
@@ -27,7 +31,7 @@ export const errorCode = (error: unknown): string | null => errnoCode.safeParse(
  */
 export function keyedSerial() {
   const tails = new Map<string, Promise<unknown>>();
-  return function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  return function serial<T>(key: string, operation: () => T | PromiseLike<T>): Promise<T> {
     const run = (tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(operation);
     tails.set(key, run);
     void run.finally(() => { if (tails.get(key) === run) tails.delete(key); }).catch(() => undefined);

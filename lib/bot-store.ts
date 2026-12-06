@@ -203,8 +203,8 @@ export function createBotStore(bb: BbPluginApi) {
   const joinedLinks = (bot: BotMetadata, projectId: string | null) => projectId !== null && !bot.linkedProjectIds.includes(projectId) ? [...bot.linkedProjectIds, projectId] : null;
   return {
     get, list, save, owner, bind, projectOwner, ownedProjects, saveWithProjects, setState, deleteState, require: requireBot,
-    /** @deprecated Unparsed: use parsedState. Kept until every caller passes a schema. */
-    state: <T>(key: string) => stored(key) as T | null,
+    /** A bot_state value as stored, for presence checks and callers that parse it themselves. */
+    state: stored,
     parsedState,
     detached: (threadId: string) => q.exists("SELECT 1 FROM thread_detached WHERE thread_id = ?", threadId),
     projectOwners: (): ProjectOwnership[] => q.all(ownershipRow, `${ownerQuery} ORDER BY p.project_id`),

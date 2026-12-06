@@ -107,7 +107,7 @@ type StateWarnings = z.infer<typeof stateWarningsSchema>;
 export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish: () => void) {
   const preparing = new Map<string, Promise<BotMetadata>>();
   const localWarnings = new Map<string, StateWarnings>();
-  const storedWarnings = (botId: string) => stateWarningsSchema.nullable().catch(null).parse(store.state<unknown>(`private-state-warning:${botId}`));
+  const storedWarnings = (botId: string) => stateWarningsSchema.nullable().catch(null).parse(store.state(`private-state-warning:${botId}`));
   function directory(botId: string) {
     assertId(botId);
     if (!isAbsolute(store.databasePath)) throw new Error("Private state requires an absolute SDK storage database path");
