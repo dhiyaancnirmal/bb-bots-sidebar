@@ -7,7 +7,8 @@
 .obf-dialog,
 .obf-menu,
 .obf-drawer-panel,
-.ob-archived {
+.ob-archived,
+.tp {
   --obf-text-primary: var(--ob-text-primary, var(--foreground));
   --obf-text-secondary: var(--ob-text-secondary, color-mix(in srgb, var(--foreground) 86%, transparent));
   --obf-text-muted: var(--ob-text-muted, color-mix(in srgb, var(--foreground) 72%, transparent));
@@ -56,7 +57,8 @@
 
 .dark .obf-dialog,
 .dark .obf-menu,
-.dark .obf-drawer-panel {
+.dark .obf-drawer-panel,
+.dark .tp {
   --obf-bg-surface: var(--background);
   --obf-bg-control: color-mix(in srgb, var(--foreground) 4%, var(--background));
   --obf-bg-control-hover: color-mix(in srgb, var(--foreground) 5.5%, var(--background));

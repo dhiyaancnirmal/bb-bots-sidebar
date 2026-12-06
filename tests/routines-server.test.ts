@@ -315,6 +315,19 @@ describe("pause", () => {
     expect(automations.automations.get(routine.automationId)!.enabled).toBe(true);
   });
 
+  it("bot_section_set into and out of a paused section pauses and resumes like bot_update", async () => {
+    const { host, bot, rpc, automations } = await setup();
+    const routine = await createRoutine(rpc, bot.id);
+    const section = await rpc("section_create", { name: "Menu move" }) as { id: string };
+    await paused(host, "section", section.id);
+    await rpc("bot_section_set", { botId: bot.id, sectionId: section.id });
+    expect((await rpc("pause_state", null) as PauseState).pausedBotIds).toEqual([bot.id]);
+    expect(automations.automations.get(routine.automationId)!.enabled).toBe(false);
+    await rpc("bot_section_set", { botId: bot.id, sectionId: null });
+    expect((await rpc("pause_state", null) as PauseState).pausedBotIds).toEqual([]);
+    expect(automations.automations.get(routine.automationId)!.enabled).toBe(true);
+  });
+
   it("Resume all keeps bots and sections paused on their own", async () => {
     const { host, bot, rpc } = await setup();
     const keep = await host.create("Keep");

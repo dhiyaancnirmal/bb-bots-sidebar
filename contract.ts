@@ -206,6 +206,55 @@ export const pauseStateSchema = z.object({
 }).strict();
 export type PauseState = z.infer<typeof pauseStateSchema>;
 const availabilitySchema = { available: z.boolean(), reason: z.string().nullable() };
+// Wave 5: the Memory panel, the bot menu and the Team panel.
+const sha = z.string().regex(/^[a-f0-9]{64}$/);
+const memoryPath = z.string().min(1).max(260);
+const memoryKind = z.enum(["index", "topic", "log", "thread"]);
+const memoryFileInfo = z.object({ path: z.string(), name: z.string(), bytes: z.number().int().nonnegative(), modifiedAt: z.number() }).strict();
+export const memoryOverviewSchema = z.object({
+  botId: id,
+  index: z.object({ lines: z.number().int(), chars: z.number().int(), maxLines: z.number().int(), maxChars: z.number().int(), loadedLines: z.number().int(), loadedChars: z.number().int(), truncated: z.boolean(), hash: sha }).strict(),
+  topics: z.array(memoryFileInfo.extend({ title: z.string().nullable(), description: z.string().nullable(), aliases: z.array(z.string()) }).strict()),
+  logs: z.array(memoryFileInfo),
+  threads: z.array(memoryFileInfo.extend({ threadId: id }).strict()),
+}).strict();
+export type MemoryOverview = z.infer<typeof memoryOverviewSchema>;
+export const memoryDocSchema = z.object({ path: z.string(), kind: memoryKind, text: z.string(), hash: sha, exists: z.boolean(), editable: z.boolean(), maxChars: z.number().int().nullable(), maxLines: z.number().int().nullable() }).strict();
+export type MemoryPanelDoc = z.infer<typeof memoryDocSchema>;
+/** A whole-file save: saved, or the file as it is now when someone (usually the bot) wrote first. */
+export const memorySaveSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("saved"), doc: memoryDocSchema }).strict(),
+  z.object({ status: z.literal("conflict"), doc: memoryDocSchema }).strict(),
+]);
+export type MemorySave = z.infer<typeof memorySaveSchema>;
+export const memoryJournalEntrySchema = z.object({
+  id, at: z.number(), path: z.string(), actor: z.enum(["bot", "person", "import"]), via: z.string(), threadId: id.optional(),
+  kind: z.enum(["created", "edited", "deleted"]), afterHash: z.string().nullable(), diff: z.string(), added: z.number().int(), removed: z.number().int(),
+  canRevert: z.boolean(), revertUnavailableReason: z.string().optional(),
+  /** The file is still what this row left, so Undo applies now. */
+  current: z.boolean(),
+  /** The row's text is kept exactly, so Restore can put the file back to it. */
+  restorable: z.boolean(),
+}).strict();
+export type MemoryJournalView = z.infer<typeof memoryJournalEntrySchema>;
+export const teamItemSchema = z.object({
+  id: z.string(), source: z.enum(["worker", "raise"]), status: z.enum(["needs-you", "working", "in-review", "done", "stopped"]),
+  taskKey: z.string(), threadId: id, botId: id.nullable(), botName: z.string().nullable(), title: z.string().nullable(),
+  label: z.string(), detail: z.string(), prNumber: z.number().int().nullable(), at: z.number(),
+  /** false when BB could not read the thread just now: shown, but not a link. Deleted threads are left out. */
+  available: z.boolean().optional(),
+}).strict();
+export type TeamItemView = z.infer<typeof teamItemSchema>;
+const teamPath = z.string().max(2400).refine((value) => !value.includes("\0"), "Path must not contain NUL");
+const teamEntrySchema = z.object({ name: z.string(), path: z.string(), kind: z.enum(["file", "folder"]), bytes: z.number().int().nonnegative(), modifiedAt: z.number() }).strict();
+export type TeamEntry = z.infer<typeof teamEntrySchema>;
+export const teamFileSchema = z.object({ path: z.string(), text: z.string(), hash: z.string(), bytes: z.number().int().nonnegative(), modifiedAt: z.number(), binary: z.boolean() }).strict();
+export type TeamFileView = z.infer<typeof teamFileSchema>;
+const teamSaveSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("saved"), file: teamFileSchema }).strict(),
+  z.object({ status: z.literal("conflict"), file: teamFileSchema.nullable() }).strict(),
+]);
+export type TeamSave = z.infer<typeof teamSaveSchema>;
 
 /** One open decision as the Questions panel shows it (bot_raise "decide", PR #71's bot_decisions). */
 export const openDecisionSchema = z.object({
@@ -217,6 +266,23 @@ const decisionAnswerSchema = z.object({
   decisionId: id.max(64), selectedOption: z.string().max(160).nullish(), customText: z.string().max(2000).nullish(),
 }).strict();
 export const rpcContract = defineRpcContract({
+  memory_overview: { input: z.object({ botId: id }).strict(), output: memoryOverviewSchema },
+  memory_file_read: { input: z.object({ botId: id, path: memoryPath }).strict(), output: memoryDocSchema },
+  memory_file_write: { input: z.object({ botId: id, path: memoryPath, text: z.string().max(MEMORY_FILE_MAX_BYTES), expectedHash: sha }).strict(), output: memorySaveSchema },
+  memory_file_delete: { input: z.object({ botId: id, path: memoryPath, expectedHash: sha }).strict(), output: memorySaveSchema },
+  memory_journal_list: { input: z.object({ botId: id, path: memoryPath.optional(), limit: z.number().int().min(1).max(200).optional() }).strict(), output: z.object({ entries: z.array(memoryJournalEntrySchema), liveHashes: z.record(z.string(), z.string().nullable()) }).strict() },
+  memory_journal_undo: { input: z.object({ botId: id, entryId: id }).strict(), output: z.object({ ok: z.literal(true), path: z.string() }).strict() },
+  memory_journal_restore: { input: z.object({ botId: id, entryId: id, expectedHash: sha.nullable() }).strict(), output: memorySaveSchema },
+  bot_pin_set: { input: z.object({ botId: id, pinned: z.boolean() }).strict(), output: z.object({ pinnedBotIds: z.array(id) }).strict() },
+  bot_section_set: { input: z.object({ botId: id, sectionId: id.nullable() }).strict(), output: metadataSchema },
+  bot_duplicate: { input: z.object({ botId: id }).strict(), output: metadataSchema },
+  conversation_branch: { input: z.object({ botId: id, threadId: id }).strict(), output: z.object({ threadId: id }).strict() },
+  team_board: { input: z.null(), output: z.object({ items: z.array(teamItemSchema), hidden: z.record(z.string(), z.number().int().nonnegative()).optional() }).strict() },
+  team_files_list: { input: z.object({ path: teamPath }).strict(), output: z.object({ path: z.string(), entries: z.array(teamEntrySchema), truncated: z.boolean() }).strict() },
+  team_files_read: { input: z.object({ path: teamPath }).strict(), output: teamFileSchema },
+  team_files_write: { input: z.object({ path: teamPath, text: z.string().max(256 * 1024), expectedHash: z.string().max(64).nullable() }).strict(), output: teamSaveSchema },
+  team_files_mkdir: { input: z.object({ path: teamPath }).strict(), output: teamEntrySchema },
+  team_files_delete: { input: z.object({ path: teamPath, expectedKind: z.enum(["file", "folder"]), expectedHash: z.string().max(64).nullable() }).strict(), output: z.object({ removed: z.boolean() }).strict() },
   bot_skill_catalog: { input: z.null(), output: z.array(skillCatalogItem) },
   bot_directory_search: { input: botDirectorySearchInput, output: z.array(botDirectoryEntry) },
   harness_context: {
@@ -291,7 +357,7 @@ export const rpcContract = defineRpcContract({
   },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
-  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional(), pause: pauseStateSchema.optional() }).strict() },
+  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional(), pause: pauseStateSchema.optional(), pinnedBotIds: z.array(id).optional() }).strict() },
   /** The Questions panel: open decisions of the bot whose conversation this thread is; empty for any other thread. */
   bot_decisions_list: { input: z.object({ threadId: id }).strict(), output: z.object({ botId: id.nullable(), decisions: z.array(openDecisionSchema) }).strict() },
   /** His answers to some or all of them, sent as one message in his words; only those answered clear. */

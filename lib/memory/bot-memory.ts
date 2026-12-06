@@ -1,15 +1,15 @@
 // A bot's memory: plain files in its private folder, every write journaled. The files are the source of truth; the
 // bot row's old `memory` column is read once, by the migration, and kept untouched as a backup.
 import type { BotMetadata } from "../../contract";
-import { validateMemory } from "../memory-limit";
+import { validateMemory, validateThreadNote } from "../memory-limit";
 import { parseMemoryEntries } from "./entries";
 import { createMemoryJournal, type MemoryActor, type MemoryJournalEntry, type MemoryJournalRows } from "./journal";
 import { appendLine, editMemoryText, loadedMemory, memoryDate, memoryLogLine, memoryLogPath, planFactAppend, planIndexUpdate, type MemoryUpdate, type MemoryUpdatePlan } from "./notes";
 import { foldForMatch } from "./entries";
 import { redactSecretsInText } from "./redact";
 import {
-  ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, ensureMemoryFolder, hashMemoryText, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
-  memoryOverview, readMemoryDoc, resolveMemoryPath, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
+  ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, canonicalMemoryPath, deleteMemoryDoc, ensureMemoryFolder, hashMemoryText, isMemoryThreadId, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
+  memoryOverview, parseMemoryPath, readMemoryDoc, resolveMemoryPath, threadNotePath, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
 } from "./store";
 import { mergeTopicText, parseTopicHeader, readTopicHead, renderTopicIndex } from "./topics";
 import { join } from "node:path";
@@ -38,8 +38,10 @@ export const READ_MAX_CHARS = 24_000;
 
 /** A topic as the bot names it: "clients", "clients.md" or "memory/clients.md". */
 export function topicPath(topic: string): string {
-  const name = topic.trim().replace(/^memory\//, "");
-  const file = name.endsWith(".md") ? name : `${name}.md`;
+  const name = topic.trim().replace(/^memory\//i, "");
+  const file = /\.md$/i.test(name) ? name : `${name}.md`;
+  // "Archive" and "archive.md" are one file on a case-insensitive disk: the archive has one reserved spelling.
+  if (file.toLowerCase() === ARCHIVE_TOPIC) return `memory/${ARCHIVE_TOPIC}`;
   if (!isMemoryTopicName(file)) throw new MemoryStoreError("path", `not a topic name: ${JSON.stringify(topic)}. Use letters, numbers, spaces, dots, dashes or underscores, with no slashes.`);
   return `memory/${file}`;
 }
@@ -86,7 +88,8 @@ export function createBotMemory(deps: BotMemoryDeps) {
 
   function read(botId: string, path: string): MemoryDoc {
     requireMigrated(botId);
-    return readMemoryDoc(folder(botId), path);
+    const where = folder(botId);
+    return readMemoryDoc(where, canonicalMemoryPath(where, path));
   }
 
   /** MEMORY.md as it is now; before the migration, the row's copy. */
@@ -116,14 +119,26 @@ export function createBotMemory(deps: BotMemoryDeps) {
 
   type UpdateResult = { path: string; entry?: string; moved: string[]; truncated: boolean; undated?: string[]; journal: (MemoryJournalEntry | null)[] };
 
-  /** One memory_update: MEMORY.md by default, a topic file when `topic` is named. */
-  function update(botId: string, change: MemoryUpdate & { topic?: string; title?: string; description?: string }, who: MemoryWho & { source?: string }): UpdateResult {
+  /** One memory_update: MEMORY.md by default, a topic file when `topic` is named, the calling conversation's own note
+   * when `thread` is set. */
+  function update(botId: string, change: MemoryUpdate & { topic?: string; title?: string; description?: string; thread?: boolean }, who: MemoryWho & { source?: string }): UpdateResult {
     requireMigrated(botId);
     const where = folder(botId);
     const opts = { now: now(), ...(who.source ? { source: who.source } : {}) };
     const base = { actor: who.actor, via: who.via, ...(who.threadId ? { threadId: who.threadId } : {}) };
+    if (change.thread) {
+      if (change.topic !== undefined) throw new MemoryStoreError("path", "Give topic or thread, not both.");
+      if (!who.threadId) throw new MemoryStoreError("path", "Only a conversation has its own note.");
+      const path = threadNotePath(who.threadId);
+      const doc = readMemoryDoc(where, path);
+      const edit = editMemoryText(doc.text, change, opts);
+      if (!edit.ok) throw new MemoryStoreError(edit.code === "conflict" ? "conflict" : "path", edit.error);
+      try { validateThreadNote(edit.next); } catch (error) { throw new MemoryStoreError("too-large", (error as Error).message); }
+      const written = journal.write(where, path, edit.next, { ...base, expectedHash: doc.hash });
+      return { path, ...(edit.entry ? { entry: edit.entry } : {}), moved: [], truncated: false, journal: [written.entry] };
+    }
     if (change.topic !== undefined) {
-      const path = topicPath(change.topic);
+      const path = canonicalMemoryPath(where, topicPath(change.topic));
       if (path === `memory/${ARCHIVE_TOPIC}` && change.action !== "remove") throw new MemoryStoreError("forbidden", "memory/archive.md is filled by MEMORY.md's budget; only remove works on it.");
       const doc = readMemoryDoc(where, path);
       let next: string;
@@ -239,12 +254,91 @@ export function createBotMemory(deps: BotMemoryDeps) {
     return memoryOverview(folder(botId));
   }
 
+  /** What a file kind accepts from the person's editor. Logs are the bot's own record: read and delete only. */
+  function assertEditable(path: string, text: string) {
+    const ref = parseMemoryPath(path);
+    if (ref.kind === "log") throw new MemoryStoreError("forbidden", "Work logs are the bot's record of what it did: read or delete a day, but not edit it.");
+    try {
+      if (ref.kind === "index") validateMemory(text);
+      if (ref.kind === "thread") validateThreadNote(text);
+    } catch (error) { throw new MemoryStoreError("too-large", (error as Error).message); }
+    return ref;
+  }
+
+  /** A whole-file save from the Memory panel, checked against the hash the person read. */
+  function writeDoc(botId: string, path: string, text: string, expectedHash: string, who: MemoryWho) {
+    requireMigrated(botId);
+    const where = folder(botId);
+    const canonical = canonicalMemoryPath(where, path);
+    assertEditable(canonical, text);
+    return journal.write(where, canonical, text, { ...who, expectedHash });
+  }
+
+  /** Deletes a topic, a log day or a conversation note, journaled so it can be undone. MEMORY.md is never deleted. */
+  function deleteDoc(botId: string, path: string, expectedHash: string, who: MemoryWho) {
+    requireMigrated(botId);
+    const where = folder(botId);
+    path = canonicalMemoryPath(where, path);
+    const current = readMemoryDoc(where, path);
+    if (!current.exists) return null;
+    if (current.hash !== expectedHash) throw new MemoryStoreError("conflict", `${path} changed since you read it.`, { currentHash: current.hash });
+    return journal.remove(where, path, who);
+  }
+
+  /** Puts a file back to the text a journal row left, as a new change. Unlike undo it may skip newer rows, so it is
+   * checked against the hash the person last saw. */
+  function restore(botId: string, entryId: string, expectedHash: string, who: MemoryWho) {
+    requireMigrated(botId);
+    const entry = deps.rows.get(botId, entryId);
+    if (!entry) throw new MemoryStoreError("path", "No such memory change for this bot.");
+    if (entry.after === null || entry.afterHash === null) throw new MemoryStoreError("forbidden", "This change deleted the file; undo it to bring the file back.");
+    if (hashMemoryText(entry.after) !== entry.afterHash) throw new MemoryStoreError("forbidden", "This version contained sensitive text that was hidden, so it cannot be restored exactly.");
+    assertEditable(entry.path, entry.after);
+    return journal.write(folder(botId), entry.path, entry.after, { ...who, via: "restore", expectedHash });
+  }
+
+  /** The note of one conversation as it loads into that conversation; empty when there is none. Never throws. */
+  function threadNote(botId: string, threadId: string): string {
+    try {
+      if (!migrated(botId) || !isMemoryThreadId(threadId)) return "";
+      return readMemoryDoc(folder(botId), threadNotePath(threadId)).text;
+    } catch {
+      return "";
+    }
+  }
+
+  /** A deleted conversation's note goes, with its journal rows: nothing of it is kept for another conversation. */
+  function pruneThread(botId: string, threadId: string): boolean {
+    if (!isMemoryThreadId(threadId) || !migrated(botId)) return false;
+    const path = threadNotePath(threadId);
+    const where = folder(botId);
+    let removed = false;
+    try { removed = deleteMemoryDoc(where, path).before !== null; } catch (error) { deps.log?.(`memory: could not remove the note of deleted thread ${threadId} for ${botId}: ${error instanceof Error ? error.message : String(error)}`); }
+    try { deps.rows.purge?.(botId, path); } catch (error) { deps.log?.(`memory: could not purge journal rows of deleted thread ${threadId}: ${error instanceof Error ? error.message : String(error)}`); }
+    return removed;
+  }
+
   return {
     migrate, migrated, read, index, overwrite, assertWritable, update, appendFact, forget, appendLog, search, forPrompt, overview,
+    writeDoc, deleteDoc, restore, threadNote, pruneThread,
+    entry: (botId: string, entryId: string) => deps.rows.get(botId, entryId),
     journal: (botId: string, limit = 50) => journal.list(botId, limit),
-    undo: (botId: string, entryId: string, who: { actor?: MemoryActor; threadId?: string } = {}) => {
+    /** `editor: true` (the Memory panel) holds an undo to the panel's own rules: never a work log, and never past
+     * MEMORY.md's or a conversation note's budget. */
+    undo: (botId: string, entryId: string, who: { actor?: MemoryActor; threadId?: string; editor?: boolean } = {}) => {
       requireMigrated(botId);
-      return journal.revert(folder(botId), entryId, who);
+      const { editor, ...rest } = who;
+      if (editor) {
+        const entry = deps.rows.get(botId, entryId);
+        if (entry) {
+          const ref = parseMemoryPath(entry.path);
+          if (ref.kind === "log") return { ok: false as const, error: "Work logs are the bot's record of what it did; their changes are not undone from the Memory panel." };
+          // What the undo would leave: nothing for a created topic or note, empty for a created MEMORY.md, else the text before.
+          const next = entry.kind === "created" ? "" : entry.before ?? "";
+          try { assertEditable(entry.path, next); } catch (error) { return { ok: false as const, error: (error as Error).message }; }
+        }
+      }
+      return journal.revert(folder(botId), entryId, rest);
     },
   };
 }

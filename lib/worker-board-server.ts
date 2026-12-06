@@ -91,6 +91,8 @@ export interface WorkerBoardDeps {
   mainConversation?: () => Promise<string | null>;
   /** Every bot's conversation, watched as a lead alongside the board's lead threads. */
   botConversations?: () => Promise<string[]>;
+  /** Tells an open Team panel to read the board again: a row's stage, reason or pull request changed. */
+  boardChanged?: () => void;
 }
 
 /**
@@ -535,10 +537,12 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         const result: SweepResult = { ...planned, archived: [], worktrees: [], sent: [], errors: [] };
         const storedRows = readRows();
         const stored = new Map(storedRows.map((row) => [`${row.taskId}:${row.threadId}`, row]));
+        let boardChanged = false;
         db.transaction(() => {
           for (const row of planned.rows) {
             const before = stored.get(`${row.taskId}:${row.threadId}`);
             const changed = !before || before.stage !== row.stage || before.ticks !== row.ticks;
+            if (!before || before.stage !== row.stage || before.reason !== row.reason || before.prNumber !== row.prNumber || before.leadThreadId !== row.leadThreadId) boardChanged = true;
             upsert.run({
               taskId: row.taskId, threadId: row.threadId, taskKey: row.taskKey, stage: row.stage, ticks: row.ticks, reason: row.reason,
               prNumber: row.prNumber, leadThreadId: row.leadThreadId, notifiedStage: nextNotifiedStage(row.notifiedStage, row.stage), notifiedTicks: before?.notifiedTicks ?? 0,
@@ -554,6 +558,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         // A bot's row counts the questions of the agents it leads, read from these rows: without a
         // publish, a newly tracked agent's question would wait for some unrelated sidebar change.
         if (openLeads(storedRows) !== openLeads(readRows())) deps.publish?.();
+        if (boardChanged) deps.boardChanged?.();
         for (const update of planned.taskUpdates) {
           try { await rpc(TASKS_PLUGIN_ID, "updateTask", { taskId: update.taskId, status: update.to, authorName: AUTHOR }, z.unknown()); }
           catch (error) { result.errors.push(`status ${update.taskKey}: ${errorText(error)}`); }

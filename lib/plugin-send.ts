@@ -44,7 +44,7 @@ export interface StandInState { get(): string | null; set(threadId: string): voi
  * A deleted stand-in is replaced on the next send.
  */
 // BB answers a thread that no longer exists with HTTP 404 ("HTTP 404: Thread not found").
-function isNotFound(error: unknown) {
+export function isNotFound(error: unknown) {
   return (error as { status?: unknown } | null)?.status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message));
 }
 

@@ -93,7 +93,7 @@ describe("resolveMemoryPath", () => {
   it("refuses when memory/ or memory/log itself links elsewhere", () => {
     const f = folder();
     symlinkSync(f.outside, join(f.dir, "memory"));
-    expect(() => readMemoryDoc(f, "memory/anything.md")).toThrow(/escapes/);
+    expect(() => readMemoryDoc(f, "memory/anything.md")).toThrow(/escapes|link, not a folder/);
     expect(() => writeMemoryDoc(f, "memory/anything.md", "x")).toThrow();
     expect(existsSync(join(f.outside, "anything.md"))).toBe(false);
     expect(memoryOverview(f).topics).toEqual([]);

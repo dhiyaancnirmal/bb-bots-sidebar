@@ -68,9 +68,9 @@ async function mountWithCompletions(completions: { threadId: string; completedAt
   return slot;
 }
 
-it("registers only BB's Home thread list, with no Bots nav panel", () => {
+it("registers only BB's Home thread list, and the Team panel as its only nav panel", () => {
   expect(app.threadLists.map((registration) => registration.id)).toEqual(["bot-projects"]);
-  expect(app.navPanels).toEqual([]);
+  expect(app.navPanels.map((panel) => [panel.id, panel.path])).toEqual([["team", "team"]]);
 });
 
 it("has no New bot or New thread row above the lists, and the Bots header plus opens Create bot with no menu in between", async () => {
@@ -225,7 +225,11 @@ it("has no New conversation in the bot context menu: a bot has one conversation"
   const { slot } = await mount();
   fireEvent.contextMenu(slot.getByText("Orion"));
   await slot.findByRole("menuitem", { name: "Edit bot…" });
-  expect(slot.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit bot…", "Add / manage projects…", "Pause bot", "Pause routines", "More", "Delete bot…"]);
+  expect(slot.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Pin bot", "Mark as unread", "Edit bot…", "Memory & journal…", "Add / manage projects…",
+    "Branch conversation", "Pause bot", "Pause routines", "Pause every bot", "Copy bot ID", "Copy conversation ID", "Duplicate bot", "Delete bot…",
+  ]);
+  expect(slot.queryByRole("menuitem", { name: /New conversation/ })).toBeNull();
 });
 
 it("opens the first-message composer immediately after creating a bot", async () => {

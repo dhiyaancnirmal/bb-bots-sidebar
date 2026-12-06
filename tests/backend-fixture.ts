@@ -38,6 +38,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const files = new Map<string, string>();
   const offline = new Set<string>();
   const initialConfigurations: { threadId: string; instructions: string | null; tools: string[] }[] = [];
+  const forks: { threadId: string; sourceThreadId: string; environment: unknown; input: unknown }[] = [];
   const spawnInputs: { threadId: string; input: unknown[]; permissionMode?: string; providerId?: string; model?: string; reasoningLevel?: string; serviceTier?: string }[] = [];
   const key = (hostId: string | undefined, path: string) => `${hostId}:${path}`;
   const put = (hostId: string, path: string, content: string) => files.set(key(hostId, path), content);
@@ -126,6 +127,15 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       },
       archive: async ({ threadId }: { threadId: string }) => { const found = threads.get(threadId)!; const archived = { ...found, archivedAt: Date.now() }; threads.set(threadId, archived); return archived; },
       get: async ({ threadId }) => { const found = threads.get(threadId); if (!found) throw new Error("HTTP 404: Thread not found"); return found; },
+      // A native fork: same project, provider and environment; with no input, no turn runs.
+      fork: async (args) => {
+        const source = threads.get(args.sourceThreadId);
+        if (!source) throw new Error("HTTP 404: Thread not found");
+        const value = makeThreadResponse({ id: `thread-${++sequence}`, projectId: source.projectId, providerId: source.providerId, environmentId: source.environmentId, sourceThreadId: source.id, title: source.title, createdAt: Date.now() });
+        threads.set(value.id, value);
+        forks.push({ threadId: value.id, sourceThreadId: source.id, environment: args.environment, input: "input" in args ? args.input : undefined });
+        return value as never;
+      },
       spawn: async (args) => {
         if (failSpawn) throw new Error("Spawn failed");
         const value = makeThreadResponse({
@@ -164,7 +174,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   // future unless a test sets segments_since itself (the post-cutover tests do).
   store.setState("segments_since", Number.MAX_SAFE_INTEGER);
   return {
-    projects, threads, files, offline, put, get, initialConfigurations, spawnInputs,
+    projects, threads, files, offline, put, get, initialConfigurations, spawnInputs, forks,
     timelines, extensionStates, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers, updates, contexts, compactions,
     get bb() { return host.bb; }, get harness() { return host.harness; }, get store() { return store; },
     stateDirectory(botId: string) { return join(dirname(store.databasePath), "state", botId); },

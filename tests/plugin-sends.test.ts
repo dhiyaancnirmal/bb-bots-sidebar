@@ -21,8 +21,9 @@ const MEMBERS: Record<string, Record<string, Member>> = {
 // Thread starts carry a first message too. These are the allowed ones, by file and count.
 const ALLOWED_STARTS: Record<string, number> = {
   // A bot start, a harness switch and a fork from the composer: the first message is his own words
-  // (a harness switch's handoff is agent-only; a failover retry resends his visible message).
-  "server.ts": 3,
+  // (a harness switch's handoff is agent-only; a failover retry resends his visible message). Branch
+  // conversation (Wave 5) forks with no input at all, so nothing is drawn and no turn runs.
+  "server.ts": 4,
   // A new chat from the sidebar composer: his words.
   "components/ob/sidebar.tsx": 1,
   // The stand-in sender: one agent-only line that is deleted before it can run.
