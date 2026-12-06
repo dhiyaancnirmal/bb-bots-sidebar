@@ -34,7 +34,7 @@ it("registers replacement thread actions and the Info tab surfaces, independent 
   expect(app.threadHeaderActions).toEqual([]);
   expect(app.threadActions.map((entry) => [entry.id, entry.placement ?? "menu"])).toEqual([["thread-bot", "menu"], ["thread-bot-header", "header"], ["harness-switch", "menu"]]);
   expect(app.threadInfoRows.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot", "1_thread"]]);
-  expect(app.threadInfoSections.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot-prompt", "0_bot"]]);
+  expect(app.threadInfoSections.map((entry) => [entry.id, entry.group])).toEqual([["thread-bot-prompt", "0_bot"], ["bot-questions-info", "1_related"]]);
 });
 
 it("moves a thread through the replacement menu action's bot choices", async () => {

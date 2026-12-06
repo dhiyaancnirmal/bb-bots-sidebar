@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { BotMetadata } from "../contract";
-import { sendFromThread } from "./plugin-send";
-import { isTyped } from "./message-lanes";
+import { sendFromThread, sendUserWords } from "./plugin-send";
+import { isTyped, userWordsPart } from "./message-lanes";
 import {
-  decisionCounts, decisionSubject, doneRefusal, formatDecisionCard, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
-  type Decision, type Raise, type RaiseKind, type TaskPullRequest,
+  decisionCounts, decisionSubject, doneRefusal, formatDecisionAnswers, formatDecisionCard, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
+  type Decision, type DecisionAnswer, type Raise, type RaiseKind, type TaskPullRequest,
 } from "./raises";
 
 const line = (max: number) => z.string().trim().max(max).regex(/^[^\r\n]*$/, "Keep it to one line");
@@ -89,7 +89,9 @@ export async function sendReviewBatch(bb: BbPluginApi, threadId: string, items: 
   ] });
 }
 
-const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bot digest|bb-bot-start:)/;
+// A batch from the Questions panel (DECISION_ANSWERS_MARKER) resolves exactly the cards he answered in
+// bot_decisions_answer, so it is not a generic reply that would clear or mark the cards he left open.
+const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bot digest|bb-bot-start:|decision answers\])/;
 
 type MessageAuthor = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
 type Block = { type?: unknown; text?: unknown; visibility?: unknown };
@@ -284,6 +286,62 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     return { marked: "resolved", id: card.id, remaining: openDecisions(botId).length };
   }
 
+  /** The bot conversation a thread is, or null for any other thread. */
+  async function conversationBot(threadId: string) {
+    const botId = await deps.resolveOwner(threadId);
+    return botId && await deps.isConversation(botId, threadId) ? botId : null;
+  }
+
+  /** The Questions panel: the open decisions of the bot whose conversation this is, oldest first. */
+  async function openForThread(threadId: string) {
+    // Most threads open with no decision waiting anywhere: answer without resolving the owner.
+    if (!db.prepare("SELECT 1 FROM bot_decisions WHERE cleared_at IS NULL AND seen_at IS NULL LIMIT 1").get()) return { botId: null, decisions: [] };
+    const botId = await conversationBot(threadId);
+    if (!botId) return { botId: null, decisions: [] };
+    return { botId, decisions: openDecisions(botId).sort((a, b) => a.raisedAt - b.raisedAt) };
+  }
+
+  // Decisions whose answers are on their way to BB, so a second pane cannot send the same answer twice.
+  const answering = new Set<string>();
+
+  /**
+   * His answers from the Questions panel, sent into the bot's conversation as one message in his own words.
+   * Only the decisions he answered clear, and only once BB has accepted the send; the rest stay open.
+   */
+  async function answer(threadId: string, answers: readonly DecisionAnswer[], now = Date.now()) {
+    const botId = await conversationBot(threadId);
+    if (!botId) throw new Error("Questions can only be answered from that bot's own conversation.");
+    if (!answers.length) throw new Error("Answer at least one question.");
+    if (new Set(answers.map((entry) => entry.decisionId)).size !== answers.length) throw new Error("Answer each question once.");
+    const open = openDecisions(botId).sort((a, b) => a.raisedAt - b.raisedAt);
+    const answered = answers.map((entry) => {
+      const decision = open.find((row) => row.id === entry.decisionId);
+      if (!decision) throw new Error("A question was answered or cleared meanwhile. Check the panel and send again.");
+      const option = entry.selectedOption?.trim() || null;
+      if (option && !decision.options.includes(option)) throw new Error(`"${option}" is not one of the options for "${decision.question}".`);
+      if (!option && !entry.customText?.trim()) throw new Error(`Pick an option or write an answer for "${decision.question}".`);
+      return { decision, answer: { decisionId: decision.id, selectedOption: option, customText: entry.customText?.trim() || null } };
+    });
+    if (answered.some(({ decision }) => answering.has(decision.id))) throw new Error("These answers are already being sent.");
+    const ids = answered.map(({ decision }) => decision.id);
+    for (const id of ids) answering.add(id);
+    try {
+      const { visible, agentOnly } = formatDecisionAnswers(answered, open.filter((row) => !ids.includes(row.id)));
+      const target = await deps.botConversation(botId).catch(() => null) ?? threadId;
+      await sendUserWords(bb, { threadId: target, mode: "queue-if-active", input: [
+        { type: "text", text: visible, mentions: [] },
+        userWordsPart(),
+        { type: "text", text: agentOnly, mentions: [], visibility: "agent-only" },
+      ] });
+      const clear = db.prepare("UPDATE bot_decisions SET cleared_at = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ? AND cleared_at IS NULL");
+      db.transaction(() => { for (const id of ids) clear.run(now, now, id); })();
+    } finally {
+      for (const id of ids) answering.delete(id);
+    }
+    deps.publish();
+    return { sent: ids.length, remaining: openDecisions(botId).length };
+  }
+
   const pendingReview = () => (db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`).all() as Raise[]);
 
   async function review(threadId: string, input: z.infer<typeof reviewToolSchema>, now = Date.now()) {
@@ -344,7 +402,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   bb.background.schedule("review-batch", REVIEW_BATCH_CRON, async () => { await batch(); });
 
   return {
-    raise, review, recordMessage, markSeen, conversationOpened, onDispatch, batch, all,
+    raise, review, recordMessage, markSeen, conversationOpened, onDispatch, batch, all, openForThread, answer,
     /** Per-bot sidebar counts. */
     counts: () => {
       const merged = new Map([...raiseCounts(all())].map(([botId, counts]) => [botId, { ...counts }]));

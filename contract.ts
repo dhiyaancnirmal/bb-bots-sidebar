@@ -207,6 +207,15 @@ export const pauseStateSchema = z.object({
 export type PauseState = z.infer<typeof pauseStateSchema>;
 const availabilitySchema = { available: z.boolean(), reason: z.string().nullable() };
 
+/** One open decision as the Questions panel shows it (bot_raise "decide", PR #71's bot_decisions). */
+export const openDecisionSchema = z.object({
+  id, taskKey: z.string().nullable(), lane: z.string().nullable(), question: z.string(), context: z.string().nullable(),
+  options: z.array(z.string()), recommendation: z.string().nullable(), createdAt: z.number(), answeredAt: z.number().nullable(),
+}).strict();
+export type OpenDecision = z.infer<typeof openDecisionSchema>;
+const decisionAnswerSchema = z.object({
+  decisionId: id.max(64), selectedOption: z.string().max(160).nullish(), customText: z.string().max(2000).nullish(),
+}).strict();
 export const rpcContract = defineRpcContract({
   bot_skill_catalog: { input: z.null(), output: z.array(skillCatalogItem) },
   bot_directory_search: { input: botDirectorySearchInput, output: z.array(botDirectoryEntry) },
@@ -283,6 +292,13 @@ export const rpcContract = defineRpcContract({
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
   bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional(), pause: pauseStateSchema.optional() }).strict() },
+  /** The Questions panel: open decisions of the bot whose conversation this thread is; empty for any other thread. */
+  bot_decisions_list: { input: z.object({ threadId: id }).strict(), output: z.object({ botId: id.nullable(), decisions: z.array(openDecisionSchema) }).strict() },
+  /** His answers to some or all of them, sent as one message in his words; only those answered clear. */
+  bot_decisions_answer: {
+    input: z.object({ threadId: id, answers: z.array(decisionAnswerSchema).min(1).max(20) }).strict(),
+    output: z.object({ sent: z.number().int().nonnegative(), remaining: z.number().int().nonnegative() }).strict(),
+  },
   raises_mark_seen: { input: z.object({ botId: id }).strict(), output: z.object({ cleared: z.number().int().nonnegative() }).strict() },
   raises_conversation_opened: { input: z.object({ threadId: id, openedAt: z.number().int().nonnegative().optional() }).strict(), output: z.object({ cleared: z.number().int().nonnegative() }).strict() },
   project_browse: { input: projectBrowseInputSchema, output: projectBrowseOutputSchema },

@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -79,7 +80,15 @@ describe("plugin sends", () => {
 
   it("go through sendFromThread, which requires a sender thread", () => {
     const sends = plugin.filter((reference) => reference.member === "send");
-    expect(sends.map(({ file }) => file), "send with sendFromThread from lib/plugin-send.ts so BB never draws the message as Dhiyaan's").toEqual(["lib/plugin-send.ts"]);
+    // Two sends, both in lib/plugin-send.ts: sendFromThread (sender required) and sendUserWords, the one
+    // sender-less send, for his own answers from the Questions panel (it requires userWordsPart()).
+    expect(sends.map(({ file }) => file), "send with sendFromThread from lib/plugin-send.ts so BB never draws the message as Dhiyaan's").toEqual(["lib/plugin-send.ts", "lib/plugin-send.ts"]);
+  });
+
+  it("send his own words only from the Questions panel's answer", () => {
+    const callers = readdirSync(join(root, "lib")).filter((file) => file.endsWith(".ts") && file !== "plugin-send.ts" && readFileSync(join(root, "lib", file), "utf8").includes("sendUserWords("));
+    expect(callers).toEqual(["raises-server.ts"]);
+    expect(readFileSync(join(root, "server.ts"), "utf8")).not.toContain("sendUserWords");
   });
 
   it("start threads only where the first message is his own words or never runs", () => {

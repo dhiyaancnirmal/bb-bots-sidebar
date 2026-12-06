@@ -1210,5 +1210,10 @@ export default async function plugin(bb: BbPluginApi) {
     pause_state: async () => routines.pauseState(),
     raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
     raises_conversation_opened: ({ threadId, openedAt }) => raises.conversationOpened(threadId, openedAt),
+    bot_decisions_list: async ({ threadId }) => {
+      const { botId, decisions } = await raises.openForThread(threadId);
+      return { botId, decisions: decisions.map(({ id, taskKey, lane, question, context, options, recommendation, raisedAt, answeredAt }) => ({ id, taskKey, lane, question, context, options, recommendation, createdAt: raisedAt, answeredAt })) };
+    },
+    bot_decisions_answer: ({ threadId, answers }) => raises.answer(threadId, answers),
   });
 }
