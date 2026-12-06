@@ -3,12 +3,13 @@ import { CronExpressionParser } from "cron-parser";
 import type { RoutineExecution, RoutineTarget, RoutineTrigger, RoutineView } from "../contract";
 import { cadenceCron, cadenceFromCron, describeCadence, type Cadence } from "./routines";
 
-export type Preset = "daily" | "weekdays" | "weekly" | "monthly" | "interval" | "custom" | "once";
-export const PRESETS: readonly { id: Preset; label: string }[] = [
+export const PRESETS = [
   { id: "daily", label: "Daily" }, { id: "weekdays", label: "Weekdays" }, { id: "weekly", label: "Weekly" }, { id: "monthly", label: "Monthly" },
   { id: "interval", label: "Interval" }, { id: "custom", label: "Custom cron" }, { id: "once", label: "One time" },
-];
+] as const;
+type Preset = (typeof PRESETS)[number]["id"];
 
+/** Every preset's fields at once, so switching presets keeps what was typed in each. */
 export type RoutineForm = {
   name: string; prompt: string; preset: Preset;
   time: string; weekday: number; monthDay: number | "last"; every: number; unit: "minutes" | "hours"; cron: string;
@@ -17,9 +18,11 @@ export type RoutineForm = {
   timezone: string; target: RoutineTarget; projectId: string | null; execution: RoutineExecution | null; quietEnabled: boolean;
 };
 
-export const localTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+export function localTimezone(): string {
+  return [Intl.DateTimeFormat().resolvedOptions().timeZone].find((zone) => zone !== "") ?? "UTC";
+}
 const pad = (value: number) => String(value).padStart(2, "0");
-export function toLocalInput(at: number) {
+function toLocalInput(at: number) {
   const date = new Date(at);
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
@@ -32,12 +35,11 @@ export function emptyForm(execution: RoutineExecution | null, now = Date.now()):
 }
 
 export function formFromView(view: RoutineView, fallback: RoutineExecution | null, now = Date.now()): RoutineForm {
-  const form = { ...emptyForm(view.execution ?? fallback, now), name: view.name, prompt: view.prompt, target: view.target, quietEnabled: view.quietEnabled };
-  const projectId = view.target === "fresh" ? view.projectId : null;
-  if (!view.trigger) return { ...form, projectId };
-  if (view.trigger.triggerType === "once") return { ...form, projectId, preset: "once", onceAt: toLocalInput(view.trigger.runAt) };
+  const form = { ...emptyForm(view.execution ?? fallback, now), name: view.name, prompt: view.prompt, target: view.target, quietEnabled: view.quietEnabled, projectId: view.target === "fresh" ? view.projectId : null };
+  if (!view.trigger) return form;
+  if (view.trigger.triggerType === "once") return { ...form, preset: "once", onceAt: toLocalInput(view.trigger.runAt) };
   const cadence = cadenceFromCron(view.trigger.cron);
-  const base = { ...form, projectId, timezone: view.trigger.timezone, cron: view.trigger.cron };
+  const base = { ...form, timezone: view.trigger.timezone, cron: view.trigger.cron };
   switch (cadence.kind) {
     case "daily": case "weekdays": return { ...base, preset: cadence.kind, time: cadence.time };
     case "weekly": return { ...base, preset: "weekly", time: cadence.time, weekday: cadence.day };
@@ -47,14 +49,13 @@ export function formFromView(view: RoutineView, fallback: RoutineExecution | nul
   }
 }
 
-export function cadenceOf(form: RoutineForm): Cadence {
+function cadenceOf(form: RoutineForm & { preset: Cadence["kind"] }): Cadence {
   switch (form.preset) {
     case "daily": case "weekdays": return { kind: form.preset, time: form.time };
     case "weekly": return { kind: "weekly", time: form.time, day: form.weekday };
     case "monthly": return { kind: "monthly", time: form.time, day: form.monthDay };
     case "interval": return { kind: "interval", every: form.every, unit: form.unit };
     case "custom": return { kind: "custom", cron: form.cron };
-    case "once": return { kind: "once", at: form.onceAt };
   }
 }
 
@@ -66,8 +67,7 @@ export function triggerOf(form: RoutineForm, now = Date.now()): RoutineTrigger {
     if (runAt <= now + 60_000) throw new Error("A one-time routine has to be at least a minute from now.");
     return { triggerType: "once", runAt };
   }
-  const cadence = cadenceOf(form) as Exclude<Cadence, { kind: "once" }>;
-  const cron = cadenceCron(cadence);
+  const cron = cadenceCron(cadenceOf({ ...form, preset: form.preset }));
   if (!isTimezone(form.timezone)) throw new Error("Choose a timezone like America/New_York.");
   const trigger = { triggerType: "schedule" as const, cron, timezone: form.timezone };
   nextRuns(trigger, now, 1);
@@ -75,15 +75,23 @@ export function triggerOf(form: RoutineForm, now = Date.now()): RoutineTrigger {
 }
 
 export function isTimezone(value: string) {
-  try { new Intl.DateTimeFormat("en-US", { timeZone: value }); return Boolean(value); } catch { return false; }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return value !== "";
+  } catch {
+    return false;
+  }
 }
 
 /** The next `count` times a trigger fires after `now`, as BB's scheduler computes them. Throws for a cron BB would refuse. */
 export function nextRuns(trigger: RoutineTrigger, now: number, count = 3): number[] {
   if (trigger.triggerType === "once") return trigger.runAt > now ? [trigger.runAt] : [];
-  let expression;
-  try { expression = CronExpressionParser.parse(trigger.cron, { tz: trigger.timezone, currentDate: new Date(now) }); }
-  catch { throw new Error("That cron does not parse. Use 5 fields: minute hour day-of-month month day-of-week."); }
+  let expression: ReturnType<typeof CronExpressionParser.parse>;
+  try {
+    expression = CronExpressionParser.parse(trigger.cron, { tz: trigger.timezone, currentDate: new Date(now) });
+  } catch {
+    throw new Error("That cron does not parse. Use 5 fields: minute hour day-of-month month day-of-week.");
+  }
   return expression.take(count).map((at) => at.getTime());
 }
 
@@ -95,7 +103,7 @@ export function triggerLabel(trigger: RoutineTrigger | null) {
 }
 
 /** Short run times for a row: "Mon 9:00 AM" this week, "Dec 18, 9:00 AM" further out. */
-export function runTime(at: number, now: number, timezone?: string) {
+export function runTime(at: number, now: number) {
   const sameWeek = at - now < 6 * 86_400_000;
-  return new Intl.DateTimeFormat(undefined, { ...(sameWeek ? { weekday: "short" } : { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit", ...(timezone ? { timeZone: timezone } : {}) }).format(at);
+  return new Intl.DateTimeFormat(undefined, { ...(sameWeek ? { weekday: "short" } : { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" }).format(at);
 }

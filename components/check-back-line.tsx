@@ -21,8 +21,8 @@ function load(rpc: Rpc, threadId: string) {
   if (current.loading) { current.stale = true; return current.loading; }
   current.stale = false;
   current.loading = rpc.call("check_backs_list", { threadId }).then(
-    (result) => { current.rows = result.checkBacks.length ? result.checkBacks : EMPTY; },
-    () => {},
+    (result) => { current.rows = result.checkBacks.length > 0 ? result.checkBacks : EMPTY; },
+    () => undefined,
   ).finally(() => {
     current.loading = null;
     current.listeners.forEach((listener) => listener());
@@ -48,7 +48,7 @@ export function CheckBackLine({ message }: ExperimentalMessageMetadataProps) {
   useRealtime("project-bots-changed", () => { void load(rpc, threadId); });
   if (message.role !== "assistant") return null;
   const mine = rows.filter((row) => row.messageId === message.id);
-  if (!mine.length) return null;
+  if (mine.length === 0) return null;
   return <div className="cb-lines">
     {mine.map((row) => {
       const time = <time dateTime={new Date(row.dueAt).toISOString()}>{when(row.dueAt)}</time>;
@@ -60,13 +60,13 @@ export function CheckBackLine({ message }: ExperimentalMessageMetadataProps) {
           <button type="button" className="cb-cancel" disabled={cancelling === row.id} aria-label={`Cancel the check-back at ${when(row.dueAt)}: ${row.note}`}
             onClick={() => {
               setCancelling(row.id); setError(null);
-              rpc.call("check_back_cancel", { id: row.id }).then(() => load(rpc, threadId), (cause) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setCancelling(null));
+              rpc.call("check_back_cancel", { id: row.id }).then(() => load(rpc, threadId), (cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)); }).finally(() => setCancelling(null));
             }}>{cancelling === row.id ? "Cancelling…" : "Cancel"}</button>
         </> : row.status === "firing" ? <span>Checking back now</span>
           : row.status === "done" ? <span>Checked back {time}</span>
           : row.status === "cancelled" ? <span>Check-back for {time} cancelled</span>
           : <span>Check-back at {time} failed</span>}
-        {error && cancelling === null ? <span role="alert" className="cb-error">{error}</span> : null}
+        {error !== null && cancelling === null ? <span role="alert" className="cb-error">{error}</span> : null}
       </p>;
     })}
   </div>;
