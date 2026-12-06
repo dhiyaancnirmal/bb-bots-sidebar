@@ -1,4 +1,5 @@
 /** OpenBot Bloub appearance vocabulary. Stored avatars are normalized at the RPC boundary. */
+import { z } from "zod";
 
 export const AVATAR_SHAPE_IDS = [
   "cercle", "galet", "squircle", "capsule", "triangle", "hexagone", "nuage", "goutte",
@@ -51,7 +52,7 @@ export const AVATAR_COLOR_LABELS: Record<(typeof AVATAR_COLORS)[number], string>
   "#a3a3a3": "Grey",
 };
 
-export const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string }> = [
+export const AVATAR_SHAPES: { id: AvatarShape; label: string }[] = [
   { id: "cercle", label: "Circle" },
   { id: "galet", label: "Pebble" },
   { id: "squircle", label: "Squircle" },
@@ -67,7 +68,7 @@ export const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string }> = [
   { id: "poulpe", label: "Octopus" },
 ];
 
-export const AVATAR_EXPRESSIONS: Array<{ id: AvatarExpression; label: string }> = [
+export const AVATAR_EXPRESSIONS: { id: AvatarExpression; label: string }[] = [
   { id: "neutre", label: "Neutral" },
   { id: "attentif", label: "Attentive" },
   { id: "surpris", label: "Surprised" },
@@ -86,16 +87,16 @@ export const AVATAR_EXPRESSIONS: Array<{ id: AvatarExpression; label: string }> 
   { id: "somnolent", label: "Sleepy" },
 ];
 
-export const AVATAR_MOTIONS: Array<{ id: AvatarMotion; label: string }> = [
+export const AVATAR_MOTIONS: { id: AvatarMotion; label: string }[] = [
   { id: "calm", label: "Calm" },
   { id: "playful", label: "Playful" },
   { id: "still", label: "Still" },
 ];
 
-const LEGACY_SHAPES: Record<string, AvatarShape> = {
+const LEGACY_SHAPES: Partial<Record<string, AvatarShape>> = {
   round: "cercle", blob: "galet", hexagon: "hexagone", cloud: "nuage", droplet: "goutte",
 };
-const LEGACY_EXPRESSIONS: Record<string, AvatarExpression> = {
+const LEGACY_EXPRESSIONS: Partial<Record<string, AvatarExpression>> = {
   neutral: "neutre", attentive: "attentif", focused: "attentif", surprised: "surpris",
   excited: "excite", happy: "heureux", laughing: "hilare", angry: "colere", sad: "triste",
   scared: "effraye", suspicious: "mefiant", confused: "confus", curious: "curieux",
@@ -107,23 +108,26 @@ const LEGACY_COLORS: Record<string, string> = {
   "#cb7428": "#f08a24", "#2f6dcc": "#3b93f0",
 };
 
-const hasValue = <T extends readonly string[]>(values: T, value: unknown): value is T[number] =>
-  typeof value === "string" && (values as readonly string[]).includes(value);
+const shapeSchema = z.enum(AVATAR_SHAPE_IDS);
+const expressionSchema = z.enum(AVATAR_EXPRESSION_IDS);
+const motionSchema = z.enum(AVATAR_MOTION_IDS);
 
 export function normalizeAvatarShape(value: unknown): AvatarShape {
-  if (hasValue(AVATAR_SHAPE_IDS, value)) return value;
-  if (typeof value === "string" && LEGACY_SHAPES[value]) return LEGACY_SHAPES[value];
-  return "cercle";
+  const shape = shapeSchema.safeParse(value);
+  if (shape.success) return shape.data;
+  // Legacy names are non-empty, so `??` keeps exactly the old truthiness check.
+  return (typeof value === "string" ? LEGACY_SHAPES[value] : undefined) ?? "cercle";
 }
 
 export function normalizeAvatarExpression(value: unknown): AvatarExpression {
-  if (hasValue(AVATAR_EXPRESSION_IDS, value)) return value;
-  if (typeof value === "string" && LEGACY_EXPRESSIONS[value]) return LEGACY_EXPRESSIONS[value];
-  return "curieux";
+  const expression = expressionSchema.safeParse(value);
+  if (expression.success) return expression.data;
+  return (typeof value === "string" ? LEGACY_EXPRESSIONS[value] : undefined) ?? "curieux";
 }
 
 export function normalizeAvatarMotion(value: unknown): AvatarMotion {
-  return hasValue(AVATAR_MOTION_IDS, value) ? value : "calm";
+  const motion = motionSchema.safeParse(value);
+  return motion.success ? motion.data : "calm";
 }
 
 export function normalizeAvatarColor(value: unknown): string {
@@ -133,12 +137,12 @@ export function normalizeAvatarColor(value: unknown): string {
 }
 
 export function normalizeAvatar(value: unknown): BotAvatar {
-  const input = typeof value === "object" && value !== null ? value as Partial<BotAvatar> : {};
+  const field = (key: keyof BotAvatar): unknown => typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
   return {
-    color: normalizeAvatarColor(input.color),
-    shape: normalizeAvatarShape(input.shape),
-    expression: normalizeAvatarExpression(input.expression),
-    motion: normalizeAvatarMotion(input.motion),
+    color: normalizeAvatarColor(field("color")),
+    shape: normalizeAvatarShape(field("shape")),
+    expression: normalizeAvatarExpression(field("expression")),
+    motion: normalizeAvatarMotion(field("motion")),
   };
 }
 
@@ -154,12 +158,15 @@ export function isNeutralPresetColor(hex: string): boolean {
 export function paletteColorForSeed(seed: string): (typeof AVATAR_AUTOMATIC_COLORS)[number] {
   const n = Number.parseInt(seed.slice(-2), 16);
   const index = Number.isFinite(n) ? n : 0;
-  return AVATAR_AUTOMATIC_COLORS[index % AVATAR_AUTOMATIC_COLORS.length]!;
+  // Seeds are hex ids, so the index is never negative.
+  return AVATAR_AUTOMATIC_COLORS.at(index % AVATAR_AUTOMATIC_COLORS.length) ?? AVATAR_AUTOMATIC_COLORS[0];
 }
 
 function pick<T>(items: readonly T[], random: () => number): T {
   const index = Math.min(items.length - 1, Math.max(0, Math.floor(random() * items.length)));
-  return items[index]!;
+  const item = items.at(index);
+  if (item === undefined) throw new Error("Nothing to pick from.");
+  return item;
 }
 
 /** One full roll of color/shape/expression. Motion defaults to calm; callers must lazy-init so drafts stay put. */

@@ -24,10 +24,10 @@ export function conversationOwners(
   for (const thread of threads) {
     let id: string | null = thread.id;
     const visited = new Set<string>();
-    while (id && !visited.has(id)) {
+    while (id !== null && id !== "" && !visited.has(id)) {
       visited.add(id);
       const owner = direct.get(id);
-      if (owner) { owners.set(thread.id, owner); break; }
+      if (owner !== undefined && owner !== "") { owners.set(thread.id, owner); break; }
       if (detached.has(id)) break;
       id = byId.get(id)?.sourceThreadId ?? null;
     }
@@ -35,11 +35,11 @@ export function conversationOwners(
   return owners;
 }
 
-export interface SubagentAnchor {
+export type SubagentAnchor = {
   botId: string;
   /** The nearest bot conversation above it: its tree, group and project/machine seat. */
   conversationId: string;
-}
+};
 
 /** Threads below a bot conversation that are not the bot's own: its subagents (background threads). */
 export function subagentAnchors(
@@ -52,10 +52,10 @@ export function subagentAnchors(
   for (const thread of threads) {
     if (owners.has(thread.id) || detached.has(thread.id)) continue;
     const visited = new Set([thread.id]);
-    for (let id = thread.parentThreadId; id && !visited.has(id) && byId.has(id); id = byId.get(id)?.parentThreadId ?? null) {
+    for (let id = thread.parentThreadId; id !== null && id !== "" && !visited.has(id) && byId.has(id); id = byId.get(id)?.parentThreadId ?? null) {
       visited.add(id);
       const botId = owners.get(id);
-      if (botId) { anchors.set(thread.id, { botId, conversationId: id }); break; }
+      if (botId !== undefined && botId !== "") { anchors.set(thread.id, { botId, conversationId: id }); break; }
       if (detached.has(id)) break;
     }
   }

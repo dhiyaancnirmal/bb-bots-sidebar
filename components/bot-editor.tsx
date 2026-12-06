@@ -55,7 +55,7 @@ const comparable = (draft: Draft) => JSON.stringify({ ...draft, settingsText: ca
 function initialDraft(target: EditorTarget, hosts: readonly { id: string; connected: boolean }[], owners: readonly ProjectOwner[]): Draft {
   if (target.kind === "create") {
     return {
-      name: "", role: "", hostId: hosts.find((host) => host.connected)?.id ?? hosts[0]?.id ?? "", sectionId: null, avatar: randomAvatar(), soul: "", memory: "",
+      name: "", role: "", hostId: hosts.find((host) => host.connected)?.id ?? hosts.at(0)?.id ?? "", sectionId: null, avatar: randomAvatar(), soul: "", memory: "",
       settingsText: `${JSON.stringify({}, null, 2)}\n`, launchPreset: emptyLaunchPreset(), fallback: null, skillIds: [], linkedProjectIds: [], ownedProjectIds: [], mode: "native",
     };
   }
@@ -106,11 +106,11 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const sectionOptions = [...sections, ...createdSections.filter((created) => !sections.some((section) => section.id === created.id))];
   const tabs: { id: EditorTab; label: string }[] = [
     { id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" },
-    { id: "projects", label: `Projects${draft.linkedProjectIds.length ? ` · ${draft.linkedProjectIds.length}` : ""}` },
+    { id: "projects", label: `Projects${draft.linkedProjectIds.length > 0 ? ` · ${draft.linkedProjectIds.length}` : ""}` },
     ...(editing ? [{ id: "routines" as const, label: "Routines" }] : []),
   ];
   const pausedBy = editing ? pauseReason(pause, editing.id, editing.sectionId) : null;
-  const routinesPaused = pausedBy ? "bot" as const : editing && pause.holds.some((hold) => hold.kind === "routines" && hold.targetId === editing.id) ? "routines" as const : null;
+  const routinesPaused = pausedBy !== null ? "bot" as const : editing !== null && pause.holds.some((hold) => hold.kind === "routines" && hold.targetId === editing.id) ? "routines" as const : null;
   const pauseAction = editing ? botPauseActions(pause, editing.id, editing.sectionId).at(0) : undefined;
   const dirty = comparable(draft) !== comparable(initial);
   const doc = DOCUMENTS[stateFile];
@@ -170,7 +170,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     const preset = launchPresetSchema.safeParse(draft.launchPreset);
     if (!preset.success) invalid("setup", preset.error.issues[0]?.message ?? "Check the new conversation defaults.");
     const { fallback } = draft;
-    if (fallback && (!fallback.providerId || !fallback.model || fallback.providerId === preset.data.execution?.providerId)) invalid("setup", "Choose a fallback model in a different harness.");
+    if (fallback !== null && (fallback.providerId === "" || fallback.model === "" || fallback.providerId === preset.data.execution?.providerId)) invalid("setup", "Choose a fallback model in a different harness.");
     let parsed: unknown;
     try { parsed = JSON.parse(draft.settingsText, (_key, value: unknown) => { if (typeof value === "number" && !Number.isFinite(value)) throw new Error("Settings numbers must be finite"); return value; }); }
     catch { invalid("settings.json", "settings.json must contain valid JSON. Your draft is kept."); }
@@ -182,7 +182,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     await onSave({
       hostId: draft.hostId, name: draft.name.trim(), role: draft.role.trim(), avatar: draft.avatar, sectionId: draft.sectionId, soul: draft.soul, ...(memoryChanged ? { memory: draft.memory } : {}),
       settings: settings.data, linkedProjectIds: draft.linkedProjectIds, ownedProjectIds: draft.ownedProjectIds,
-      launchPreset: preset.data.execution || preset.data.initialPrompt || preset.data.workspace !== "checkout" ? preset.data : null,
+      launchPreset: preset.data.execution !== null || preset.data.initialPrompt !== "" || preset.data.workspace !== "checkout" ? preset.data : null,
       ...(JSON.stringify(fallback) !== JSON.stringify(initial.fallback) ? { fallback } : {}),
       ...(JSON.stringify(draft.skillIds) !== JSON.stringify(initial.skillIds) ? { skillIds: draft.skillIds } : {}),
       ...(draft.mode !== initial.mode ? { preferSwitchableProvider: draft.mode === "switchable" } : {}),
@@ -191,7 +191,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   });
   const createSection = () => {
     const name = sectionDraft?.trim();
-    if (!name) return;
+    if (name === undefined || name === "") return;
     void run("section", async () => {
       const section = await onCreateSection(name);
       setCreatedSections((current) => [...current, section]);
@@ -207,12 +207,12 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
           <div className="obf-editor-title-row">
             <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
             {pauseAction ? <div className="obf-editor-pause">
-              {pausedBy ? <span className="obf-paused-badge">Paused</span> : null}
+              {pausedBy !== null ? <span className="obf-paused-badge">Paused</span> : null}
               {pauseAction.disabled === true ? <span className="obf-hint">{pauseAction.label}</span>
                 : <Button type="button" size="sm" variant="outline" disabled={pausing} onClick={() => void runPause(pauseAction)}>{pauseAction.paused ? "Pause bot" : "Resume bot"}</Button>}
             </div> : null}
           </div>
-          <DialogDescription>{pausedBy ? "Paused: it refuses messages and its routines wait until you resume it." : "An identity, private state, and optional linked projects."}</DialogDescription>
+          <DialogDescription>{pausedBy !== null ? "Paused: it refuses messages and its routines wait until you resume it." : "An identity, private state, and optional linked projects."}</DialogDescription>
         </DialogHeader>
         <div className="obf-editor-scroll">
           <div className="obf-editor-identity obf-editor-identity-compact">
@@ -254,11 +254,11 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
                   <span id={sectionLabelId} className="obf-label">Section</span>
                   <select aria-labelledby={sectionLabelId} value={sectionDraft !== null ? CREATE_SECTION : draft.sectionId ?? ""} onChange={(event) => {
                     if (event.target.value === CREATE_SECTION) setSectionDraft("");
-                    else { set({ sectionId: event.target.value || null }); setSectionDraft(null); }
+                    else { set({ sectionId: event.target.value === "" ? null : event.target.value }); setSectionDraft(null); }
                   }}><option value="">Main</option>{sectionOptions.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}<option value={CREATE_SECTION}>Create New…</option></select>
                   {sectionDraft !== null ? <div className="obf-section-draft">
                     <Input autoFocus aria-label="New section name" value={sectionDraft} maxLength={80} onChange={(event) => setSectionDraft(event.target.value)} />
-                    <div className="obf-inline-row"><Button type="button" size="sm" disabled={pending || !sectionDraft.trim()} onClick={createSection}>Add section</Button><Button type="button" size="sm" variant="ghost" aria-label="Cancel section creation" disabled={pending} onClick={() => setSectionDraft(null)}>Cancel</Button></div>
+                    <div className="obf-inline-row"><Button type="button" size="sm" disabled={pending || sectionDraft.trim() === ""} onClick={createSection}>Add section</Button><Button type="button" size="sm" variant="ghost" aria-label="Cancel section creation" disabled={pending} onClick={() => setSectionDraft(null)}>Cancel</Button></div>
                   </div> : null}
                 </div>
                 <MachineSelect hosts={hosts} value={draft.hostId} onValueChange={(hostId) => set({ hostId })} disabled={pending} />
@@ -289,7 +289,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
           </div>
         </div>
         {error !== null ? <p role="alert" className="obf-editor-error obf-error">{error}</p> : null}
-        <DialogFooter className="obf-editor-footer"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => { if (!projectPending && !projectDraft && sectionDraft === null) void submit(); }} disabled={pending || projectPending || projectDraft || sectionDraft !== null || !draft.name.trim() || (!editing && !draft.hostId)}>{pending ? "Saving..." : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>
+        <DialogFooter className="obf-editor-footer"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => { if (!projectPending && !projectDraft && sectionDraft === null) void submit(); }} disabled={pending || projectPending || projectDraft || sectionDraft !== null || draft.name.trim() === "" || (editing === null && draft.hostId === "")}>{pending ? "Saving..." : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;

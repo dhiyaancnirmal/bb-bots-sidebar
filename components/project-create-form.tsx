@@ -34,13 +34,13 @@ export function ProjectCreateForm({ hosts, defaultHostId, defaultName = "", onCr
   const online = hosts.some((host) => host.id === hostId && host.connected);
   const loading = browser === "loading";
   useEffect(() => () => { browseSequence.current++; }, []);
-  useEffect(() => { if (!hostId && preferredHost) { setHostId(preferredHost.id); requestId.current = crypto.randomUUID(); } }, [hostId, preferredHost]);
+  useEffect(() => { if (hostId === "" && preferredHost !== undefined) { setHostId(preferredHost.id); requestId.current = crypto.randomUUID(); } }, [hostId, preferredHost]);
   function changed() { requestId.current = crypto.randomUUID(); setError(null); }
   async function browse(nextPath?: string) {
     const sequence = ++browseSequence.current;
     setBrowser("loading"); setError(null);
     try {
-      const value = await onBrowseProjects({ hostId, ...(nextPath ? { path: nextPath } : {}) });
+      const value = await onBrowseProjects({ hostId, ...(nextPath !== undefined && nextPath !== "" ? { path: nextPath } : {}) });
       if (browseSequence.current === sequence) setDirectory(value);
     } catch (cause) { if (browseSequence.current === sequence) setError(failure(cause)); }
     finally { if (browseSequence.current === sequence) setBrowser("ready"); }
@@ -50,12 +50,12 @@ export function ProjectCreateForm({ hosts, defaultHostId, defaultName = "", onCr
   return <div className="project-create-form obf-project-form" onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); } }}>
     {browser !== "closed" ? <>
       <div className="obf-browser-bar"><span className="obf-label">Choose a folder</span><Button type="button" size="sm" variant="ghost" onClick={closeBrowser}>Back to project</Button></div>
-      <div className="obf-browser-nav"><Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void browse()}>Home</Button><Button type="button" size="sm" variant="ghost" disabled={loading || !directory?.parent} onClick={() => void browse(directory?.parent ?? undefined)}>Up</Button><span className="obf-browser-path" title={directory?.directory}>{directory?.directory ?? "Select a folder"}</span></div>
+      <div className="obf-browser-nav"><Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void browse()}>Home</Button><Button type="button" size="sm" variant="ghost" disabled={loading || (directory?.parent ?? "") === ""} onClick={() => void browse(directory?.parent ?? undefined)}>Up</Button><span className="obf-browser-path" title={directory?.directory}>{directory?.directory ?? "Select a folder"}</span></div>
       <div className="obf-folder-list" aria-label="Folders">
         {loading ? <p role="status" className="p-2 text-sm text-muted-foreground">Loading folders…</p> : directory?.entries.map((entry) => <button key={entry.path} type="button" className="obf-folder-row" title={entry.path} onClick={() => void browse(entry.path)}>{entry.name}</button>)}
-        {!loading && directory && !directory.entries.length ? <p className="p-2 text-sm text-muted-foreground">No subfolders</p> : null}
+        {!loading && directory?.entries.length === 0 ? <p className="p-2 text-sm text-muted-foreground">No subfolders</p> : null}
       </div>
-      {directory?.truncated ? <p className="obf-hint">First 200 folders shown. You can also enter a path directly.</p> : null}
+      {directory?.truncated === true ? <p className="obf-hint">First 200 folders shown. You can also enter a path directly.</p> : null}
       <div className="obf-inline-row obf-project-actions justify-end"><Button type="button" disabled={loading || !directory || create.error !== null} onClick={() => { if (directory) { changed(); setPath(directory.directory); closeBrowser(); } }}>Use this folder</Button></div>
     </> : <>
       <div className="obf-two-column">
@@ -64,7 +64,7 @@ export function ProjectCreateForm({ hosts, defaultHostId, defaultName = "", onCr
       </div>
       <div className="obf-field">
         <span className="obf-label">Project folder</span>
-        <div className="obf-path-row"><Input aria-label="Project folder" maxLength={4096} value={path} disabled={create.pending} onChange={(event) => { changed(); setPath(event.target.value); }} placeholder="~/projects/my-project" /><Button type="button" size="sm" variant="outline" disabled={create.pending || !online} onClick={() => void browse(path.trim() || undefined)}>Browse…</Button></div>
+        <div className="obf-path-row"><Input aria-label="Project folder" maxLength={4096} value={path} disabled={create.pending} onChange={(event) => { changed(); setPath(event.target.value); }} placeholder="~/projects/my-project" /><Button type="button" size="sm" variant="outline" disabled={create.pending || !online} onClick={() => void browse(path.trim() === "" ? undefined : path.trim())}>Browse…</Button></div>
       </div>
       <p className="obf-hint">Missing folders are created; existing files stay untouched.{forBot ? " Creates the project now; save the bot to make it owner. The project remains if you cancel the bot." : ""}</p>
       {!online ? <p role="status" className="obf-hint">Connect a machine to create a project.</p> : null}

@@ -18,9 +18,9 @@ export function botChoices(value: ThreadBot) {
 }
 
 function toastMoved(threadIds: readonly string[], name: string | null) {
-  if (!threadIds.length) return;
+  if (threadIds.length === 0) return;
   const extra = threadIds.length > 1 ? ` with ${threadIds.length - 1} child conversation${threadIds.length === 2 ? "" : "s"}` : "";
-  toast.success(name ? `Moved to ${name}${extra}` : `Removed from bot${extra}`);
+  toast.success(name !== null && name !== "" ? `Moved to ${name}${extra}` : `Removed from bot${extra}`);
 }
 
 const NoBotGlyph = ({ size }: { size: number }) =>
@@ -38,7 +38,7 @@ function ThreadBotSelect({ threadId }: { threadId: string }) {
     try {
       const result = await rpc.call("conversation_set_bot", { threadId, botId });
       await refresh();
-      toastMoved(result.threadIds, botId ? value.bots.find((bot) => bot.id === botId)?.name ?? "bot" : null);
+      toastMoved(result.threadIds, botId !== null ? value.bots.find((bot) => bot.id === botId)?.name ?? "bot" : null);
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
@@ -48,7 +48,7 @@ function ThreadBotSelect({ threadId }: { threadId: string }) {
   const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
   const { visible, hidden } = botChoices(value);
   const item = (bot: ThreadBot["bots"][number]) => <SelectItem key={bot.id} value={bot.id} className="text-xs">
-    <span className="flex min-w-0 items-center gap-2"><BotIcon avatar={bot.avatar} size={16} /><span className="truncate">{bot.name}</span>{bot.role ? <><span className="sr-only">, </span><span className="truncate text-muted-foreground">{bot.role}</span></> : null}</span>
+    <span className="flex min-w-0 items-center gap-2"><BotIcon avatar={bot.avatar} size={16} /><span className="truncate">{bot.name}</span>{bot.role !== "" ? <><span className="sr-only">, </span><span className="truncate text-muted-foreground">{bot.role}</span></> : null}</span>
   </SelectItem>;
   return <Select value={value.botId ?? NO_BOT_THREAD_CHOICE} disabled={pending} onValueChange={(next) => { void choose(next === NO_BOT_THREAD_CHOICE ? null : next); }}>
     <SelectTrigger aria-label={current ? `Bot: ${current.name}. Change bot` : "No bot. Assign to a bot"}
@@ -62,15 +62,16 @@ function ThreadBotSelect({ threadId }: { threadId: string }) {
     </SelectTrigger>
     <SelectContent align="start" className="min-w-[12rem]">
       <SelectItem value={NO_BOT_THREAD_CHOICE} className="text-xs"><span className="flex items-center gap-2 text-muted-foreground"><NoBotGlyph size={16} />No bot</span></SelectItem>
-      {visible.length ? <SelectSeparator /> : null}
+      {visible.length > 0 ? <SelectSeparator /> : null}
       {visible.map(item)}
-      {hidden.length ? <><SelectSeparator /><div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">Hidden</div>{hidden.map(item)}</> : null}
+      {hidden.length > 0 ? <><SelectSeparator /><div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">Hidden</div>{hidden.map(item)}</> : null}
     </SelectContent>
   </Select>;
 }
 
 export type ThreadBotActionData = {
-  entries: Readonly<Record<string, ThreadBot>>;
+  /** Missing until the thread's first read lands. */
+  entries: Readonly<Partial<Record<string, ThreadBot>>>;
   pending: ReadonlySet<string>;
   choose(threadId: string, botId: string | null): Promise<void>;
 };
@@ -78,7 +79,7 @@ export type ThreadBotActionData = {
 /** Batched bot state for BB's thread-action registrations. A thread whose read fails drops out until the next read. */
 export function useThreadBotActionData(threadIds: readonly string[]): ThreadBotActionData {
   const rpc = useRpc<typeof rpcContract>();
-  const [entries, setEntries] = useState<Readonly<Record<string, ThreadBot>>>({});
+  const [entries, setEntries] = useState<Readonly<Partial<Record<string, ThreadBot>>>>({});
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [refreshIndex, setRefreshIndex] = useState(0);
   const sequence = useRef(0);
@@ -86,8 +87,8 @@ export function useThreadBotActionData(threadIds: readonly string[]): ThreadBotA
   const refresh = useCallback(() => setRefreshIndex((index) => index + 1), []);
   useEffect(() => {
     const request = ++sequence.current;
-    const ids = idsKey ? idsKey.split("\0") : [];
-    if (!ids.length) { setEntries({}); return; }
+    const ids = idsKey !== "" ? idsKey.split("\0") : [];
+    if (ids.length === 0) { setEntries({}); return; }
     void Promise.all(ids.map((threadId) => rpc.call("thread_bot", { threadId }).then((value) => [threadId, value] as const, () => [threadId, null] as const))).then((rows) => {
       if (request !== sequence.current) return;
       setEntries((current) => {
@@ -105,11 +106,11 @@ export function useThreadBotActionData(threadIds: readonly string[]): ThreadBotA
   const choose = useCallback(async (threadId: string, botId: string | null) => {
     setPending((current) => new Set([...current, threadId]));
     try {
-      const name = botId ? entries[threadId]?.bots.find((bot) => bot.id === botId)?.name ?? "bot" : null;
+      const name = botId !== null ? entries[threadId]?.bots.find((bot) => bot.id === botId)?.name ?? "bot" : null;
       const result = await rpc.call("conversation_set_bot", { threadId, botId });
       setEntries((current) => {
         const value = current[threadId];
-        return value ? { ...current, [threadId]: { ...value, botId, explicit: Boolean(botId), detached: !botId } } : current;
+        return value ? { ...current, [threadId]: { ...value, botId, explicit: botId !== null, detached: botId === null } } : current;
       });
       toastMoved(result.threadIds, name);
       refresh();
@@ -150,12 +151,14 @@ function PromptBlock({ title, text }: { title: string; text: string }) {
 export function ThreadBotPromptSection({ threadId }: ExperimentalThreadInfoProps) {
   const rpc = useRpc<typeof rpcContract>();
   const value = liveValue(useLive(useCallback(() => rpc.call("thread_bot_prompt", { threadId }), [rpc, threadId]), false).live);
-  if (!value?.botId) return null;
+  // Nothing read yet, or the thread has no bot.
+  if (value === null) return null;
+  if (value.botId === null) return null;
   return <InfoSection label="Bot prompt">
     <div className="flex flex-col">
       {value.sections.map((section) => <PromptBlock key={section.id} title={section.title} text={section.text} />)}
-      {value.agentOf ? <p className="text-xs text-muted-foreground">Agent of {value.agentOf}. It can read {value.agentOf}’s skills, and gets none of its instructions or memory.</p> : null}
-      <p className="mt-1 text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")}{value.skills.length ? ` · Skill: ${value.skills.join(", ")}` : ""}</p>
+      {value.agentOf !== undefined && value.agentOf !== "" ? <p className="text-xs text-muted-foreground">Agent of {value.agentOf}. It can read {value.agentOf}’s skills, and gets none of its instructions or memory.</p> : null}
+      <p className="mt-1 text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")}{value.skills.length > 0 ? ` · Skill: ${value.skills.join(", ")}` : ""}</p>
     </div>
   </InfoSection>;
 }

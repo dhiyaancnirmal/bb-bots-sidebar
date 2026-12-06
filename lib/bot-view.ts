@@ -2,7 +2,7 @@ import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { z } from "zod";
 import type { BotMetadata, HarnessLink, ProjectOwner, RaiseCount } from "../contract";
 import { conversationOwners, isBusy, isWorking, sidebarCompletionThread, splitCompletedConversations, subagentAnchors, type SubagentAnchor } from "./conversations";
-import { orderConversations } from "./conversation-order";
+import { firstNonZero, orderConversations } from "./conversation-order";
 import { conversationSegments, type SegmentRule } from "./segments";
 import { isCompleted } from "./completion";
 
@@ -29,7 +29,7 @@ export function strongestStatus(statuses: Iterable<ThreadStatus>): ThreadStatus 
  * What a bot's row counts (BOT-48): finished tasks, open questions, stuck tasks or a failed conversation,
  * and product decisions waiting on Dhiyaan (`bot_raise` decide; red, like stuck).
  */
-export interface BotCounts { done: number; questions: number; stuck: number; decide?: number }
+export type BotCounts = { done: number; questions: number; stuck: number; decide?: number };
 export const hasCounts = (counts: BotCounts) => counts.done + counts.questions + counts.stuck + (counts.decide ?? 0) > 0;
 /** Red on the row: a stuck task, a failed conversation or a decision waiting on Dhiyaan. */
 export const hasRed = (counts: BotCounts) => counts.stuck + (counts.decide ?? 0) > 0;
@@ -37,14 +37,14 @@ export const hasRed = (counts: BotCounts) => counts.stuck + (counts.decide ?? 0)
 /** Reads the three counts as words, for accessible names: "2 done, 1 question, 1 stuck". */
 export function countsLabel(counts: BotCounts): string {
   return [
-    counts.done ? `${counts.done} done` : null,
-    counts.questions ? `${counts.questions} ${counts.questions === 1 ? "question" : "questions"}` : null,
-    counts.stuck ? `${counts.stuck} stuck` : null,
-    counts.decide ? `${counts.decide} ${counts.decide === 1 ? "decision" : "decisions"} needed` : null,
+    counts.done !== 0 ? `${counts.done} done` : null,
+    counts.questions !== 0 ? `${counts.questions} ${counts.questions === 1 ? "question" : "questions"}` : null,
+    counts.stuck !== 0 ? `${counts.stuck} stuck` : null,
+    (counts.decide ?? 0) !== 0 ? `${counts.decide} ${counts.decide === 1 ? "decision" : "decisions"} needed` : null,
   ].filter(Boolean).join(", ");
 }
 
-export interface BotViewRow {
+export type BotViewRow = {
   bot: BotMetadata;
   /** Green, orange and red on the row. Questions cover the bot's own threads, its subagents and the agents it leads on the worker board. */
   counts: BotCounts;
@@ -81,9 +81,9 @@ export interface BotViewRow {
   status: ThreadStatus;
   unread: number;
   lastActivityAt: number;
-}
+};
 
-export interface BotView {
+export type BotView = {
   rows: BotViewRow[];
   /** Top-level conversations that belong to no bot, newest first. */
   chats: PluginSidebarThread[];
@@ -94,15 +94,15 @@ export interface BotView {
   owners: Map<string, string>;
   /** Each subagent's bot and the bot conversation it sits under. */
   anchors: ReadonlyMap<string, SubagentAnchor>;
-}
+};
 
 /** The bot's segments as one chain, oldest to newest, so the tree folds them into the newest. */
 function segmentAdjacency(botId: string, owners: ReadonlyMap<string, string>, threads: readonly PluginSidebarThread[], rule: SegmentRule) {
   const next = new Map<string, string>();
   const previous = new Map<string, string>();
   const segments = conversationSegments(threads.filter((thread) => owners.get(thread.id) === botId), (id) => owners.get(id), botId, rule);
-  segments.forEach((segment, index) => {
-    const before = segments[index - 1];
+  segments.slice(1).forEach((segment, index) => {
+    const before = segments.at(index);
     if (!before) return;
     next.set(before.id, segment.id);
     previous.set(segment.id, before.id);
@@ -124,7 +124,7 @@ function conversationChains(threads: readonly PluginSidebarThread[], previous: R
     const chain: string[] = [];
     const forward = new Set<string>();
     let current: string | undefined = start;
-    while (current && !forward.has(current)) {
+    while (current !== undefined && current !== "" && !forward.has(current)) {
       forward.add(current);
       chain.push(current);
       seen.add(current);
@@ -135,7 +135,7 @@ function conversationChains(threads: readonly PluginSidebarThread[], previous: R
   return chains;
 }
 
-interface BotTree {
+type BotTree = {
   /** Visible top-level conversations, in the bot's order. The first is the primary. */
   roots: PluginSidebarThread[];
   /** Visible children by parent, ordered like roots. */
@@ -150,7 +150,7 @@ interface BotTree {
   completed: Set<string>;
   /** The newest segment: the conversation. */
   newest: string | null;
-}
+};
 
 /**
  * The bot's segments fold into one node, its newest segment (see lib/segments.ts).
@@ -174,13 +174,13 @@ function botConversationTree(
   const parentOf = new Map<string, string>();
   for (const { rep, members } of chains) {
     for (const member of members) {
-      const parent = member.parentThreadId ? repOf.get(member.parentThreadId) : undefined;
+      const parent = member.parentThreadId !== null && member.parentThreadId !== "" ? repOf.get(member.parentThreadId) : undefined;
       if (parent && parent.id !== rep.id) { parentOf.set(rep.id, parent.id); break; }
     }
   }
   for (const { rep } of chains) {
     const seen = new Set([rep.id]);
-    for (let id = parentOf.get(rep.id); id; id = parentOf.get(id)) {
+    for (let id = parentOf.get(rep.id); id !== undefined && id !== ""; id = parentOf.get(id)) {
       if (id === rep.id) { parentOf.delete(rep.id); break; }
       if (seen.has(id)) break;
       seen.add(id);
@@ -189,14 +189,14 @@ function botConversationTree(
   const reps = chains.map(({ rep }) => rep);
   // The completion split sees the chain representatives, wired through their resolved parents.
   const nodes = reps.map((rep) => ({ ...rep, parentThreadId: parentOf.get(rep.id) ?? null }));
-  const activeRep = activeThreadId ? repOf.get(activeThreadId)?.id ?? activeThreadId : null;
+  const activeRep = activeThreadId !== null && activeThreadId !== "" ? repOf.get(activeThreadId)?.id ?? activeThreadId : null;
   const { hidden, completed } = splitCompletedConversations(nodes, completions, activeRep);
   const order = (list: PluginSidebarThread[]) => orderConversations(list, bot.threadOrder);
   const childrenOf = (include: (thread: PluginSidebarThread) => boolean) => {
     const map = new Map<string, PluginSidebarThread[]>();
     for (const rep of reps) {
       const parent = parentOf.get(rep.id);
-      if (!parent || !include(rep)) continue;
+      if (parent === undefined || parent === "" || !include(rep)) continue;
       map.set(parent, [...(map.get(parent) ?? []), rep]);
     }
     for (const [id, list] of map) map.set(id, order(list));
@@ -204,7 +204,7 @@ function botConversationTree(
   };
   const isShown = (thread: PluginSidebarThread) => !hidden.has(thread.id);
   const activePath = new Set<string>();
-  for (let id = activeRep ?? undefined; id && !activePath.has(id); id = parentOf.get(id)) activePath.add(id);
+  for (let id = activeRep ?? undefined; id !== undefined && id !== "" && !activePath.has(id); id = parentOf.get(id)) activePath.add(id);
   return {
     roots: order(reps.filter((rep) => !parentOf.has(rep.id) && isShown(rep))),
     children: childrenOf(isShown),
@@ -222,7 +222,7 @@ function chatTree(chatRows: readonly PluginSidebarThread[], activeThreadId: stri
   const childrenByParent = new Map<string, PluginSidebarThread[]>();
   const roots: PluginSidebarThread[] = [];
   for (const thread of chatRows) {
-    if (thread.parentThreadId && ids.has(thread.parentThreadId)) {
+    if (thread.parentThreadId !== null && thread.parentThreadId !== "" && ids.has(thread.parentThreadId)) {
       const children = childrenByParent.get(thread.parentThreadId) ?? [];
       children.push(thread);
       childrenByParent.set(thread.parentThreadId, children);
@@ -231,16 +231,16 @@ function chatTree(chatRows: readonly PluginSidebarThread[], activeThreadId: stri
     }
   }
   const activity = (thread: PluginSidebarThread) => Math.max(thread.updatedAt, thread.latestAttentionAt);
-  const byActivity = (a: PluginSidebarThread, b: PluginSidebarThread) => activity(b) - activity(a) || a.id.localeCompare(b.id);
+  const byActivity = (a: PluginSidebarThread, b: PluginSidebarThread) => firstNonZero(activity(b) - activity(a), a.id.localeCompare(b.id));
   roots.sort(byActivity);
   for (const children of childrenByParent.values()) children.sort(byActivity);
   const activePath = new Set<string>();
   const path = new Set<string>();
-  let active = activeThreadId ? byId.get(activeThreadId) : undefined;
+  let active = activeThreadId !== null && activeThreadId !== "" ? byId.get(activeThreadId) : undefined;
   while (active && !path.has(active.id)) {
     path.add(active.id);
     activePath.add(active.id);
-    active = active.parentThreadId ? byId.get(active.parentThreadId) : undefined;
+    active = active.parentThreadId !== null && active.parentThreadId !== "" ? byId.get(active.parentThreadId) : undefined;
   }
   return { roots, childrenByParent, activePath };
 }
@@ -250,21 +250,26 @@ export function buildBotView(input: {
   bots: readonly BotMetadata[];
   threads: readonly PluginSidebarThread[];
   bindings: readonly { threadId: string; botId: string }[];
-  detached?: ReadonlySet<string>;
-  completions?: ReadonlyMap<string, number>;
-  harnessLinks?: readonly HarnessLink[];
+  detached?: ReadonlySet<string> | undefined;
+  completions?: ReadonlyMap<string, number> | undefined;
+  harnessLinks?: readonly HarnessLink[] | undefined;
   /** See SegmentRule.since; omitted treats every bot thread as conversation history. */
-  segmentsSince?: number;
+  segmentsSince?: number | undefined;
   /** Threads that joined their bot after segmentsSince (SegmentRule.lateJoins). */
-  lateJoins?: readonly string[];
-  activeThreadId?: string | null;
+  lateJoins?: readonly string[] | undefined;
+  activeThreadId?: string | null | undefined;
   /** Subagents the user chose to show in the sidebar ("Show in sidebar"). */
-  visibleSubagents?: ReadonlySet<string>;
+  visibleSubagents?: ReadonlySet<string> | undefined;
   /** Each bot's unreviewed greens and open reds. */
-  raiseCounts?: ReadonlyMap<string, RaiseCount>;
+  raiseCounts?: ReadonlyMap<string, RaiseCount> | undefined;
   /** Agents on the worker board by thread id, mapped to the bot that leads them. */
-  agentLeads?: ReadonlyMap<string, string>;
+  agentLeads?: ReadonlyMap<string, string> | undefined;
 }): BotView {
+  const rule: SegmentRule = {
+    ...(input.harnessLinks ? { links: input.harnessLinks } : {}),
+    ...(input.segmentsSince !== undefined ? { since: input.segmentsSince } : {}),
+    ...(input.lateJoins ? { lateJoins: input.lateJoins } : {}),
+  };
   const live = input.threads.filter((thread) => !thread.isArchived && !thread.isHidden);
   const owners = conversationOwners(live, input.bindings, input.detached);
   const anchors = subagentAnchors(live, owners, input.detached);
@@ -276,7 +281,7 @@ export function buildBotView(input: {
   const push = (map: Map<string, PluginSidebarThread[]>, key: string, thread: PluginSidebarThread) => map.set(key, [...(map.get(key) ?? []), thread]);
   for (const thread of live) {
     const botId = owners.get(thread.id);
-    if (botId) { push(byBot, botId, thread); continue; }
+    if (botId !== undefined && botId !== "") { push(byBot, botId, thread); continue; }
     const anchor = anchors.get(thread.id);
     if (anchor) { push(backgroundByBot, anchor.botId, thread); continue; }
     chatRows.push(thread);
@@ -284,10 +289,10 @@ export function buildBotView(input: {
   // A visible subagent nests under its nearest ancestor that the tree shows; hidden ones in between are skipped.
   const shownParent = (thread: PluginSidebarThread) => {
     let parent = thread.parentThreadId;
-    while (parent && anchors.has(parent) && !visible.has(parent)) parent = liveById.get(parent)?.parentThreadId ?? null;
+    while (parent !== null && parent !== "" && anchors.has(parent) && !visible.has(parent)) parent = liveById.get(parent)?.parentThreadId ?? null;
     return parent;
   };
-  const activeAnchor = input.activeThreadId ? anchors.get(input.activeThreadId) : undefined;
+  const activeAnchor = input.activeThreadId !== undefined && input.activeThreadId !== null && input.activeThreadId !== "" ? anchors.get(input.activeThreadId) : undefined;
   const completions = input.completions ?? new Map<string, number>();
   const completionRecords = new Map([...completions].map(([threadId, completedAt]) => [threadId, { threadId, completedAt, reopenedAt: null }]));
   const rows = input.bots.map((bot): BotViewRow => {
@@ -301,8 +306,8 @@ export function buildBotView(input: {
     const hiddenOwn = splitCompletedConversations(all, completions, activeId).hidden;
     const settled = (thread: PluginSidebarThread) => thread.id !== input.activeThreadId && !isBusy(thread)
       && (isCompleted(completionRecords.get(thread.id), sidebarCompletionThread(thread)) || hiddenOwn.has(anchors.get(thread.id)?.conversationId ?? ""));
-    const background = subagents.filter((thread) => !settled(thread)).sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
-    const tree = botConversationTree([...all, ...shown], owners, bot, input.completions ?? new Map(), activeId, { links: input.harnessLinks, since: input.segmentsSince, lateJoins: input.lateJoins });
+    const background = subagents.filter((thread) => !settled(thread)).sort((a, b) => firstNonZero(Number(isBusy(b)) - Number(isBusy(a)), threadActivity(b) - threadActivity(a), a.id.localeCompare(b.id)));
+    const tree = botConversationTree([...all, ...shown], owners, bot, input.completions ?? new Map(), activeId, rule);
     const rowThreads = [...walk(tree.roots, tree.children), ...walk(tree.completedRoots, tree.completedChildren)];
     // The one conversation: its newest segment, completed or not.
     const listedRoots = [...tree.roots, ...tree.completedRoots];
@@ -311,15 +316,15 @@ export function buildBotView(input: {
     const listedIds = new Set(rowThreads.map((thread) => thread.id));
     const own = new Set([...all, ...subagents].map((thread) => thread.id));
     const agents = live.filter((thread) => input.agentLeads?.get(thread.id) === bot.id && !own.has(thread.id));
-    const asking = [...all, ...subagents, ...agents].filter((thread) => threadStatus(thread) === "waiting").sort((a, b) => threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id));
+    const asking = [...all, ...subagents, ...agents].filter((thread) => threadStatus(thread) === "waiting").sort((a, b) => firstNonZero(threadActivity(b) - threadActivity(a), a.id.localeCompare(b.id)));
     const raised = input.raiseCounts?.get(bot.id);
     // The bot itself in error is red too: nobody is left to escalate to.
     const failed = all.some((thread) => threadStatus(thread) === "error");
     return {
       bot,
-      counts: { done: raised?.done ?? 0, questions: asking.length, stuck: (raised?.stuck ?? 0) + (failed ? 1 : 0), ...(raised?.decide ? { decide: raised.decide } : {}) },
+      counts: { done: raised?.done ?? 0, questions: asking.length, stuck: (raised?.stuck ?? 0) + (failed ? 1 : 0), ...(raised?.decide !== undefined && raised.decide !== 0 ? { decide: raised.decide } : {}) },
       asking,
-      raisedAt: Math.max(raised?.done ? raised.doneAt : 0, raised?.stuck ? raised.stuckAt : 0, raised?.decide ? raised.decideAt ?? 0 : 0),
+      raisedAt: Math.max(raised !== undefined && raised.done !== 0 ? raised.doneAt : 0, raised !== undefined && raised.stuck !== 0 ? raised.stuckAt : 0, raised?.decide !== undefined && raised.decide !== 0 ? raised.decideAt ?? 0 : 0),
       markable: Boolean(raised && raised.done + raised.stuck + (raised.decide ?? 0) > 0),
       primary,
       roots: tree.roots,
@@ -354,14 +359,14 @@ function activitySummary(threads: readonly PluginSidebarThread[], background: re
     planMode: sum.planMode + thread.activity.planMode,
   }), { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 });
   // The bot's own strongest activity, in full alone and short after the background threads.
-  const own = totals.backgroundAgents ? [totals.backgroundAgents, "background agent", "agent"] as const
-    : totals.backgroundCommands ? [totals.backgroundCommands, "background command", "command"] as const
-    : totals.workflows ? [totals.workflows, "workflow", "workflow"] as const : null;
+  const own = totals.backgroundAgents !== 0 ? [totals.backgroundAgents, "background agent", "agent"] as const
+    : totals.backgroundCommands !== 0 ? [totals.backgroundCommands, "background command", "command"] as const
+    : totals.workflows !== 0 ? [totals.workflows, "workflow", "workflow"] as const : null;
   const runningThreads = background.filter(isWorking).length;
   // Counts only the running ones, so it says so; the expanded toggle counts them all ("3 background threads").
-  if (runningThreads) return [`${runningThreads} running in background`, ...(own ? [plural(own[0], own[2])] : [])].join(" · ");
+  if (runningThreads !== 0) return [`${runningThreads} running in background`, ...(own ? [plural(own[0], own[2])] : [])].join(" · ");
   if (own) return plural(own[0], own[1]);
-  if (totals.planMode) return "Planning…";
+  if (totals.planMode !== 0) return "Planning…";
   return "Working…";
 }
 
@@ -372,9 +377,10 @@ function activitySummary(threads: readonly PluginSidebarThread[], background: re
 export function botSubtitle(row: Pick<BotViewRow, "all" | "status"> & Partial<Pick<BotViewRow, "background">>, ownedProjects: readonly string[], lastMessage?: string | null): string {
   if (row.status === "waiting") return "Waiting for input";
   if (row.status === "working") return activitySummary(row.all, row.background ?? []);
-  if (lastMessage) return lastMessage;
-  if (ownedProjects.length) return ownedProjects.join(", ");
-  return row.all.length ? "" : "Ready to chat";
+  const message = lastMessage ?? "";
+  if (message !== "") return message;
+  if (ownedProjects.length !== 0) return ownedProjects.join(", ");
+  return row.all.length !== 0 ? "" : "Ready to chat";
 }
 
 export function ownedProjectNames(
@@ -386,14 +392,14 @@ export function ownedProjectNames(
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   const linked = bot.linkedProjectIds.filter((id) => ownedIds.has(id));
   const rest = projects.map((project) => project.id).filter((id) => ownedIds.has(id) && !linked.includes(id));
-  return [...linked, ...rest].flatMap((id) => projectNames.get(id) || []);
+  return [...linked, ...rest].flatMap((id) => { const name = projectNames.get(id) ?? ""; return name !== "" ? [name] : []; });
 }
 
 export { isBusy };
 
 /** OpenBot's sidebar time: the clock time for today, otherwise "Nov 27". */
 export function sidebarTime(timestamp: number, now = new Date()): string {
-  if (!timestamp) return "";
+  if (timestamp === 0 || Number.isNaN(timestamp)) return "";
   const date = new Date(timestamp);
   if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -407,7 +413,7 @@ export function sidebarTime(timestamp: number, now = new Date()): string {
 export type ViewGroupBy = "agent" | "project" | "machine" | "status" | "none";
 export type ViewSort = "recent" | "manual";
 
-export interface ViewPrefs {
+export type ViewPrefs = {
   groupBy: ViewGroupBy;
   sort: ViewSort;
   /** The "Needs you" strip above any grouping, while something waits or failed. */
@@ -416,7 +422,7 @@ export interface ViewPrefs {
   showCompleted: boolean;
   /** Project and machine groups BB hides (`sidebar.hiddenGroups`). */
   showHidden: boolean;
-}
+};
 
 export const DEFAULT_VIEW_PREFS: ViewPrefs = { groupBy: "agent", sort: "recent", showNeedsYou: true, showCompleted: true, showHidden: false };
 export const VIEW_GROUP_OPTIONS: readonly { id: ViewGroupBy; label: string }[] = [
@@ -441,7 +447,7 @@ export const parseViewPrefs = (raw: unknown): ViewPrefs => viewPrefsSchema.parse
  * would lift a row because it was read. A thread that has not settled yet counts from its creation.
  */
 export function threadActivity(thread: Pick<PluginSidebarThread, "latestAttentionAt" | "createdAt">): number {
-  return thread.latestAttentionAt || thread.createdAt;
+  return firstNonZero(thread.latestAttentionAt, thread.createdAt);
 }
 
 /** A bot rises when its own conversation or one of its background threads settles, or it marks a task done or stuck. */
@@ -453,7 +459,7 @@ export type GroupItem =
   | { type: "chat"; key: string; thread: PluginSidebarThread; activity: number }
   | FlatItem;
 
-export interface ViewGroup {
+export type ViewGroup = {
   /** Stable across renders: `project:<id>`, `machine:<id>`, `status:waiting`, `all`. */
   key: string;
   kind: "project" | "machine" | "status" | "all";
@@ -468,13 +474,13 @@ export interface ViewGroup {
   activity: number;
   status: ThreadStatus;
   count: number;
-}
+};
 
 /** A bot in the Needs you strip, carrying every non-zero count. */
 export type NeedsBotItem = { type: "bot"; key: string; row: BotViewRow; activity: number };
 export type NeedsItem = FlatItem | NeedsBotItem;
 
-export interface GroupedView {
+export type GroupedView = {
   groupBy: ViewGroupBy;
   /** Today's whole view: owners, bot rows and chats across every project. Agent grouping renders it directly. */
   agent: BotView;
@@ -486,9 +492,9 @@ export interface GroupedView {
   hiddenGroups: ViewGroup[];
   /** Completed conversations behind the "N completed" toggle in the flat groupings. */
   completed: FlatItem[];
-}
+};
 
-export interface GroupedViewInput {
+export type GroupedViewInput = {
   bots: readonly BotMetadata[];
   threads: readonly PluginSidebarThread[];
   bindings: readonly { threadId: string; botId: string }[];
@@ -496,7 +502,7 @@ export interface GroupedViewInput {
   completions?: ReadonlyMap<string, number>;
   harnessLinks?: readonly HarnessLink[];
   /** See SegmentRule.since; omitted treats every bot thread as conversation history. */
-  segmentsSince?: number;
+  segmentsSince?: number | undefined;
   /** Threads that joined their bot after segmentsSince (SegmentRule.lateJoins). */
   lateJoins?: readonly string[];
   activeThreadId?: string | null;
@@ -512,7 +518,7 @@ export interface GroupedViewInput {
   raiseCounts?: ReadonlyMap<string, RaiseCount>;
   agentLeads?: ReadonlyMap<string, string>;
   prefs: ViewPrefs;
-}
+};
 
 function walk(roots: readonly PluginSidebarThread[], children: ReadonlyMap<string, readonly PluginSidebarThread[]>): PluginSidebarThread[] {
   const out: PluginSidebarThread[] = [];
@@ -548,15 +554,15 @@ function flatThreads(view: BotView): FlatItem[] {
 const statusWaitingRank = (item: FlatItem) => item.status === "waiting" ? 0 : 1;
 /** Red first, then orange, then green: a stuck task or failure, a question, a finished task. */
 const needsYouRank = (item: NeedsItem) => item.type === "bot"
-  ? (hasRed(item.row.counts) ? 0 : item.row.counts.questions ? 1 : 2)
+  ? (hasRed(item.row.counts) ? 0 : item.row.counts.questions !== 0 ? 1 : 2)
   : item.status === "error" ? 0 : 1;
-const byActivity = (a: { activity: number; key: string }, b: { activity: number; key: string }) => b.activity - a.activity || a.key.localeCompare(b.key);
+const byActivity = (a: { activity: number; key: string }, b: { activity: number; key: string }) => firstNonZero(b.activity - a.activity, a.key.localeCompare(b.key));
 
 function pinnedOrder(a: FlatItem, b: FlatItem) {
-  const [x, y] = [a.thread, b.thread];
-  if (x.pinSortKey && y.pinSortKey) return x.pinSortKey.localeCompare(y.pinSortKey);
-  if (x.pinSortKey || y.pinSortKey) return x.pinSortKey ? -1 : 1;
-  return (y.pinnedAt ?? 0) - (x.pinnedAt ?? 0) || a.key.localeCompare(b.key);
+  const [x, y] = [a.thread.pinSortKey ?? "", b.thread.pinSortKey ?? ""];
+  if (x !== "" && y !== "") return x.localeCompare(y);
+  if (x !== "" || y !== "") return x !== "" ? -1 : 1;
+  return firstNonZero((b.thread.pinnedAt ?? 0) - (a.thread.pinnedAt ?? 0), a.key.localeCompare(b.key));
 }
 
 const GROUP_STATUS_LABEL: Record<"waiting" | "working" | "idle", string> = { waiting: "Needs you", working: "Working", idle: "Idle" };
@@ -594,7 +600,7 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
     ? [
       ...counted.map((row): NeedsBotItem => ({ type: "bot", key: `bot:${row.bot.id}`, row, activity: rowActivity(row) })),
       ...[...live, ...hiddenAsking].filter((item) => (item.status === "waiting" || item.status === "error") && !folded.has(item.thread.id)),
-    ].sort((a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b))
+    ].sort((a, b) => firstNonZero(needsYouRank(a) - needsYouRank(b), byActivity(a, b)))
     : [];
   const pinned = prefs.groupBy === "agent" ? [] : live.filter((item) => item.thread.isPinned).sort(pinnedOrder);
   const result: GroupedView = { groupBy: prefs.groupBy, agent, needsYou, pinned, groups: [], hiddenGroups: [], completed: [] };
@@ -613,7 +619,7 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
     result.groups = (["waiting", "working", "idle"] as const).map((name) => {
       // Status has no strip: its Needs you group is where a hidden subagent's question surfaces.
       const pool = name === "waiting" ? [...unpinned, ...hiddenAsking.filter((item) => item.status === "waiting" || item.status === "error")] : unpinned;
-      const items = pool.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? statusWaitingRank(a) - statusWaitingRank(b) || byActivity(a, b) : byActivity(a, b));
+      const items = pool.filter((item) => bucket(item.status) === name).sort((a, b) => name === "waiting" ? firstNonZero(statusWaitingRank(a) - statusWaitingRank(b), byActivity(a, b)) : byActivity(a, b));
       return { key: `status:${name}`, kind: "status" as const, label: GROUP_STATUS_LABEL[name], id: null, hidden: false, items, view: null, activity: items[0]?.activity ?? 0, status: name, count: items.length };
     });
     result.completed = flat.filter((item) => item.completed);
@@ -626,7 +632,8 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
   const effective = [...owners].map(([threadId, botId]) => ({ threadId, botId }));
   const anchors = subagentAnchors(liveThreads, owners, input.detached);
   const liveById = new Map(liveThreads.map((thread) => [thread.id, thread]));
-  const personalIds = new Set<string>([...input.projects.filter((project) => project.isPersonal).map((project) => project.id), ...(input.personalProjectId ? [input.personalProjectId] : [])]);
+  const personalProjectId = input.personalProjectId ?? "";
+  const personalIds = new Set<string>([...input.projects.filter((project) => project.isPersonal === true).map((project) => project.id), ...(personalProjectId !== "" ? [personalProjectId] : [])]);
   const byProject = prefs.groupBy === "project";
   // A bot's threads all sit with its one conversation (its newest segment), and a subagent
   // with the bot it runs under, never in their own project or machine.
@@ -634,14 +641,15 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
   const keyOf = (thread: PluginSidebarThread): string => {
     const anchor = anchors.get(thread.id);
     const botId = owners.get(thread.id) ?? anchor?.botId;
-    const seat = (botId && primaryByBot.get(botId)) || (anchor ? liveById.get(anchor.conversationId) ?? thread : thread);
+    const primary = botId !== undefined && botId !== "" ? primaryByBot.get(botId) : undefined;
+    const seat = primary ?? (anchor ? liveById.get(anchor.conversationId) ?? thread : thread);
     return byProject ? (personalIds.has(seat.projectId) ? "personal" : seat.projectId) : seat.host?.id ?? "none";
   };
   const buckets = new Map<string, PluginSidebarThread[]>();
   for (const thread of liveThreads) buckets.set(keyOf(thread), [...(buckets.get(keyOf(thread)) ?? []), thread]);
   // A bot with no conversation at all still needs one seat: its owned project, else a linked one, else Personal; or its machine.
   const homeOf = (bot: BotMetadata): string => {
-    if (!byProject) return bot.hostId || "none";
+    if (!byProject) return bot.hostId !== "" ? bot.hostId : "none";
     const known = new Set(input.projects.filter((project) => !personalIds.has(project.id)).map((project) => project.id));
     const owned = (input.projectOwners ?? []).filter((owner) => owner.botId === bot.id).map((owner) => owner.projectId);
     return [...owned, ...bot.linkedProjectIds].find((id) => known.has(id)) ?? "personal";
@@ -664,7 +672,7 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
   for (const key of buckets.keys()) if (!names.has(key)) { names.set(key, byProject ? "Unknown project" : (liveThreads.find((thread) => thread.host?.id === key)?.host?.name ?? "Unknown machine")); order.push(key); }
   const hiddenIds = new Set(input.hiddenGroups ?? []);
   const prefix = byProject ? "project" : "machine";
-  const isHidden = (key: string) => key === "personal" ? Boolean(input.personalProjectId && hiddenIds.has(`project:${input.personalProjectId}`)) : hiddenIds.has(`${prefix}:${key}`);
+  const isHidden = (key: string) => key === "personal" ? personalProjectId !== "" && hiddenIds.has(`project:${personalProjectId}`) : hiddenIds.has(`${prefix}:${key}`);
 
   for (const key of order) {
     const threads = buckets.get(key);
@@ -676,7 +684,7 @@ export function buildGroupedView(viewInput: GroupedViewInput): GroupedView {
       ...rows.map((row): GroupItem => ({ type: "bot", key: `bot:${row.bot.id}`, row, activity: rowActivity(row) })),
       ...view.chats.map((thread): GroupItem => ({ type: "chat", key: `chat:${thread.id}`, thread, activity: threadActivity(thread) })),
     ];
-    if (!items.length) continue;
+    if (items.length === 0) continue;
     const group: ViewGroup = {
       key: `${byProject ? "project" : "machine"}:${key}`, kind: byProject ? "project" : "machine", label: names.get(key) ?? key,
       id: key === "personal" || key === "none" ? null : key, hidden: isHidden(key), items, view,
@@ -708,7 +716,7 @@ export function applyOrder<T>(items: readonly T[], keyOf: (item: T) => string, h
 export function orderGroupedView(view: GroupedView, sort: ViewSort, held: OrderSnapshot | null): { view: GroupedView; snapshot: Map<string, string[]> } {
   const snapshot = new Map<string, string[]>();
   const place = <T>(scope: string, items: readonly T[], keyOf: (item: T) => string, live: (a: T, b: T) => number): T[] => {
-    const sorted = held?.has(scope) ? applyOrder(items, keyOf, held.get(scope)) : (sort === "recent" ? [...items].sort(live) : [...items]);
+    const sorted = held?.has(scope) === true ? applyOrder(items, keyOf, held.get(scope)) : (sort === "recent" ? [...items].sort(live) : [...items]);
     snapshot.set(scope, sorted.map(keyOf));
     return sorted;
   };
@@ -737,7 +745,7 @@ export function orderGroupedView(view: GroupedView, sort: ViewSort, held: OrderS
   return {
     view: {
       ...view, agent,
-      needsYou: place("needs", view.needsYou, (item) => item.key, (a, b) => needsYouRank(a) - needsYouRank(b) || byActivity(a, b)),
+      needsYou: place("needs", view.needsYou, (item) => item.key, (a, b) => firstNonZero(needsYouRank(a) - needsYouRank(b), byActivity(a, b))),
       groups: spread(view.groups, "groups"),
       hiddenGroups: spread(view.hiddenGroups, "hidden-groups"),
     },
@@ -748,8 +756,8 @@ export function orderGroupedView(view: GroupedView, sort: ViewSort, held: OrderS
 /** Display order of a bot's conversations. `primary` (the click target) stays on the stored order's first root. */
 function orderRoots(row: BotViewRow, recent: boolean, held: OrderSnapshot | null, snapshot: Map<string, string[]>, scope: string): PluginSidebarThread[] {
   const key = `roots:${scope}:${row.bot.id}`;
-  const sorted = held?.has(key) ? applyOrder(row.roots, (thread) => thread.id, held.get(key))
-    : recent ? [...row.roots].sort((a, b) => threadActivity(b) - threadActivity(a) || a.id.localeCompare(b.id)) : [...row.roots];
+  const sorted = held?.has(key) === true ? applyOrder(row.roots, (thread) => thread.id, held.get(key))
+    : recent ? [...row.roots].sort((a, b) => firstNonZero(threadActivity(b) - threadActivity(a), a.id.localeCompare(b.id))) : [...row.roots];
   snapshot.set(key, sorted.map((thread) => thread.id));
   return sorted;
 }

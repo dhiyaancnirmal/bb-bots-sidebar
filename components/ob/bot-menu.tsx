@@ -17,8 +17,8 @@ import type { PauseState } from "../../contract";
 export const BOT_MENU_GROUPS = ["organize", "open", "conversation", "state", "share", "danger"] as const;
 export type BotMenuGroup = typeof BOT_MENU_GROUPS[number];
 
-export interface BotMenuChoice { id: string; label: string; checked: boolean; run: () => void }
-export interface BotMenuItem {
+export type BotMenuChoice = { id: string; label: string; checked: boolean; run: () => void };
+export type BotMenuItem = {
   id: string;
   group: BotMenuGroup;
   label: string;
@@ -27,10 +27,10 @@ export interface BotMenuItem {
   choices?: BotMenuChoice[];
   danger?: boolean;
   disabled?: boolean;
-}
+};
 
 /** What a contributor knows about the row and what it can do. */
-export interface BotMenuContext {
+export type BotMenuContext = {
   row: BotViewRow;
   sections: readonly BotSection[];
   pinned: boolean;
@@ -50,13 +50,13 @@ export interface BotMenuContext {
     duplicate: (bot: BotMetadata) => void;
     copy: (text: string) => void;
   };
-}
+};
 export type BotMenuContributor = (context: BotMenuContext) => BotMenuItem[];
 
 const organize: BotMenuContributor = ({ row, sections, pinned, actions }) => {
   const { bot } = row;
   const items: BotMenuItem[] = [{ id: "pin", group: "organize", label: pinned ? "Unpin bot" : "Pin bot", run: () => actions.pin(bot, !pinned) }];
-  if (sections.length) {
+  if (sections.length > 0) {
     items.push({
       id: "section", group: "organize", label: "Move to section",
       choices: [{ id: "", label: "Main", checked: bot.sectionId === null, run: () => actions.moveToSection(bot, null) },
@@ -73,17 +73,17 @@ const open: BotMenuContributor = ({ row: { bot }, actions }) => [
   { id: "memory", group: "open", label: "Memory & journal…", run: () => actions.memory(bot) },
   { id: "projects", group: "open", label: "Add / manage projects…", run: () => actions.edit(bot, "projects") },
 ];
-const conversation: BotMenuContributor = ({ row, actions }) => row.primary
-  ? [{ id: "branch", group: "conversation", label: "Branch conversation", run: () => actions.branch(row.bot, row.primary!) }] : [];
+const conversation: BotMenuContributor = ({ row: { bot, primary }, actions }) => primary
+  ? [{ id: "branch", group: "conversation", label: "Branch conversation", run: () => actions.branch(bot, primary) }] : [];
 /** Wave 3: Pause / Resume bot and routines, plus the global hold. A hold set elsewhere shows as a disabled, explained entry. */
 const state: BotMenuContributor = ({ row: { bot }, pause, actions }) => {
-  const toItem = (action: PauseAction): BotMenuItem => ({ id: `pause-${action.key}`, group: "state", label: action.label, disabled: action.disabled, run: () => actions.pause(action) });
+  const toItem = (action: PauseAction): BotMenuItem => ({ id: `pause-${action.key}`, group: "state", label: action.label, disabled: action.disabled === true, run: () => actions.pause(action) });
   return [...botPauseActions(pause, bot.id, bot.sectionId).map(toItem), toItem(everyBotAction(pause))];
 };
-const share: BotMenuContributor = ({ row, actions }) => [
-  { id: "copy-id", group: "share", label: "Copy bot ID", run: () => actions.copy(row.bot.id) },
-  ...(row.primary ? [{ id: "copy-conversation-id", group: "share" as const, label: "Copy conversation ID", run: () => actions.copy(row.primary!.id) }] : []),
-  { id: "duplicate", group: "share", label: "Duplicate bot", run: () => actions.duplicate(row.bot) },
+const share: BotMenuContributor = ({ row: { bot, primary }, actions }) => [
+  { id: "copy-id", group: "share", label: "Copy bot ID", run: () => actions.copy(bot.id) },
+  ...(primary ? [{ id: "copy-conversation-id", group: "share" as const, label: "Copy conversation ID", run: () => actions.copy(primary.id) }] : []),
+  { id: "duplicate", group: "share", label: "Duplicate bot", run: () => actions.duplicate(bot) },
 ];
 const danger: BotMenuContributor = ({ row: { bot }, actions }) => [{ id: "delete", group: "danger", label: "Delete bot…", danger: true, run: () => actions.delete(bot) }];
 
@@ -93,25 +93,25 @@ export const BOT_MENU_CONTRIBUTORS: readonly BotMenuContributor[] = [organize, o
 /** Every item for one row, grouped in BOT_MENU_GROUPS order; contributors keep their own order within a group. */
 export function botMenuItems(context: BotMenuContext, contributors: readonly BotMenuContributor[] = BOT_MENU_CONTRIBUTORS): BotMenuItem[][] {
   const items = contributors.flatMap((contribute) => contribute(context));
-  return BOT_MENU_GROUPS.map((group) => items.filter((item) => item.group === group)).filter((group) => group.length);
+  return BOT_MENU_GROUPS.map((group) => items.filter((item) => item.group === group)).filter((group) => group.length > 0);
 }
 
-type Primitives = typeof ContextMenu | typeof DropdownMenu;
-function MenuItems({ groups, primitives }: { groups: BotMenuItem[][]; primitives: Primitives }) {
+/** The menu parts both Radix menus share; the right-click and "…" menus draw the same items. */
+type Primitives = Pick<typeof DropdownMenu, "Separator" | "Sub" | "SubTrigger" | "Portal" | "SubContent" | "CheckboxItem" | "Item">;
+function MenuItems({ groups, primitives: P }: { groups: BotMenuItem[][]; primitives: Primitives }) {
   const portalScope = usePortalScopeProps();
-  const P = primitives as typeof DropdownMenu;
-  return <>{groups.map((group, index) => <Fragment key={group[0]!.group}>
-    {index ? <P.Separator className="ob-menu-separator" /> : null}
+  return <>{groups.map((group, index) => <Fragment key={group.at(0)?.group}>
+    {index > 0 ? <P.Separator className="ob-menu-separator" /> : null}
     {group.map((item) => item.choices
       ? <P.Sub key={item.id}>
         <P.SubTrigger className="ob-menu-item ob-menu-sub-trigger" disabled={item.disabled}>{item.label}<span className="ob-menu-sub-caret" aria-hidden="true">›</span></P.SubTrigger>
         <P.Portal><P.SubContent {...portalScope} className="ob-menu" sideOffset={4} collisionPadding={8}>
-          {item.choices.map((choice) => <P.CheckboxItem key={choice.id || "main"} className="ob-menu-item ob-menu-check" checked={choice.checked} onSelect={choice.run}>
+          {item.choices.map((choice) => <P.CheckboxItem key={choice.id === "" ? "main" : choice.id} className="ob-menu-item ob-menu-check" checked={choice.checked} onSelect={choice.run}>
             <span className="ob-menu-check-mark" aria-hidden="true">{choice.checked ? "✓" : ""}</span>{choice.label}
           </P.CheckboxItem>)}
         </P.SubContent></P.Portal>
       </P.Sub>
-      : <P.Item key={item.id} className={`ob-menu-item${item.danger ? " ob-menu-item-danger" : ""}`} disabled={item.disabled} onSelect={item.run}>{item.label}</P.Item>)}
+      : <P.Item key={item.id} className={`ob-menu-item${item.danger === true ? " ob-menu-item-danger" : ""}`} disabled={item.disabled} onSelect={item.run}>{item.label}</P.Item>)}
   </Fragment>)}</>;
 }
 

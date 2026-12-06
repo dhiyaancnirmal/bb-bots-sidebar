@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { POSES } from "@norbert_bodziony/bloub";
-import { PlushBot } from "@norbert_bodziony/bloub/plush";
+import { PlushBot, type PlushBotProps } from "@norbert_bodziony/bloub/plush";
 import { render } from "@solidjs/web";
 import { createComponent, createSignal } from "solid-js";
 import { AVATAR_EXPRESSION_IDS, normalizeAvatar, type AvatarExpression, type BotAvatar } from "../lib/appearance";
@@ -77,7 +77,7 @@ function observeOnScreen(element: Element, onChange: (onScreen: boolean) => void
   };
 }
 
-type Pose = { shape: BotAvatar["shape"]; color: string; expression: AvatarExpression; state: Face["state"]; paused: boolean; fps: number; frozenAt: number | undefined };
+type Pose = { shape: BotAvatar["shape"]; color: string; expression: AvatarExpression; state: Face["state"]; paused: boolean; fps: number };
 
 /** OpenBot's Bloub avatar, mounted through its Solid component inside a React-owned host. */
 export function BotIcon({ avatar: stored, size = 30, label, mood = "idle", workingFaces = false, expressionLocked = false }: {
@@ -111,8 +111,6 @@ export function BotIcon({ avatar: stored, size = 30, label, mood = "idle", worki
     expression: face.expression ?? hover?.expression ?? avatar.expression,
     paused: avatar.motion === "still" || reducedMotion || !((busy && ambient) || (playful && focused) || interacting),
     fps: interacting || playful ? 80 : 30,
-    // Reduced motion never shows a hover face, so the frozen pose is always the resting one.
-    frozenAt: reducedMotion ? POSES.idle : undefined,
   };
   const breathing = busy && ambient;
   const named = Boolean(label);
@@ -176,16 +174,17 @@ export function BotIcon({ avatar: stored, size = 30, label, mood = "idle", worki
       const [plushState, setPlushState] = createSignal(pose.state);
       const [paused, setPaused] = createSignal(pose.paused);
       const [fps, setFps] = createSignal(pose.fps);
-      const [frozenAt, setFrozenAt] = createSignal(pose.frozenAt);
-      dispose = render(() => createComponent(PlushBot, {
+      const props: PlushBotProps = {
         size: 100, autoPause: true, initialPhase: hashPhase(`${pose.shape}:${pose.color}:${avatar.expression}:0`), ariaLabel: "", class: "bloub-avatar-svg",
         assetBase: PLUSH_ASSET_BASE, eyeScale: 1.08, style: { transform: "scale(1.15)" }, transition: "pop", follow: false,
         get shape() { return shape(); }, get color() { return color(); }, get expression() { return expression(); }, get state() { return plushState(); },
-        get paused() { return paused(); }, get fps() { return fps(); }, get frozenAt() { return frozenAt(); },
-      }), element);
+        get paused() { return paused(); }, get fps() { return fps(); },
+      };
+      // Reduced motion freezes on the resting pose (it never shows a hover face); the island remounts when that preference changes.
+      dispose = render(() => createComponent(PlushBot, reducedMotion ? Object.assign(props, { frozenAt: POSES.idle }) : props), element);
       update.current = (next) => {
         setShape(next.shape); setColor(next.color); setExpression(next.expression); setPlushState(next.state);
-        setPaused(next.paused); setFps(next.fps); setFrozenAt(() => next.frozenAt);
+        setPaused(next.paused); setFps(next.fps);
       };
     } catch {
       setFailed(true);
@@ -195,9 +194,9 @@ export function BotIcon({ avatar: stored, size = 30, label, mood = "idle", worki
       dispose?.();
       element.replaceChildren();
     };
-  }, []);
+  }, [reducedMotion]);
 
-  useEffect(() => { update.current?.(pose); }, [pose.shape, pose.color, pose.expression, pose.state, pose.paused, pose.fps, pose.frozenAt]);
+  useEffect(() => { update.current?.(pose); }, [pose.shape, pose.color, pose.expression, pose.state, pose.paused, pose.fps]);
 
   const style: CSSProperties & Record<`--${string}`, string | undefined> = { width: size, height: size, "--bot-avatar-color": avatar.color, "--bot-avatar-size": `${size}px`, "--agent-avatar-breathe": breathing ? "0.03" : undefined };
   return <span ref={root} className={`bot-avatar bot-avatar-openbot bot-motion-${avatar.motion} ${busy ? "bot-state-working" : "bot-state-idle bot-idle-0"}`} style={style}

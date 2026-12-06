@@ -39,14 +39,15 @@ export default definePluginApp((app) => {
       if (!value) return null;
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
       const { visible, hidden } = botChoices(value);
+      const hint = current && !value.explicit ? "Inherited from the parent conversation." : value.detached ? "Inheritance is off until a bot is chosen." : null;
       return {
         label: "Bot", detail: current ? current.name : value.detached ? "No bot (detached)" : "No bot", icon: "Bot", disabled: data.pending.has(thread.id),
         choices: {
           heading: "Assign bot",
-          hint: current && !value.explicit ? "Inherited from the parent conversation." : value.detached ? "Inheritance is off until a bot is chosen." : undefined,
+          ...(hint === null ? {} : { hint }),
           items: [
             { id: NO_BOT_THREAD_CHOICE, label: "No bot", selected: value.botId === null },
-            ...visible.map((bot) => ({ id: bot.id, label: bot.role ? `${bot.name} — ${bot.role}` : bot.name, selected: bot.id === value.botId })),
+            ...visible.map((bot) => ({ id: bot.id, label: bot.role !== "" ? `${bot.name} — ${bot.role}` : bot.name, selected: bot.id === value.botId })),
             ...hidden.map((bot) => ({ id: bot.id, label: `${bot.name} (hidden)`, selected: bot.id === value.botId })),
           ],
         },
@@ -61,7 +62,7 @@ export default definePluginApp((app) => {
     useData: ({ threadIds }) => useThreadBotActionData(threadIds),
     item({ thread, data, panel }) {
       const value = data.entries[thread.id];
-      if (!value) return { label: "Bot", detail: "Loading…", icon: "Bot", disabled: true, run: () => {} };
+      if (!value) return { label: "Bot", detail: "Loading…", icon: "Bot", disabled: true, run: () => undefined };
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
       return {
         label: current ? `Bot: ${current.name}` : "No bot",
@@ -76,11 +77,12 @@ export default definePluginApp((app) => {
     id: "harness-switch", title: "Switch harness", icon: "ArrowLeftRight", group: experimental_THREAD_ACTION_GROUPS.organize,
     useData: ({ threadIds }) => useHarnessSwitchActionData(threadIds),
     item({ thread, data }) {
-      const context = data.entries[thread.id];
-      if (!context) return null;
+      const entries: Partial<typeof data.entries> = data.entries;
+      const context = entries[thread.id];
+      if (context === undefined) return null;
       return {
         label: "Switch harness…",
-        detail: context.canSwitch ? undefined : switchBlockCopy(context.switchBlock),
+        ...(context.canSwitch ? {} : { detail: switchBlockCopy(context.switchBlock) }),
         icon: "ArrowLeftRight",
         disabled: !context.canSwitch,
         run: () => { requestProviderRail(thread.id); },
@@ -102,7 +104,7 @@ export default definePluginApp((app) => {
     // Not ⌘⇧M: BB core binds that to "Toggle model picker" and drops a conflicting plugin default.
     defaultShortcut: { key: "h", mod: true, shift: true },
     isAvailable: ({ threadId }) => Boolean(threadId),
-    run: ({ threadId }) => { if (threadId) requestProviderRail(threadId); },
+    run: ({ threadId }) => { if (threadId !== null && threadId !== "") requestProviderRail(threadId); },
   });
   app.slots.experimental_threadInfoRow({ id: "thread-bot", group: experimental_THREAD_INFO_ROW_GROUPS.thread, component: ThreadBotInfoRow });
   // "0_bot" sorts before bb's own sections, so it sits right below the details rows.

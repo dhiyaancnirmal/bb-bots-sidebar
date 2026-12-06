@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { countsLabel, hasCounts, sidebarTime, type BotCounts, type FlatItem } from "../../lib/bot-view";
 import { CountMarkers } from "./count-markers";
@@ -8,25 +7,25 @@ import { OpenBotThreadStatus } from "./thread-status";
 
 export type RowItem = { label: string; run: () => void };
 
-const MOOD = { error: "failed", waiting: "waiting", working: "working" } as const;
+const MOOD = { error: "failed", waiting: "waiting", working: "working", idle: "idle", unread: "idle" } as const;
 
 /**
  * One conversation as a single line, for the groupings that list conversations
  * themselves (Status, None, Pinned, the Needs you strip). A bot's conversation leads
  * with the bot's face; a chat leads with its status glyph.
  */
-export function FlatThreadRow({ item, activeThreadId, onOpen, itemsFor, index, flipKey, counts }: {
-  flipKey?: string; item: FlatItem; activeThreadId: string | null; onOpen: (thread: PluginSidebarThread) => void; itemsFor: (thread: PluginSidebarThread) => RowItem[]; index?: number;
+export function FlatThreadRow({ item, activeThreadId, onOpen, itemsFor, flipKey, counts }: {
+  flipKey?: string; item: FlatItem; activeThreadId: string | null; onOpen: (thread: PluginSidebarThread) => void; itemsFor: (thread: PluginSidebarThread) => RowItem[];
   /** The bot's counts, on its conversation's row only. */
-  counts?: BotCounts;
+  counts?: BotCounts | undefined;
 }) {
   const { thread, bot, status } = item;
   const counted = counts && hasCounts(counts) ? counts : null;
-  return <li className={`ob-flat-item${item.completed ? " ob-thread-completed" : ""}`} data-flip-key={flipKey ?? item.key} style={index === undefined ? undefined : { "--sidebar-thread-index": index } as CSSProperties}>
+  return <li className={`ob-flat-item${item.completed ? " ob-thread-completed" : ""}`} data-flip-key={flipKey ?? item.key}>
     <ThreadMenu thread={thread} items={itemsFor(thread)}>
       <button type="button" className="ob-chat-row ob-flat-row" aria-current={activeThreadId === thread.id ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-flat-lead">{bot
-          ? <BotIcon avatar={bot.avatar} size={22} mood={MOOD[status as keyof typeof MOOD] ?? "idle"} />
+          ? <BotIcon avatar={bot.avatar} size={22} mood={MOOD[status]} />
           : <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>}</span>
         <span className="ob-thread-title" dir="auto">{thread.displayTitle}</span>
         {bot && status !== "idle" ? <span className="ob-thread-icon ob-flat-state"><OpenBotThreadStatus thread={thread} /></span> : null}

@@ -22,14 +22,17 @@ export function useFlip(root: RefObject<HTMLElement | null>, signature: string) 
     const container = root.current;
     if (!container) return;
     const elements = new Map<string, HTMLElement>();
-    for (const element of Array.from(container.querySelectorAll<HTMLElement>("[data-flip-key]"))) elements.set(element.dataset.flipKey!, element);
+    for (const element of Array.from(container.querySelectorAll<HTMLElement>("[data-flip-key]"))) {
+      const key = element.dataset.flipKey;
+      if (key !== undefined) elements.set(key, element);
+    }
     const tops = new Map([...elements].map(([key, element]) => [key, top(element, container)]));
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (signature !== previous.current.signature && !reduced) {
       for (const [key, delta] of flipDeltas(previous.current.tops, tops)) {
         const element = elements.get(key);
         // jsdom and older engines have no Web Animations: the row simply lands in place.
-        element?.animate?.([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration: FLIP_MS, easing: FLIP_EASING });
+        if (element !== undefined && typeof element.animate === "function") element.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration: FLIP_MS, easing: FLIP_EASING });
       }
     }
     previous.current = { tops, signature };

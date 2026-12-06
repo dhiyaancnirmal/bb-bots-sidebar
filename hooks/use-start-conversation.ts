@@ -21,12 +21,12 @@ export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) 
       // Refresh ownership at the action boundary, then keep the seed stable.
       const { bot: prepared, snapshot } = await freshBot({ rpc, refresh }, bot.id);
       if (!prepared.stateReady) throw new Error("The bot’s private state could not be prepared. Try again.");
-      const ownedProjectId = ownedConversationProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared) });
-      if (ownedProjectId) {
+      const ownedProjectId = ownedConversationProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared) ?? null });
+      if (ownedProjectId !== null && ownedProjectId !== "") {
         const worktree = prepared.launchPreset?.workspace === "worktree";
         return { bot: prepared, kind: worktree ? "worktree" : "project", projectId: ownedProjectId, environment: worktree ? worktreeLaunchEnvironment(prepared.hostId) : projectLaunchEnvironment(prepared.hostId) };
       }
-      if (!snapshot.personalProjectId) throw new Error("BB’s personal project is not available. Refresh and try again.");
+      if (snapshot.personalProjectId === "") throw new Error("BB’s personal project is not available. Refresh and try again.");
       return { bot: prepared, kind: "bot", projectId: snapshot.personalProjectId, environment: { type: "host", hostId: prepared.hostId, workspace: { type: "personal" } } };
     } finally { preparing.current = false; }
   }, [rpc, refresh, firstOf]);

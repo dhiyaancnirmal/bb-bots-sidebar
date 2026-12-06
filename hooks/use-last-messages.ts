@@ -8,7 +8,7 @@ export function useLastMessages(threads: readonly { id: string; updatedAt: numbe
   const [messages, setMessages] = useState<ReadonlyMap<string, string>>(() => new Map());
   const key = threads.map((thread) => `${thread.id}:${thread.updatedAt}`).sort().join(",");
   useEffect(() => {
-    if (!key) { setMessages(new Map()); return; }
+    if (key === "") { setMessages(new Map()); return; }
     let live = true;
     const request = key.split(",").slice(0, 200).map((entry) => {
       const at = entry.lastIndexOf(":");
@@ -16,7 +16,7 @@ export function useLastMessages(threads: readonly { id: string; updatedAt: numbe
     });
     rpc.call("thread_last_messages", { threads: request }).then(
       (rows) => { if (live) setMessages(new Map(rows.map((row) => [row.threadId, row.text]))); },
-      () => {},
+      () => undefined,
     );
     return () => { live = false; };
   }, [rpc, key]);

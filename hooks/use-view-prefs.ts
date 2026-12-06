@@ -7,7 +7,7 @@ export const VIEW_PREFS_KEY = "bots:view-prefs";
 function stored(): ViewPrefs {
   try {
     const raw = localStorage.getItem(VIEW_PREFS_KEY);
-    return raw ? parseViewPrefs(JSON.parse(raw)) : DEFAULT_VIEW_PREFS;
+    return raw !== null && raw !== "" ? parseViewPrefs(JSON.parse(raw)) : DEFAULT_VIEW_PREFS;
   } catch { return DEFAULT_VIEW_PREFS; }
 }
 

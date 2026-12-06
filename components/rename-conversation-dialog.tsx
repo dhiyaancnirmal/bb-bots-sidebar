@@ -20,8 +20,8 @@ export function RenameConversationDialog({ title, onSave, onClose }: { title: st
       {save.error !== null ? <p role="alert" className="obf-error">{save.error}</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={save.pending} onClick={onClose}>Cancel</Button>
-        <Button type="button" disabled={save.pending || !name.trim()} onClick={() => {
-          if (name.trim()) void save.run(async () => { await onSave(name.trim()); onClose(); });
+        <Button type="button" disabled={save.pending || name.trim() === ""} onClick={() => {
+          if (name.trim() !== "") void save.run(async () => { await onSave(name.trim()); onClose(); });
         }}>{save.pending ? "Saving…" : "Save"}</Button>
       </DialogFooter>
     </DialogContent>

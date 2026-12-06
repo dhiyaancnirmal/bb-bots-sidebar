@@ -265,7 +265,6 @@
 .ob-thread-state[data-kind="waiting"] .ob-thread-state-icon { background: var(--ob-warning-soft); color: var(--ob-warning-text); }
 .ob-thread-state[data-kind="error"] .ob-thread-state-icon { background: var(--ob-danger-soft); color: var(--ob-danger-text); }
 .ob-thread-unread { display: inline-block; width: 8px; height: 8px; border-radius: var(--ob-radius-pill); background: var(--ob-unread-surface); }
-.ob-empty { padding: 6px 8px 10px 8px; color: var(--ob-text-muted); font-size: var(--ob-text-md); }
 .ob-note { padding: 6px 12px; color: var(--ob-text-muted); font-size: var(--ob-text-sm); }
 .ob-note[role="alert"] { color: var(--ob-danger); }
 .ob-chat-row {
@@ -283,9 +282,6 @@
   border-radius: 10px; padding: 0 10px; color: var(--ob-text-primary); font-size: var(--ob-text-lg); font-weight: 400; text-align: start;
 }
 .ob-thread-card-row:hover, .ob-thread-card-row:focus-visible, .ob-thread-card-row[aria-current="page"] { background: light-dark(rgba(20, 20, 20, 0.06), rgba(255, 255, 255, 0.06)); }
-.ob-thread-card-new { position: relative; margin-bottom: 13px; }
-.ob-thread-card-new::after { position: absolute; inset-inline: -6px; bottom: -7px; border-bottom: 1px solid var(--ob-border-strong); content: ""; }
-.ob-thread-card-new .ob-thread-card-icon { color: var(--ob-text-secondary); }
 .ob-thread-card-list { margin: 0; list-style: none; padding: 0; }
 .ob-thread-card-icon { display: inline-flex; width: 16px; flex: none; justify-content: center; color: var(--ob-text-muted); }
 .ob-thread-card-icon svg { width: 15px; height: 15px; }
