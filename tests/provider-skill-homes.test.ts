@@ -24,7 +24,7 @@ function catalogSkill(id: string, name: string) {
   };
 }
 
-async function scope({ failHost = false, failAdopt = false, platform = "linux", claude = true } = {}) {
+async function scope({ failHost = false, failAdopt = false, claude = true } = {}) {
   const hostCalls: ExperimentalFakeHostRpcCall[] = [];
   const host = await backend([project()], {
     experimental_callHostRpc(call) {
@@ -37,7 +37,7 @@ async function scope({ failHost = false, failAdopt = false, platform = "linux", 
       const input = call.input as { botId: string; skillNames: string[] };
       const root = `/remote-skill-homes/${input.botId}`;
       return {
-        root, home: `${root}/home`, linkedSkills: input.skillNames, platform, codexHome: "/home/user/.codex",
+        root, home: `${root}/home`, linkedSkills: input.skillNames, codexHome: "/home/user/.codex",
         claude: claude ? { configDir: `${root}/claude-config`, secureStorageDir: "" } : null,
       };
     },
@@ -131,14 +131,6 @@ it("gives each harness a view with only the bot's skills, leaving its sign-in an
     expect(entries.every((entry) => entry.reason.includes(bot.id)), providerId).toBe(true);
     expect(host.store.skillHomePin(threadId), providerId).toMatchObject({ botId: bot.id, providerId, homePath: Object.values(env)[0] });
   }
-});
-
-it("leaves Codex and Antigravity alone on macOS, where a different HOME is unverified, but still gives Claude Code its view", async () => {
-  const { createBot, createConversation, resolve } = await scope({ platform: "darwin" });
-  const bot = await createBot(["skill-alpha"]);
-  expect(await resolve("codex", await createConversation(bot.id))).toEqual([]);
-  expect(await resolve("acp-antigravity", await createConversation(bot.id))).toEqual([]);
-  expect((await resolve("claude-code", await createConversation(bot.id))).map((entry) => entry.name)).toEqual(["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]);
 });
 
 it("leaves Claude Code alone when the host cannot build its view", async () => {

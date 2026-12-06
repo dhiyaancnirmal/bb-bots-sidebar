@@ -28,8 +28,8 @@ function world() {
   return { temp, realHome, baseDir, skill, write };
 }
 
-const prepare = (baseDir: string, realHome: string, skillNames: string[], botId = "bot_test", env: Record<string, string | undefined> = {}) =>
-  prepareSkillHomeFs({ baseDir, realHome, botId, skillNames, env, platform: "linux" });
+const prepare = (baseDir: string, realHome: string, skillNames: string[], botId = "bot_test", env: Record<string, string | undefined> = {}, platform = "linux") =>
+  prepareSkillHomeFs({ baseDir, realHome, botId, skillNames, env, platform });
 
 it("builds a shadow HOME that isolates skill roots without linking credential files", async () => {
   const w = world();
@@ -231,4 +231,20 @@ it("serializes concurrent same-bot preparation without symlink races", async () 
   const w = world();
   w.skill(".agents", "alpha");
   await expect(Promise.all(Array.from({ length: 12 }, () => prepare(w.baseDir, w.realHome, ["alpha"])))).resolves.toHaveLength(12);
+});
+
+// macOS opens the login Keychain at $HOME/Library/Keychains, so a shadow HOME is only
+// safe there while its Library is the real one.
+it("on macOS, refuses a shadow HOME whose Library is not the real one", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, "Library", "Keychains", "login.keychain-db"), "");
+  const result = await prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac", {}, "darwin");
+  expect(readlinkSync(path.join(result.home, "Library"))).toBe(path.join(w.realHome, "Library"));
+
+  // A real folder in its place (left by an older version) is never replaced by a refresh.
+  rmSync(path.join(result.home, "Library"));
+  mkdirSync(path.join(result.home, "Library"));
+  await expect(prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac", {}, "darwin")).rejects.toThrow(/Library/);
+  expect((await prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac")).linkedSkills).toEqual(["alpha"]);
 });

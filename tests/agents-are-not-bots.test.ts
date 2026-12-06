@@ -16,7 +16,7 @@ async function chief() {
   const host = await backend([project()], {
     experimental_callHostRpc(call) {
       const input = call.input as { botId: string; skillNames: string[] };
-      return { root: `/skill-homes/${input.botId}`, home: `/skill-homes/${input.botId}/home`, linkedSkills: input.skillNames, platform: "linux", codexHome: "/home/user/.codex", claude: null };
+      return { root: `/skill-homes/${input.botId}`, home: `/skill-homes/${input.botId}/home`, linkedSkills: input.skillNames, codexHome: "/home/user/.codex", claude: null };
     },
   });
   hosts.push(host);

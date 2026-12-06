@@ -24,18 +24,17 @@ type HostClient = {
 // and host (see lib/skill-home-fs.ts). The first entry's value is what a thread pins.
 // No view moves a sign-in or a session store: they are all links to the real ones.
 // - Devin and Antigravity read ~/.agents/skills (and the harness skills folders) under
-//   HOME, so they get the shadow HOME.
+//   HOME, so they get the shadow HOME. It links ~/Library, so on macOS the login
+//   Keychain is the same one.
 // - Codex reads ~/.agents/skills under HOME too; CODEX_HOME stays the real one, so
 //   auth.json, config.toml and sessions/ never move.
 // - Claude Code reads $CLAUDE_CONFIG_DIR/skills, so it gets the bot's config view;
 //   CLAUDE_SECURESTORAGE_CONFIG_DIR keeps its sign-in in the default store (on macOS,
 //   the same Keychain entry), with or without the Account Pooler's env token.
-// Codex and Antigravity are left alone on macOS: a different HOME there is not
-// verified to keep the login Keychain quiet.
 const PROVIDERS: Record<string, ProviderView> = {
   "acp-devin": (prepared) => [{ name: "HOME", value: prepared.home }],
-  "acp-antigravity": (prepared) => prepared.platform === "darwin" ? null : [{ name: "HOME", value: prepared.home }],
-  codex: (prepared) => prepared.platform === "darwin" ? null : [{ name: "HOME", value: prepared.home }, { name: "CODEX_HOME", value: prepared.codexHome }],
+  "acp-antigravity": (prepared) => [{ name: "HOME", value: prepared.home }],
+  codex: (prepared) => [{ name: "HOME", value: prepared.home }, { name: "CODEX_HOME", value: prepared.codexHome }],
   "claude-code": (prepared) => prepared.claude && [
     { name: "CLAUDE_CONFIG_DIR", value: prepared.claude.configDir },
     { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: prepared.claude.secureStorageDir },

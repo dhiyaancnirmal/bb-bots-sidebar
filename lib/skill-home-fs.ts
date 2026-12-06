@@ -46,6 +46,7 @@ export interface PrepareSkillHomeFsInput {
   skillNames: readonly string[];
   /** The host's own provider environment, for where the real Claude Code and Codex stores are. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** Defaults to this process's platform. */
   platform?: string;
 }
 
@@ -59,7 +60,6 @@ export interface PrepareSkillHomeFsResult {
   root: string;
   home: string;
   linkedSkills: string[];
-  platform: string;
   codexHome: string;
   /** Null when Claude Code is not set up on this host or its stores cannot be shared safely. */
   claude: ClaudeSkillView | null;
@@ -243,9 +243,16 @@ function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillH
   const selected = discoverSkills(realHome, input.skillNames);
   const home = path.join(root, "home");
   const linkedSkills = prepareShadowHome(home, realHome, baseDir, selected);
+  // macOS opens the login Keychain at $HOME/Library/Keychains. Through this link that
+  // resolves to the real, already unlocked keychain; without it a harness would look
+  // signed out and the Keychain would prompt.
+  const library = path.join(realHome, "Library");
+  if ((input.platform ?? process.platform) === "darwin" && existsSync(library) && !isLinkTo(path.join(home, "Library"), library)) {
+    throw new Error("The skill home does not link the real Library folder");
+  }
   const claude = prepareClaudeView(path.join(root, "claude-config"), realHome, env, selected);
   const codexHome = env.CODEX_HOME?.trim() ? expandHome(env.CODEX_HOME.trim(), realHome) : path.join(realHome, ".codex");
-  return { root, home, linkedSkills, platform: input.platform ?? process.platform, codexHome, claude };
+  return { root, home, linkedSkills, codexHome, claude };
 }
 
 const queues = new Map<string, Promise<unknown>>();
