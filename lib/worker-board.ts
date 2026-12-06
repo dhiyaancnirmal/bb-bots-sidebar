@@ -177,6 +177,8 @@ export interface BlockerAck {
   prNumber: number | null;
   /** The newest commit known when the lead was told; null when none could be read. */
   commitAt: number | null;
+  /** Which error or which question: the newest such event's seq. Null when unread or not applicable. */
+  detail?: string | null;
   /** When the lead was told. */
   at: number;
 }
@@ -186,9 +188,11 @@ export function blockerKind(reason: string): string {
 }
 
 /** Whether this Blocked row is a blocker its lead already heard about, with no progress since. */
-export function blockerAlreadyTold(ack: BlockerAck | null, row: { stage: Stage; reason: string; prNumber: number | null; lastCommitAt: number | null }): boolean {
+export function blockerAlreadyTold(ack: BlockerAck | null, row: { stage: Stage; reason: string; prNumber: number | null; lastCommitAt: number | null; blockerDetail?: string | null }): boolean {
   if (!ack || row.stage !== "blocked") return false;
   if (ack.blocker !== blockerKind(row.reason) || ack.prNumber !== row.prNumber) return false;
+  // A different error or a different question is a new blocker; an unreadable one is not evidence of change.
+  if (ack.detail && row.blockerDetail && ack.detail !== row.blockerDetail) return false;
   // A commit read as unknown is no progress; a known one counts only when it is newer than what the lead heard.
   return row.lastCommitAt === null || row.lastCommitAt <= (ack.commitAt ?? ack.at);
 }
@@ -205,9 +209,19 @@ export function resolvesBlocker(stage: Stage): boolean {
 export const LEAD_STALL_MS = 30 * 60 * 1000;
 export const LEAD_STALL_CRON = "*/5 * * * *";
 
-/** Whether a watched lead looks wedged: a turn active, nothing asked of Dhiyaan, and no event for LEAD_STALL_MS. */
-export function leadStalled(input: { status: string; pendingInteraction: boolean; lastEventAt: number; now: number }): boolean {
-  return input.status === "active" && !input.pendingInteraction && input.now - input.lastEventAt >= LEAD_STALL_MS;
+/** A watchdog tick this long after the last (a sleeping laptop, a clock jump) only re-baselines: every lead would look stalled. */
+export const LEAD_STALL_GAP_MS = 15 * 60 * 1000;
+
+/**
+ * Whether a watched lead looks wedged: a turn active, nothing asked of Dhiyaan, no event for LEAD_STALL_MS, and
+ * no agent it runs logging work within that window (a lead waiting on live children is not wedged). An event
+ * stamped in the future (a clock that moved back) is never a stall.
+ */
+export function leadStalled(input: { status: string; pendingInteraction: boolean; lastEventAt: number; now: number; childActivityAt?: number | null }): boolean {
+  if (input.status !== "active" || input.pendingInteraction) return false;
+  const quiet = input.now - input.lastEventAt;
+  if (quiet < LEAD_STALL_MS) return false;
+  return input.childActivityAt == null || input.now - input.childActivityAt >= LEAD_STALL_MS || input.childActivityAt > input.now + 60_000;
 }
 
 /** The stall alert's visible text. */

@@ -215,9 +215,10 @@ describe("worker board sweep", () => {
     expect(toW2Lead()).toEqual([]);
     expect((await host.harness.behavior.runCli(["board", "--json"])).stdout).toContain("stalled 5h, no PR");
     // A new commit is progress: the next stall is a new blocker and the lead hears about it.
+    const committedAt = new Date(Date.now() - 3 * HOUR).toISOString();
     host.pluginRpcHandlers.set("bb--git/status", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "available", workspace: {
       workingTree: { hasUncommittedChanges: false },
-      mergeBase: { hasCommittedUnmergedChanges: true, squashMergeCheckComplete: true, commits: [{ authoredAt: new Date(Date.now() - 3 * HOUR).toISOString() }] },
+      mergeBase: { hasCommittedUnmergedChanges: true, squashMergeCheckComplete: true, commits: [{ authoredAt: committedAt }] },
     } }])));
     host.threads.set("w2", { ...w2, status: "active" });
     await sweep();
@@ -232,6 +233,40 @@ describe("worker board sweep", () => {
     expect(archived).toEqual([]);
     expect(tasks[0]!.status).toBe("done");
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nDone: GRAIL-712 #1192 (#1192 merged; worker kept open: it has working or tracked subagents)."]);
+  });
+});
+
+describe("Blocked: a new blocker or a new lead is news (Sol P1-4)", () => {
+  it("tells the lead when a still-Blocked worker's stall becomes a thread error, and again for a different error, but not the same one", async () => {
+    const { host, sent, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    const toLead = () => sent.filter((message) => message.threadId === "thr_lead0001").map((message) => message.text);
+    await sweep();
+    expect(toLead()).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR).\nUnparented: w2 CONF-38 Media Viewer baseline."]);
+    const w2 = host.threads.get("w2")!;
+    host.threads.set("w2", { ...w2, status: "error" });
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "system/error", seq: 10, data: { message: "rate limited" } }]);
+    await sweep();
+    expect(toLead().at(-1)).toBe("**Worker board**\n\nBlocked: CONF-38 w2 (thread in error).");
+    await sweep();
+    expect(toLead()).toHaveLength(2);
+    // Another error (a newer system/error event) is a new blocker.
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "system/error", seq: 11, data: { message: "auth expired" } }]);
+    await sweep();
+    expect(toLead()).toHaveLength(3);
+  });
+
+  it("tells the new lead about a worker handed over while it stays Blocked", async () => {
+    const { host, sent, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    await sweep();
+    expect(sent.filter((message) => message.threadId === "thr_lead0001")).toHaveLength(1);
+    host.threads.set("thr_lead0002", makeThreadResponse({ id: "thr_lead0002", projectId: PERSONAL_ID }));
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "client/turn/requested", seq: 3, data: { requestId: "r3", input: [{ type: "text", text: "Report to thr_lead0002 from now on.", mentions: [] }] } }]);
+    await sweep();
+    expect(sent.filter((message) => message.threadId === "thr_lead0002").map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    await sweep();
+    expect(sent.filter((message) => message.threadId === "thr_lead0002")).toHaveLength(1);
   });
 });
 

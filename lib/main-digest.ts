@@ -8,8 +8,12 @@
 export const DIGEST_WINDOW_MS = 30 * 60 * 1000;
 /** This many held relays go at once, whatever their age, so a digest stays readable. */
 export const DIGEST_MAX_ITEMS = 20;
-/** How often the window is checked. */
-export const DIGEST_CRON = "*/5 * * * *";
+/** A digest carries at most this many characters of relays; the rest go in the next one. */
+export const DIGEST_MAX_CHARS = 24_000;
+/** How often the window is checked: every minute, so a 30-minute window never drifts much past 30. */
+export const DIGEST_CRON = "* * * * *";
+/** A claim older than this belongs to a send that never finished (the process died): it is taken again. */
+export const DIGEST_CLAIM_LEASE_MS = 10 * 60 * 1000;
 /** After Dhiyaan writes to Main, held relays follow his turn this soon (queued behind it, never ahead). */
 export const DIGEST_AFTER_USER_MS = 1000;
 /** First line of a digest's agent-only part. */
@@ -46,9 +50,24 @@ export function digestVerdict(input: { urgent: boolean; toBotId: string; mainBot
   return { hold: true };
 }
 
-/** Two relays are the same when one sender sent the same words (whitespace and case aside). */
+/** Two relays are the same when one sender sent the same words, whitespace aside. Case counts: `src/Foo.ts` is not `src/foo.ts`. */
 export function digestKey(senderThreadId: string, text: string): string {
-  return `${senderThreadId}\n${text.replace(/\s+/g, " ").trim().toLowerCase()}`;
+  return `${senderThreadId}\n${text.replace(/\s+/g, " ").trim()}`;
+}
+
+/**
+ * The oldest relays that fit one digest: at most DIGEST_MAX_ITEMS and `budget` characters, always at
+ * least one (a single relay is at most 12,000 characters). The rest wait for the next digest.
+ */
+export function digestBatch<T extends { text: string }>(items: readonly T[], budget = DIGEST_MAX_CHARS): T[] {
+  const batch: T[] = [];
+  let used = 0;
+  for (const item of items) {
+    if (batch.length >= DIGEST_MAX_ITEMS || (batch.length && used + item.text.length > budget)) break;
+    batch.push(item);
+    used += item.text.length;
+  }
+  return batch;
 }
 
 /** Whether a bot's held relays go now: the oldest has waited a full window, or there are enough of them. */
@@ -98,9 +117,12 @@ export function formatDigest(items: readonly DigestItem[], botName: (botId: stri
   const total = items.reduce((sum, item) => sum + item.repeats, 0);
   const lines = [`**Digest** · ${total} routine ${total === 1 ? "update" : "updates"} from ${order.length} ${order.length === 1 ? "sender" : "senders"}, held so you wake once`];
   const replies: string[] = [];
+  const labels = order.map((senderThreadId) => digestSender(bySender.get(senderThreadId)![0]!, botName).label);
   for (const senderThreadId of order) {
     const list = bySender.get(senderThreadId)!;
-    const sender = digestSender(list[0]!, botName);
+    const named = digestSender(list[0]!, botName);
+    // Two conversations of one bot are told apart by their thread.
+    const sender = labels.filter((label) => label === named.label).length > 1 ? { ...named, label: `${named.label} (${senderThreadId})` } : named;
     lines.push("", `**${printable(sender.label)}**`);
     for (const item of list) {
       const [first, ...rest] = printable(item.text).trim().split("\n");

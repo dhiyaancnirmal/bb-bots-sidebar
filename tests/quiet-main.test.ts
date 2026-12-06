@@ -1,9 +1,10 @@
 // Quiet Main (docs/quiet-main-posture.md): the lead → Main digest gate, bot_raise "decide", and the
 // stalled-lead watchdog, through the real plugin on the SDK fake host. No live sends.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeMessageDispatchHookContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { makeMessageDispatchHookContext, makeQueueEntry, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend } from "./backend-fixture";
-import { DIGEST_AFTER_USER_MS, DIGEST_MAX_ITEMS, DIGEST_WINDOW_MS, digestVerdict, formatDigest, hasPassMarker } from "../lib/main-digest";
+import { DIGEST_AFTER_USER_MS, DIGEST_CLAIM_LEASE_MS, DIGEST_CRON, DIGEST_MAX_CHARS, DIGEST_MAX_ITEMS, DIGEST_WINDOW_MS, digestBatch, digestKey, digestVerdict, formatDigest, hasPassMarker } from "../lib/main-digest";
+import { formatDecisionCard } from "../lib/raises";
 import { blockerAlreadyTold, blockerKind, LEAD_STALL_MS, leadStalled, resolvesBlocker } from "../lib/worker-board";
 import { HELD_REASON, laneDecision } from "../lib/message-lanes";
 
@@ -239,7 +240,7 @@ describe("bot_raise decide", () => {
     const first = await raise(eng.id, card);
     expect(first).toMatchObject({ marked: "decide", taskKey: "GRAIL-712", id: expect.stringMatching(/^decide_/) });
     expect(first.card).toBe([
-      "**Decision needed · GRAIL-712:** Which checkout should gifting use?", "", "Our own form needs PCI review.", "",
+      "**Decision needed · GRAIL-712:** Which checkout should gifting use?", "", "> Our own form needs PCI review.", "",
       "1. Stripe Checkout", "2. Our own form", "", "**Recommended:** Stripe Checkout: ships this week",
     ].join("\n"));
     expect((await counts())[eng.id]).toEqual({ decide: 1, stuck: 0 });
@@ -363,5 +364,197 @@ describe("Blocked flap rule", () => {
     expect(resolvesBlocker("working")).toBe(false);
     expect(resolvesBlocker("blocked")).toBe(false);
     for (const stage of ["watching", "ready", "holding", "done", "cancelled"] as const) expect(resolvesBlocker(stage)).toBe(true);
+  });
+});
+
+// Regressions for the GPT-6.2 Sol review of PR #71, one block per finding.
+describe("Sol review regressions", () => {
+  const dispatched = async (host: Awaited<ReturnType<typeof setup>>["host"], threadId: string, patch: Partial<Parameters<typeof makeQueueEntry>[0]> = {}) =>
+    host.harness.behavior.emitThreadEvent("message.dispatched", { entry: makeQueueEntry({ id: `q-${threadId}-${Math.round(performance.now() * 1000)}`, threadId, initiator: "user", senderThreadId: null, originPluginId: null, content: [{ type: "text", text: "Option 2.", mentions: [] }], ...patch }) });
+
+  it("P1-1: a claim left by a send that died mid-flight is recovered after a restart, and an expired lease is taken again", async () => {
+    const { host, chief, eng, sent, receipt, age, db, digestCli } = await setup();
+    await receipt(eng.id, chief.id, "GRAIL-767 stalled 5h");
+    // The process claimed it and died before BB answered.
+    db.prepare("UPDATE bot_digest_items SET claimed_at = ?").run(Date.now());
+    await host.reload();
+    host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; mode: string; senderThreadId?: string; input: { text: string; visibility?: string }[] }) => {
+      sent.push({ threadId: args.threadId, mode: args.mode, senderThreadId: args.senderThreadId, visible: args.input.filter((part) => part.visibility !== "agent-only").map((part) => part.text).join("\n"), agentOnly: "" });
+      return { ok: true, delivery: "queued", queuedMessage: { id: "q", waitingOn: null } };
+    });
+    expect(await digestCli("--flush")).toEqual({ flushed: 1 });
+    expect(sent).toHaveLength(1);
+    // Without a restart, a lease older than DIGEST_CLAIM_LEASE_MS is stale and taken again.
+    await receipt(eng.id, chief.id, "GRAIL-768 in review");
+    db.prepare("UPDATE bot_digest_items SET claimed_at = ? WHERE flushed_at IS NULL").run(Date.now() - DIGEST_CLAIM_LEASE_MS - 1);
+    age(DIGEST_WINDOW_MS);
+    await host.harness.behavior.runSchedule("main-digest");
+    expect(sent).toHaveLength(2);
+  });
+
+  it("P1-1: bookkeeping that fails after BB accepted the send never re-queues the sent relays", async () => {
+    const { host, chief, eng, sent, receipt, db, digestCli } = await setup();
+    await receipt(eng.id, chief.id, "GRAIL-767 stalled 5h");
+    // An old delivered row to prune, and a database that refuses the prune.
+    db.prepare("INSERT INTO bot_digest_items(id, to_bot_id, thread_id, sender_thread_id, text, dedup_key, queued_at, last_at, flushed_at, outcome) VALUES ('old', ?, ?, ?, 'old', 'old', 1, 1, 1, 'sent')").run(chief.id, chief.id, eng.id);
+    db.prepare("CREATE TRIGGER no_prune BEFORE DELETE ON bot_digest_items BEGIN SELECT RAISE(ABORT, 'disk full'); END").run();
+    const warn = vi.spyOn(host.bb.log, "warn");
+    expect(await digestCli("--flush")).toEqual({ flushed: 1 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not prune"));
+    expect(await digestCli("--flush")).toEqual({ flushed: 0 });
+    expect((await digestCli()).items).toEqual([]);
+    expect(sent).toHaveLength(1);
+    // Even recording the delivery failing leaves the relay claimed, so it is not sent again while the lease holds.
+    await receipt(eng.id, chief.id, "GRAIL-768 in review");
+    db.prepare("CREATE TRIGGER no_record BEFORE UPDATE OF flushed_at ON bot_digest_items BEGIN SELECT RAISE(ABORT, 'disk full'); END").run();
+    expect(await digestCli("--flush")).toEqual({ flushed: 1 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not be recorded"));
+    expect(await digestCli("--flush")).toEqual({ flushed: 0 });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("P1-2: relays to a --thread side chat stay there, a pass-through to Main's chat never pulls them in, and a gone chat drops its relays once", async () => {
+    const { host, chief, eng, sent, receipt, digestCli } = await setup();
+    host.threads.set("thr_side", makeThreadResponse({ id: "thr_side", projectId: "project", status: "idle", createdAt: Date.now() - HOUR }));
+    // After the one-conversation cutover, a second thread bound to Main is a side chat, not a segment.
+    host.store.setState("segments_since", Date.now() - 5 * HOUR);
+    host.store.bind("thr_side", chief.id);
+    await receipt(eng.id, chief.id, "Side-chat note", "--thread", "thr_side");
+    await receipt(eng.id, chief.id, "Main-chat note");
+    await receipt(eng.id, chief.id, "Landed: GRAIL-712 merged");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ threadId: chief.id });
+    expect(sent[0]!.visible).toContain("Main-chat note");
+    expect(sent[0]!.visible).not.toContain("Side-chat note");
+    expect(await digestCli("--flush")).toEqual({ flushed: 1 });
+    expect(sent[1]).toMatchObject({ threadId: "thr_side", visible: expect.stringContaining("Side-chat note") });
+    // A chat archived before its digest goes: dropped and logged, not retried forever.
+    await receipt(eng.id, chief.id, "Another side note", "--thread", "thr_side");
+    host.threads.set("thr_side", { ...host.threads.get("thr_side")!, archivedAt: Date.now() });
+    const warn = vi.spyOn(host.bb.log, "warn");
+    expect(await digestCli("--flush")).toEqual({ flushed: 1 });
+    expect(sent).toHaveLength(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("dropped 1 relays"));
+    expect((await digestCli()).items).toEqual([]);
+  });
+
+  it("P1-2: deleting a bot removes its decisions, the relays held for it and its board acks, and unnames the relays it sent", async () => {
+    const { host, chief, eng, design, receipt, raise, db } = await setup();
+    await receipt(eng.id, chief.id, "GRAIL-1 update");
+    await raise(eng.id, { action: "decide", taskKey: "GRAIL-1", question: "Which?", options: ["A", "B"] });
+    db.prepare("INSERT INTO board_alert_acks(key, fingerprint, alerted_at) VALUES (?, '1', 1), (?, '{}', 1), ('stall:other', '1', 1)").run(`stall:${eng.id}`, `blocked:${eng.id}:task:w1`);
+    await host.harness.behavior.callRpc("bot_delete", { botId: eng.id });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM bot_decisions").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT from_bot_id AS fromBotId FROM bot_digest_items").all()).toEqual([{ fromBotId: null }]);
+    expect(db.prepare("SELECT key FROM board_alert_acks").all()).toEqual([{ key: "stall:other" }]);
+    await receipt(design.id, chief.id, "DES-1 update");
+    await host.harness.behavior.callRpc("bot_delete", { botId: chief.id });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM bot_digest_items").get()).toEqual({ n: 0 });
+  });
+
+  it("P1-3: another plugin's notice sent as the user, or a queued message that has not gone yet, clears nothing; his queued message clears when it goes (Send now too)", async () => {
+    const { host, eng, raise, counts, reply } = await setup();
+    await raise(eng.id, { action: "decide", taskKey: "GRAIL-1", question: "Which?", options: ["A", "B"] });
+    await reply(eng.id, { originPluginId: "automations", origin: "plugin" });
+    await dispatched(host, eng.id, { originPluginId: "automations" });
+    // Admitted from the queue, not yet sent: waits for message.dispatched.
+    await reply(eng.id, { queuedMessages: [makeQueueEntry({ id: "q1", threadId: eng.id, initiator: "user", senderThreadId: null, originPluginId: null })] });
+    expect((await counts())[eng.id]).toEqual({ decide: 1, stuck: 0 });
+    await dispatched(host, eng.id);
+    expect(await counts()).toEqual({});
+  });
+
+  it("P1-3: a reply with several cards open clears none; the bot resolves the one he answered, and only after he answered", async () => {
+    const { eng, raise, counts, reply } = await setup();
+    const first = await raise(eng.id, { action: "decide", taskKey: "GRAIL-1", question: "Which checkout?", options: ["A", "B"] });
+    await raise(eng.id, { action: "decide", lane: "billing", question: "Annual discount?", options: ["10%", "20%"] });
+    await expect(raise(eng.id, { action: "resolve", decisionId: first.id })).rejects.toThrow(/has not replied/);
+    await reply(eng.id);
+    expect((await counts())[eng.id]).toEqual({ decide: 2, stuck: 0 });
+    expect(await raise(eng.id, { action: "resolve", decisionId: first.id })).toMatchObject({ marked: "resolved", remaining: 1 });
+    expect((await counts())[eng.id]).toEqual({ decide: 1, stuck: 0 });
+    await expect(raise(eng.id, { action: "resolve", lane: "nope" })).rejects.toThrow(/No open decision/);
+    expect(await raise(eng.id, { action: "resolve", lane: "Billing" })).toMatchObject({ remaining: 0 });
+  });
+
+  it("P2-5: a digest carries at most the character budget, and a landing too big to carry the backlog goes alone with the digest after it", async () => {
+    const { chief, eng, sent, receipt, digestCli } = await setup();
+    const big = (n: number) => `GRAIL-${n}: ${"x".repeat(10_000)}`;
+    for (const n of [1, 2, 3]) await receipt(eng.id, chief.id, big(n));
+    expect(digestBatch([{ text: big(1) }, { text: big(2) }, { text: big(3) }])).toHaveLength(2);
+    await receipt(eng.id, chief.id, `Landed: ${"y".repeat(5_000)}`);
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[0]!.visible).not.toContain("**Digest**");
+    expect(sent.slice(1).every((entry) => entry.visible.length < DIGEST_MAX_CHARS + 2_000)).toBe(true);
+    expect(sent[1]!.visible).toContain("GRAIL-1:");
+    expect(sent[1]!.visible).toContain("GRAIL-2:");
+    expect(sent[2]!.visible).toContain("GRAIL-3:");
+    expect((await digestCli()).items).toEqual([]);
+  });
+
+  it("P2-6: dedup keeps case, and two conversations of one bot are told apart", async () => {
+    expect(digestKey("t", "fix src/Foo.ts")).not.toBe(digestKey("t", "fix src/foo.ts"));
+    expect(digestKey("t", "  fix   it ")).toBe(digestKey("t", "fix it"));
+    const item = (id: string, sender: string) => ({ id, toBotId: "main", threadId: "main", fromBotId: "eng", senderThreadId: sender, text: `from ${sender}`, repeats: 1, queuedAt: 1, lastAt: 1 });
+    const { visible } = formatDigest([item("a", "thr_one"), item("b", "thr_two")], () => "Eng Lead");
+    expect(visible).toContain("**Eng Lead (thr_one)**");
+    expect(visible).toContain("**Eng Lead (thr_two)**");
+    const { chief, eng, receipt } = await setup();
+    await receipt(eng.id, chief.id, "fix src/Foo.ts");
+    expect(await receipt(eng.id, chief.id, "fix src/foo.ts")).toMatchObject({ repeats: 1, waiting: 2 });
+  });
+
+  it("P2-7: his queued message to Main that goes (including Send now) flushes what was held; the window is checked every minute", async () => {
+    expect(DIGEST_CRON).toBe("* * * * *");
+    const { host, chief, eng, sent, receipt } = await setup();
+    await receipt(eng.id, chief.id, "GRAIL-767 stalled 5h");
+    await dispatched(host, chief.id, { originPluginId: "automations" });
+    await dispatched(host, chief.id);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: DIGEST_AFTER_USER_MS + 2000 });
+    expect(sent[0]).toMatchObject({ threadId: chief.id, mode: "queue-if-active" });
+  });
+
+  it("P2-8: a stall found while Main has no conversation is told once Main has one; a lead with no events yet still counts", async () => {
+    const { host, chief, eng, sent } = await setup();
+    host.store.save({ ...host.store.require(chief.id), name: "Ops" });
+    host.threads.set(eng.id, { ...host.threads.get(eng.id)!, status: "active", updatedAt: Date.now() - 45 * MINUTE, createdAt: Date.now() - 2 * HOUR });
+    await host.harness.behavior.runSchedule("lead-stall-watch");
+    expect(sent).toEqual([]);
+    host.store.save({ ...host.store.require(chief.id), name: "Chief of Staff" });
+    await host.harness.behavior.runSchedule("lead-stall-watch");
+    expect(sent).toEqual([expect.objectContaining({ threadId: chief.id, senderThreadId: eng.id, visible: expect.stringContaining("active for 45m") })]);
+    await host.harness.behavior.runSchedule("lead-stall-watch");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("P2-9: a lead waiting on a child that is still logging work is not wedged; a tick after a long gap (sleep, clock jump) only re-baselines", async () => {
+    const { host, chief, eng, sent } = await setup();
+    const now = Date.now();
+    host.threads.set(eng.id, { ...host.threads.get(eng.id)!, status: "active" });
+    host.turnEvents.set(eng.id, [{ type: "item/started", seq: 1, createdAt: now - 50 * MINUTE }]);
+    host.threads.set("thr_child", makeThreadResponse({ id: "thr_child", projectId: "project", parentThreadId: eng.id, status: "active" }));
+    host.turnEvents.set("thr_child", [{ type: "item/completed", seq: 7, createdAt: now - 2 * MINUTE }]);
+    await host.harness.behavior.runSchedule("lead-stall-watch");
+    expect(sent).toEqual([]);
+    // The child goes quiet too: now the lead is wedged, but the next tick comes 20 minutes late.
+    host.turnEvents.set("thr_child", [{ type: "item/completed", seq: 7, createdAt: now - 40 * MINUTE }]);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 20 * MINUTE);
+    await host.harness.behavior.runSchedule("lead-stall-watch");
+    expect(sent).toEqual([]);
+    clock.mockReturnValue(now + 21 * MINUTE);
+    await host.harness.behavior.runSchedule("lead-stall-watch");
+    clock.mockRestore();
+    expect(sent).toEqual([expect.objectContaining({ threadId: chief.id, senderThreadId: eng.id })]);
+    // An event stamped in the future is never a stall.
+    expect(leadStalled({ status: "active", pendingInteraction: false, lastEventAt: now + HOUR, now })).toBe(false);
+  });
+
+  it("P2-10: a context that opens a code fence never swallows the options or the recommendation", () => {
+    const card = formatDecisionCard({ question: "Ship it?", taskKey: "GRAIL-1", lane: null, options: ["Yes", "No"], recommendation: "Yes", context: "Log:\n```\nError: boom\n~~~~\n  ```js" });
+    expect(card.split("\n")).toEqual([
+      "**Decision needed · GRAIL-1:** Ship it?", "",
+      "> Log:", "> \\```", "> Error: boom", "> \\~~~~", ">   \\```js", "",
+      "1. Yes", "2. No", "", "**Recommended:** Yes",
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk
 import { z } from "zod";
 import type { BotMetadata } from "../contract";
 import { sendFromThread } from "./plugin-send";
+import { isTyped } from "./message-lanes";
 import {
   decisionCounts, decisionSubject, doneRefusal, formatDecisionCard, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
   type Decision, type Raise, type RaiseKind, type TaskPullRequest,
@@ -10,7 +11,8 @@ import {
 
 const line = (max: number) => z.string().trim().max(max).regex(/^[^\r\n]*$/, "Keep it to one line");
 export const raiseToolSchema = z.object({
-  action: z.enum(["done", "stuck", "decide"]).describe("done: the task is finished end to end. stuck: it cannot be finished without Dhiyaan. decide: a product call or one-way door only Dhiyaan can make, shown as a red decision card on your row."),
+  action: z.enum(["done", "stuck", "decide", "resolve"]).describe("done: the task is finished end to end. stuck: it cannot be finished without Dhiyaan. decide: a product call or one-way door only Dhiyaan can make, shown as a red decision card on your row. resolve: Dhiyaan answered one of several open decisions; clears that card."),
+  decisionId: z.string().trim().max(64).nullish().describe("resolve: the id decide returned. Or pass the card's taskKey or lane."),
   taskKey: z.string().trim().min(1).max(20).nullish().describe("The BB Task key, such as GRAIL-712. Required for done and stuck; decide takes taskKey or lane."),
   summary: line(300).nullish().describe("done: one line on what was delivered. Otherwise omit."),
   proof: z.string().trim().max(500).nullish().describe("done: the PR link, recording or screenshot path that shows it works. Otherwise omit."),
@@ -38,7 +40,7 @@ export const REVIEW_GUIDANCE = [
   "Mark each one as he decides with bot_review_queue({\"action\":\"review\",\"itemId\":\"…\",\"outcome\":\"accepted\"}), or outcome sent_back with his note, which goes to the bot that did the work. Only record a decision he made.",
 ].join("\n\n");
 
-const DECISION_COLUMNS = `id, bot_id AS botId, task_key AS taskKey, lane, thread_id AS threadId, question, options, recommendation, context, raised_at AS raisedAt, seen_at AS seenAt, cleared_at AS clearedAt`;
+const DECISION_COLUMNS = `id, bot_id AS botId, task_key AS taskKey, lane, thread_id AS threadId, question, options, recommendation, context, raised_at AS raisedAt, seen_at AS seenAt, cleared_at AS clearedAt, answered_at AS answeredAt`;
 const readDecision = (row: Omit<Decision, "options"> & { options: string }): Decision => {
   let options: unknown = [];
   try { options = JSON.parse(row.options); } catch { /* a torn row reads as no options */ }
@@ -89,11 +91,24 @@ export async function sendReviewBatch(bb: BbPluginApi, threadId: string, items: 
 
 const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bot digest|bb-bot-start:)/;
 
-/** A dispatch that is Dhiyaan replying: a user send with no sender, carrying nothing this plugin adds to its own sends. */
-export function isHumanReply(ctx: Pick<MessageDispatchHookContext, "initiator" | "senderThreadId" | "originPluginId" | "input">, pluginId: string): boolean {
-  if (ctx.initiator !== "user" || ctx.senderThreadId !== null) return false;
-  if (ctx.originPluginId === pluginId || ctx.originPluginId === "mixed") return false;
-  return !ctx.input.blocks.some((block) => block.type === "text" && (block.text === REVIEW_BATCH_CONTEXT || ("visibility" in block && block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text))));
+type MessageAuthor = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
+type Block = { type?: unknown; text?: unknown; visibility?: unknown };
+
+/**
+ * A message that is Dhiyaan's own (lib/message-lanes.ts isTyped: typed by him, no sender thread, no other
+ * plugin's origin), carrying nothing this plugin adds to its own sends. Another plugin's notice sent as
+ * initiator "user" is not his.
+ */
+export function isHumanReply(author: MessageAuthor, pluginId: string): boolean {
+  if (author.initiator !== "user" || author.senderThreadId !== null || author.originPluginId === "mixed") return false;
+  if (!isTyped(author as Parameters<typeof isTyped>[0], pluginId)) return false;
+  return !(author.content as Block[] | undefined ?? []).some((block) => block?.type === "text" && typeof block.text === "string"
+    && (block.text === REVIEW_BATCH_CONTEXT || (block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text))));
+}
+
+/** The dispatch hook's view of who sent a message, in the shape the queue events use. */
+export function dispatchAuthor(ctx: Pick<MessageDispatchHookContext, "initiator" | "senderThreadId" | "originPluginId" | "input">): MessageAuthor {
+  return { initiator: ctx.initiator, senderThreadId: ctx.senderThreadId, originPluginId: ctx.originPluginId, content: ctx.input.blocks };
 }
 
 export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
@@ -132,7 +147,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
       if (existing) return { existing, created: null };
       const decision: Decision = {
         id: `decide_${randomUUID().replaceAll("-", "")}`, botId, taskKey, lane, threadId, question, options,
-        recommendation: input.recommendation?.trim() || null, context: input.context?.trim() || null, raisedAt: now, seenAt: null, clearedAt: null,
+        recommendation: input.recommendation?.trim() || null, context: input.context?.trim() || null, raisedAt: now, seenAt: null, clearedAt: null, answeredAt: null,
       };
       db.prepare(`INSERT INTO bot_decisions(id, bot_id, task_key, lane, thread_id, question, options, recommendation, context, raised_at)
         VALUES (@id, @botId, @taskKey, @lane, @threadId, @question, @options, @recommendation, @context, @raisedAt)`).run({ id: decision.id, botId, taskKey, lane, threadId, question, options: JSON.stringify(options), recommendation: decision.recommendation, context: decision.context, raisedAt: now });
@@ -142,13 +157,14 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
       return { marked: "decide", ...(taskKey ? { taskKey } : { lane }), id: result.existing.id, card: formatDecisionCard(result.existing), note: "Already waiting on Dhiyaan's decision and still red on your row. Do not raise it again; his reply in your conversation clears it." };
     }
     deps.publish();
-    return { marked: "decide", ...(taskKey ? { taskKey } : { lane }), id: result.created!.id, card: formatDecisionCard(result.created!), note: "Counted as a red decision on your row. End your turn with this card, verbatim, then wait: his reply in your conversation clears it. Do not also message the Chief about it." };
+    return { marked: "decide", ...(taskKey ? { taskKey } : { lane }), id: result.created!.id, card: formatDecisionCard(result.created!), note: "Counted as a red decision on your row. End your turn with this card, verbatim, then wait: his reply in your conversation clears it when it is your only open decision. With several open, call bot_raise resolve with this id once he has answered it. Do not also message the Chief about it." };
   }
 
   async function raise(threadId: string, input: z.infer<typeof raiseToolSchema>, now = Date.now()) {
     const botId = await deps.resolveOwner(threadId);
     if (!botId || !await deps.isConversation(botId, threadId)) throw new Error("Only a bot's own conversation can mark tasks done or stuck; an agent reports to its bot instead.");
     if (input.action === "decide") return decide(botId, threadId, input, now);
+    if (input.action === "resolve") return resolve(botId, input, now);
     const taskKey = normalizeTaskKey(input.taskKey ?? "");
     if (!taskKey) throw new Error("taskKey must be a BB Task key such as GRAIL-712.");
     if (input.action === "done") {
@@ -220,21 +236,52 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     }
   }
 
-  /** His reply in a bot's conversation clears that bot's reds: stuck tasks and decisions. Never throws into his send. */
-  async function onDispatch(ctx: MessageDispatchHookContext, now = Date.now()) {
+  /**
+   * His message went to a bot's conversation: its stuck reds clear. One open decision clears too; with several
+   * open, each is marked answered and stays red until the bot resolves the ones he answered (bot_raise resolve),
+   * so a reply about one card never clears another. Never throws into his send.
+   */
+  async function userMessage(threadId: string, now = Date.now()) {
     try {
-      if (!isHumanReply(ctx, bb.pluginId)) return;
       const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'stuck' AND cleared_at IS NULL LIMIT 1").get()
-        ?? db.prepare("SELECT 1 FROM bot_decisions WHERE cleared_at IS NULL LIMIT 1").get();
+        ?? db.prepare("SELECT 1 FROM bot_decisions WHERE cleared_at IS NULL AND seen_at IS NULL LIMIT 1").get();
       if (!open) return;
-      const botId = await deps.resolveOwner(ctx.thread.id);
-      if (!botId || !await deps.isConversation(botId, ctx.thread.id)) return;
-      const changed = db.prepare("UPDATE bot_raises SET cleared_at = ? WHERE bot_id = ? AND kind = 'stuck' AND cleared_at IS NULL AND raised_at <= ?").run(now, botId, now).changes
-        + db.prepare("UPDATE bot_decisions SET cleared_at = ? WHERE bot_id = ? AND cleared_at IS NULL AND raised_at <= ?").run(now, botId, now).changes;
+      const botId = await deps.resolveOwner(threadId);
+      if (!botId || !await deps.isConversation(botId, threadId)) return;
+      const cards = openDecisions(botId).filter((row) => row.raisedAt <= now);
+      const changed = db.transaction(() => db.prepare("UPDATE bot_raises SET cleared_at = ? WHERE bot_id = ? AND kind = 'stuck' AND cleared_at IS NULL AND raised_at <= ?").run(now, botId, now).changes
+        + (cards.length === 1
+          ? db.prepare("UPDATE bot_decisions SET cleared_at = ?, answered_at = ? WHERE id = ? AND cleared_at IS NULL").run(now, now, cards[0]!.id).changes
+          : (cards.forEach((card) => db.prepare("UPDATE bot_decisions SET answered_at = ? WHERE id = ? AND cleared_at IS NULL").run(now, card.id)), 0)))();
       if (changed) deps.publish();
     } catch (error) {
       bb.log.warn(`Raises: could not clear red on reply: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /**
+   * His message sent straight into the thread. A message that queues first is handled when it actually goes
+   * (message.dispatched, which also covers BB's Send now), never when it is only admitted.
+   */
+  async function onDispatch(ctx: MessageDispatchHookContext, now = Date.now()) {
+    if (ctx.queuedMessages.length || !isHumanReply(dispatchAuthor(ctx), bb.pluginId)) return;
+    await userMessage(ctx.thread.id, now);
+  }
+  bb.events.on("message.dispatched", async ({ entry }) => {
+    if (isHumanReply(entry, bb.pluginId)) await userMessage(entry.threadId);
+  });
+
+  /** The bot records that Dhiyaan answered one open card: it clears. Only a card he has replied to since it was raised. */
+  function resolve(botId: string, input: z.infer<typeof raiseToolSchema>, now: number) {
+    const cards = openDecisions(botId);
+    const taskKey = input.taskKey ? normalizeTaskKey(input.taskKey) : null;
+    const card = input.decisionId ? cards.find((row) => row.id === input.decisionId)
+      : cards.find((row) => decisionSubject(row) === decisionSubject({ taskKey, lane: input.lane?.trim() || null }));
+    if (!card) throw new Error("No open decision of yours matches. Pass the decisionId from decide, or its taskKey or lane.");
+    if (card.answeredAt === null) throw new Error("Dhiyaan has not replied since this decision was raised. Wait for his answer; resolve only the card he answered.");
+    db.prepare("UPDATE bot_decisions SET cleared_at = ? WHERE id = ? AND cleared_at IS NULL").run(now, card.id);
+    deps.publish();
+    return { marked: "resolved", id: card.id, remaining: openDecisions(botId).length };
   }
 
   const pendingReview = () => (db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`).all() as Raise[]);
