@@ -120,7 +120,7 @@ describe("task status sync", () => {
 });
 
 describe("lead messages", () => {
-  const row = (threadId: string, stage: StageRecord["stage"], extra: { leadThreadId?: string | null; notifiedStage?: string | null; ticks?: number; notifiedTicks?: number; reason?: string; prNumber?: number | null; taskKey?: string } = {}) => ({
+  const row = (threadId: string, stage: StageRecord["stage"], extra: { leadThreadId?: string | null; notifiedStage?: StageRecord["stage"] | null; ticks?: number; notifiedTicks?: number; reason?: string; prNumber?: number | null; taskKey?: string } = {}) => ({
     taskKey: extra.taskKey ?? "GRAIL-712", threadId, prNumber: extra.prNumber ?? null, stage, ticks: extra.ticks ?? 0, reason: extra.reason ?? "",
     leadThreadId: extra.leadThreadId === undefined ? "lead-a" : extra.leadThreadId, notifiedStage: extra.notifiedStage ?? null, notifiedTicks: extra.notifiedTicks ?? 0,
   });

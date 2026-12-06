@@ -7,22 +7,29 @@
 // BB accepted are never put back, even if bookkeeping after the send fails.
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import type { BotMetadata } from "../contract";
-import { sendFromThread } from "./plugin-send";
+import { errorText, isNotFound, keyedSerial, sql } from "./kernel";
+import { isHumanDispatch, isHumanReply } from "./message-lanes";
+import { pluginInput, sendFromThread, senderFor, type StandInSender } from "./plugin-send";
 import { reviewerBot } from "./raises";
-import { dispatchAuthor, isHumanReply } from "./raises-server";
 import {
   DIGEST_AFTER_USER_MS, DIGEST_CLAIM_LEASE_MS, DIGEST_CRON, DIGEST_MAX_CHARS, DIGEST_MAX_ITEMS, digestBatch, digestDue, digestKey, digestVerdict, formatDigest,
   type DigestItem, type DigestVerdict,
 } from "./main-digest";
 
-const COLUMNS = `id, to_bot_id AS toBotId, thread_id AS threadId, from_bot_id AS fromBotId, sender_thread_id AS senderThreadId, text, repeats, queued_at AS queuedAt, last_at AS lastAt`;
+const itemSchema: z.ZodType<DigestItem> = z.object({
+  id: z.string(), toBotId: z.string(), threadId: z.string(), fromBotId: z.string().nullable(), senderThreadId: z.string(),
+  text: z.string(), repeats: z.number(), queuedAt: z.number(), lastAt: z.number(),
+});
+const ITEMS = `SELECT id, to_bot_id AS toBotId, thread_id AS threadId, from_bot_id AS fromBotId, sender_thread_id AS senderThreadId, text, repeats, queued_at AS queuedAt, last_at AS lastAt
+  FROM bot_digest_items WHERE flushed_at IS NULL`;
 /** Delivered relays are kept this long for the record, then removed. */
 const KEEP_DELIVERED_MS = 7 * 24 * 60 * 60 * 1000;
 /** One flush sends at most this many digests in a row; the rest wait for the next tick. */
 const MAX_BATCHES_PER_FLUSH = 10;
 
-export interface MainDigestDeps {
+export type MainDigestDeps = {
   bots: () => BotMetadata[];
   /** A bot's conversation: its newest segment. */
   botConversation: (botId: string) => Promise<string | null>;
@@ -30,53 +37,40 @@ export interface MainDigestDeps {
   isConversation: (botId: string, threadId: string) => Promise<boolean>;
   resolveOwner: (threadId: string) => Promise<string | null>;
   /** The hidden stand-in sender (lib/plugin-send.ts), when no sender of a held relay still exists. */
-  standInSender: (near: { projectId: string; environmentId: string | null }) => Promise<string>;
-}
+  standInSender: StandInSender;
+};
 
-export type HoldResult = { held: false; verdict: Exclude<DigestVerdict, { hold: true }> } | { held: true; id: string; repeats: number; waiting: number };
-type DigestPart = { type: "text"; text: string; mentions: []; visibility?: "agent-only" };
-type Author = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
-
-const isNotFound = (error: unknown) => (error as { status?: unknown } | null)?.status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message));
+type HoldResult = { held: false; verdict: DigestVerdict } | { held: true; id: string; repeats: number; waiting: number };
 
 export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
-  const db = bb.storage.database();
-  const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+  const q = sql(bb.storage.database());
+  const warn = (message: string) => { bb.log.warn(`Main digest: ${message}`); };
   const botName = (botId: string) => deps.bots().find((bot) => bot.id === botId)?.name ?? null;
   const mainBotId = () => reviewerBot(deps.bots())?.id ?? null;
+  const serial = keyedSerial();
 
   // No send survives a restart: a claim still set now was left by one that died before BB answered.
-  db.prepare("UPDATE bot_digest_items SET claimed_at = NULL WHERE flushed_at IS NULL AND claimed_at IS NOT NULL").run();
+  q.run("UPDATE bot_digest_items SET claimed_at = NULL WHERE flushed_at IS NULL AND claimed_at IS NOT NULL");
 
   /** Every relay not yet delivered, claimed or not: what `bb bots digest` lists. */
-  const pending = (toBotId?: string) => (toBotId
-    ? db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items WHERE flushed_at IS NULL AND to_bot_id = ? ORDER BY queued_at, rowid`).all(toBotId)
-    : db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items WHERE flushed_at IS NULL ORDER BY queued_at, rowid`).all()) as DigestItem[];
+  const pending = (toBotId: string | null = null) => q.all(itemSchema, `${ITEMS} AND (? IS NULL OR to_bot_id = ?) ORDER BY queued_at, rowid`, toBotId, toBotId);
+  const threadsOf = (toBotId: string) => [...new Set(pending(toBotId).map((item) => item.threadId))];
   /** Relays for one conversation that no live send holds. */
-  const available = (toBotId: string, threadId: string, now: number) => db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items
-    WHERE flushed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY queued_at, rowid`).all(toBotId, threadId, now - DIGEST_CLAIM_LEASE_MS) as DigestItem[];
+  const available = (toBotId: string, threadId: string, now: number) =>
+    q.all(itemSchema, `${ITEMS} AND to_bot_id = ? AND thread_id = ? AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY queued_at, rowid`, toBotId, threadId, now - DIGEST_CLAIM_LEASE_MS);
 
-  const claim = (items: readonly DigestItem[], now: number) => db.transaction(() => {
-    const mark = db.prepare("UPDATE bot_digest_items SET claimed_at = ? WHERE id = ? AND flushed_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)");
-    return items.filter((item) => mark.run(now, item.id, now - DIGEST_CLAIM_LEASE_MS).changes > 0);
-  }).immediate();
-  const release = (items: readonly DigestItem[], claimedAt: number) => {
-    const unmark = db.prepare("UPDATE bot_digest_items SET claimed_at = NULL WHERE id = ? AND claimed_at = ? AND flushed_at IS NULL");
-    db.transaction(() => { for (const item of items) unmark.run(item.id, claimedAt); })();
-  };
+  const claim = (items: readonly DigestItem[], now: number) => q.transaction(() => items.filter((item) =>
+    q.run("UPDATE bot_digest_items SET claimed_at = ? WHERE id = ? AND flushed_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)", now, item.id, now - DIGEST_CLAIM_LEASE_MS) > 0));
+  const release = (items: readonly DigestItem[], claimedAt: number) => q.transaction(() => {
+    for (const item of items) q.run("UPDATE bot_digest_items SET claimed_at = NULL WHERE id = ? AND claimed_at = ? AND flushed_at IS NULL", item.id, claimedAt);
+  });
   /** After BB accepted the send (or the target is gone for good). Failures here are logged, never undone. */
   const settle = (items: readonly DigestItem[], now: number, outcome: string) => {
     try {
-      const done = db.prepare("UPDATE bot_digest_items SET flushed_at = ?, claimed_at = NULL, outcome = ? WHERE id = ? AND flushed_at IS NULL");
-      db.transaction(() => { for (const item of items) done.run(now, outcome, item.id); })();
-    } catch (error) { bb.log.warn(`Main digest: ${items.length} relays were ${outcome} but could not be recorded (${errorText(error)}); they may be delivered again.`); }
-    try { db.prepare("DELETE FROM bot_digest_items WHERE flushed_at IS NOT NULL AND flushed_at < ?").run(now - KEEP_DELIVERED_MS); }
-    catch (error) { bb.log.warn(`Main digest: could not prune delivered relays: ${errorText(error)}`); }
-  };
-
-  const parts = (items: readonly DigestItem[]): DigestPart[] => {
-    const digest = formatDigest(items, botName);
-    return [{ type: "text", text: digest.visible, mentions: [] }, { type: "text", text: digest.agentOnly, mentions: [], visibility: "agent-only" }];
+      q.transaction(() => { for (const item of items) q.run("UPDATE bot_digest_items SET flushed_at = ?, claimed_at = NULL, outcome = ? WHERE id = ? AND flushed_at IS NULL", now, outcome, item.id); });
+    } catch (error) { warn(`${items.length} relays were ${outcome} but could not be recorded (${errorText(error)}); they may be delivered again.`); }
+    try { q.run("DELETE FROM bot_digest_items WHERE flushed_at IS NOT NULL AND flushed_at < ?", now - KEEP_DELIVERED_MS); }
+    catch (error) { warn(`could not prune delivered relays: ${errorText(error)}`); }
   };
 
   /**
@@ -88,26 +82,27 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
     if (!await deps.isConversation(toBotId, threadId).catch(() => false)) return threadId;
     return await deps.botConversation(toBotId).catch(() => null) ?? threadId;
   }
+  const unlessGone = (error: unknown) => { if (isNotFound(error)) return null; throw error; };
 
   /** Holds one relay for Main's digest, or says why it goes now. The same words from the same sender to one conversation count once more. */
   function hold(input: { toBotId: string; threadId: string; fromBotId: string | null; senderThreadId: string | null; text: string; urgent: boolean }, now = Date.now()): HoldResult {
     const verdict = digestVerdict({ ...input, mainBotId: mainBotId() });
-    if (!verdict.hold) return { held: false, verdict };
-    const senderThreadId = input.senderThreadId!;
+    const { senderThreadId } = input;
+    if (!verdict.hold || senderThreadId === null) return { held: false, verdict };
     const key = digestKey(senderThreadId, input.text);
-    const result = db.transaction(() => {
-      const same = db.prepare("SELECT id, repeats FROM bot_digest_items WHERE flushed_at IS NULL AND claimed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND dedup_key = ?").get(input.toBotId, input.threadId, key) as { id: string; repeats: number } | undefined;
+    const result = q.transaction(() => {
+      const same = q.one(z.object({ id: z.string(), repeats: z.number() }), "SELECT id, repeats FROM bot_digest_items WHERE flushed_at IS NULL AND claimed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND dedup_key = ?", input.toBotId, input.threadId, key);
       if (same) {
-        db.prepare("UPDATE bot_digest_items SET repeats = repeats + 1, last_at = ? WHERE id = ?").run(now, same.id);
+        q.run("UPDATE bot_digest_items SET repeats = repeats + 1, last_at = ? WHERE id = ?", now, same.id);
         return { id: same.id, repeats: same.repeats + 1 };
       }
       const id = `digest_${randomUUID().replaceAll("-", "")}`;
-      db.prepare(`INSERT INTO bot_digest_items(id, to_bot_id, thread_id, from_bot_id, sender_thread_id, text, dedup_key, repeats, queued_at, last_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, input.toBotId, input.threadId, input.fromBotId, senderThreadId, input.text, key, now, now);
+      q.run(`INSERT INTO bot_digest_items(id, to_bot_id, thread_id, from_bot_id, sender_thread_id, text, dedup_key, repeats, queued_at, last_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, id, input.toBotId, input.threadId, input.fromBotId, senderThreadId, input.text, key, now, now);
       return { id, repeats: 1 };
-    }).immediate();
+    });
     const waiting = available(input.toBotId, input.threadId, now).length;
-    if (waiting >= DIGEST_MAX_ITEMS) void flush(input.toBotId, input.threadId).catch((error) => bb.log.warn(`Main digest: ${errorText(error)}`));
+    if (waiting >= DIGEST_MAX_ITEMS) void flush(input.toBotId, input.threadId).catch((error: unknown) => { warn(errorText(error)); });
     return { held: true, ...result, waiting };
   }
 
@@ -116,73 +111,58 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
    * once, but only when all of it fits beside the message; otherwise null, and the caller flushes it separately
    * after its send. Claimed now: call done() once BB accepted the send, or failed() to release the claim.
    */
-  function rideAlong(toBotId: string, threadId: string, messageChars: number, now = Date.now()): { parts: DigestPart[]; count: number; done: () => void; failed: () => void } | null {
+  function rideAlong(toBotId: string, threadId: string, messageChars: number, now = Date.now()) {
     if (toBotId !== mainBotId()) return null;
     const ready = available(toBotId, threadId, now);
-    if (!ready.length || ready.length > DIGEST_MAX_ITEMS || digestBatch(ready, DIGEST_MAX_CHARS - messageChars).length < ready.length) return null;
+    if (ready.length === 0 || digestBatch(ready, DIGEST_MAX_CHARS - messageChars).length < ready.length) return null;
     const items = claim(ready, now);
-    if (!items.length) return null;
-    const [visible, agentOnly] = parts(items);
+    if (items.length === 0) return null;
+    const digest = formatDigest(items, botName);
     return {
-      parts: [{ ...visible!, text: `\n\n---\n\n${visible!.text}` }, agentOnly!],
+      parts: pluginInput(`\n\n---\n\n${digest.visible}`, digest.agentOnly),
       count: items.length,
-      done: () => settle(items, now, "sent"),
-      failed: () => release(items, now),
+      done: () => { settle(items, now, "sent"); },
+      failed: () => { release(items, now); },
     };
   }
 
   /** Sends one batch for one stored conversation. Returns how many relays it settled, 0 when none was ready. */
   async function sendBatch(toBotId: string, threadId: string, now: number): Promise<number> {
     const items = claim(digestBatch(available(toBotId, threadId, now)), now);
-    if (!items.length) return 0;
-    let accepted = false;
+    if (items.length === 0) return 0;
     try {
       const to = await target(toBotId, threadId);
-      const recipient = await bb.sdk.threads.get({ threadId: to }).catch((error: unknown) => { if (isNotFound(error)) return null; throw error; });
-      if (!recipient || recipient.archivedAt || recipient.deletedAt) {
-        // The conversation is gone for good: retrying would never deliver. Recorded as dropped, logged once.
-        bb.log.warn(`Main digest: dropped ${items.length} relays to ${botName(toBotId) ?? toBotId}: conversation ${to} is ${recipient ? "archived or deleted" : "missing"}.`);
-        settle(items, now, `dropped: ${recipient ? "conversation archived or deleted" : "conversation missing"}`);
+      const dropped = (why: string, outcome: string) => {
+        warn(`dropped ${items.length} relays to ${botName(toBotId) ?? toBotId}: conversation ${to} ${why}.`);
+        settle(items, now, `dropped: ${outcome}`);
         return items.length;
-      }
-      const owner = await deps.resolveOwner(to).catch((error: unknown) => { if (isNotFound(error)) return null; throw error; });
-      if (owner !== toBotId) {
-        // The conversation moved to another bot or was unbound: never deliver Main's backlog to it.
-        bb.log.warn(`Main digest: dropped ${items.length} relays to ${botName(toBotId) ?? toBotId}: conversation ${to} no longer belongs to it${owner ? ` (now ${botName(owner) ?? owner})` : ""}.`);
-        settle(items, now, owner ? `dropped: conversation reassigned to ${owner}` : "dropped: conversation no longer belongs to bot");
-        return items.length;
-      }
+      };
+      const recipient = await bb.sdk.threads.get({ threadId: to }).catch(unlessGone);
+      // The conversation is gone for good: retrying would never deliver. Recorded as dropped, logged once.
+      if (recipient === null) return dropped("is missing", "conversation missing");
+      if (recipient.archivedAt !== null || recipient.deletedAt !== null) return dropped("is archived or deleted", "conversation archived or deleted");
+      // The conversation moved to another bot or was unbound: never deliver Main's backlog to it.
+      const owner = await deps.resolveOwner(to).catch(unlessGone);
+      if (owner === null) return dropped("no longer belongs to it", "conversation no longer belongs to bot");
+      if (owner !== toBotId) return dropped(`no longer belongs to it (now ${botName(owner) ?? owner})`, `conversation reassigned to ${owner}`);
       // From a sender that still exists, live first, so BB draws "Message from <that agent>"; else the stand-in.
-      const candidates = await Promise.all([...new Set(items.map((item) => item.senderThreadId))].filter((id) => id !== to)
-        .map((id) => bb.sdk.threads.get({ threadId: id }).catch(() => null)));
-      const existing = candidates.filter((thread) => thread !== null && !thread.deletedAt);
-      const senderThreadId = (existing.find((thread) => !thread!.archivedAt) ?? existing[0])?.id
-        ?? await deps.standInSender({ projectId: recipient.projectId, environmentId: recipient.environmentId });
-      await sendFromThread(bb, { threadId: to, mode: "queue-if-active", senderThreadId, input: parts(items) });
-      accepted = true;
+      const senderThreadId = await senderFor(bb, to, items.map((item) => item.senderThreadId), () => Promise.resolve(recipient), deps.standInSender);
+      const digest = formatDigest(items, botName);
+      await sendFromThread(bb, { threadId: to, mode: "queue-if-active", senderThreadId, input: pluginInput(digest.visible, digest.agentOnly) });
     } catch (error) {
-      if (!accepted) release(items, now);
+      release(items, now);
       throw error;
     }
     settle(items, now, "sent");
     return items.length;
   }
 
-  const locks = new Map<string, Promise<unknown>>();
-  /** One flush per conversation at a time: the next waits for the last, then finds nothing left to claim twice. */
-  function serial<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const next = (locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
-    locks.set(key, next);
-    void next.finally(() => { if (locks.get(key) === next) locks.delete(key); }).catch(() => undefined);
-    return next;
-  }
-
   /**
-   * Sends what is held for a bot (or one of its conversations) as queued digests: it never steers into a running
-   * turn. With `dueOnly`, a conversation's relays go only while digestDue says so.
+   * Sends what is held for a bot's conversations, one flush per conversation at a time (the next waits for the
+   * last, then finds nothing left to claim twice), as queued digests: it never steers into a running turn.
+   * With `dueOnly`, a conversation's relays go only while digestDue says so.
    */
-  async function flush(toBotId: string, threadId?: string, { dueOnly = false, now = Date.now() }: { dueOnly?: boolean; now?: number } = {}): Promise<{ sent: number }> {
-    const threads = threadId ? [threadId] : [...new Set(pending(toBotId).map((item) => item.threadId))];
+  async function flushThreads(toBotId: string, threads: readonly string[], dueOnly: boolean, now: number) {
     let sent = 0;
     for (const stored of threads) {
       sent += await serial(`${toBotId}:${stored}`, async () => {
@@ -190,7 +170,7 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
         for (let batch = 0; batch < MAX_BATCHES_PER_FLUSH; batch++) {
           if (dueOnly && !digestDue(available(toBotId, stored, now), now)) break;
           const settled = await sendBatch(toBotId, stored, now);
-          if (!settled) break;
+          if (settled === 0) break;
           count += settled;
         }
         return count;
@@ -198,16 +178,17 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
     }
     return { sent };
   }
+  /** Sends what is held for a bot, or for one of its conversations, now. */
+  const flush = (toBotId: string, threadId?: string) => flushThreads(toBotId, threadId === undefined ? threadsOf(toBotId) : [threadId], false, Date.now());
 
-  /** Flushes every conversation whose held relays are due. A failed flush keeps its relays for the next tick. */
-  async function sweep(now = Date.now()) {
-    let sent = 0;
-    for (const toBotId of [...new Set(pending().map((item) => item.toBotId))]) {
-      try { sent += (await flush(toBotId, undefined, { dueOnly: true, now })).sent; }
-      catch (error) { bb.log.warn(`Main digest: could not deliver held relays to ${botName(toBotId) ?? toBotId}: ${errorText(error)}`); }
+  // Every minute: flush each conversation whose held relays are due. A failed flush keeps its relays for the next tick.
+  bb.background.schedule("main-digest", DIGEST_CRON, async () => {
+    const now = Date.now();
+    for (const toBotId of new Set(pending().map((item) => item.toBotId))) {
+      try { await flushThreads(toBotId, threadsOf(toBotId), true, now); }
+      catch (error) { warn(`could not deliver held relays to ${botName(toBotId) ?? toBotId}: ${errorText(error)}`); }
     }
-    return { sent };
-  }
+  });
 
   const timers = new Set<ReturnType<typeof setTimeout>>();
   bb.onDispose(() => { for (const timer of timers) clearTimeout(timer); timers.clear(); });
@@ -216,36 +197,29 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
    * turn, queued behind it. Sent shortly after, never from inside the dispatch.
    */
   async function userMessage(threadId: string) {
-    const botId = await deps.resolveOwner(threadId);
-    if (!botId) return;
-    const stored = [...new Set(pending(botId).map((item) => item.threadId))];
-    const matching: string[] = [];
-    for (const id of stored) if (id === threadId || await target(botId, id) === threadId) matching.push(id);
-    if (!matching.length) return;
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      for (const id of matching) void flush(botId, id).catch((error) => bb.log.warn(`Main digest: ${errorText(error)}`));
-    }, DIGEST_AFTER_USER_MS);
-    timers.add(timer);
-  }
-  const his = (author: Author) => isHumanReply(author, bb.pluginId);
-
-  /** A message he sent straight into a thread (no queue row): flush now. A queued one waits for message.dispatched. */
-  async function onDispatch(ctx: MessageDispatchHookContext) {
     try {
-      if (ctx.queuedMessages.length || !his(dispatchAuthor(ctx))) return;
-      await userMessage(ctx.thread.id);
-    } catch (error) { bb.log.warn(`Main digest: ${errorText(error)}`); }
+      const botId = await deps.resolveOwner(threadId);
+      if (botId === null) return;
+      const matching: string[] = [];
+      for (const id of threadsOf(botId)) if (id === threadId || await target(botId, id) === threadId) matching.push(id);
+      if (matching.length === 0) return;
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        for (const id of matching) void flush(botId, id).catch((error: unknown) => { warn(errorText(error)); });
+      }, DIGEST_AFTER_USER_MS);
+      timers.add(timer);
+    } catch (error) { warn(errorText(error)); }
   }
   // A queued message of his that actually went, including one sent with BB's Send now.
-  bb.events.on("message.dispatched", async ({ entry }) => {
-    try { if (his(entry)) await userMessage(entry.threadId); }
-    catch (error) { bb.log.warn(`Main digest: ${errorText(error)}`); }
-  });
+  bb.events.on("message.dispatched", async ({ entry }) => { if (isHumanReply(entry, bb.pluginId)) await userMessage(entry.threadId); });
 
-  bb.background.schedule("main-digest", DIGEST_CRON, async () => { await sweep(); });
-
-  return { hold, rideAlong, flush, sweep, onDispatch, pending: (toBotId?: string) => pending(toBotId), available: (toBotId: string, threadId: string) => available(toBotId, threadId, Date.now()), mainBotId };
+  return {
+    hold, rideAlong, flush, mainBotId,
+    /** A message he sent straight into a thread (no queue row): flush now. A queued one waits for message.dispatched. */
+    onDispatch: async (ctx: MessageDispatchHookContext) => { if (isHumanDispatch(ctx, bb.pluginId)) await userMessage(ctx.thread.id); },
+    pending: (toBotId?: string) => pending(toBotId),
+    available: (toBotId: string, threadId: string) => available(toBotId, threadId, Date.now()),
+  };
 }
 
 export type MainDigest = ReturnType<typeof createMainDigest>;

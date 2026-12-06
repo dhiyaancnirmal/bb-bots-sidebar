@@ -5,19 +5,26 @@
 // not by instructions; the `message.queued` handler (`laneMoves`) makes BB's Queue box show the
 // same order. Evidence: docs/spikes/BOT-49.md.
 import type { MessageDispatchHookContext, MessageDispatchHookDecision, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
+import { REVIEW_BATCH_CONTEXT } from "./raises";
 
 type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
+// Message content arrives loosely typed (queue rows, spawn inputs, replayed events): read its text parts once, here.
+const textPart = z.object({ type: z.literal("text"), text: z.string(), visibility: z.unknown().optional() });
+const textParts = (parts: readonly unknown[]) => parts.flatMap((part) => { const parsed = textPart.safeParse(part); return parsed.success ? [parsed.data] : []; });
 
-export const URGENT_REASONS = {
+const urgentReason = z.enum(["stop-work", "blocking-question", "conflict"]);
+export type UrgentReason = z.infer<typeof urgentReason>;
+export const URGENT_REASONS: Record<UrgentReason, string> = {
   "stop-work": "the recipient must stop or change what it is doing now",
   "blocking-question": "the sender is blocked until the recipient answers",
   conflict: "the recipient's current work conflicts with other work in progress",
-} as const;
-export type UrgentReason = keyof typeof URGENT_REASONS;
+};
 
 export function parseUrgentReason(value: string): UrgentReason {
-  if (Object.hasOwn(URGENT_REASONS, value)) return value as UrgentReason;
+  const parsed = urgentReason.safeParse(value);
+  if (parsed.success) return parsed.data;
   throw new Error(`Unknown urgent reason "${value}". Use one of: ${Object.keys(URGENT_REASONS).join(", ")}. Without --urgent the message queues behind the running turn.`);
 }
 
@@ -29,19 +36,18 @@ const URGENT_LINE = /^Urgent \(([a-z-]+)\): /m;
 
 /** Every plugin send uses this mode; only a validated urgent reason steers. */
 export function sendMode(urgent: UrgentReason | null): "queue-if-active" | "steer-if-active" {
-  return urgent ? "steer-if-active" : "queue-if-active";
+  return urgent === null ? "queue-if-active" : "steer-if-active";
 }
 
-type Author = Pick<ThreadQueuedMessage, "initiator" | "senderThreadId" | "originPluginId"> & { content?: readonly unknown[] };
-type Part = { type?: unknown; text?: unknown; visibility?: unknown };
-const agentOnlyTexts = (parts: readonly unknown[]) => (parts as Part[]).flatMap((part) =>
-  part?.type === "text" && part.visibility === "agent-only" && typeof part.text === "string" ? [part.text] : []);
+/** Who sent a message, as queue rows and the dispatch hook both tell it. */
+type Author = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
+const agentOnlyTexts = (parts: readonly unknown[]) => textParts(parts).flatMap((part) => part.visibility === "agent-only" ? [part.text] : []);
 
 /** First line of the agent-only part this plugin adds when it sends Dhiyaan's own words for him. */
 export const USER_WORDS_MARKER = "[user's own words]";
 /** Add to a plugin send whose visible input is his: a bot start, a failover resend. Nothing else. */
 export function userWordsPart() {
-  return { type: "text" as const, text: `${USER_WORDS_MARKER} The visible message is the user's own; the Bots plugin sent it for them.`, mentions: [] as [], visibility: "agent-only" as const };
+  return { type: "text" as const, text: `${USER_WORDS_MARKER} The visible message is the user's own; the Bots plugin sent it for them.`, mentions: [], visibility: "agent-only" as const };
 }
 
 /**
@@ -51,22 +57,39 @@ export function userWordsPart() {
  * worker board out of his lane.
  */
 export function isTyped(row: Author, pluginId: string): boolean {
-  if (row.initiator === "user" && !row.senderThreadId && !row.originPluginId) return true;
+  if (row.initiator === "user" && row.senderThreadId === null && row.originPluginId === null) return true;
   return row.originPluginId === pluginId && agentOnlyTexts(row.content ?? []).some((text) => text.startsWith(USER_WORDS_MARKER));
 }
+
+// A batch from the Questions panel (DECISION_ANSWERS_MARKER) resolves exactly the cards he answered in
+// bot_decisions_answer, so it is not a generic reply that would clear or mark the cards he left open.
+const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bot digest|bb-bot-start:|decision answers\])/;
+
+/**
+ * A message that is Dhiyaan's own (isTyped: typed by him, no sender thread, no other plugin's origin),
+ * carrying nothing this plugin adds to its own sends. Another plugin's notice sent as initiator "user"
+ * is not his.
+ */
+export function isHumanReply(author: Author, pluginId: string): boolean {
+  if (author.initiator !== "user" || author.senderThreadId !== null || author.originPluginId === "mixed" || !isTyped(author, pluginId)) return false;
+  return !textParts(author.content ?? []).some((block) =>
+    block.text === REVIEW_BATCH_CONTEXT || (block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text)));
+}
+
+/** Whether a dispatch is his own message sent straight into the thread; a queued one is handled when it actually goes (message.dispatched). */
+export const isHumanDispatch = (ctx: MessageDispatchHookContext, pluginId: string) => ctx.queuedMessages.length === 0
+  && isHumanReply({ initiator: ctx.initiator, senderThreadId: ctx.senderThreadId, originPluginId: ctx.originPluginId, content: ctx.input.blocks }, pluginId);
 
 export const HELD_REASON = "Bot and agent messages wait for the running turn to end (bb bots message --urgent steers)";
 export const BEHIND_REASON = "Waiting behind your message";
 
-type DispatchContext = Pick<MessageDispatchHookContext, "attempt" | "initiator" | "senderThreadId" | "originPluginId" | "queuedMessages" | "experimental_submission"> & {
-  input: { blocks: readonly unknown[] };
-};
+type DispatchContext = Pick<MessageDispatchHookContext, "attempt" | "initiator" | "senderThreadId" | "originPluginId" | "queuedMessages" | "experimental_submission" | "input">;
 
 function urgent(ctx: DispatchContext, pluginId: string): boolean {
   if (ctx.originPluginId !== pluginId) return false;
   return agentOnlyTexts(ctx.input.blocks).some((text) => {
     const reason = text.startsWith(BOT_MESSAGE_MARKER) ? URGENT_LINE.exec(text)?.[1] : undefined;
-    return reason !== undefined && Object.hasOwn(URGENT_REASONS, reason);
+    return urgentReason.safeParse(reason).success;
   });
 }
 
@@ -76,7 +99,7 @@ function urgent(ctx: DispatchContext, pluginId: string): boolean {
  * Core notices (initiator "system", e.g. a child finished) and his own messages always proceed.
  */
 export function laneDecision(ctx: DispatchContext, pluginId: string, othersTyped: boolean): MessageDispatchHookDecision {
-  const rows: Author[] = ctx.queuedMessages.length ? ctx.queuedMessages : [{ initiator: ctx.initiator === "mixed" ? "agent" : ctx.initiator, senderThreadId: ctx.senderThreadId === "mixed" ? "mixed" : ctx.senderThreadId, originPluginId: ctx.originPluginId === "mixed" ? "mixed" : ctx.originPluginId, content: ctx.input.blocks }];
+  const rows: Author[] = ctx.queuedMessages.length > 0 ? ctx.queuedMessages : [{ initiator: ctx.initiator === "mixed" ? "agent" : ctx.initiator, senderThreadId: ctx.senderThreadId, originPluginId: ctx.originPluginId, content: ctx.input.blocks }];
   if (ctx.experimental_submission || rows.some((row) => isTyped(row, pluginId)) || rows.every((row) => row.initiator === "system")) return { action: "proceed" };
   if (ctx.attempt === "join-turn") return urgent(ctx, pluginId) ? { action: "proceed" } : { action: "wait", reason: HELD_REASON };
   return othersTyped ? { action: "wait", reason: BEHIND_REASON } : { action: "proceed" };
@@ -109,30 +132,29 @@ export function lanePlan(rows: readonly QueueRow[], pluginId: string, now: numbe
   const later = (row: QueueRow) => row.sendAt !== null && row.sendAt > now;
   const his = (row: QueueRow) => isTyped(row, pluginId) && !later(row);
   const target = [...rows.slice(0, claimed), ...rest.filter(his), ...rest.filter((row) => !his(row) && !later(row)), ...rest.filter(later)].map((row) => row.id);
-  if (target.some((id, index) => rows[index]!.id !== id)) {
-    const order = rows.map((row) => row.id);
+  const order = rows.map((row) => row.id);
+  if (target.some((id, index) => order[index] !== id)) {
     const moves: LaneOp[] = [];
-    for (let index = 0; index < target.length; index++) {
-      const id = target[index]!;
-      if (order[index] === id) continue;
+    target.forEach((id, index) => {
+      if (order[index] === id) return;
       order.splice(order.indexOf(id), 1);
-      moves.push({ kind: "move", queuedMessageId: id, previousQueuedMessageId: index ? target[index - 1]! : null, nextQueuedMessageId: order[index]! });
+      const next = order.at(index);
+      if (next !== undefined) moves.push({ kind: "move", queuedMessageId: id, previousQueuedMessageId: target[index - 1] ?? null, nextQueuedMessageId: next });
       order.splice(index, 0, id);
-    }
+    });
     return moves;
   }
-  if (claimed) return [];
+  const head = rest.at(0);
+  if (claimed > 0 || !head) return [];
   // His row starts a turn alone: clear any group that begins with it (a boundary at the head ungroups all).
-  if (rest.some(his)) return rest[0]!.groupWithNext ? [{ kind: "group", groupBoundaryQueuedMessageId: rest[0]!.id, expectedGroupedPrefixQueuedMessageIds: [rest[0]!.id] }] : [];
+  if (rest.some(his)) return head.groupWithNext ? [{ kind: "group", groupBoundaryQueuedMessageId: head.id, expectedGroupedPrefixQueuedMessageIds: [head.id] }] : [];
   // BB groups only rows that share the head's sender thread and execution options; it refuses the rest.
-  const head = rest[0];
   const joins = (row: QueueRow) => ["queued", "waiting"].includes(row.state) && (row.sendAt === null || row.sendAt <= now)
-    && row.senderThreadId === head?.senderThreadId && row.model === head.model && row.reasoningLevel === head.reasoningLevel
+    && row.senderThreadId === head.senderThreadId && row.model === head.model && row.reasoningLevel === head.reasoningLevel
     && row.permissionMode === head.permissionMode && row.serviceTier === head.serviceTier;
   const end = rest.findIndex((row) => !joins(row));
   const chunk = end < 0 ? rest : rest.slice(0, end);
-  if (chunk.length < 2) return [];
-  const grouped = rest.findIndex((row) => !row.groupWithNext) + 1;
-  if (grouped === chunk.length) return [];
-  return [{ kind: "group", groupBoundaryQueuedMessageId: chunk.at(-1)!.id, expectedGroupedPrefixQueuedMessageIds: chunk.map((row) => row.id) }];
+  const last = chunk.at(-1);
+  if (chunk.length < 2 || !last || rest.findIndex((row) => !row.groupWithNext) + 1 === chunk.length) return [];
+  return [{ kind: "group", groupBoundaryQueuedMessageId: last.id, expectedGroupedPrefixQueuedMessageIds: chunk.map((row) => row.id) }];
 }

@@ -4,24 +4,14 @@
 //   "[BB workflow <name> · run wfr_<uuid>..."
 // The workflows plugin archives agent threads when they finish, so active
 // hidden agent threads are exactly the live runs worth showing in the sidebar.
+import type { WorkflowRun } from "../contract";
+
 export const WORKFLOWS_PLUGIN_ID = "workflows";
 export const WORKFLOW_RUNS_CHANGED = "bots-workflow-runs-changed";
 
-export type WorkflowAgentStatus = "working" | "waiting" | "error" | "idle";
+type WorkflowAgentStatus = WorkflowRun["status"];
 
-export interface WorkflowAgent { threadId: string; title: string; status: WorkflowAgentStatus; createdAt: number }
-export interface WorkflowRun {
-  /** Stable per owner and run: the run id prefix when present. */
-  key: string;
-  ownerThreadId: string;
-  name: string;
-  runId: string | null;
-  status: WorkflowAgentStatus;
-  startedAt: number;
-  agents: WorkflowAgent[];
-}
-
-export interface WorkflowAgentThread {
+export type WorkflowAgentThread = {
   id: string;
   title: string | null;
   titleFallback: string | null;
@@ -34,24 +24,28 @@ export interface WorkflowAgentThread {
   runtime?: { displayStatus?: string } | null;
   hasPendingInteraction?: boolean;
   queuedWork?: string;
-}
+};
 
 const TITLE = /^\[BB workflow (.+?) · run (wfr_[0-9a-f-]+)/;
 const IN_FLIGHT = new Set(["active", "pending", "provisioning", "starting", "stopping"]);
 const RANK: Record<WorkflowAgentStatus, number> = { idle: 0, error: 1, working: 2, waiting: 3 };
 
-export function parseWorkflowTitle(fallback: string | null): { name: string; runId: string | null } | null {
-  const match = fallback ? TITLE.exec(fallback) : null;
-  return match ? { name: match[1]!, runId: match[2]! } : null;
+export function parseWorkflowTitle(fallback: string | null): { name: string; runId: string } | null {
+  const match = TITLE.exec(fallback ?? "");
+  const name = match?.at(1);
+  const runId = match?.at(2);
+  return name !== undefined && runId !== undefined ? { name, runId } : null;
 }
 
-export function isWorkflowAgent(thread: Pick<WorkflowAgentThread, "originPluginId" | "lifecycleOwnerThreadId">): boolean {
-  return thread.originPluginId === WORKFLOWS_PLUGIN_ID && Boolean(thread.lifecycleOwnerThreadId);
+/** The conversation whose workflow run this thread is an agent of, or null for any other thread. */
+export function workflowOwner(thread: Pick<WorkflowAgentThread, "originPluginId" | "lifecycleOwnerThreadId">): string | null {
+  const owner = thread.lifecycleOwnerThreadId;
+  return thread.originPluginId === WORKFLOWS_PLUGIN_ID && owner !== null && owner !== "" ? owner : null;
 }
 
-export function workflowAgentStatus(thread: WorkflowAgentThread): WorkflowAgentStatus {
+function workflowAgentStatus(thread: WorkflowAgentThread): WorkflowAgentStatus {
   const runtime = thread.runtime?.displayStatus ?? thread.status;
-  if (thread.hasPendingInteraction || runtime === "waiting-for-host") return "waiting";
+  if (thread.hasPendingInteraction === true || runtime === "waiting-for-host") return "waiting";
   if (IN_FLIGHT.has(runtime) || IN_FLIGHT.has(thread.status)) return "working";
   if (runtime === "error" || thread.status === "error" || thread.queuedWork === "failed") return "error";
   return "idle";
@@ -61,12 +55,13 @@ export function workflowAgentStatus(thread: WorkflowAgentThread): WorkflowAgentS
 export function groupWorkflowRuns(threads: readonly WorkflowAgentThread[]): WorkflowRun[] {
   const runs = new Map<string, WorkflowRun>();
   for (const thread of threads) {
-    if (!isWorkflowAgent(thread) || thread.archivedAt !== null || thread.deletedAt) continue;
-    const owner = thread.lifecycleOwnerThreadId!;
+    const owner = workflowOwner(thread);
+    if (owner === null || thread.archivedAt !== null || Boolean(thread.deletedAt)) continue;
     const parsed = parseWorkflowTitle(thread.titleFallback);
-    const key = `${owner}:${parsed?.runId ?? parsed?.name ?? "workflow"}`;
+    // Stable per owner and run: the run id prefix when present.
+    const key = `${owner}:${parsed?.runId ?? "workflow"}`;
     const status = workflowAgentStatus(thread);
-    const agent: WorkflowAgent = { threadId: thread.id, title: thread.title ?? parsed?.name ?? "Workflow agent", status, createdAt: thread.createdAt };
+    const agent = { threadId: thread.id, title: thread.title ?? parsed?.name ?? "Workflow agent", status, createdAt: thread.createdAt };
     const run = runs.get(key);
     if (run) {
       run.agents.push(agent);
@@ -77,24 +72,13 @@ export function groupWorkflowRuns(threads: readonly WorkflowAgentThread[]): Work
     }
   }
   const result = [...runs.values()];
-  for (const run of result) run.agents.sort((a, b) => a.createdAt - b.createdAt || a.threadId.localeCompare(b.threadId));
-  return result.sort((a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key));
-}
-
-export function workflowRunsByOwner(runs: readonly WorkflowRun[]): Map<string, WorkflowRun[]> {
-  const byOwner = new Map<string, WorkflowRun[]>();
-  for (const run of runs) {
-    const list = byOwner.get(run.ownerThreadId) ?? [];
-    list.push(run);
-    byOwner.set(run.ownerThreadId, list);
-  }
-  return byOwner;
+  for (const run of result) run.agents.sort((a, b) => a.createdAt - b.createdAt === 0 ? a.threadId.localeCompare(b.threadId) : a.createdAt - b.createdAt);
+  return result.sort((a, b) => a.startedAt - b.startedAt === 0 ? a.key.localeCompare(b.key) : a.startedAt - b.startedAt);
 }
 
 export function workflowRunSummary(run: WorkflowRun): string {
   // Finished agents are archived by the workflows plugin, so only live agents are known.
   const working = run.agents.filter((agent) => agent.status === "working" || agent.status === "waiting").length;
   const total = run.agents.length;
-  if (working) return `${working} running`;
-  return `${total} ${total === 1 ? "agent" : "agents"}`;
+  return working > 0 ? `${working} running` : `${total} ${total === 1 ? "agent" : "agents"}`;
 }

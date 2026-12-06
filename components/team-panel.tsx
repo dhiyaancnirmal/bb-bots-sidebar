@@ -2,7 +2,6 @@
 // list, and a shared folder of team files. The board only reads (lib/team-board.ts); a row opens its thread.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
-import type { PluginNavPanelProps } from "@get-bb/plugin-sdk/app";
 import type { rpcContract, TeamEntry, TeamFileView, TeamItemView } from "../contract";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,7 +34,7 @@ function size(bytes: number) {
 
 const DISCARD = "Discard your unsaved edits to this file?";
 
-export function TeamPanel(_props: PluginNavPanelProps) {
+export function TeamPanel() {
   const tabsId = useId();
   const [tab, setTab] = useState<"board" | "files">("board");
   /** Team files reports an unsaved draft here, so leaving the tab asks first instead of dropping it. */
@@ -67,44 +66,48 @@ function WorkBoard() {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [items, setItems] = useState<TeamItemView[] | null>(null);
-  const [hidden, setHidden] = useState<Record<string, number>>({});
+  const [hidden, setHidden] = useState<Partial<Record<string, number>>>({});
   const [error, setError] = useState<string | null>(null);
   // Only the newest answer lands: a slow older read never replaces a newer board.
   const seq = useRef(0);
   const load = useCallback(() => {
     const mine = ++seq.current;
-    return rpc.call("team_board", null).then((result) => { if (mine !== seq.current) return; setItems(result.items); setHidden(result.hidden ?? {}); setError(null); }, (cause) => { if (mine === seq.current) setError(errorText(cause)); });
+    void rpc.call("team_board", null).then((result) => { if (mine !== seq.current) return; setItems(result.items); setHidden(result.hidden ?? {}); setError(null); }, (cause: unknown) => { if (mine === seq.current) setError(errorText(cause)); });
   }, [rpc]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(load, [load]);
   useRealtime("project-bots-changed", load);
   useRealtime("team-board-changed", load);
-  if (error) return <p role="alert" className="tp-note tp-error">{error}</p>;
+  if ((error ?? "") !== "") return <p role="alert" className="tp-note tp-error">{error}</p>;
   if (!items) return <p className="tp-note">Loading…</p>;
   return <div className="tp-board">
     {STATUS.map((status) => {
       const rows = items.filter((item) => item.status === status.id);
-      if (!rows.length && status.id === "stopped") return null;
+      const more = hidden[status.id] ?? 0;
+      if (rows.length === 0 && status.id === "stopped") return null;
       return <section key={status.id} className="tp-group" aria-labelledby={`tp-${status.id}`} data-status={status.id}>
         <h2 id={`tp-${status.id}`} className="tp-group-head"><span className="tp-dot" aria-hidden="true" />{status.label}<span className="tp-count">{rows.length}</span></h2>
-        {rows.length ? <ul className="tp-list">{rows.map((item) => <li key={item.id}>
+        {rows.length > 0 ? <ul className="tp-list">{rows.map((item) => <li key={item.id}>
           <TeamRow item={item} onOpen={() => navigate.toThread(item.threadId)}>
             <span className="tp-row-main">
-              <span className="tp-row-title"><span className="tp-key">{item.taskKey}</span>{item.title ? <span className="tp-thread" dir="auto">{item.title}</span> : null}</span>
-              <span className="tp-row-detail" dir="auto">{item.label}{item.detail ? ` · ${item.detail}` : ""}{item.prNumber ? ` · PR #${item.prNumber}` : ""}{item.available === false ? " · conversation unavailable" : ""}</span>
+              <span className="tp-row-title"><span className="tp-key">{item.taskKey}</span>{shown(item.title) ? <span className="tp-thread" dir="auto">{item.title}</span> : null}</span>
+              <span className="tp-row-detail" dir="auto">{item.label}{shown(item.detail) ? ` · ${item.detail}` : ""}{(item.prNumber ?? 0) !== 0 ? ` · PR #${item.prNumber}` : ""}{item.available === false ? " · conversation unavailable" : ""}</span>
             </span>
-            {item.botName ? <span className="tp-bot" dir="auto">{item.botName}</span> : null}
+            {shown(item.botName) ? <span className="tp-bot" dir="auto">{item.botName}</span> : null}
             <time className="tp-time" dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()}>{ago(item.at)}</time>
           </TeamRow>
         </li>)}</ul> : <p className="tp-note tp-quiet">{status.empty}</p>}
-        {rows.length && hidden[status.id] ? <p className="tp-note tp-quiet">…and {hidden[status.id]} more</p> : null}
+        {rows.length > 0 && more !== 0 ? <p className="tp-note tp-quiet">…and {more} more</p> : null}
       </section>;
     })}
   </div>;
 }
 
+/** Whether optional text has something to show. */
+const shown = (value: string | null) => (value ?? "") !== "";
+
 /** A board row: a link to its thread, or plain text when BB could not read the thread. */
 function TeamRow({ item, onOpen, children }: { item: TeamItemView; onOpen: () => void; children: React.ReactNode }) {
-  const label = `${item.taskKey}${item.title ? `, ${item.title}` : ""}. ${item.label}${item.detail ? `: ${item.detail}` : ""}${item.botName ? `. ${item.botName}` : ""}`;
+  const label = `${item.taskKey}${shown(item.title) ? `, ${item.title}` : ""}. ${item.label}${shown(item.detail) ? `: ${item.detail}` : ""}${shown(item.botName) ? `. ${item.botName}` : ""}`;
   if (item.available === false) return <div className="tp-row" data-unavailable="true" aria-label={`${label}. Conversation unavailable`}>{children}</div>;
   return <button type="button" className="tp-row" onClick={onOpen} aria-label={label}>{children}</button>;
 }
@@ -123,10 +126,10 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
   const dirty = file !== null && !file.binary && draft !== file.text;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
-  const list = useCallback((path: string) => rpc.call("team_files_list", { path }).then((result) => { setEntries(result.entries); setTruncated(result.truncated); setFolder(result.path); }, (cause) => setError(errorText(cause))), [rpc]);
+  const list = useCallback((path: string) => rpc.call("team_files_list", { path }).then((result) => { setEntries(result.entries); setTruncated(result.truncated); setFolder(result.path); }, (cause: unknown) => { setError(errorText(cause)); }), [rpc]);
   useEffect(() => { void list(""); }, [list]);
   useRealtime("team-files-changed", useCallback(() => { void list(folder); }, [list, folder]));
-  const join = (name: string) => folder ? `${folder}/${name}` : name;
+  const join = (name: string) => folder === "" ? name : `${folder}/${name}`;
   async function run(task: () => Promise<void>) {
     if (pending) return;
     setPending(true); setError(null);
@@ -144,7 +147,7 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
   const create = () => run(async () => {
     if (!creating) return;
     const name = creating.name.trim();
-    if (!name) return;
+    if (name === "") return;
     if (creating.kind === "folder") { await rpc.call("team_files_mkdir", { path: join(name) }); setCreating(null); await list(folder); return; }
     const result = await rpc.call("team_files_write", { path: join(name), text: "", expectedHash: null });
     if (result.status === "conflict") throw new Error(`${name} already exists.`);
@@ -159,11 +162,11 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
     await list(folder);
   });
 
-  const crumbs = folder ? folder.split("/") : [];
+  const crumbs = folder === "" ? [] : folder.split("/");
   return <div className="tp-files">
     <div className="tp-files-bar">
       <nav aria-label="Folder" className="tp-crumbs">
-        <button type="button" className="tp-crumb" onClick={() => openFolder("")} aria-current={!folder ? "page" : undefined}>Team files</button>
+        <button type="button" className="tp-crumb" onClick={() => openFolder("")} aria-current={folder === "" ? "page" : undefined}>Team files</button>
         {crumbs.map((name, index) => <span key={index} className="tp-crumb-wrap"><span aria-hidden="true" className="tp-crumb-sep">/</span>
           <button type="button" className="tp-crumb" aria-current={index === crumbs.length - 1 ? "page" : undefined} onClick={() => openFolder(crumbs.slice(0, index + 1).join("/"))}>{name}</button></span>)}
       </nav>
@@ -172,17 +175,17 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
         <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setCreating({ kind: "file", name: "" })}>New file</Button>
       </div>
     </div>
-    {error ? <p role="alert" className="tp-note tp-error">{error}</p> : null}
+    {shown(error) ? <p role="alert" className="tp-note tp-error">{error}</p> : null}
     {creating ? <div className="tp-create">
       <Input autoFocus aria-label={creating.kind === "folder" ? "New folder name" : "New file name"} placeholder={creating.kind === "folder" ? "research" : "notes.md"} value={creating.name} maxLength={200} disabled={pending}
         onChange={(event) => setCreating({ ...creating, name: event.target.value })}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void create(); } if (event.key === "Escape") setCreating(null); }} />
-      <Button type="button" size="sm" disabled={pending || !creating.name.trim()} onClick={() => void create()}>Create</Button>
+      <Button type="button" size="sm" disabled={pending || creating.name.trim() === ""} onClick={() => void create()}>Create</Button>
       <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setCreating(null)}>Cancel</Button>
     </div> : null}
     <div className="tp-files-split">
-      <ul className="tp-entries" aria-label={folder ? `Files in ${folder}` : "Team files"}>
-        {entries === null ? <li className="tp-note">Loading…</li> : !entries.length ? <li className="tp-note tp-quiet">{folder ? "This folder is empty." : "No team files yet. Files here are shared by everyone on this BB server."}</li>
+      <ul className="tp-entries" aria-label={folder === "" ? "Team files" : `Files in ${folder}`}>
+        {entries === null ? <li className="tp-note">Loading…</li> : entries.length === 0 ? <li className="tp-note tp-quiet">{folder === "" ? "No team files yet. Files here are shared by everyone on this BB server." : "This folder is empty."}</li>
           : entries.map((entry) => <li key={entry.path}>
             <button type="button" className="tp-entry" aria-current={file?.path === entry.path ? "true" : undefined} onClick={() => entry.kind === "folder" ? openFolder(entry.path) : void openFile(entry.path)}>
               <span className="tp-entry-icon" aria-hidden="true">{entry.kind === "folder" ? "▸" : ""}</span>
@@ -191,7 +194,7 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
             </button>
           </li>)}
         {truncated ? <li className="tp-note tp-quiet">Showing the first 500.</li> : null}
-        {folder && entries && !entries.length ? <li><Button type="button" size="sm" variant="ghost" className="tp-danger" disabled={pending} onClick={() => void remove({ path: folder, kind: "folder" }, null)}>Delete this folder</Button></li> : null}
+        {folder !== "" && entries?.length === 0 ? <li><Button type="button" size="sm" variant="ghost" className="tp-danger" disabled={pending} onClick={() => void remove({ path: folder, kind: "folder" }, null)}>Delete this folder</Button></li> : null}
       </ul>
       {file ? <section className="tp-file" aria-label={file.path}>
         <h2 className="tp-file-title" dir="auto">{file.path.split("/").at(-1)}</h2>
