@@ -141,7 +141,7 @@ it("enforces unique ownership under concurrent claims without stealing or partia
 it("never steals an inconsistent ownership row; its holder must explicitly release it", async () => {
   const host = await setup(); const a = await host.create("Atlas"); const b = await host.create("Nova"); await role(host, a.id, "own");
   host.store.save({ ...host.store.require(a.id), linkedProjectIds: [] });
-  expect(host.store.projectOwner("project")).toBeUndefined();
+  expect(host.store.projectOwner("project")).toBeNull();
   await expect(role(host, b.id, "own")).rejects.toThrow(/already owned by Atlas/);
   await expect(host.harness.behavior.callRpc("bot_update", { ...edit(host.store.require(b.id)), ownedProjectIds: ["project"] })).rejects.toThrow(/already owned by Atlas/);
   const thread = fresh(host, "invalid-owner"); await dispatch(host, thread); expect(host.store.owner(thread.id)).toBeNull();
@@ -158,7 +158,7 @@ it("release retains membership; changing owners affects only future conversation
   const second = fresh(host, "second"); await dispatch(host, second); await dispatch(host, first);
   expect(host.store.owner(first.id)).toBe(a.id); expect(host.store.owner(second.id)).toBe(b.id);
   await role(host, b.id, "leave");
-  expect(host.store.projectOwner("project")).toBeUndefined(); expect(host.store.require(b.id).linkedProjectIds).not.toContain("project");
+  expect(host.store.projectOwner("project")).toBeNull(); expect(host.store.require(b.id).linkedProjectIds).not.toContain("project");
   await dispatch(host, second);
   expect(host.store.owner(second.id)).toBe(b.id);
   expect(host.store.require(b.id).linkedProjectIds).not.toContain("project");
@@ -183,14 +183,14 @@ it("can edit identity while an already-owned project is unavailable, or explicit
   expect(host.store.require(bot.id).name).toBe("Still independent");
   expect(host.store.projectOwner("project")?.botId).toBe(bot.id);
   await host.harness.behavior.callRpc("bot_update", { ...edit(host.store.require(bot.id)), linkedProjectIds: [], ownedProjectIds: [] });
-  expect(host.store.projectOwner("project")).toBeUndefined();
+  expect(host.store.projectOwner("project")).toBeNull();
 });
 
 it("unlinking in the editor releases ownership and owner-without-membership is rejected", async () => {
   const host = await setup(); const bot = await host.create(); await role(host, bot.id, "own");
   await expect(host.harness.behavior.callRpc("bot_update", { ...edit(host.store.require(bot.id)), linkedProjectIds: [], ownedProjectIds: ["project"] })).rejects.toThrow(/must be linked/);
   await host.harness.behavior.callRpc("bot_update", { ...edit(host.store.require(bot.id)), linkedProjectIds: [] });
-  expect(host.store.projectOwner("project")).toBeUndefined();
+  expect(host.store.projectOwner("project")).toBeNull();
   expect(host.store.require(bot.id).linkedProjectIds).toEqual([]);
 });
 

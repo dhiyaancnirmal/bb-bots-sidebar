@@ -22,7 +22,7 @@ it("deletes a bot in one step: chats unassigned, ownership and membership releas
   expect(host.store.get(atlas.id)).toBeNull();
   expect(host.store.owner("t1")).toBeNull(); expect(host.store.owner("t2")).toBeNull();
   expect(host.store.owner("keep-thread")).toBe(keep.id);
-  expect(host.store.projectOwner("project")).toBeUndefined();
+  expect(host.store.projectOwner("project")).toBeNull();
   expect(existsSync(directory)).toBe(false);
   const list = await host.harness.behavior.callRpc("bots_list", null) as { bots: { id: string }[]; threadBindings: { threadId: string }[]; projectOwners: unknown[] };
   expect(list.bots.map((entry) => entry.id)).toEqual([keep.id]);

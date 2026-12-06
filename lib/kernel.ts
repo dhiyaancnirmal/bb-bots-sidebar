@@ -48,6 +48,9 @@ export function sql(db: Db) {
     all<T>(schema: z.ZodType<T>, query: string, ...params: unknown[]): T[] {
       return z.array(schema).parse(db.prepare(query).all(...params));
     },
+    exists(query: string, ...params: unknown[]): boolean {
+      return db.prepare(query).get(...params) !== undefined;
+    },
     run(query: string, ...params: unknown[]): number {
       return db.prepare(query).run(...params).changes;
     },

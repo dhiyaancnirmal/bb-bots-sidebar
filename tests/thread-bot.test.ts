@@ -35,7 +35,7 @@ describe("choosing a thread's bot", () => {
     expect(host.store.owner("main")).toBe(atlas.id);
     expect(host.store.require(atlas.id)).toMatchObject({ mainThreadId: "main", threadOrder: ["main"] });
     expect(host.store.require(nova.id).linkedProjectIds).toEqual(["project"]);
-    expect(host.store.projectOwner("project")).toBeUndefined();
+    expect(host.store.projectOwner("project")).toBeNull();
     expect(host.harness.inspection.sdk.callsTo("threads.update")).toEqual([]);
   });
 

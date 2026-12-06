@@ -83,7 +83,7 @@ it("does not revive an inconsistent old ownership row while joining as Member", 
   host.store.save({ ...host.store.require(bot.id), linkedProjectIds: [] }); addThread(host, "chat");
   await host.harness.behavior.callRpc("conversation_assign", { botId: bot.id, threadId: "chat" });
   expect(host.store.require(bot.id).linkedProjectIds).toEqual(["project"]);
-  expect(host.store.projectOwner("project")).toBeUndefined();
+  expect(host.store.projectOwner("project")).toBeNull();
 });
 
 it("assigns personal chats without creating a project membership", async () => {
