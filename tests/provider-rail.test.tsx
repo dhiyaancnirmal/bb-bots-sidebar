@@ -12,8 +12,8 @@ import { SwitchDivider } from "../components/switch-divider";
 import { LaunchPresetEditor } from "../components/launch-preset-editor";
 import type { HarnessContext } from "../components/harness-switch";
 import { emptyLaunchPreset, launchComposerSeeds } from "../lib/launch-preset";
-import { buildRailRows, switchOutcome } from "../lib/switchable/rail-options";
-import { previewDigest, switchFor } from "../lib/switchable/divider";
+import { buildRailRows, switchOutcome } from "../lib/switchable/rail";
+import { previewDigest, switchFor } from "../lib/switchable/records";
 import { messageKey } from "../lib/switchable/bridge";
 import type { SwitchRecord } from "../lib/switchable/records";
 

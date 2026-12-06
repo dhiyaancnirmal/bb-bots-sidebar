@@ -15,10 +15,8 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { z } from "zod";
 import type { rpcContract } from "../contract";
-import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessForProvider, joinModel, splitModel, type Harness } from "../lib/switchable/harnesses";
-import { favoriteKey } from "../lib/switchable/rail";
-import { buildRailRows, catalogProviderId, rowExecution, switchOutcome, type Catalog, type RailPath, type RailRow } from "../lib/switchable/rail-options";
-import { switchBlockCopy } from "../lib/harness-copy";
+import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessForProvider, harnessOf, joinModel, parseHarness, splitModel, switchBlockCopy, type Harness } from "../lib/switchable/harnesses";
+import { buildRailRows, catalogProviderId, favoriteKey, switchOutcome, type Catalog, type RailPath, type RailRow } from "../lib/switchable/rail";
 import { BOTS_CHANGED, useHarnessContext, type HarnessContext } from "./harness-switch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import "../provider-rail.css";
@@ -61,7 +59,7 @@ function useCatalogs(path: RailPath | null, environmentId: string | null) {
   return catalogs;
 }
 
-function effortLabel(effort: string) {
+export function effortLabel(effort: string) {
   return effort === "xhigh" ? "X-High" : effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
@@ -109,7 +107,7 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
   const botDefault = useMemo<RailRow | null>(() => {
     const preset = rail?.botDefault;
     if (!preset || !path || !rows) return null;
-    const harness = harnessForProvider(preset.providerId) ?? (preset.providerId === SWITCHABLE_PROVIDER_ID ? splitModel(preset.model)?.harness ?? null : null);
+    const harness = harnessOf(preset);
     if (!harness) return null;
     const model = path === "switchable" && preset.providerId !== SWITCHABLE_PROVIDER_ID ? joinModel(harness, preset.model) : preset.model;
     const providerId = path === "switchable" ? SWITCHABLE_PROVIDER_ID : preset.providerId;
@@ -141,7 +139,7 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
   const blocked = !context.canSwitch;
   async function choose(row: RailRow, effort = row.effort) {
     if (submitting.current || blocked || !row.available || !path) return;
-    const execution = rowExecution(row, effort);
+    const execution = { providerId: row.providerId, model: row.model, reasoningLevel: effort };
     if (execution.providerId === current.providerId && execution.model === current.model && execution.reasoningLevel === current.reasoningLevel) { onClose(); return; }
     submitting.current = true;
     setPending(row.key);
@@ -172,8 +170,8 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
    * effort, a pin) keeps its own Enter and Space; arrows there still move the active row.
    */
   function onKeyDown(event: KeyboardEvent) {
-    const target = event.target as HTMLElement;
-    const onControl = target !== event.currentTarget && target.closest("button, a, select, textarea, input") !== null;
+    const target = event.target;
+    const onControl = target !== event.currentTarget && target instanceof Element && target.closest("button, a, select, textarea, input") !== null;
     if (onControl && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(index + 1, flat.length - 1)); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
@@ -186,7 +184,7 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
   const activeRow = flat[active]?.row ?? null;
   const outcome = activeRow && path ? switchOutcome(path, current, activeRow) : null;
   const hint = blocked ? switchBlockCopy(context.switchBlock)
-    : outcome === "next-turn" ? `Stays on this thread. Your next message runs on ${HARNESS_SPECS[activeRow!.harness].label}, with recent messages handed over.`
+    : outcome === "next-turn" && activeRow ? `Stays on this thread. Your next message runs on ${HARNESS_SPECS[activeRow.harness].label}, with recent messages handed over.`
     : outcome === "new-segment" ? "Continues in a new thread in the same workspace. Earlier messages stay above it."
     : "Changes the model on this thread. Nothing new is created.";
   let index = -1;
@@ -274,8 +272,11 @@ export function ProviderRailOverlay() {
   const [request, setRequest] = useState<ProviderRailRequest | null>(null);
   useEffect(() => {
     const open = (event: Event) => {
-      const detail = event instanceof CustomEvent ? event.detail as Partial<ProviderRailRequest> | null : null;
-      if (detail && typeof detail.threadId === "string" && detail.threadId) setRequest({ threadId: detail.threadId, ...(detail.harness ? { harness: detail.harness } : {}) });
+      const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+      const field = (name: string): unknown => typeof detail === "object" && detail !== null ? Reflect.get(detail, name) : null;
+      const threadId = field("threadId");
+      const harness = parseHarness(field("harness"));
+      if (typeof threadId === "string" && threadId !== "") setRequest({ threadId, ...(harness ? { harness } : {}) });
     };
     window.addEventListener(PROVIDER_RAIL_EVENT, open);
     return () => window.removeEventListener(PROVIDER_RAIL_EVENT, open);

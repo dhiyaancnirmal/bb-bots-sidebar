@@ -1,23 +1,9 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import type { HarnessLink } from "../contract";
+import type { BotStore } from "./bot-store";
 import { handoffSourceFromText } from "./handoff-source";
-import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment, type SegmentRule } from "./segments";
+import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment } from "./segments";
 
 type ThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
-
-export interface SegmentDeps {
-  /** Explicit bindings; segments are the bot's bound threads. */
-  bindings(): readonly { threadId: string; botId: string }[];
-  harnessLinks(): readonly HarnessLink[];
-  /** The inputs of conversationSegments (store.segmentRule). */
-  segmentRule(): SegmentRule;
-  resolveOwner(threadId: string): Promise<string | null>;
-  /**
-   * Persist one inferred native handoff as a harness link. Return true only when a row was written;
-   * implementations must first respect harness_switches' unique source constraint.
-   */
-  recordNativeHandoff?(botId: string, thread: ThreadRow, sourceThreadId: string): Promise<boolean>;
-}
 
 export type ConversationSegments = {
   botId: string | null;
@@ -37,71 +23,62 @@ const PAGE = 200;
  * Reads a bot's conversation as segments for the thread view. Archived segments stay
  * in the history; deleted ones drop out. Results are cached per thread until the
  * plugin publishes a change (a binding, a switch, an assignment).
+ *
+ * `recordNativeHandoff` persists one inferred native handoff as a harness link, respecting
+ * harness_switches' unique source constraint.
  */
-export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
+export function createConversationSegments(
+  bb: BbPluginApi,
+  store: Pick<BotStore, "bindings" | "harnessLinks" | "segmentRule">,
+  resolveOwner: (threadId: string) => Promise<string | null>,
+  recordNativeHandoff: (botId: string, thread: ThreadRow, sourceThreadId: string) => Promise<unknown>,
+) {
   const cache = new Map<string, Promise<ConversationSegments>>();
   const lastMessages = new Map<string, string>();
 
+  /** The bot's bound threads, archived ones included, deleted ones not. */
   async function botThreads(botId: string): Promise<ThreadRow[]> {
-    const ids = [...new Set(deps.bindings().filter((entry) => entry.botId === botId).map((entry) => entry.threadId))];
-    const rows: ThreadRow[] = [];
+    const ids = [...new Set(store.bindings().filter((entry) => entry.botId === botId).map((entry) => entry.threadId))];
+    const rows = new Map<string, ThreadRow>();
     for (let start = 0; start < ids.length; start += PAGE) {
       const threadIds = ids.slice(start, start + PAGE);
       for (const archived of [false, true]) {
         const page = await bb.sdk.threads.list({ threadIds, archived, includeHidden: true, limit: PAGE });
-        rows.push(...page.filter((row) => row.deletedAt === null));
+        for (const row of page) if (row.deletedAt === null && !rows.has(row.id)) rows.set(row.id, row);
       }
     }
-    const seen = new Set<string>();
-    return rows.filter((row) => !seen.has(row.id) && Boolean(seen.add(row.id)));
+    return [...rows.values()];
   }
 
   /**
-   * Post-cutover native handoffs were once adopted without a harness link. The archived-inclusive
-   * row set can prove whether each handoff names a real segment; write those missing links once so
-   * live-only callers and the thread view all derive the same chain and divider.
+   * The bot's threads, after writing the harness links that post-cutover native handoffs were once
+   * adopted without. The archived-inclusive row set can prove whether each handoff names a real
+   * segment, so live-only callers and the thread view all derive the same chain and divider.
    */
-  async function backfillNativeHandoffs(botId: string, threads: readonly ThreadRow[]) {
-    if (!deps.recordNativeHandoff) return;
-    const owned = new Set(threads.map((thread) => thread.id));
-    const ownerOf = (id: string) => owned.has(id) ? botId : null;
-    const rule = deps.segmentRule();
-    const segments = conversationSegments(threads, ownerOf, botId, rule);
-    const segmentIds = new Set(segments.map((thread) => thread.id));
-    const ordered = [...threads].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    for (const thread of ordered) {
-      if (!segmentIds.has(thread.id)) continue;
-      if (deps.segmentRule().links?.some((link) => link.threadId === thread.id)) continue;
-      const sourceThreadId = handoffSourceFromText(thread.titleFallback);
-      if (!sourceThreadId || !segmentIds.has(sourceThreadId)) continue;
-      await deps.recordNativeHandoff(botId, thread, sourceThreadId);
-    }
-  }
-
   async function threadsAfterBackfill(botId: string) {
     const threads = await botThreads(botId);
-    await backfillNativeHandoffs(botId, threads);
+    const owned = new Set(threads.map((thread) => thread.id));
+    const segmentIds = new Set(conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, store.segmentRule()).map((thread) => thread.id));
+    const ordered = threads.filter((thread) => segmentIds.has(thread.id)).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    for (const thread of ordered) {
+      const sourceThreadId = handoffSourceFromText(thread.titleFallback);
+      if (sourceThreadId !== null && segmentIds.has(sourceThreadId)) await recordNativeHandoff(botId, thread, sourceThreadId);
+    }
     return threads;
   }
 
-  /** The bot's segments for the migration listing. Read-only except the one-time native-handoff link backfill. */
-  async function forBot(botId: string) {
-    return segmentListing(await threadsAfterBackfill(botId), botId, deps.segmentRule());
-  }
-
   async function read(threadId: string): Promise<ConversationSegments> {
-    const botId = await deps.resolveOwner(threadId);
-    if (!botId) return NONE;
+    const botId = await resolveOwner(threadId);
+    if (botId === null) return NONE;
     const threads = await threadsAfterBackfill(botId);
     const owned = new Set(threads.map((thread) => thread.id));
-    const rule = deps.segmentRule();
-    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, rule);
+    const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, store.segmentRule());
     // Only a segment belongs to the conversation; the bot's other threads stand alone.
     const newestThreadId = segments.some((segment) => segment.id === threadId) ? segments.at(-1)?.id ?? null : null;
-    const earlier = earlierSegments(segments, threadId, deps.harnessLinks());
+    const earlier = earlierSegments(segments, threadId, store.harnessLinks());
     let anchorMessageIds: string[] = [];
     let anchorFinal = true;
-    if (earlier.length) {
+    if (earlier.length > 0) {
       // When BB folds the first turn into its work summary, the next user message can anchor the history.
       const { items } = await bb.sdk.threads.conversationOutline({ threadId });
       const next = items.findIndex((item, index) => index > 0 && item.role === "user");
@@ -119,7 +96,7 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
         // A new segment's first turn may still add the message BB shows; ask again until it is done.
         if (!result.anchorFinal) cache.delete(threadId);
         return result;
-      }, (error) => { cache.delete(threadId); throw error; });
+      }, (error: unknown) => { cache.delete(threadId); throw error; });
       cache.set(threadId, pending);
       return pending;
     },
@@ -135,11 +112,12 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
           for (const old of lastMessages.keys()) if (old.startsWith(`${threadId}:`)) lastMessages.delete(old);
           lastMessages.set(key, text);
         }
-        if (text) out.push({ threadId, text });
+        if (text !== "") out.push({ threadId, text });
       }
       return out;
     },
-    forBot,
+    /** The bot's segments for the migration listing. Read-only except the one-time native-handoff link backfill. */
+    forBot: async (botId: string) => segmentListing(await threadsAfterBackfill(botId), botId, store.segmentRule()),
     invalidate() { cache.clear(); },
   };
 }

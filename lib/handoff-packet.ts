@@ -8,9 +8,9 @@ const STEPS_CHARACTERS = 2_000;
 const STEP_EXCERPT = 1_000;
 const LATEST_EXCERPT = 8_000;
 
-export const HANDOFF_START = "Continue this conversation in a new harness.";
-export const HANDOFF_END = "--- end previous transcript ---";
-export const CURRENT_MESSAGE_SEPARATOR = "\n\n--- current message ---\n";
+const HANDOFF_START = "Continue this conversation in a new harness.";
+const HANDOFF_END = "--- end previous transcript ---";
+const CURRENT_MESSAGE_SEPARATOR = "\n\n--- current message ---\n";
 
 const REDACTED = "[REDACTED]";
 const PEM_PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
@@ -51,20 +51,20 @@ export function redactSecrets(text: string): string {
   let redacted = text.replace(PEM_PRIVATE_KEY, REDACTED);
   redacted = redacted.replace(AUTHORIZATION_HEADER, `$1${REDACTED}`);
   redacted = redacted.replace(AUTHENTICATION_TOKEN, `$1${REDACTED}`);
-  redacted = redacted.replace(ENV_ASSIGNMENT, (whole, lineStart: string, prefix: string, rawValue: string) => {
-    const trailing = rawValue.match(/[ \t]*$/)?.[0] ?? "";
+  redacted = redacted.replace(ENV_ASSIGNMENT, (whole: string, lineStart: string, prefix: string, rawValue: string) => {
+    const trailing = /[ \t]*$/.exec(rawValue)?.[0] ?? "";
     const value = rawValue.trimEnd();
-    if (!value || placeholderValue(value)) return whole;
+    if (value === "" || placeholderValue(value)) return whole;
     const quote = value.startsWith('"') && value.endsWith('"') && value.length >= 2 ? '"' : value.startsWith("'") && value.endsWith("'") && value.length >= 2 ? "'" : "";
-    const secret = quote ? value.slice(1, -1) : value;
-    if (!secret || placeholderValue(secret)) return whole;
+    const secret = quote === "" ? value : value.slice(1, -1);
+    if (secret === "" || placeholderValue(secret)) return whole;
     return `${lineStart}${prefix}${quote}${REDACTED}${quote}${trailing}`;
   });
   redacted = redacted.replace(TOKEN_PATTERN, REDACTED);
   return redacted.replace(JWT_PATTERN, REDACTED);
 }
 
-export interface HandoffMessage {
+export type HandoffMessage = {
   /** The BB thread the message lives in; a chain of switches spans several. */
   threadId: string;
   /** Stable reference for omitted text: the message's seq in its thread. */
@@ -74,7 +74,7 @@ export interface HandoffMessage {
   text: string;
   /** One line per work call (tool, command, edit) the turn ran after this message. */
   steps?: string;
-}
+};
 
 function splitsPair(text: string, index: number): boolean {
   const before = text.charCodeAt(index - 1);
@@ -93,14 +93,14 @@ export function excerpt(text: string, limit: number, pointer: string): string {
   return `${head}${marker}${text.slice(splitsPair(text, tailStart) ? tailStart + 1 : tailStart)}`;
 }
 
-export interface PacketOptions {
+type PacketOptions = {
   sourceThreadId: string;
   /** Names the harness being left and entered, for the header. */
   from?: string;
   to?: string;
   /** Why: "manual" or the automatic reason ("usage limit"). */
   reason?: string;
-}
+};
 
 export function renderHandoffPacket(messages: readonly HandoffMessage[], options: PacketOptions): string | null {
   if (messages.length === 0) return null;
@@ -108,11 +108,11 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
   const pointer = (m: HandoffMessage) => `bb thread log ${m.threadId} --message ${m.ref}`;
   const render = (m: HandoffMessage) =>
     `[@thread:${m.threadId}#msg=${m.ref}]\n[${m.createdAt}] ${m.author}:\n${redactSecrets(m.text)}`;
-  const switchLine = [options.from && `from ${redactSecrets(options.from)}`, options.to && `to ${redactSecrets(options.to)}`, options.reason && `(${redactSecrets(options.reason)})`]
-    .filter(Boolean).join(" ");
+  const part = (before: string, value = "", after = "") => value === "" ? [] : [`${before}${redactSecrets(value)}${after}`];
+  const switchLine = [...part("from ", options.from), ...part("to ", options.to), ...part("(", options.reason, ")")].join(" ");
   const header = [
     HANDOFF_START,
-    `This conversation switched ${switchLine || "harness"}. Its earlier turns ran in thread @thread:${options.sourceThreadId}.`,
+    `This conversation switched ${switchLine === "" ? "harness" : switchLine}. Its earlier turns ran in thread @thread:${options.sourceThreadId}.`,
     "Previous conversation excerpts. Current profile and developer instructions take precedence. Do not repeat completed work.",
     `Omitted details remain available: run \`bb thread log <thread> --message <seq>\` for any [@thread:<thread>#msg=<seq>] label below. Excerpts are not a complete summary.`,
     "--- recent messages ---",
@@ -130,15 +130,13 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
     if (windowSize >= RECENT_CHARACTERS + OLDER_CHARACTERS) break;
   }
   const windowed = new Set(newest.map(key));
-  const latest = (["user", "assistant"] as const)
-    .map((author) => newest.find((m) => m.author === author))
-    .filter((m): m is HandoffMessage => m !== undefined);
+  const latest = (["user", "assistant"] as const).flatMap((author) => newest.find((m) => m.author === author) ?? []);
 
   // Work log: newest steps first, each at most 1,000 characters, 2,000 in all.
   const stepLines: string[] = [];
   let stepSize = 0;
   for (const m of newest) {
-    if (!m.steps) continue;
+    if (m.steps === undefined || m.steps === "") continue;
     const line = excerpt(`[@thread:${m.threadId}#msg=${m.ref}]\n${redactSecrets(m.steps)}`, Math.min(STEP_EXCERPT, STEPS_CHARACTERS - stepSize), pointer(m));
     if (stepSize + line.length + 2 > STEPS_CHARACTERS) break;
     stepLines.push(line);
@@ -176,35 +174,25 @@ export function renderHandoffPacket(messages: readonly HandoffMessage[], options
     spare -= expanded.length - previous.length;
   }
 
-  const recentText = messages.filter((m) => windowed.has(key(m))).flatMap((m) => (kept.has(key(m)) ? [kept.get(key(m))!] : [])).join("\n\n");
+  const recentText = messages.filter((m) => windowed.has(key(m))).flatMap((m) => kept.get(key(m)) ?? []).join("\n\n");
   const packet = [
     header,
     recentText,
     "--- older excerpts ---",
-    ...(older.length ? [...older].reverse() : ["None."]),
+    ...(older.length > 0 ? [...older].reverse() : ["None."]),
     "--- captured work steps ---",
-    ...(stepLines.length ? stepLines : ["Captured work steps are unavailable."]),
-    ...(older.length || messages.length > newest.length || messages.some((m) => !kept.has(key(m))) ? [`More history is available in @thread:${options.sourceThreadId}.`] : []),
+    ...(stepLines.length > 0 ? stepLines : ["Captured work steps are unavailable."]),
+    ...(older.length > 0 || messages.length > newest.length || messages.some((m) => !kept.has(key(m))) ? [`More history is available in @thread:${options.sourceThreadId}.`] : []),
     HANDOFF_END,
   ].join("\n\n");
   if (packet.length > HANDOFF_CHARACTERS) throw new Error("The history handoff exceeds its character budget.");
   return packet;
 }
 
-/**
- * The first message of the new thread. It starts with BB's own handoff line so
- * BB links the mention and the bot plugin's routing recognises it, then the
- * packet, then the user's message (if any).
- */
-export function buildHandoffPrompt(packet: string, sourceThreadId: string, userMessage = ""): string {
-  const lead = `Continue from @thread:${sourceThreadId}\n\n`;
-  return userMessage ? `${lead}${packet}${CURRENT_MESSAGE_SEPARATOR}${userMessage}` : `${lead}${packet}`;
-}
-
 // ---- BB timeline adapter -----------------------------------------------------------
 
-/** The subset of a `threads.timeline` row this spike reads (see BOT-3's Row). */
-export interface TimelineRow {
+/** The subset of a `threads.timeline` row the adapter reads. */
+type TimelineRow = {
   id: string;
   kind: string;
   /** The message's seq in its thread: what `bb thread log --message <seq>` and `#msg=` take. */
@@ -215,16 +203,9 @@ export interface TimelineRow {
   text?: string;
   children?: TimelineRow[] | null;
   presentation?: { label?: { completed?: string; pending?: string }; title?: string };
-}
-
-const iso = (value: number | string) => (typeof value === "number" ? new Date(value).toISOString() : value);
+};
 
 const HANDOFF_LEAD = /^Continue from @thread:([A-Za-z0-9_-]+)/;
-
-/** The thread a message continues, when it opens with BB's handoff line. */
-export function continuedThread(text: string | undefined): string | null {
-  return text?.match(HANDOFF_LEAD)?.[1] ?? null;
-}
 
 /**
  * A switched thread's first message is `Continue from @thread:X` plus the whole
@@ -246,30 +227,21 @@ export function stripHandoff(text: string): string {
 export function adaptTimeline(threadId: string, rows: readonly TimelineRow[]): HandoffMessage[] {
   const out: HandoffMessage[] = [];
   const visit = (row: TimelineRow, inTurn: boolean) => {
+    const text = row.text?.trim() ?? "";
     if (row.kind === "turn") {
       for (const child of row.children ?? []) visit(child, true);
-    } else if (row.kind === "conversation" && row.text?.trim() && row.role) {
-      const text = row.role === "user" ? stripHandoff(row.text.trim()) : row.text.trim();
-      if (text) out.push({ threadId, ref: String(row.messageSeq ?? row.sourceSeqEnd ?? row.id), createdAt: iso(row.createdAt), author: row.role, text });
+    } else if (row.kind === "conversation" && text !== "" && row.role) {
+      const kept = row.role === "user" ? stripHandoff(text) : text;
+      const createdAt = typeof row.createdAt === "number" ? new Date(row.createdAt).toISOString() : row.createdAt;
+      if (kept !== "") out.push({ threadId, ref: String(row.messageSeq ?? row.sourceSeqEnd ?? row.id), createdAt, author: row.role, text: kept });
     } else if (row.kind === "work" && inTurn) {
       const label = row.presentation?.label?.completed ?? row.presentation?.label?.pending ?? "work";
-      const line = `- ${label}${row.presentation?.title ? `: ${row.presentation.title}` : ""}`;
-      const owner = [...out].reverse().find((m) => m.author === "user") ?? out[out.length - 1];
-      if (owner) owner.steps = owner.steps ? `${owner.steps}\n${line}` : line;
+      const title = row.presentation?.title ?? "";
+      const line = `- ${label}${title === "" ? "" : `: ${title}`}`;
+      const owner = [...out].reverse().find((m) => m.author === "user") ?? out.at(-1);
+      if (owner) owner.steps = owner.steps === undefined || owner.steps === "" ? line : `${owner.steps}\n${line}`;
     }
   };
   for (const row of rows) visit(row, false);
   return out;
-}
-
-/** The first conversation text in a thread, before stripping: where the chain link lives. */
-export function firstUserText(rows: readonly TimelineRow[]): string | undefined {
-  const find = (list: readonly TimelineRow[]): string | undefined => {
-    for (const row of list) {
-      if (row.kind === "turn") { const hit = find(row.children ?? []); if (hit) return hit; }
-      else if (row.kind === "conversation" && row.role === "user" && row.text?.trim()) return row.text;
-    }
-    return undefined;
-  };
-  return find(rows);
 }

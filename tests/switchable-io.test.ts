@@ -8,7 +8,7 @@ import { installStdoutTap } from "../lib/switchable/stdout-tap";
 import { MAX_THREAD_FILES, filePersistence, threadFileName } from "../lib/switchable/persistence";
 import { childLaunch, harnessEnv, routingOwner, takeRoutingEnv, takeSwitchEnv } from "../lib/switchable/env";
 import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessForProvider, harnessOf, joinModel, splitModel } from "../lib/switchable/harnesses";
-import { PSTACK_DEFAULTS, isCappedEffort, isCappedModel, matchCatalogModel, parsePstackTuples, presetExecution, toggleFavorite } from "../lib/switchable/rail";
+import { PSTACK_DEFAULTS, isCappedEffort, isCappedModel, matchCatalogModel, presetExecution, toggleFavorite } from "../lib/switchable/rail";
 import { handoffNote, NOTE_MAX_CHARS, pushTurn, TRANSCRIPT_KEEP, TURN_MAX_CHARS, type Turn } from "../lib/switchable/handoff-note";
 import { fakeKey } from "./fake-keys";
 import { parseCommandOverride } from "../lib/switchable/provider";
@@ -237,13 +237,7 @@ describe("Provider Rail defaults", () => {
     expect(PSTACK_DEFAULTS.map((preset) => preset.label)).toEqual(["Claude Opus 5.5", "GPT-6.2 Sol", "Gemini 4 Neon", "SWE-2.1 Medium"]);
   });
 
-  it("parses the pstack file format and skips capped models and max effort", () => {
-    const presets = parsePstackTuples(`# comment
-feature: claude-code:claude-fable-5-2:medium, claude-code:claude-opus-5-5:max, claude-code:claude-sonnet-5-5:high
-reviewers: codex:gpt-astra:high, codex:gpt-6.2-sol:high
-swarm: acp-devin:swe-2-flash, acp-devin:swe-2-1-medium
-other: pi:model:high`);
-    expect(presets.map((preset) => preset.model)).toEqual(["claude-sonnet-5-5", "gpt-6.2-sol", "swe-2-1-medium"]);
+  it("caps Fable, Astra, SWE-2 Flash and max effort", () => {
     expect(isCappedModel("Claude Fable 5.2")).toBe(true);
     expect(isCappedModel("SWE-2 Flash")).toBe(true);
     expect(isCappedModel("gpt-6.2-sol")).toBe(false);

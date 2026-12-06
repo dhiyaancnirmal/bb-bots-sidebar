@@ -15,7 +15,7 @@ import { createPluginMessageLabels } from "./lib/plugin-messages";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
 import { adaptTimeline, redactSecrets, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
-import { canSwitchHarness, harnessSwitchBlock, pendingFailover, registerHarnessFailover, type FailoverReason } from "./lib/harness-failover";
+import { harnessSwitchBlock, pendingFailover, registerHarnessFailover, type FailoverReason } from "./lib/harness-failover";
 import { botSkillCatalog, botSkillInput, readBotSkill } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations } from "./lib/bot-conversations";
@@ -35,7 +35,7 @@ import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
 import { createMessageLanes } from "./lib/message-lanes-server";
 import { userWordsPart } from "./lib/message-lanes";
-import { commandSettings, registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
+import { registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
 import { SWITCHABLE_PROVIDER_ID, harnessOf } from "./lib/switchable/harnesses";
 import { toggleFavorite } from "./lib/switchable/rail";
 import { SWITCHES_KIND, switchesExtensionKind, switchesStateSchema } from "./lib/switchable/records";
@@ -98,30 +98,18 @@ export default async function plugin(bb: BbPluginApi) {
     newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
     ...switchableSettings(),
   });
-  // Model discovery and health use the declaration's launches, so they follow the command settings
-  // the same way sessions do: re-declare when one changes.
-  const initialSettings: Readonly<Record<string, unknown>> = await pluginSettings.get().catch(() => ({}));
-  let switchableProvider = registerSwitchableProvider(bb, initialSettings);
-  pluginSettings.onChange((next, prev) => {
-    if (commandSettings(next) === commandSettings(prev)) return;
-    switchableProvider.dispose();
-    switchableProvider = registerSwitchableProvider(bb, next);
-  });
+  await registerSwitchableProvider(bb, pluginSettings);
   const store = createBotStore(bb);
-  const segments = createConversationSegments(bb, {
-    bindings: () => store.bindings(), harnessLinks: () => store.harnessLinks(), segmentRule: () => store.segmentRule(), resolveOwner: (threadId) => resolveOwner(threadId, false),
-    recordNativeHandoff: async (botId, thread, sourceThreadId) => {
-      if (store.harnessLink(thread.id, "previous") || store.harnessLinkBySource(sourceThreadId)) return false;
-      const sourceThread = await bb.sdk.threads.get({ threadId: sourceThreadId }).catch(() => null);
-      store.recordHarnessSwitch(botId, {
-        threadId: thread.id, sourceThreadId,
-        fromProviderId: sourceThread?.providerId || "unknown", providerId: thread.providerId || sourceThread?.providerId || "unknown",
-        fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
-      }, await conversationRoot(sourceThreadId));
-      publish();
-      retargetRoutines(botId);
-      return true;
-    },
+  const segments = createConversationSegments(bb, store, (threadId) => resolveOwner(threadId, false), async (botId, thread, sourceThreadId) => {
+    if (store.harnessLink(thread.id, "previous") || store.harnessLinkBySource(sourceThreadId)) return;
+    const sourceThread = await bb.sdk.threads.get({ threadId: sourceThreadId }).catch(() => null);
+    store.recordHarnessSwitch(botId, {
+      threadId: thread.id, sourceThreadId,
+      fromProviderId: sourceThread?.providerId || "unknown", providerId: thread.providerId || sourceThread?.providerId || "unknown",
+      fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
+    }, await conversationRoot(sourceThreadId));
+    publish();
+    retargetRoutines(botId);
   });
   // Every published change can move a segment boundary (a binding, a switch, an assignment).
   const publish = () => { segments.invalidate(); bb.realtime.publish(CHANGED, { updatedAt: Date.now() }); };
@@ -543,7 +531,7 @@ export default async function plugin(bb: BbPluginApi) {
       throw new Error("This conversation already continued in another thread.");
     }
     const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
-    if (!canSwitchHarness(source) || !source.environmentId) throw new Error("Wait for the current turn to finish before switching harnesses.");
+    if (harnessSwitchBlock(source) !== null || !source.environmentId) throw new Error("Wait for the current turn to finish before switching harnesses.");
     const retry = failure && await pendingFailover(bb, source, failure.event);
     if (failure && !retry) throw new Error("This failed turn is no longer eligible for failover.");
     const sourceExecution = retry?.execution ?? await readThreadModel(sourceThreadId);
@@ -575,7 +563,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (!packet && !retry?.blocks.length) throw new Error("Send a message before switching harnesses.");
     const root = await conversationRoot(sourceThreadId);
     const current = await bb.sdk.threads.get({ threadId: sourceThreadId });
-    if (!canSwitchHarness(current) || current.environmentId !== source.environmentId || (failure && current.status !== "error")) {
+    if (harnessSwitchBlock(current) !== null || current.environmentId !== source.environmentId || (failure && current.status !== "error")) {
       throw new Error("The source conversation changed. Try again after it settles.");
     }
     if (failure && (current.queuedMessageCount !== 0 || (await bb.sdk.threads.queuedMessages.list({ threadId: sourceThreadId })).length)) {
@@ -957,11 +945,7 @@ export default async function plugin(bb: BbPluginApi) {
       return { status: "conflict" as const, file };
     }
   }
-  registerHarnessFailover(bb, {
-    store, serial,
-    resolveOwner: (threadId) => resolveOwner(threadId, false),
-    switchHarness,
-  });
+  registerHarnessFailover(bb, store, (threadId) => resolveOwner(threadId, false), switchHarness, serial);
 
   registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender,
     (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message),

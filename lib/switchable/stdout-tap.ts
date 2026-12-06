@@ -11,23 +11,16 @@
 import { StringDecoder } from "node:string_decoder";
 
 type WriteCallback = (error?: Error | null) => void;
-type Writable = { write: (...args: any[]) => boolean };
+type Writable = { write(chunk: string | Uint8Array, encoding?: unknown, callback?: unknown): boolean };
 
 const INSTALLED = Symbol.for("bots-sidebar.switchable.stdout-tap");
-
-export type StdoutTap = {
-  /** Writes one already-framed line (newline added) straight to the real stream. */
-  emit(line: string): boolean;
-  uninstall(): void;
-};
 
 export function installStdoutTap(
   stream: Writable,
   transform: (line: string) => readonly string[],
-  onError: (error: unknown) => void = () => {},
-): StdoutTap {
-  const marked = stream as Writable & { [INSTALLED]?: true };
-  if (marked[INSTALLED]) throw new Error("The switchable bridge's stdout tap is already installed.");
+  onError: (error: unknown) => void = () => undefined,
+) {
+  if (Reflect.get(stream, INSTALLED) === true) throw new Error("The switchable bridge's stdout tap is already installed.");
   const original = stream.write;
   const real = (data: string, callback?: WriteCallback): boolean => original.call(stream, data, "utf8", callback);
   const decoder = new StringDecoder("utf8");
@@ -45,33 +38,33 @@ export function installStdoutTap(
   }
 
   const tapped = function write(chunk: unknown, encodingOrCallback?: unknown, maybeCallback?: unknown): boolean {
-    const callback = (typeof encodingOrCallback === "function" ? encodingOrCallback : maybeCallback) as WriteCallback | undefined;
-    const encoding = typeof encodingOrCallback === "string" ? encodingOrCallback as BufferEncoding : undefined;
-    pending += typeof chunk === "string"
-      ? (encoding && encoding !== "utf8" && encoding !== "utf-8" ? decoder.write(Buffer.from(chunk, encoding)) : chunk)
-      : decoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    const given = typeof encodingOrCallback === "function" ? encodingOrCallback : maybeCallback;
+    const callback = typeof given === "function" ? (error?: Error | null) => { Reflect.apply(given, undefined, [error]); } : undefined;
+    const encoding = typeof encodingOrCallback === "string" && Buffer.isEncoding(encodingOrCallback) ? encodingOrCallback : undefined;
+    if (typeof chunk === "string") pending += encoding && encoding !== "utf8" && encoding !== "utf-8" ? decoder.write(Buffer.from(chunk, encoding)) : chunk;
+    else if (chunk instanceof Uint8Array) pending += decoder.write(chunk);
     let out = "";
-    let newline: number;
-    while ((newline = pending.indexOf("\n")) >= 0) {
+    for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
       const line = pending.slice(0, newline);
       pending = pending.slice(newline + 1);
       out += line ? outgoing(line) : "\n";
     }
     if (!out) {
       // Nothing complete yet: the bytes are held, which is a successful write.
-      if (callback) queueMicrotask(() => callback(null));
+      if (callback) queueMicrotask(() => { callback(null); });
       return true;
     }
     return real(out, callback);
   };
-  marked.write = tapped;
-  marked[INSTALLED] = true;
+  stream.write = tapped;
+  Reflect.set(stream, INSTALLED, true);
 
   return {
-    emit: (line) => real(`${line}\n`),
+    /** Writes one already-framed line (newline added) straight to the real stream. */
+    emit: (line: string) => real(`${line}\n`),
     uninstall() {
-      if (marked.write === tapped) marked.write = original;
-      delete marked[INSTALLED];
+      if (stream.write === tapped) stream.write = original;
+      Reflect.deleteProperty(stream, INSTALLED);
       if (pending) {
         real(pending);
         pending = "";

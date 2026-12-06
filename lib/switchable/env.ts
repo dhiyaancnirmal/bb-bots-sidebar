@@ -13,51 +13,44 @@ export const SWITCH_ENV_PREFIX: Readonly<Record<Harness, string>> = {
   antigravity: "BB_SWITCH_ANTIGRAVITY_",
   devin: "BB_SWITCH_DEVIN_",
 };
-const ANY_SWITCH_PREFIX = "BB_SWITCH_";
+export const isSwitchEnvName = (name: string) => name.startsWith("BB_SWITCH_");
 
 /**
  * Names the bridge never maps into a child, whatever arrives under a prefix: a per-bot
  * CLAUDE_CONFIG_DIR or CODEX_HOME would move the harness off its own sign-in (AGENTS.md).
  */
-export const FORBIDDEN_CHILD_ENV = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME"]);
+const FORBIDDEN_CHILD_ENV = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME"]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A bare name that is itself switch-prefixed would leak through a second hop. */
+const mappable = (name: string) => ENV_NAME.test(name) && !isSwitchEnvName(name) && !FORBIDDEN_CHILD_ENV.has(name);
 
-export function isSwitchEnvName(name: string): boolean {
-  return name.startsWith(ANY_SWITCH_PREFIX);
-}
-
-/** Removes every BB_SWITCH_* entry. Returns the removed entries. */
-export function takeSwitchEnv(env: Record<string, string | undefined>): Record<string, string> {
+/** Removes every entry whose name `take` selects; returns the removed string values it keeps. */
+function takeEnv(env: Record<string, string | undefined>, take: (name: string) => boolean, keep: (name: string) => boolean = () => true) {
   const taken: Record<string, string> = {};
-  for (const name of Object.keys(env)) {
-    if (!isSwitchEnvName(name)) continue;
-    const value = env[name];
-    if (typeof value === "string") taken[name] = value;
-    delete env[name];
+  for (const [name, value] of Object.entries(env)) {
+    if (!take(name)) continue;
+    if (value !== undefined && keep(name)) taken[name] = value;
+    Reflect.deleteProperty(env, name);
   }
   return taken;
 }
 
+/** Removes every BB_SWITCH_* entry. Returns the removed entries. */
+export const takeSwitchEnv = (env: Record<string, string | undefined>) => takeEnv(env, isSwitchEnvName);
+
 /** `harness`'s own vars from a prefixed set, unprefixed, minus the forbidden names. */
 export function harnessEnv(harness: Harness, prefixed: Readonly<Record<string, string>>): Record<string, string> {
   const prefix = SWITCH_ENV_PREFIX[harness];
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(prefixed)) {
-    if (!name.startsWith(prefix)) continue;
-    const bare = name.slice(prefix.length);
-    // A sibling prefix can never match here (CLAUDE_ is not a prefix of CODEX_ and so on),
-    // but a bare name that is itself switch-prefixed would leak through a second hop.
-    if (!ENV_NAME.test(bare) || isSwitchEnvName(bare) || FORBIDDEN_CHILD_ENV.has(bare)) continue;
-    out[bare] = value;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(prefixed)
+    .filter(([name]) => name.startsWith(prefix) && mappable(name.slice(prefix.length)))
+    .map(([name, value]) => [name.slice(prefix.length), value]));
 }
 
 /**
  * Unprefixed names that steer one harness's sign-in or routing. A child never sees a sibling's,
  * from any source: the bridge's own environment, the request, or the launch spec.
  */
-export const HARNESS_ROUTING: Readonly<Record<Harness, RegExp>> = {
+const HARNESS_ROUTING: Readonly<Record<Harness, RegExp>> = {
   claude: /^(ANTHROPIC_|CLAUDE_)/,
   codex: /^(OPENAI_|CODEX_)/,
   antigravity: /^(ANTIGRAVITY_|AGY_|GEMINI_)/,
@@ -73,15 +66,13 @@ const POOL_ROUTING = /^(BB_UNIFIED_POOL_|BB_ACCOUNT_POOL_PARENT_)/;
 /** Which harness an unprefixed name routes, "pool" for pool routing, null for anything else. */
 export function routingOwner(name: string): Harness | "pool" | null {
   if (POOL_ROUTING.test(name)) return "pool";
-  for (const harness of HARNESSES) if (HARNESS_ROUTING[harness].test(name)) return harness;
-  return null;
+  return HARNESSES.find((harness) => HARNESS_ROUTING[harness].test(name)) ?? null;
 }
 
 /** May `harness`'s child see this unprefixed name from an inherited, request or launch source? */
 function allowedFor(harness: Harness, name: string): boolean {
-  if (!ENV_NAME.test(name) || isSwitchEnvName(name) || FORBIDDEN_CHILD_ENV.has(name)) return false;
   const owner = routingOwner(name);
-  return owner === null || owner === harness;
+  return mappable(name) && (owner === null || owner === harness);
 }
 
 /**
@@ -89,24 +80,8 @@ function allowedFor(harness: Harness, name: string): boolean {
  * own environment, so no child inherits them. Returns what was removed; childLaunch hands each
  * child back only its own harness's entries.
  */
-export function takeRoutingEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const taken: Record<string, string> = {};
-  for (const name of Object.keys(env)) {
-    if (routingOwner(name) === null && !FORBIDDEN_CHILD_ENV.has(name)) continue;
-    const value = env[name];
-    if (typeof value === "string" && !FORBIDDEN_CHILD_ENV.has(name)) taken[name] = value;
-    delete env[name];
-  }
-  return taken;
-}
-
-export type ChildLaunch = {
-  /** The request's envVars, fenced to this harness (no BB_SWITCH_*, no sibling or pool routing). */
-  envVars: Record<string, string> | undefined;
-  /** The launch spec with this harness's inherited sign-in and unprefixed pooled vars merged into `env`. */
-  acpLaunchSpec: AcpLaunch;
-  pooled: boolean;
-};
+export const takeRoutingEnv = (env: Record<string, string | undefined>) =>
+  takeEnv(env, (name) => routingOwner(name) !== null || FORBIDDEN_CHILD_ENV.has(name), (name) => !FORBIDDEN_CHILD_ENV.has(name));
 
 /**
  * The launch a child of `harness` gets. `fromRequest` is the request's `envVars` (BB's
@@ -114,6 +89,8 @@ export type ChildLaunch = {
  * `processRouting` its harness and pool routing (both taken out of process.env at start so no
  * child inherits them). The child's environment is process.env, then the launch env, then
  * envVars, so every source is fenced the same way and the harness's own mapped vars win.
+ * `envVars` is the request's envVars fenced to this harness (no BB_SWITCH_*, no sibling or pool
+ * routing); the launch spec carries this harness's inherited sign-in and pooled vars in `env`.
  */
 export function childLaunch(
   harness: Harness,
@@ -121,28 +98,19 @@ export function childLaunch(
   fromRequest: Readonly<Record<string, string>> | undefined,
   fromProcess: Readonly<Record<string, string>> = {},
   processRouting: Readonly<Record<string, string>> = {},
-): ChildLaunch {
-  const prefixed: Record<string, string> = { ...fromProcess };
-  for (const [name, value] of Object.entries(fromRequest ?? {})) if (isSwitchEnvName(name)) prefixed[name] = value;
-  const own = harnessEnv(harness, prefixed);
-  const envVars: Record<string, string> = {};
-  for (const [name, value] of Object.entries(fromRequest ?? {})) {
-    // A mapped var must not be overridden by an unprefixed one the request carries.
-    if (allowedFor(harness, name) && !(name in own)) envVars[name] = value;
-  }
-  const spec = HARNESS_SPECS[harness];
-  const pooled = Boolean(spec.pooledMarker && own[spec.pooledMarker]);
+) {
+  const request = Object.entries(fromRequest ?? {});
+  const own = harnessEnv(harness, { ...fromProcess, ...Object.fromEntries(request.filter(([name]) => isSwitchEnvName(name))) });
+  // A mapped var must not be overridden by an unprefixed one the request carries.
+  const envVars = Object.fromEntries(request.filter(([name]) => allowedFor(harness, name) && !(name in own)));
+  const { pooled: launcher, acpLaunchSpec } = HARNESS_SPECS[harness];
+  const pooled = launcher !== undefined && (own[launcher.marker] ?? "") !== "";
   // The launcher swap applies only to the default command; an explicit override is the user's call.
-  const command = pooled && spec.pooledCommand && launch.command === spec.acpLaunchSpec.command ? spec.pooledCommand : launch.command;
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(processRouting)) if (allowedFor(harness, name)) env[name] = value;
-  for (const [name, value] of Object.entries(launch.env)) if (allowedFor(harness, name)) env[name] = value;
+  const command = launcher && pooled && launch.command === acpLaunchSpec.command ? launcher.command : launch.command;
+  const env = Object.fromEntries([...Object.entries(processRouting), ...Object.entries(launch.env)].filter(([name]) => allowedFor(harness, name)));
   return {
     envVars: fromRequest === undefined ? undefined : envVars,
     acpLaunchSpec: { ...launch, command, args: [...launch.args], env: { ...env, ...own } },
     pooled,
   };
 }
-
-/** Every prefix the bridge recognises, for tests and diagnostics. */
-export const SWITCH_PREFIXES = HARNESSES.map((harness) => SWITCH_ENV_PREFIX[harness]);

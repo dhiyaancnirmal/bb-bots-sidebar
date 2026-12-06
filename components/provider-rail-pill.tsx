@@ -12,18 +12,13 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { useEffect, useState } from "react";
 import type { rpcContract } from "../contract";
-import { HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessOf, harnessModelLabel, isHarness, splitModel, type Harness } from "../lib/switchable/harnesses";
+import { HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessName, harnessOf, harnessModelLabel, splitModel, type Harness } from "../lib/switchable/harnesses";
 import { SWITCHES_KIND, switchesStateSchema } from "../lib/switchable/records";
-import { harnessName } from "../lib/harness-copy";
 import { useHarnessContext } from "./harness-switch";
-import { requestProviderRail } from "./provider-rail";
+import { effortLabel, requestProviderRail } from "./provider-rail";
 import "../provider-rail.css";
 
 const SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘⇧H" : "Ctrl+Shift+H";
-
-function effortLabel(effort: string) {
-  return effort === "xhigh" ? "X-High" : effort.charAt(0).toUpperCase() + effort.slice(1);
-}
 
 /** "Codex · GPT-6.2 Sol" for the current execution: the bridge's own label, else the catalog's name, else the id. */
 export function currentLabel(execution: { providerId: string; model: string }, lastSwitchLabel: string | null, catalogName: string | null = null): string {
@@ -92,7 +87,7 @@ export function ProviderRailPill({ threadId }: ExperimentalThreadHeaderRowProps)
   const harness = harnessOf(pendingSwitch ? { providerId: execution.providerId, model: active.model } : execution);
   const providerId = harness ? HARNESS_SPECS[harness].nativeProviderId : execution.providerId;
   const provider = providers.find((entry) => entry.id === providerId) ?? { id: providerId };
-  const target = fallback && fallback !== harness && isHarness(fallback) ? fallback : undefined;
+  const target = fallback !== null && fallback !== harness ? fallback : undefined;
   return <div className="bpr-pill-row">
     {failed ? <div className="bpr-failed" role="status">
       <span>The last turn failed.</span>

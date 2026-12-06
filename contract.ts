@@ -1,8 +1,9 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAvatarColor, normalizeAvatarExpression, normalizeAvatarMotion, normalizeAvatarShape } from "./lib/appearance";
-import { newThreadRequestSchema } from "./lib/new-thread-request";
+import { newThreadRequestSchema, permissionModeSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
+import { harnessSchema } from "./lib/switchable/harnesses";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
 
@@ -10,7 +11,7 @@ const id = z.string().min(1);
 export const harnessSelectionSchema = z.object({
   providerId: id.max(160), model: z.string().max(240),
   reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
-  permissionMode: z.enum(["accept-edits", "auto", "full"]).optional(),
+  permissionMode: permissionModeSchema.optional(),
 }).strict();
 export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
@@ -82,17 +83,24 @@ export const threadBotPromptSchema = z.object({
   sections: z.array(z.object({ id: z.enum(["bot", "tools"]), title: z.string(), text: z.string() }).strict()),
 }).strict();
 export type ThreadBotPrompt = z.infer<typeof threadBotPromptSchema>;
+/** Why a conversation changed harness or model; "picker" is BB's own model picker on a switchable thread. */
+const switchReasonSchema = z.enum(["manual", "usage-limit", "provider-error", "model-removed", "picker"]);
+const linkReasonSchema = switchReasonSchema.exclude(["picker"]);
+export type LinkReason = z.infer<typeof linkReasonSchema>;
 const harnessLinkSchema = z.object({
   sourceThreadId: id, threadId: id, fromProviderId: id, providerId: id,
   fromModel: z.string().max(240), model: z.string().max(240), switchedAt: z.number().int().nonnegative(),
-  reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed"]).optional(),
+  reason: linkReasonSchema.optional(),
 }).strict();
 export type HarnessLink = z.infer<typeof harnessLinkSchema>;
 export const switchHistorySchema = z.object({
   id, threadId: id, botId: id.nullable(), at: z.number(), clientRequestId: z.string().nullable(),
   fromHarness: z.string(), fromModel: z.string(), toHarness: z.string(), toModel: z.string(),
-  reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed", "picker"]), noteChars: z.number().int().nonnegative(),
+  reason: switchReasonSchema, noteChars: z.number().int().nonnegative(),
 }).strict();
+/** Why a harness switch is unavailable right now. */
+const switchBlockSchema = z.enum(["running", "continued", "archived", "no-workspace"]);
+export type SwitchBlock = z.infer<typeof switchBlockSchema>;
 export type SwitchHistory = z.infer<typeof switchHistorySchema>;
 const hostSchema = z.object({ id, name: z.string(), connected: z.boolean() }).strict();
 const projectSchema = z.object({ id, name: z.string() }).strict();
@@ -290,7 +298,7 @@ export const rpcContract = defineRpcContract({
     output: z.object({
       execution: harnessSelectionSchema, environmentId: id.nullable(), canSwitch: z.boolean(),
       /** Why the switch is unavailable, so the UI can say the real reason. Null when it is available. */
-      switchBlock: z.enum(["running", "continued", "archived", "no-workspace"]).nullable().optional(),
+      switchBlock: switchBlockSchema.nullable().optional(),
       previous: harnessLinkSchema.nullable(), next: harnessLinkSchema.nullable(),
     }).strict().nullable(),
   },
@@ -309,7 +317,7 @@ export const rpcContract = defineRpcContract({
       favoriteModels: z.array(z.string()),
       botDefault: harnessSelectionSchema.nullable(),
       /** The bot's fallback harness, which the failed-turn bar opens the rail on. */
-      fallbackHarness: z.enum(["claude", "codex", "antigravity", "devin"]).nullable(),
+      fallbackHarness: harnessSchema.nullable(),
       history: z.array(switchHistorySchema),
     }).strict(),
   },
@@ -329,7 +337,7 @@ export const rpcContract = defineRpcContract({
       botId: id.nullable(),
       earlier: z.array(z.object({
         threadId: id, title: z.string(),
-        divider: z.object({ kind: z.enum(["switch", "continued"]), label: z.string(), reason: harnessLinkSchema.shape.reason.unwrap().nullable(), at: z.number().nullable() }).strict(),
+        divider: z.object({ kind: z.enum(["switch", "continued"]), label: z.string(), reason: linkReasonSchema.nullable(), at: z.number().nullable() }).strict(),
       }).strict()),
       anchorMessageId: z.string().nullable(),
       /**

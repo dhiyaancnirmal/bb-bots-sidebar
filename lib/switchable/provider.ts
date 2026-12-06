@@ -1,67 +1,57 @@
 // Registers bots-switchable: one BB provider, four harnesses underneath (see lib/switchable/bridge.ts).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, joinModel, type AcpLaunch, type Harness } from "./harnesses";
+import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, byHarness, joinModel, type AcpLaunch, type Harness } from "./harnesses";
 import { SWITCHES_KIND, switchesStateSchema } from "./records";
 
-export const COMMAND_SETTING: Readonly<Record<Harness, string>> = {
-  claude: "switchableClaudeCommand",
-  codex: "switchableCodexCommand",
-  antigravity: "switchableAntigravityCommand",
-  devin: "switchableDevinCommand",
-};
+type Settings = Readonly<Record<string, unknown>>;
+/** "switchableClaudeCommand", "switchableCodexCommand", ... */
+const commandSetting = (harness: Harness) => `switchable${harness.charAt(0).toUpperCase()}${harness.slice(1)}Command`;
 
 /** Settings shape for bb.settings.define: one optional ACP command override per harness. */
 export function switchableSettings() {
-  return Object.fromEntries(HARNESSES.map((harness) => [COMMAND_SETTING[harness], {
-    type: "string" as const,
-    label: `Switchable: ${HARNESS_SPECS[harness].label} ACP command`,
-    description: `Command and arguments that start ${HARNESS_SPECS[harness].label} over ACP in switchable conversations. Empty uses "${[HARNESS_SPECS[harness].acpLaunchSpec.command, ...HARNESS_SPECS[harness].acpLaunchSpec.args].join(" ")}".`,
-    default: "",
-  }]));
+  return Object.fromEntries(HARNESSES.map((harness) => {
+    const { label, acpLaunchSpec } = HARNESS_SPECS[harness];
+    return [commandSetting(harness), {
+      type: "string" as const,
+      label: `Switchable: ${label} ACP command`,
+      description: `Command and arguments that start ${label} over ACP in switchable conversations. Empty uses "${[acpLaunchSpec.command, ...acpLaunchSpec.args].join(" ")}".`,
+      default: "",
+    }];
+  }));
 }
 
 /** "devin acp --flag" → a launch; blank or malformed values keep the built-in launch. */
 export function parseCommandOverride(harness: Harness, value: unknown): AcpLaunch {
   const base = HARNESS_SPECS[harness].acpLaunchSpec;
-  if (typeof value !== "string" || !value.trim() || value.includes("\0")) return base;
-  const [command, ...args] = value.trim().split(/\s+/);
-  return { ...base, command: command!, args, env: {} };
+  if (typeof value !== "string" || value.trim() === "" || value.includes("\0")) return base;
+  const [command = "", ...args] = value.trim().split(/\s+/);
+  return { ...base, command, args, env: {} };
 }
 
-export function harnessBridgeOptions(settings: Readonly<Record<string, unknown>> = {}) {
-  return Object.fromEntries(HARNESSES.map((harness) => {
-    const launch = parseCommandOverride(harness, settings[COMMAND_SETTING[harness]]);
-    return [harness, { acpLaunchSpec: { ...launch }, acpDialect: HARNESS_SPECS[harness].acpDialect }];
-  }));
+export function harnessBridgeOptions(settings: Settings = {}) {
+  return byHarness((harness) => ({ acpLaunchSpec: { ...parseCommandOverride(harness, settings[commandSetting(harness)]) }, acpDialect: HARNESS_SPECS[harness].acpDialect }));
 }
 
-function fallbackModel(harness: Harness, native: string, displayName: string, isDefault: boolean) {
-  return {
-    id: joinModel(harness, native),
-    displayName: `${HARNESS_SPECS[harness].label} · ${displayName}`,
-    description: displayName,
-    supportedReasoningEfforts: [
-      { reasoningEffort: "low" as const, description: "Low" },
-      { reasoningEffort: "medium" as const, description: "Medium" },
-      { reasoningEffort: "high" as const, description: "High" },
-    ],
-    defaultReasoningEffort: "medium" as const,
-    isDefault,
-  };
-}
-
-/** The command settings only, for comparing two settings snapshots. */
-export function commandSettings(settings: Readonly<Record<string, unknown>>): string {
-  return JSON.stringify(HARNESSES.map((harness) => settings[COMMAND_SETTING[harness]] ?? ""));
-}
+const fallbackModel = (harness: Harness, isDefault: boolean) => ({
+  id: joinModel(harness, "default"),
+  displayName: `${HARNESS_SPECS[harness].label} · default`,
+  description: "default",
+  supportedReasoningEfforts: [
+    { reasoningEffort: "low" as const, description: "Low" },
+    { reasoningEffort: "medium" as const, description: "Medium" },
+    { reasoningEffort: "high" as const, description: "High" },
+  ],
+  defaultReasoningEffort: "medium" as const,
+  isDefault,
+});
 
 /**
- * Registers bots-switchable with launches resolved from `settings`. Sessionless requests (model
+ * Declares bots-switchable with launches resolved from `settings`. Sessionless requests (model
  * discovery, health) carry only the declaration's bridge options, and sessions carry
  * deriveProviderOptions: both come from harnessBridgeOptions over the same settings, so all three
- * launch the same command. Call again (after disposing) when a command setting changes.
+ * launch the same command.
  */
-export function registerSwitchableProvider(bb: BbPluginApi, settings: Readonly<Record<string, unknown>> = {}) {
+function declare(bb: BbPluginApi, settings: Settings) {
   return bb.providers.register({
     id: SWITCHABLE_PROVIDER_ID,
     displayName: "Switchable",
@@ -86,18 +76,26 @@ export function registerSwitchableProvider(bb: BbPluginApi, settings: Readonly<R
     },
     composerActions: [],
     completedTurnDisplay: "flat",
-    models: {
-      scope: "host",
-      fallback: [
-        fallbackModel("claude", "default", "default", true),
-        fallbackModel("codex", "default", "default", false),
-        fallbackModel("antigravity", "default", "default", false),
-        fallbackModel("devin", "default", "default", false),
-      ],
-    },
+    models: { scope: "host", fallback: HARNESSES.map((harness) => fallbackModel(harness, harness === "claude")) },
     extensionKinds: { [SWITCHES_KIND]: { state: switchesStateSchema } },
     deriveProviderOptions(context) {
       return { harnesses: harnessBridgeOptions(context.settings) };
     },
+  });
+}
+
+/** Registers bots-switchable, and declares it again whenever a command setting changes. */
+export async function registerSwitchableProvider(bb: BbPluginApi, settings: {
+  get(): Promise<Settings>;
+  onChange(listener: (next: Settings, prev: Settings) => void): void;
+}) {
+  const commands = (values: Settings) => JSON.stringify(HARNESSES.map((harness) => values[commandSetting(harness)] ?? ""));
+  // Model discovery and health use the declaration's launches, so they follow the command settings
+  // the same way sessions do.
+  let registration = declare(bb, await settings.get().catch(() => ({})));
+  settings.onChange((next, prev) => {
+    if (commands(next) === commands(prev)) return;
+    registration.dispose();
+    registration = declare(bb, next);
   });
 }

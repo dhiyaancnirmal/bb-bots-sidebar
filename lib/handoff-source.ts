@@ -15,19 +15,17 @@ const HANDOFF_FILE = /^handoff-(.+?)-\d{10,}/;
 type HandoffBlock = { type: string; text?: string; path?: string; name?: string };
 
 export function handoffSourceFromText(text: string | null | undefined): string | null {
-  return text?.match(NATIVE_PREFIX)?.[1] ?? null;
+  return NATIVE_PREFIX.exec(text ?? "")?.[1] ?? null;
 }
 
 export function handoffSourceThreadId(blocks: readonly HandoffBlock[], originPluginId: string | null | undefined): string | null {
-  const firstText = blocks.find((block) => block.type === "text" && block.text?.trim());
+  const firstText = blocks.find((block) => block.type === "text" && (block.text?.trim() ?? "") !== "");
   const native = handoffSourceFromText(firstText?.text);
-  if (native) return native;
-  if (originPluginId !== "handoff") return null;
+  if (native !== null || originPluginId !== "handoff") return native;
   for (const block of blocks) {
-    if (block.type !== "localFile") continue;
-    const file = (block.name ?? block.path ?? "").split("/").pop() ?? "";
-    const match = file.match(HANDOFF_FILE)?.[1];
-    if (match) return match;
+    const file = block.type === "localFile" ? (block.name ?? block.path ?? "").split("/").pop() ?? "" : "";
+    const match = HANDOFF_FILE.exec(file)?.[1];
+    if (match !== undefined) return match;
   }
   return null;
 }

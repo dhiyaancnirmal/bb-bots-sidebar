@@ -50,10 +50,11 @@ const environment = z.discriminatedUnion("type", [
   }).strict(),
 ]);
 const source = z.enum(["explicit", "client-preference"]).optional();
+export const permissionModeSchema = z.enum(["accept-edits", "auto", "full"]);
 export const newThreadRequestSchema: z.ZodType<NewThreadRequest> = z.looseObject({
   projectId: id, providerId: id, model: z.string(),
   reasoningLevel: z.string().min(1),
-  permissionMode: z.enum(["accept-edits", "auto", "full"]),
+  permissionMode: permissionModeSchema,
   serviceTier: z.string().min(1).optional(),
   sessionOptions: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   executionInputSources: z.object({ providerId: source, model: source, reasoningLevel: source, permissionMode: source, serviceTier: source }).strict(),

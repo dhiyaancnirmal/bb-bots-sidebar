@@ -10,12 +10,12 @@ import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
 import { PluginMessageLabelLine } from "./components/plugin-message-label";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
-import { HarnessSwitchOverlay, useHarnessSwitchActionData } from "./components/harness-switch";
+import { useHarnessSwitchActionData } from "./components/harness-switch";
 import { ProviderRailOverlay, requestProviderRail } from "./components/provider-rail";
 import { ProviderRailPill } from "./components/provider-rail-pill";
 import { SwitchDivider } from "./components/switch-divider";
 import { CheckBackLine } from "./components/check-back-line";
-import { switchBlockCopy } from "./lib/harness-copy";
+import { switchBlockCopy } from "./lib/switchable/harnesses";
 import { useCompactViewport } from "./hooks/use-compact";
 import { BotQuestionsBannerDetails, BotQuestionsBannerSummary, BotQuestionsSection, useBotQuestionsVisible } from "./components/bot-questions";
 import { TeamPanel } from "./components/team-panel";
@@ -94,7 +94,6 @@ export default definePluginApp((app) => {
   app.slots.experimental_messageMetadata({ id: "check-back", placement: "above", component: CheckBackLine });
   app.slots.experimental_threadHeaderRow({ id: "harness-switch-marker", order: 0, component: HarnessSwitchMarker });
   app.slots.experimental_threadHeaderRow({ id: "provider-rail-pill", order: 1, component: ProviderRailPill });
-  app.slots.experimental_appOverlay({ id: "harness-switch-dialog", component: HarnessSwitchOverlay });
   app.slots.experimental_appOverlay({ id: "provider-rail", component: ProviderRailOverlay });
   // ⌘⇧H (Ctrl+Shift+H elsewhere; H for harness): the Provider Rail for the thread in view. Bot conversations only;
   // on any other thread the rail closes itself because it has no bot context.

@@ -9,18 +9,13 @@ import {
 import type { ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
 import type { z } from "zod";
 import type { rpcContract } from "../contract";
-import { switchBlockCopy } from "../lib/harness-copy";
+import { switchBlockCopy } from "../lib/switchable/harnesses";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { ProviderRail } from "./provider-rail";
 
 export type HarnessContext = NonNullable<z.infer<typeof rpcContract.harness_context.output>>;
 export const BOTS_CHANGED = "project-bots-changed";
-export const HARNESS_SWITCH_EVENT = "bots-sidebar:open-harness-switch";
-
-export function requestHarnessSwitch(threadId: string) {
-  window.dispatchEvent(new CustomEvent(HARNESS_SWITCH_EVENT, { detail: threadId }));
-}
 
 /** Live harness/switch state for one thread. */
 export function useHarnessContext(threadId: string) {
@@ -111,29 +106,6 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   </Dialog>;
 }
 
-function HarnessSwitchDialogLoader({ threadId, onClose }: { threadId: string; onClose: () => void }) {
-  const navigate = useBbNavigate();
-  const { context, loaded, refresh } = useHarnessContext(threadId);
-  useEffect(() => { if (loaded && !context) onClose(); }, [context, loaded, onClose]);
-  if (!context) return null;
-  return <SwitchDialog threadId={threadId} context={context} onClose={onClose}
-    onSwitch={(nextThreadId) => { onClose(); void refresh(); navigate.toThread(nextThreadId); }} />;
-}
-
-/** App-level recipient for the thread menu's Switch harness action. */
-export function HarnessSwitchOverlay() {
-  const [threadId, setThreadId] = useState<string | null>(null);
-  useEffect(() => {
-    const open = (event: Event) => {
-      const detail = event instanceof CustomEvent ? event.detail : null;
-      if (typeof detail === "string" && detail) setThreadId(detail);
-    };
-    window.addEventListener(HARNESS_SWITCH_EVENT, open);
-    return () => window.removeEventListener(HARNESS_SWITCH_EVENT, open);
-  }, []);
-  return threadId ? <HarnessSwitchDialogLoader threadId={threadId} onClose={() => setThreadId(null)} /> : null;
-}
-
 export type HarnessSwitchActionData = {
   entries: Readonly<Record<string, HarnessContext>>;
 };
@@ -154,7 +126,7 @@ export function useHarnessSwitchActionData(threadIds: readonly string[]): Harnes
       catch { return [threadId, null] as const; }
     })).then((rows) => {
       if (request !== sequence.current) return;
-      setEntries(() => Object.fromEntries(rows.filter((row): row is readonly [string, HarnessContext] => row[1] !== null)));
+      setEntries(Object.fromEntries(rows.flatMap(([threadId, value]) => value === null ? [] : [[threadId, value] as const])));
     });
   }, [rpc, idsKey, refreshIndex]);
   useEffect(() => () => { sequence.current++; }, []);

@@ -17,14 +17,14 @@ export const switchableProviderBridge = experimental_defineProviderBridge({
     const dir = join(dataDir, "switchable");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const log = (message: string) => {
-      try { appendFileSync(join(dir, "bridge.log"), `${new Date().toISOString()} ${message}\n`, { mode: STATE_MODE }); } catch {}
+      try { appendFileSync(join(dir, "bridge.log"), `${new Date().toISOString()} ${message}\n`, { mode: STATE_MODE }); } catch { /* logging never fails the bridge */ }
     };
     // Children inherit the bridge's environment; prefixed pool vars must reach only their own harness.
     const processSwitchEnv = takeSwitchEnv(process.env);
     // Harness sign-in and pool routing too: each child gets back only its own harness's.
     const processRoutingEnv = takeRoutingEnv(process.env);
     let current: ReturnType<typeof createSwitchableBridge> | null = null;
-    const tap = installStdoutTap(process.stdout, (line) => current ? current.onOutputLine(line) : [line], (error) => log(`output transform failed: ${String(error)}`));
+    const tap = installStdoutTap(process.stdout, (line) => current ? current.onOutputLine(line) : [line], (error) => { log(`output transform failed: ${String(error)}`); });
     current = createSwitchableBridge({ inner: acp, emit: (line) => { tap.emit(line); }, persistence: filePersistence(dir), log, pluginId, processSwitchEnv, processRoutingEnv });
     bridge = current;
     log("bridge started");
