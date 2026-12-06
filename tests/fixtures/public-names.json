@@ -69,8 +69,6 @@
   "bots"
  ],
  "clientKeys": [
-  "bots:chats-collapsed",
-  "bots:chats-height",
   "bots:view-prefs",
   "bots:new-chat:"
  ]
