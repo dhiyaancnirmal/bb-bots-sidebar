@@ -9,8 +9,8 @@ import { ChevronDown } from "./icons";
 import "../../openbot-forms.css";
 
 /** A row's action in flight, or the one line left when nothing worked. The row stays after its thread leaves the list. */
-type Run = { thread: PluginSidebarThread; state: UnarchiveStep | "continuing" | "failed" };
 type BusyState = UnarchiveStep | "continuing";
+type Run = { thread: PluginSidebarThread; state: BusyState | "failed" };
 
 const STEP_TEXT: Record<BusyState, string> = { unarchiving: "Unarchiving…", restoring: "Restoring workspace…", continuing: "Starting a new thread…" };
 /**
@@ -18,8 +18,6 @@ const STEP_TEXT: Record<BusyState, string> = { unarchiving: "Unarchiving…", re
  * remounts (or an SDK that couldn't re-archive) still offers the way forward.
  */
 const failedRestores = new Map<string, { thread: PluginSidebarThread; reason: string }>();
-
-const isBusy = (state: Run["state"] | undefined): state is BusyState => state === "unarchiving" || state === "restoring" || state === "continuing";
 
 /**
  * The Archived section at the bottom of the sidebar. Collapsed by default; the archived threads load
@@ -54,14 +52,14 @@ function projectName(projects: readonly PluginSidebarProject[], id: string) {
 
 /** When it was archived: the time today, else the date, with the year once it isn't this year's. */
 function archivedTime(timestamp: number, now = new Date()) {
-  if (!timestamp) return "";
+  if (timestamp === 0 || Number.isNaN(timestamp)) return "";
   const date = new Date(timestamp);
   if (date.toDateString() === now.toDateString()) return sidebarTime(timestamp, now);
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
 
 function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
-  const sdk = useSdk();
+  const sdk: ContinueSdk = useSdk();
   const sidebar = experimental_useSidebarThreads({ experimental_lifecycles: ["archived"] });
   const pages = sidebar.experimental_archived;
   const [runs, setRuns] = useState<ReadonlyMap<string, Run>>(() => new Map());
@@ -69,7 +67,7 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(() => new Map([...failedRestores].map(([id, entry]) => [id, entry.reason])));
   const markFailed = useCallback((id: string, reason: string | null) => setFailed((current) => {
     const next = new Map(current);
-    if (reason) next.set(id, reason); else next.delete(id);
+    if (reason !== null && reason !== "") next.set(id, reason); else next.delete(id);
     return next;
   }), []);
   const setRun = useCallback((id: string, run: Run | null) => setRuns((current) => {
@@ -93,10 +91,11 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   useEffect(() => {
     for (const thread of rows) {
       const environment = thread.environment;
-      if (!environment?.id || looked.current.has(thread.id)) continue;
+      const environmentId = environment?.id ?? "";
+      if (!environment || environmentId === "" || looked.current.has(thread.id)) continue;
       if (environment.providerId !== "personal-workspace" && thread.host) continue;
       looked.current.add(thread.id);
-      void cannotRebuild(sdk, environment.id).then((reason) => { if (reason) block(thread.id, reason); }, () => {});
+      void cannotRebuild(sdk, environmentId).then((reason) => { if (reason !== null) block(thread.id, reason); }, () => undefined);
     }
   }, [rows, sdk, block]);
 
@@ -104,12 +103,11 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   const read = useRef(new Set<string>());
   useEffect(() => {
     const ids = rows.map((thread) => thread.id).filter((id) => !read.current.has(id));
-    if (!ids.length) return;
+    if (ids.length === 0) return;
     ids.forEach((id) => read.current.add(id));
-    const threads = sdk.threads as unknown as ContinueSdk["threads"];
     for (let at = 0; at < ids.length; at += 200) {
       void (async () => {
-        const { threads: found } = await threads.experimental_listPluginMetadata({ threadIds: ids.slice(at, at + 200) });
+        const { threads: found } = await sdk.threads.experimental_listPluginMetadata({ threadIds: ids.slice(at, at + 200) });
         for (const { threadId, metadata } of found) if (typeof metadata[RESTORE_FAILED] === "string") markFailed(threadId, metadata[RESTORE_FAILED]);
       })().catch(() => { /* no metadata to go on: rows show their plain action */ });
     }
@@ -117,10 +115,10 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
 
   const personal = useMemo(() => sidebar.projects.find((project) => project.isPersonal)?.id ?? null, [sidebar.projects]);
   const continueThread = async (thread: PluginSidebarThread) => {
-    if (!personal) { setRun(thread.id, { thread, state: "failed" }); return; }
+    if (personal === null || personal === "") { setRun(thread.id, { thread, state: "failed" }); return; }
     setRun(thread.id, { thread, state: "continuing" });
     try {
-      const next = await continueInNewThread(sdk as unknown as ContinueSdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
+      const next = await continueInNewThread(sdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
       setRun(thread.id, null);
       onOpen(next);
     } catch {
@@ -140,7 +138,7 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
       if (failed.has(thread.id)) {
         failedRestores.delete(thread.id);
         markFailed(thread.id, null);
-        void sdk.threads.updatePluginMetadata({ threadId: thread.id, remove: [RESTORE_FAILED] }).catch(() => {});
+        void sdk.threads.updatePluginMetadata({ threadId: thread.id, remove: [RESTORE_FAILED] }).catch(() => undefined);
       }
       setRun(thread.id, null);
       onOpen(thread.id);
@@ -150,36 +148,36 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
   };
 
   const status = pages?.status ?? sidebar.status;
-  if (status === "loading" && !rows.length) return <p className="ob-note">Loading…</p>;
-  if (status === "error" && !rows.length) return <p role="alert" className="ob-note">Could not load archived threads.</p>;
-  if (!rows.length) return <p className="ob-note">No archived threads.</p>;
+  if (status === "loading" && rows.length === 0) return <p className="ob-note">Loading…</p>;
+  if (status === "error" && rows.length === 0) return <p role="alert" className="ob-note">Could not load archived threads.</p>;
+  if (rows.length === 0) return <p className="ob-note">No archived threads.</p>;
   return <>
     <ul className="ob-archived-list">
       {rows.map((thread) => {
         const run = runs.get(thread.id);
-        const busy = isBusy(run?.state);
+        const busy = run !== undefined && run.state !== "failed";
         const title = thread.displayTitle;
         const reason = blocked.get(thread.id) ?? failed.get(thread.id);
         // A restore that failed may work on a second try, unless BB can't rebuild this kind of workspace at all.
         const retry = failed.has(thread.id) && !blocked.has(thread.id);
         // After a failed restore the same action reads "Try again", beside Continue.
         const unarchiveButton = <Button type="button" variant="secondary" size="sm" className="ob-archived-button" disabled={busy} aria-label={retry ? `Try again: unarchive ${title}` : `Unarchive ${title}`} onClick={() => void unarchive(thread)}>
-          <span className="ob-archived-label">{retry ? "Try again" : "Unarchive"}</span>{busy && run?.state !== "continuing" ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
+          <span className="ob-archived-label">{retry ? "Try again" : "Unarchive"}</span>{busy && run.state !== "continuing" ? <span className="ob-archived-spinner" aria-hidden="true" /> : null}
         </Button>;
         const project = projectName(sidebar.projects, thread.projectId);
-        const line = run?.state === "failed" ? "Couldn’t unarchive. Try again." : busy ? STEP_TEXT[run!.state as BusyState] : null;
+        const line = run === undefined ? null : run.state === "failed" ? "Couldn’t unarchive. Try again." : STEP_TEXT[run.state];
         return <li key={thread.id} className="ob-archived-item" aria-busy={busy || undefined}>
           <div className="ob-archived-copy">
             <span className="ob-archived-title" dir="auto" title={title}>{title}</span>
-            {line
+            {line !== null
               ? <span className="ob-archived-meta" role={run?.state === "failed" ? "alert" : "status"} data-kind={run?.state}>{line}</span>
               : <span className="ob-archived-meta ob-archived-facts">
                 {/* The project yields to the time, and <bdi> keeps a right-to-left name from reordering it. */}
-                {project ? <><bdi className="ob-archived-project">{project}</bdi><span className="ob-archived-dot" aria-hidden="true">·</span><span className="ob-sr-only">, </span></> : null}
+                {project !== null && project !== "" ? <><bdi className="ob-archived-project">{project}</bdi><span className="ob-archived-dot" aria-hidden="true">·</span><span className="ob-sr-only">, </span></> : null}
                 <span className="ob-archived-time">{archivedTime(thread.archivedAt ?? 0)}<span className="ob-sr-only">, archived</span></span>
               </span>}
           </div>
-          {reason ? <span className="ob-archived-actions">
+          {reason !== undefined && reason !== "" ? <span className="ob-archived-actions">
             {retry ? unarchiveButton : null}
             <Tooltip>
               <TooltipTrigger asChild>
@@ -193,7 +191,7 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
         </li>;
       })}
     </ul>
-    {pages?.hasNextPage || pages?.isFetchNextPageError ? <button type="button" className="ob-thread-row ob-thread-more ob-archived-more" disabled={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
+    {pages && (pages.hasNextPage || pages.isFetchNextPageError) ? <button type="button" className="ob-thread-row ob-thread-more ob-archived-more" disabled={pages.isFetchingNextPage} onClick={() => void pages.fetchNextPage()}>
       <span className="ob-thread-icon"><ChevronDown /></span>
       <span className="ob-thread-title">{pages.isFetchingNextPage ? "Loading…" : pages.isFetchNextPageError ? "Couldn’t load more. Try again" : "Show more"}</span>
     </button> : null}

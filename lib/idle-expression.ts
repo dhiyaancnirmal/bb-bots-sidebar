@@ -19,7 +19,8 @@ export function idleExpression(base: BotAvatar["expression"], idleMs: number): B
 export function expressionGlance(base: BotAvatar["expression"], idleMs: number, random = Math.random): BotAvatar["expression"] {
   const current = idleExpression(base, idleMs);
   const choices = (idleMs >= BORED_AFTER_MS ? IDLE_EXPRESSIONS : RECENT_EXPRESSIONS).filter(expression => expression !== current);
-  return choices[Math.min(choices.length - 1, Math.floor(random() * choices.length))]!;
+  // Never empty: each list has two or more expressions and the filter removes at most one.
+  return choices.at(Math.min(choices.length - 1, Math.floor(random() * choices.length))) ?? current;
 }
 
 export function glanceDelay(random = Math.random) { return GLANCE_MIN_MS + Math.floor(random() * (GLANCE_MAX_MS - GLANCE_MIN_MS)); }

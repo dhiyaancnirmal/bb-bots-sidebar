@@ -16,7 +16,7 @@
  * here warns about a deleted branch (docs/spikes/BOT-63.md).
  */
 
-type Thread = { canRestoreEnvironment: boolean; environmentId: string | null; status: string };
+type Thread = { canRestoreEnvironment: boolean; environmentId: string | null; status: string; providerId?: string; title?: string | null; titleFallback?: string | null };
 type Environment = {
   hostId: string;
   projectId: string;
@@ -29,7 +29,7 @@ type Environment = {
 type ErrorEvent = { seq: number; data: unknown };
 
 /** The slice of the SDK this needs; the server's `bb.sdk` and the app's `useSdk()` both fit. */
-export interface UnarchiveSdk {
+export type UnarchiveSdk = {
   threads: {
     unarchive(args: { threadId: string }): Promise<unknown>;
     get(args: { threadId: string }): Promise<Thread>;
@@ -39,18 +39,18 @@ export interface UnarchiveSdk {
     updatePluginMetadata(args: { threadId: string; set?: Record<string, string>; remove?: string[] }): Promise<unknown>;
   };
   environments: { get(args: { environmentId: string }): Promise<Environment> };
-}
+};
 
 /** What `continueInNewThread` also needs. Plugin metadata is this plugin's own, per thread. */
-export interface ContinueSdk extends UnarchiveSdk {
+export type ContinueSdk = UnarchiveSdk & {
   threads: UnarchiveSdk["threads"] & {
-    defaultExecutionOptions(args: { threadId: string }): Promise<{ model: string; reasoningLevel: string; permissionMode: string } | null>;
+    defaultExecutionOptions(args: { threadId: string }): Promise<{ model: string; reasoningLevel: string; permissionMode: NonNullable<ContinueSpawn["permissionMode"]> } | null>;
     spawn(args: ContinueSpawn): Promise<{ id: string }>;
     getPluginMetadata(args: { threadId: string }): Promise<Record<string, unknown>>;
-    list(args: { projectId: string; archived?: boolean; limit?: number }): Promise<readonly { id: string; createdAt?: number }[]>;
+    list(args: { projectId: string; archived: boolean; limit: number }): Promise<readonly { id: string; createdAt?: number }[]>;
     experimental_listPluginMetadata(args: { threadIds: readonly string[] }): Promise<{ threads: readonly { threadId: string; metadata: Record<string, unknown> }[] }>;
   };
-}
+};
 
 /** This plugin's metadata keys: on the old thread, the thread continuing it and why its last restore failed; on the new one, the thread it continues. */
 const CONTINUED_IN = "continuedIn";
@@ -118,7 +118,8 @@ export async function cannotRebuild(sdk: Pick<UnarchiveSdk, "environments">, env
 /** BB's own message, without the transport prefix ("HTTP 409: "). */
 function plain(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return message.replace(/^(?:Error: )?HTTP \d+:\s*/, "").trim() || "BB gave no reason.";
+  const text = message.replace(/^(?:Error: )?HTTP \d+:\s*/, "").trim();
+  return text !== "" ? text : "BB gave no reason.";
 }
 
 const SETTLE_POLLS = 120;
@@ -136,14 +137,16 @@ async function settled(sdk: UnarchiveSdk, threadId: string) {
 
 /** The thread's newest `system/error` event. */
 async function latestError(sdk: UnarchiveSdk, threadId: string) {
-  const [event] = await sdk.threads.events.list({ threadId, types: ["system/error"], order: "desc", limit: "1" });
+  const event = (await sdk.threads.events.list({ threadId, types: ["system/error"], order: "desc", limit: "1" })).at(0);
   if (!event) return null;
-  const data = (event.data ?? {}) as { detail?: unknown; message?: unknown };
-  const text = typeof data.detail === "string" && data.detail ? data.detail : typeof data.message === "string" ? data.message : "";
+  const field = (key: string): unknown => typeof event.data === "object" && event.data !== null ? Reflect.get(event.data, key) : undefined;
+  const detail = field("detail");
+  const message = field("message");
+  const text = typeof detail === "string" && detail !== "" ? detail : typeof message === "string" ? message : "";
   return { seq: event.seq, text };
 }
 
-export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onStep: (step: UnarchiveStep) => void = () => {}): Promise<UnarchiveResult> {
+export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onStep: (step: UnarchiveStep) => void = () => undefined): Promise<UnarchiveResult> {
   onStep("unarchiving");
   await sdk.threads.unarchive({ threadId });
   const thread = await sdk.threads.get({ threadId });
@@ -155,13 +158,13 @@ export async function unarchiveThread(sdk: UnarchiveSdk, threadId: string, onSte
     const after = await settled(sdk, threadId);
     // Still starting after a minute: BB is still working on it, and the open thread shows its progress.
     if (!after) return { workspace: "restored" };
-    const rebuilt = after.environmentId ? await sdk.environments.get({ environmentId: after.environmentId }) : null;
+    const rebuilt = after.environmentId !== null && after.environmentId !== "" ? await sdk.environments.get({ environmentId: after.environmentId }) : null;
     if (after.status !== "error" && rebuilt?.status === "ready") return { workspace: "restored" };
     const failure = await latestError(sdk, threadId);
-    const why = failure && failure.seq !== before?.seq && failure.text ? failure.text : "BB did not say why. Open the thread to see its error.";
+    const why = failure !== null && failure.seq !== before?.seq && failure.text !== "" ? failure.text : "BB did not say why. Open the thread to see its error.";
     return shelve(sdk, threadId, `Its workspace could not be rebuilt: ${why}`);
   }
-  if (!thread.environmentId) return { workspace: "kept" };
+  if (thread.environmentId === null || thread.environmentId === "") return { workspace: "kept" };
   const environment = await sdk.environments.get({ environmentId: thread.environmentId });
   return removed(environment) ? shelve(sdk, threadId, unrestorableReason(environment)) : { workspace: "kept" };
 }
@@ -179,7 +182,7 @@ const started = new Map<string, string>();
 const spawning = new Map<string, Promise<string>>();
 
 async function exists(sdk: ContinueSdk, threadId: string | undefined) {
-  if (!threadId) return null;
+  if (threadId === undefined || threadId === "") return null;
   return sdk.threads.get({ threadId }).then(() => threadId, () => null);
 }
 
@@ -190,18 +193,18 @@ async function exists(sdk: ContinueSdk, threadId: string | undefined) {
  */
 async function continuation(sdk: ContinueSdk, threadId: string, projectId: string) {
   const remembered = await exists(sdk, started.get(threadId));
-  if (remembered) return { id: remembered, recorded: false };
+  if (remembered !== null) return { id: remembered, recorded: false };
   const metadata = await sdk.threads.getPluginMetadata({ threadId }).catch(() => null);
   const named = metadata?.[CONTINUED_IN];
   const recorded = await exists(sdk, typeof named === "string" ? named : undefined);
-  if (recorded) return { id: recorded, recorded: true };
+  if (recorded !== null) return { id: recorded, recorded: true };
   try {
     const candidates = (await Promise.all([false, true].map((archived) => sdk.threads.list({ projectId, archived, limit: 200 })))).flat();
     const byAge = [...candidates].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)).map((thread) => thread.id);
     for (let at = 0; at < byAge.length; at += 200) {
       const { threads } = await sdk.threads.experimental_listPluginMetadata({ threadIds: byAge.slice(at, at + 200) });
       const found = byAge.find((id) => threads.some((entry) => entry.threadId === id && entry.metadata[CONTINUES] === threadId));
-      if (found) return { id: found, recorded: false };
+      if (found !== undefined && found !== "") return { id: found, recorded: false };
     }
   } catch { /* an SDK without these calls: the two records above are all there is */ }
   return null;
@@ -228,19 +231,23 @@ export async function continueInNewThread(sdk: ContinueSdk, threadId: string, pe
   return spawn;
 }
 
+/** A text that says something, or undefined for null, undefined and "". */
+const filled = (value: string | null | undefined) => value === null || value === undefined || value === "" ? undefined : value;
+
 async function spawnContinuation(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }) {
-  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null };
-  const environment = old.environmentId ? await sdk.environments.get({ environmentId: old.environmentId }).catch(() => null) : null;
+  const old = await sdk.threads.get({ threadId });
+  const environment = old.environmentId !== null && old.environmentId !== "" ? await sdk.environments.get({ environmentId: old.environmentId }).catch(() => null) : null;
   const hostId = environment?.hostLifecycle === "active" ? environment.hostId : personal.hostId;
   const execution = await sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
-  const title = old.title || old.titleFallback || undefined;
+  const title = filled(old.title) ?? filled(old.titleFallback);
+  const providerId = filled(old.providerId);
   const created = await sdk.threads.spawn({
     projectId: personal.projectId,
-    ...(title ? { title } : {}),
+    ...(title !== undefined ? { title } : {}),
     prompt: continuePrompt(threadId),
-    ...(old.providerId ? { providerId: old.providerId } : {}),
-    ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, permissionMode: execution.permissionMode as ContinueSpawn["permissionMode"] } : {}),
-    environment: hostId ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
+    ...(providerId !== undefined ? { providerId } : {}),
+    ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, permissionMode: execution.permissionMode } : {}),
+    environment: hostId !== null && hostId !== "" ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
     pluginMetadata: { [CONTINUES]: threadId },
   });
   started.set(threadId, created.id);

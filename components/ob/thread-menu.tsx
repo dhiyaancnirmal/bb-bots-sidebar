@@ -5,7 +5,7 @@ import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { RenameConversationDialog } from "../rename-conversation-dialog";
 
 /** BB's own thread actions (archive, pin, rename, …) as the row's context menu. */
-export function ThreadMenu({ thread, children, items = [] }: { thread: PluginSidebarThread; children: ReactElement; items?: { label: string; run: () => void }[] }) {
+export function ThreadMenu({ thread, children, items = [] }: { thread: PluginSidebarThread; children: ReactElement; items?: { label: string; run: () => void }[] | undefined }) {
   const sdk = useSdk();
   const [renaming, setRenaming] = useState(false);
   return <>

@@ -16,7 +16,7 @@ type UiPreferences = Pick<BbPluginApi["sdk"]["system"]["uiPreferences"], "list" 
 /** Flips the sidebar between the two lists. The expected revision makes a concurrent change fail instead of being overwritten. */
 export async function toggleThreadList(preferences: UiPreferences): Promise<{ threadList: string }> {
   const current = (await preferences.list()).preferences[THREAD_LIST_KEY];
-  const threadList = nextThreadList(String(current.value));
+  const threadList = nextThreadList(current.value);
   await preferences.set({ key: THREAD_LIST_KEY, value: threadList, expectedRevision: current.revision });
   return { threadList };
 }

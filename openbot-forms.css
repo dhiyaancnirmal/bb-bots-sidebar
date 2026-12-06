@@ -683,7 +683,6 @@
 
 /* Dialog content rhythm and compact editor identity. */
 .obf-dialog > * + *:not(.obf-close) { margin-top: 18px; }
-.obf-editor-dialog > * + * { margin-top: 0; }
 .obf-editor-identity-compact {
   flex-direction: row;
   align-items: center;
@@ -697,7 +696,6 @@
 .obf-editor-identity-compact .obf-editor-identity-fields { flex: 1; }
 .obf-two-column > .obf-field + .obf-field { margin-top: 0; }
 .obf-section-draft { display: grid; gap: 8px; margin-top: 8px; }
-.obf-choice-detail { display: grid; gap: 12px; }
 .obf-picker-field button,
 .obf-picker-control {
   width: 100% !important;

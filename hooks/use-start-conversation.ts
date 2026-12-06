@@ -3,14 +3,11 @@ import type { NewThreadRequest, PluginSidebarThread } from "@get-bb/plugin-sdk/a
 import type { BotMetadata } from "../contract";
 import type { ConversationTarget } from "../components/conversation-dialog";
 import { allowsConversationProject, ownedConversationProjectId, projectLaunchEnvironment, worktreeLaunchEnvironment } from "../lib/worktree-launch";
-import type { useBotData } from "./use-bot-data";
-
-type BotData = ReturnType<typeof useBotData>;
+import { freshBot, type BotData } from "./use-bot-data";
 
 /**
- * Where a new conversation with a bot starts, and how it is created. Both the
- * sidebar's "+" and the bot page's composer go through here, so the same bot
- * gets the same project, machine and binding wherever the chat is started.
+ * Where a new conversation with a bot starts, and how it is created, so the same bot gets the same
+ * project, machine and binding wherever the chat is started.
  */
 export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) => PluginSidebarThread | undefined) {
   const { rpc, refresh, bots, projects, personalProjectId } = data;
@@ -20,21 +17,16 @@ export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) 
     if (preparing.current) throw new Error("A conversation is already being prepared.");
     preparing.current = true;
     try {
-      let prepared = await rpc.call("bot_prepare", { botId: bot.id });
       // Refresh ownership at the action boundary, then keep the seed stable.
-      const snapshot = await refresh();
-      if (!snapshot) throw new Error("Could not read current project roles. Try again.");
-      const current = snapshot.bots.find((entry) => entry.id === bot.id);
-      if (!current) throw new Error("Bot no longer exists.");
-      if (current.updatedAt >= prepared.updatedAt) prepared = current;
+      const { bot: prepared, snapshot } = await freshBot({ rpc, refresh }, bot.id);
       if (!prepared.stateReady) throw new Error("The bot’s private state could not be prepared. Try again.");
-      const ownedProjectId = ownedConversationProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared) });
-      if (ownedProjectId) {
+      const ownedProjectId = ownedConversationProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared) ?? null });
+      if (ownedProjectId !== null && ownedProjectId !== "") {
         const worktree = prepared.launchPreset?.workspace === "worktree";
-        return { bot: prepared, kind: worktree ? "worktree" : "project", projectId: ownedProjectId, environment: worktree ? worktreeLaunchEnvironment(prepared.hostId) : projectLaunchEnvironment(prepared.hostId), makeMain: false };
+        return { bot: prepared, kind: worktree ? "worktree" : "project", projectId: ownedProjectId, environment: worktree ? worktreeLaunchEnvironment(prepared.hostId) : projectLaunchEnvironment(prepared.hostId) };
       }
-      if (!snapshot.personalProjectId) throw new Error("BB’s personal project is not available. Refresh and try again.");
-      return { bot: prepared, kind: "bot", projectId: snapshot.personalProjectId, environment: { type: "host", hostId: prepared.hostId, workspace: { type: "personal" } }, makeMain: false };
+      if (snapshot.personalProjectId === "") throw new Error("BB’s personal project is not available. Refresh and try again.");
+      return { bot: prepared, kind: "bot", projectId: snapshot.personalProjectId, environment: { type: "host", hostId: prepared.hostId, workspace: { type: "personal" } } };
     } finally { preparing.current = false; }
   }, [rpc, refresh, firstOf]);
 
@@ -42,9 +34,7 @@ export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) 
     const bot = bots.find((entry) => entry.id === target.bot.id);
     if (!bot) throw new Error("This bot is no longer available.");
     if (!allowsConversationProject(request.projectId, bot, personalProjectId, projects)) throw new Error("Choose no project or an available work project.");
-    const { threadId } = target.kind === "fork"
-      ? await rpc.call("conversation_fork", { botId: bot.id, sourceThreadId: target.sourceThreadId!, request })
-      : await rpc.call("conversation_create", { botId: bot.id, request, makeMain: target.makeMain });
+    const { threadId } = await rpc.call("conversation_create", { botId: bot.id, request, makeMain: false });
     void refresh();
     return threadId;
   }, [rpc, refresh, bots, projects, personalProjectId]);

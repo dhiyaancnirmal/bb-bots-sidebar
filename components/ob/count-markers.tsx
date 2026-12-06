@@ -15,7 +15,7 @@ const TITLES: Record<(typeof KINDS)[number][1], [string, string]> = { decision: 
  */
 export function CountMarkers({ counts }: { counts: BotViewRow["counts"] }) {
   const shown = KINDS.flatMap(([key, kind]) => { const count = counts[key] ?? 0; return count > 0 ? [{ key, kind, count }] : []; });
-  if (!shown.length) return null;
+  if (shown.length === 0) return null;
   return <span className="ob-counts" aria-hidden="true">
     {shown.map(({ key, kind, count }) => <span key={key} className="ob-count" data-kind={kind} title={`${count} ${TITLES[kind][count === 1 ? 0 : 1]}`}><i className="ob-count-dot" />{count > 99 ? "99+" : count}</span>)}
   </span>;
@@ -23,12 +23,11 @@ export function CountMarkers({ counts }: { counts: BotViewRow["counts"] }) {
 
 /** Where a bot in the strip opens: its conversation for red, else its newest question, else its conversation. */
 export function stripTarget(row: BotViewRow) {
-  if (!hasRed(row.counts) && row.asking.length) return row.asking[0]!;
-  return row.primary;
+  return (hasRed(row.counts) ? undefined : row.asking.at(0)) ?? row.primary;
 }
 
 /** "Mark seen" clears the bot's greens and reds from its row; reviewed items stay in the Chief's queue. */
-export function markSeenItems(row: BotViewRow, onMarkSeen: (bot: BotMetadata) => void): RowItem[] {
+function markSeenItems(row: BotViewRow, onMarkSeen: (bot: BotMetadata) => void): RowItem[] {
   return row.markable ? [{ label: "Mark seen", run: () => onMarkSeen(row.bot) }] : [];
 }
 
@@ -41,12 +40,12 @@ export function NeedsBotRow({ item, flipKey, current, onOpen, onMarkSeen }: {
   const label = countsLabel(row.counts);
   const menu = markSeenItems(row, onMarkSeen);
   const button = <button type="button" className="ob-chat-row ob-flat-row ob-needs-bot" aria-current={current ? "page" : undefined} aria-label={`${row.bot.name}. ${label}`} onClick={() => onOpen(row)}>
-    <span className="ob-flat-lead"><BotIcon avatar={row.bot.avatar} size={22} mood={hasRed(row.counts) ? "failed" : row.counts.questions ? "waiting" : "idle"} idleVariant={0} selected={false} /></span>
+    <span className="ob-flat-lead"><BotIcon avatar={row.bot.avatar} size={22} mood={hasRed(row.counts) ? "failed" : row.counts.questions > 0 ? "waiting" : "idle"} /></span>
     <span className="ob-thread-title" dir="auto" title={row.bot.name}>{row.bot.name}</span>
     <span className="ob-needs-bot-end"><CountMarkers counts={row.counts} /><span className="ob-thread-time">{sidebarTime(item.activity)}</span></span>
   </button>;
   return <li className="ob-flat-item" data-flip-key={flipKey}>
-    {menu.length ? <ContextMenu.Root>
+    {menu.length > 0 ? <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{button}</ContextMenu.Trigger>
       <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${row.bot.name} actions`}>
         {menu.map((entry) => <ContextMenu.Item key={entry.label} className="ob-menu-item" onSelect={entry.run}>{entry.label}</ContextMenu.Item>)}

@@ -157,12 +157,12 @@ it.each([
   { indicator: "unread-error" as const, isUnread: true },
 ])("keeps the bot alert for work or attention anywhere in its conversations: %j", overrides => {
   const rows = [thread("main", NOW - SLEEPY_AFTER_MS), thread("other", NOW - SLEEPY_AFTER_MS, overrides)];
-  const { container } = render(<SidebarBotIcon botId="bot" avatar={bot.avatar} threads={rows} idleVariant={0} selected={false} />);
+  const { container } = render(<SidebarBotIcon botId="bot" avatar={bot.avatar} threads={rows} />);
   expect(container.querySelector(".bot-avatar")?.getAttribute("data-expression")).toBe(bot.avatar.expression);
 });
 
 it("maps sidebar activity to OpenBot waiting, failed, and working avatar moods", () => {
-  const props = { botId: "bot", avatar: bot.avatar, idleVariant: 0, selected: false };
+  const props = { botId: "bot", avatar: bot.avatar };
   const { container, rerender } = render(<SidebarBotIcon {...props} threads={[thread("main", NOW, { indicator: "runtime" })]} />);
   const avatar = () => container.querySelector(".bot-avatar")!;
   expect(avatar().getAttribute("data-mood")).toBe("working");
@@ -176,7 +176,7 @@ it("maps sidebar activity to OpenBot waiting, failed, and working avatar moods",
 
 it("cycles sidebar working faces at OpenBot delays without remounting", async () => {
   const rows = [thread("main", NOW, { indicator: "runtime" })];
-  const { container } = render(<SidebarBotIcon botId="bot" avatar={{ ...bot.avatar, motion: "calm" }} threads={rows} idleVariant={0} selected={false} />);
+  const { container } = render(<SidebarBotIcon botId="bot" avatar={{ ...bot.avatar, motion: "calm" }} threads={rows} />);
   const props = lastPlushProps();
   const mounts = avatarProbe.plush.length;
   const svg = container.querySelector("svg.bloub-avatar-svg");
@@ -206,7 +206,7 @@ it("cycles sidebar working faces at OpenBot delays without remounting", async ()
 it("freezes the working face and disables cycling under reduced motion", () => {
   reduced = true;
   const rows = [thread("main", NOW, { indicator: "runtime" })];
-  render(<SidebarBotIcon botId="bot" avatar={bot.avatar} threads={rows} idleVariant={0} selected={false} />);
+  render(<SidebarBotIcon botId="bot" avatar={bot.avatar} threads={rows} />);
   const props = lastPlushProps();
   expect(props.expression).toBe("attentif");
   expect(props.state).toBe("idle");
@@ -220,7 +220,7 @@ it("freezes the working face and disables cycling under reduced motion", () => {
 
 it("changes only the sidebar expression, leaving saved metadata and editor/picker previews untouched", () => {
   const avatar = Object.freeze({ ...bot.avatar, motion: "calm" as const });
-  const { container } = render(<><SidebarBotIcon botId="bot" avatar={avatar} threads={[thread("main", NOW - SLEEPY_AFTER_MS)]} idleVariant={0} selected={false} /><BotIcon avatar={avatar} label="Saved preview" /></>);
+  const { container } = render(<><SidebarBotIcon botId="bot" avatar={avatar} threads={[thread("main", NOW - SLEEPY_AFTER_MS)]} /><BotIcon avatar={avatar} label="Saved preview" /></>);
   expect(container.querySelector(".bot-avatar")?.getAttribute("data-expression")).toBe("somnolent");
   expect(container.querySelector('[aria-label="Saved preview"]')?.getAttribute("data-expression")).toBe("curieux");
   expect(avatar.expression).toBe("curieux");

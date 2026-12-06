@@ -5,13 +5,5 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatHomePathForDisplay(pathValue: string): string {
-  const homePrefix =
-    pathValue.match(/^\/Users\/[^/]+(?=\/|$)/)?.[0] ??
-    pathValue.match(/^\/home\/[^/]+(?=\/|$)/)?.[0] ??
-    pathValue.match(/^\/root(?=\/|$)/)?.[0] ??
-    pathValue.match(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+(?=[\\/]|$)/i)?.[0];
-  return homePrefix === undefined
-    ? pathValue
-    : `~${pathValue.slice(homePrefix.length)}`;
-}
+/** What a failure says, for the line under a form or the sidebar's alert. */
+export const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);

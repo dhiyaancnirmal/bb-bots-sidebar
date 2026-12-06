@@ -3,57 +3,53 @@ import type { ReactNode } from "react";
 import type { BotMetadata } from "../contract";
 import { BotEditor, type EditorTab, type EditorTarget } from "../components/bot-editor";
 import type { ProjectCreationActions } from "../components/project-create-form";
-import type { useBotData } from "./use-bot-data";
+import { freshBot, type BotData } from "./use-bot-data";
 
-type BotData = ReturnType<typeof useBotData>;
+/** Project creation from a dialog: create, refresh the list in the background, and hand the project back. */
+export const projectActions = ({ rpc, refresh }: Pick<BotData, "rpc" | "refresh">): ProjectCreationActions => ({
+  onCreateProject: async (input) => { const project = await rpc.call("project_create", input); void refresh(); return project; },
+  onBrowseProjects: (input) => rpc.call("project_browse", input),
+});
 
-/** The create and edit dialog for bots, shared by both sidebars and the bot page. */
-export function useBotEditor(data: BotData, options: { onCreated?: (bot: BotMetadata) => void; onError: (cause: unknown) => void }) {
-  const { rpc, refresh, hosts, sections, projects, bots, projectOwners, pause } = data;
+/** The bot create and edit dialog. */
+export function useBotEditor(data: BotData, options: { onCreated: (bot: BotMetadata) => void; onError: (cause: unknown) => void }) {
+  const { rpc, refresh } = data;
   const [target, setTarget] = useState<EditorTarget | null>(null);
-  const actions: ProjectCreationActions = {
-    onCreateProject: async (input) => { const project = await rpc.call("project_create", input); void refresh(); return project; },
-    onBrowseProjects: (input) => rpc.call("project_browse", input),
-  };
 
-  const create = () => setTarget({ kind: "create" });
   async function edit(bot: BotMetadata, tab: EditorTab = "setup") {
     try {
       // Read fresh private state, hashes and roles before mounting the draft.
-      const prepared = await rpc.call("bot_prepare", { botId: bot.id });
-      if (!prepared.stateReady) throw new Error("Prepare the bot’s private state before editing.");
-      const snapshot = await refresh();
-      if (!snapshot) throw new Error("Could not read current project roles. Try again.");
-      const current = snapshot.bots.find((entry) => entry.id === bot.id);
-      if (!current) throw new Error("Bot no longer exists.");
-      setTarget({ kind: "edit", metadata: current.updatedAt >= prepared.updatedAt ? current : prepared, projectOwners: snapshot.projectOwners ?? [], tab });
+      const { bot: metadata, snapshot } = await freshBot(data, bot.id, (prepared) => {
+        if (!prepared.stateReady) throw new Error("Prepare the bot’s private state before editing.");
+      });
+      setTarget({ kind: "edit", metadata, projectOwners: snapshot.projectOwners ?? [], tab });
     } catch (cause) { options.onError(cause); }
   }
 
   const element: ReactNode = target ? <BotEditor
-    {...actions}
+    {...projectActions(data)}
     key={target.kind === "edit" ? target.metadata.id : "create"}
     target={target}
-    hosts={hosts}
-    sections={sections}
-    projects={projects}
-    bots={bots}
-    projectOwners={projectOwners}
-    pause={pause}
+    hosts={data.hosts}
+    sections={data.sections}
+    projects={data.projects}
+    bots={data.bots}
+    projectOwners={data.projectOwners}
+    pause={data.pause}
     onPause={async (action) => { await rpc.call("pause_set", { scope: action.scope, targetId: action.targetId, paused: action.paused }); await refresh(); }}
     onCreateSection={async (name) => { const section = await rpc.call("section_create", { name }); void refresh(); return section; }}
     onClose={() => setTarget(null)}
-    onCreate={async (value) => {
+    onSave={async (value) => {
+      if (target.kind === "edit") {
+        await rpc.call("bot_update", { ...value, botId: target.metadata.id, expectedUpdatedAt: target.metadata.updatedAt, expectedStateHashes: target.metadata.stateHashes });
+        void refresh();
+        return;
+      }
       const created = await rpc.call("bot_create", value);
       void refresh();
       setTarget(null);
-      options.onCreated?.(created);
-    }}
-    onUpdate={async (value) => {
-      if (target.kind !== "edit") return;
-      await rpc.call("bot_update", { ...value, botId: target.metadata.id, expectedUpdatedAt: target.metadata.updatedAt, expectedStateHashes: target.metadata.stateHashes });
-      void refresh();
+      options.onCreated(created);
     }}
   /> : null;
-  return { create, edit, element };
+  return { create: () => setTarget({ kind: "create" }), edit, element };
 }

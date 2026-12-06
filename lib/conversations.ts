@@ -1,5 +1,4 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import { orderConversations } from "./conversation-order";
 import { hiddenCompletedIds, isCompleted, type CompletionThread } from "./completion";
 
 const WORKING_INDICATORS = new Set(["runtime", "workflow", "background-agent", "background-command", "plan-mode", "goal", "working-draft"]);
@@ -25,10 +24,10 @@ export function conversationOwners(
   for (const thread of threads) {
     let id: string | null = thread.id;
     const visited = new Set<string>();
-    while (id && !visited.has(id)) {
+    while (id !== null && id !== "" && !visited.has(id)) {
       visited.add(id);
       const owner = direct.get(id);
-      if (owner) { owners.set(thread.id, owner); break; }
+      if (owner !== undefined && owner !== "") { owners.set(thread.id, owner); break; }
       if (detached.has(id)) break;
       id = byId.get(id)?.sourceThreadId ?? null;
     }
@@ -36,11 +35,11 @@ export function conversationOwners(
   return owners;
 }
 
-export interface SubagentAnchor {
+export type SubagentAnchor = {
   botId: string;
   /** The nearest bot conversation above it: its tree, group and project/machine seat. */
   conversationId: string;
-}
+};
 
 /** Threads below a bot conversation that are not the bot's own: its subagents (background threads). */
 export function subagentAnchors(
@@ -53,93 +52,14 @@ export function subagentAnchors(
   for (const thread of threads) {
     if (owners.has(thread.id) || detached.has(thread.id)) continue;
     const visited = new Set([thread.id]);
-    for (let id = thread.parentThreadId; id && !visited.has(id) && byId.has(id); id = byId.get(id)!.parentThreadId) {
+    for (let id = thread.parentThreadId; id !== null && id !== "" && !visited.has(id) && byId.has(id); id = byId.get(id)?.parentThreadId ?? null) {
       visited.add(id);
       const botId = owners.get(id);
-      if (botId) { anchors.set(thread.id, { botId, conversationId: id }); break; }
+      if (botId !== undefined && botId !== "") { anchors.set(thread.id, { botId, conversationId: id }); break; }
       if (detached.has(id)) break;
     }
   }
   return anchors;
-}
-
-function buildConversationTree(threads: readonly PluginSidebarThread[], mainThreadId: string | null, activeThreadId: string | null) {
-  const rows = threads.filter((thread) => !thread.isArchived && !thread.isHidden && thread.id !== mainThreadId);
-  const byId = new Map(rows.map((thread) => [thread.id, thread]));
-  const childrenByParent = new Map<string, PluginSidebarThread[]>();
-  const roots: PluginSidebarThread[] = [];
-  for (const thread of rows) {
-    if (thread.parentThreadId && (thread.parentThreadId === mainThreadId || byId.has(thread.parentThreadId))) {
-      const children = childrenByParent.get(thread.parentThreadId) ?? [];
-      children.push(thread);
-      childrenByParent.set(thread.parentThreadId, children);
-    } else {
-      roots.push(thread);
-    }
-  }
-
-  const activePath = new Set<string>();
-  if (mainThreadId && activeThreadId === mainThreadId) activePath.add(mainThreadId);
-  let active = activeThreadId ? byId.get(activeThreadId) : undefined;
-  while (active && !activePath.has(active.id)) {
-    activePath.add(active.id);
-    if (mainThreadId && active.parentThreadId === mainThreadId) { activePath.add(mainThreadId); break; }
-    active = active.parentThreadId ? byId.get(active.parentThreadId) : undefined;
-  }
-
-  // A busy/recent child keeps its whole tree visible, not just its own row.
-  const summaries = new Map<string, { activity: number; keepVisible: boolean; busy: boolean; selected: boolean; pinned: boolean }>();
-  function summarize(thread: PluginSidebarThread) {
-    const cached = summaries.get(thread.id);
-    if (cached) return cached;
-    const summary = {
-      activity: Math.max(thread.updatedAt, thread.latestAttentionAt),
-      busy: thread.hasPendingInteraction || thread.indicator === "waiting-for-input" || isWorking(thread),
-      selected: thread.id === activeThreadId,
-      pinned: thread.isPinned,
-      keepVisible: thread.id === activeThreadId || thread.isUnread || thread.isPinned || thread.hasPendingInteraction || thread.indicator === "waiting-for-input" || isWorking(thread),
-    };
-    summaries.set(thread.id, summary);
-    for (const child of childrenByParent.get(thread.id) ?? []) {
-      const childSummary = summarize(child);
-      summary.activity = Math.max(summary.activity, childSummary.activity);
-      summary.keepVisible ||= childSummary.keepVisible;
-      summary.busy ||= childSummary.busy;
-      summary.selected ||= childSummary.selected;
-      summary.pinned ||= childSummary.pinned;
-    }
-    return summary;
-  }
-  for (const thread of rows) summarize(thread);
-  const byActivity = (a: PluginSidebarThread, b: PluginSidebarThread) => summaries.get(b.id)!.activity - summaries.get(a.id)!.activity || a.id.localeCompare(b.id);
-  roots.sort(byActivity);
-  for (const children of childrenByParent.values()) children.sort(byActivity);
-  return {
-    childrenByParent,
-    activePath,
-    roots,
-    mainChildren: mainThreadId ? childrenByParent.get(mainThreadId) ?? [] : [],
-    summaries,
-  };
-}
-
-// Chats retains its existing recent/attention policy.
-export function conversationTree(threads: readonly PluginSidebarThread[], mainThreadId: string | null, activeThreadId: string | null, recentLimit = 4) {
-  const { summaries, ...tree } = buildConversationTree(threads, mainThreadId, activeThreadId);
-  return {
-    ...tree,
-    recent: tree.roots.filter((thread, index) => index < recentLimit || summaries.get(thread.id)!.keepVisible),
-    other: tree.roots.filter((thread, index) => index >= recentLimit && !summaries.get(thread.id)!.keepVisible),
-  };
-}
-
-export function orderedBotConversationTree(threads: readonly PluginSidebarThread[], order: readonly string[] = [], activeThreadId: string | null = null) {
-  const tree = buildConversationTree(threads, null, activeThreadId);
-  return {
-    roots: orderConversations(tree.roots, order),
-    activePath: tree.activePath,
-    childrenByParent: new Map([...tree.childrenByParent].map(([id, children]) => [id, orderConversations(children, order)])),
-  };
 }
 
 /** Live work, a raised hand, or queued input: never completed, and it unfolds its bot. */
@@ -155,7 +75,7 @@ export function sidebarCompletionThread(thread: PluginSidebarThread): Completion
 }
 
 /**
- * Split a bot's conversations into shown and completed. The conversation being
+ * A bot's hidden (completed, folded away) and completed conversations. The conversation being
  * viewed always stays visible (with its ancestors) so navigation never lands
  * on a row the sidebar cannot show.
  */
@@ -165,11 +85,8 @@ export function splitCompletedConversations(
   activeThreadId: string | null,
 ) {
   const records = new Map([...completions].map(([threadId, completedAt]) => [threadId, { threadId, completedAt, reopenedAt: null }]));
-  const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const view = threads.map(sidebarCompletionThread);
   const hidden = hiddenCompletedIds(view, records, (thread) => thread.id === activeThreadId);
   const completed = new Set(view.filter((thread) => isCompleted(records.get(thread.id), thread)).map((thread) => thread.id));
-  // Rows the "N completed" reveal would add: top-most hidden conversations.
-  const hiddenCount = [...hidden].filter((id) => { const parent = byId.get(id)?.parentThreadId; return !parent || !hidden.has(parent); }).length;
-  return { shown: threads.filter((thread) => !hidden.has(thread.id)), hidden, completed, hiddenCount };
+  return { hidden, completed };
 }

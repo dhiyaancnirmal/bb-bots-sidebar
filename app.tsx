@@ -7,7 +7,7 @@ import {
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { BotsList } from "./components/ob/sidebar";
 import { registerSidebarToggle } from "./components/sidebar-toggle";
-import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
+import { botChoices, NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
 import { PluginMessageLabelLine } from "./components/plugin-message-label";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
 import { useHarnessSwitchActionData } from "./components/harness-switch";
@@ -16,14 +16,14 @@ import { ProviderRailPill } from "./components/provider-rail-pill";
 import { SwitchDivider } from "./components/switch-divider";
 import { CheckBackLine } from "./components/check-back-line";
 import { switchBlockCopy } from "./lib/switchable/harnesses";
-import { useCompactViewport } from "./hooks/use-compact";
+import { COMPACT_QUERY, useMediaQuery } from "./hooks/use-media-query";
 import { BotQuestionsBannerDetails, BotQuestionsBannerSummary, BotQuestionsSection, useBotQuestionsVisible } from "./components/bot-questions";
 import { TeamPanel } from "./components/team-panel";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
 function HomeSidebar({ activeThreadId, activeProjectId, isCompactViewport, onNavigate }: PluginThreadListProps) {
   // BB also flags coarse pointers. Phone row metrics are for phone widths only, so a wide touch screen keeps the desktop rows.
-  const narrow = useCompactViewport();
+  const narrow = useMediaQuery(COMPACT_QUERY);
   return <BotsList activeThreadId={activeThreadId} activeProjectId={activeProjectId} compact={isCompactViewport && narrow} onNavigate={onNavigate} />;
 }
 
@@ -38,16 +38,16 @@ export default definePluginApp((app) => {
       const value = data.entries[thread.id];
       if (!value) return null;
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
-      const visible = value.bots.filter((bot) => !bot.hidden || bot.id === value.botId);
-      const hidden = value.bots.filter((bot) => bot.hidden && bot.id !== value.botId);
+      const { visible, hidden } = botChoices(value);
+      const hint = current && !value.explicit ? "Inherited from the parent conversation." : value.detached ? "Inheritance is off until a bot is chosen." : null;
       return {
         label: "Bot", detail: current ? current.name : value.detached ? "No bot (detached)" : "No bot", icon: "Bot", disabled: data.pending.has(thread.id),
         choices: {
           heading: "Assign bot",
-          hint: current && !value.explicit ? "Inherited from the parent conversation." : value.detached ? "Inheritance is off until a bot is chosen." : undefined,
+          ...(hint === null ? {} : { hint }),
           items: [
             { id: NO_BOT_THREAD_CHOICE, label: "No bot", selected: value.botId === null },
-            ...visible.map((bot) => ({ id: bot.id, label: bot.role ? `${bot.name} — ${bot.role}` : bot.name, selected: bot.id === value.botId })),
+            ...visible.map((bot) => ({ id: bot.id, label: bot.role !== "" ? `${bot.name} — ${bot.role}` : bot.name, selected: bot.id === value.botId })),
             ...hidden.map((bot) => ({ id: bot.id, label: `${bot.name} (hidden)`, selected: bot.id === value.botId })),
           ],
         },
@@ -62,7 +62,7 @@ export default definePluginApp((app) => {
     useData: ({ threadIds }) => useThreadBotActionData(threadIds),
     item({ thread, data, panel }) {
       const value = data.entries[thread.id];
-      if (!value) return { label: "Bot", detail: "Loading…", icon: "Bot", disabled: true, run: () => {} };
+      if (!value) return { label: "Bot", detail: "Loading…", icon: "Bot", disabled: true, run: () => undefined };
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
       return {
         label: current ? `Bot: ${current.name}` : "No bot",
@@ -77,11 +77,12 @@ export default definePluginApp((app) => {
     id: "harness-switch", title: "Switch harness", icon: "ArrowLeftRight", group: experimental_THREAD_ACTION_GROUPS.organize,
     useData: ({ threadIds }) => useHarnessSwitchActionData(threadIds),
     item({ thread, data }) {
-      const context = data.entries[thread.id];
-      if (!context) return null;
+      const entries: Partial<typeof data.entries> = data.entries;
+      const context = entries[thread.id];
+      if (context === undefined) return null;
       return {
         label: "Switch harness…",
-        detail: context.canSwitch ? undefined : switchBlockCopy(context.switchBlock),
+        ...(context.canSwitch ? {} : { detail: switchBlockCopy(context.switchBlock) }),
         icon: "ArrowLeftRight",
         disabled: !context.canSwitch,
         run: () => { requestProviderRail(thread.id); },
@@ -102,7 +103,7 @@ export default definePluginApp((app) => {
     // Not ⌘⇧M: BB core binds that to "Toggle model picker" and drops a conflicting plugin default.
     defaultShortcut: { key: "h", mod: true, shift: true },
     isAvailable: ({ threadId }) => Boolean(threadId),
-    run: ({ threadId }) => { if (threadId) requestProviderRail(threadId); },
+    run: ({ threadId }) => { if (threadId !== null && threadId !== "") requestProviderRail(threadId); },
   });
   app.slots.experimental_threadInfoRow({ id: "thread-bot", group: experimental_THREAD_INFO_ROW_GROUPS.thread, component: ThreadBotInfoRow });
   // "0_bot" sorts before bb's own sections, so it sits right below the details rows.

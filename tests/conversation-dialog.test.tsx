@@ -14,7 +14,7 @@ vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => {
 afterEach(cleanup);
 
 function target(kind: ConversationTarget["kind"]): ConversationTarget {
-  return { bot, kind, projectId: "project", environment: personalEnvironment, makeMain: false, ...(kind === "fork" ? { sourceThreadId: "source" } : {}) };
+  return { bot, kind, projectId: "project", environment: personalEnvironment };
 }
 
 it("uses project-agnostic bot copy that stays true after the picker changes projects", () => {
@@ -23,11 +23,10 @@ it("uses project-agnostic bot copy that stays true after the picker changes proj
   expect(view.queryByText(/without a project/)).toBeNull();
 });
 
-it("keeps worktree, project, and fork descriptions accurate when the project picker changes", () => {
+it("keeps worktree and project descriptions accurate when the project picker changes", () => {
   const cases = [
     ["worktree", "Start in a fresh worktree. Choose the project, branch, machine, and harness before sending."],
     ["project", "Start in a project checkout. Choose the project, machine, and harness before sending."],
-    ["fork", "Continue this conversation in the same BB environment."],
   ] as const;
   for (const [kind, copy] of cases) {
     const view = render(<ConversationDialog target={target(kind)} onClose={() => {}} onCreate={async () => {}} />);
