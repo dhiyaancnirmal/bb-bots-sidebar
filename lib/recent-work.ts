@@ -10,22 +10,21 @@ import type { Stage } from "./worker-board";
 /** About 350 tokens at four characters a token. */
 export const RECENT_WORK_MAX_CHARS = 1_400;
 export const RECENT_WORK_MAX_LINES = 10;
-export const RECENT_WORK_LINE_MAX_CHARS = 160;
+const LINE_MAX_CHARS = 160;
 /** Reviewed raises and closed workers older than this many days have left the brief. */
-export const RECENT_WORK_DAYS = 7;
+const RECENT_DAYS = 7;
 const LOG_LINES_MAX = 3;
 export const RECENT_WORK_HEADING = "## Recent work (snapshot at session start)";
 
-export interface RecentWorker { taskKey: string; stage: Stage; reason: string; prNumber: number | null; changedAt: number; closedAt: number | null }
-export type RecentRaise = Pick<Raise, "id" | "taskKey" | "kind" | "summary" | "needed" | "raisedAt" | "clearedAt" | "reviewedAt" | "reviewOutcome" | "reviewNote">;
-export interface RecentWorkInput {
-  raises: readonly RecentRaise[];
+export type RecentWorker = { taskKey: string; stage: Stage; reason: string; prNumber: number | null; changedAt: number; closedAt: number | null };
+type RecentWorkInput = {
+  raises: readonly Raise[];
   workers: readonly RecentWorker[];
   /** The newest work-log lines from other conversations, oldest first, as written ("- HH:MM · …"). */
   logLines: readonly { day: string; line: string }[];
   /** YYYY-MM-DD in the server's time zone; the only clock the brief reads. */
   today: string;
-}
+};
 
 const dayOf = (at: number) => {
   const date = new Date(at);
@@ -33,12 +32,14 @@ const dayOf = (at: number) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 function daysBefore(today: string, days: number) {
-  const [year, month, day] = today.split("-").map(Number);
-  return dayOf(new Date(year!, month! - 1, day! - days).getTime());
+  const date = new Date(`${today}T00:00`);
+  date.setDate(date.getDate() - days);
+  return dayOf(date.getTime());
 }
 /** One line, no newlines or control characters, cut at a fixed width. */
-function clip(text: string, max = RECENT_WORK_LINE_MAX_CHARS) {
-  const flat = text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+function clip(text: string, max = LINE_MAX_CHARS) {
+  // C0 controls, DEL and the Unicode line and paragraph separators.
+  const flat = text.replace(/(?:[^\P{Cc}\x80-\x9f]|[\u2028\u2029])+/gu, " ").replace(/\s+/g, " ").trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 /**
@@ -46,41 +47,45 @@ function clip(text: string, max = RECENT_WORK_LINE_MAX_CHARS) {
  * One line with no Markdown that could open a heading, a fence, a quote, a link or a tag, so it cannot leave the
  * brief's section of the instructions; wrapped in quotes so the bot reads it as reported text.
  */
-export function quotedData(text: string, max = 110) {
+function quotedData(text: string, max = 110) {
   const plain = clip(text, max)
-    .replace(/[`<>\[\]{}|*_~\\]/g, " ")
+    .replace(/[`<>[\]{}|*_~\\]/g, " ")
     .replace(/#+/g, "#")
     .replace(/["“”]/g, "'")
     .replace(/\s+/g, " ")
     .replace(/^[\s>#=+-]+/, "")
     .trim();
-  return `"${plain || "(no text)"}"`;
+  return `"${plain === "" ? "(no text)" : plain}"`;
 }
 /** Task keys and similar labels: letters, digits and a few separators only. */
-const label = (text: string) => text.replace(/[^\p{L}\p{N}_.:/-]+/gu, "").slice(0, 40) || "?";
-const byNewest = <T>(at: (item: T) => number, key: (item: T) => string) => (a: T, b: T) => at(b) - at(a) || key(a).localeCompare(key(b));
+const label = (text: string) => { const kept = text.replace(/[^\p{L}\p{N}_.:/-]+/gu, "").slice(0, 40); return kept === "" ? "?" : kept; };
+const byNewest = <T>(at: (item: T) => number, key: (item: T) => string) => (a: T, b: T) => at(b) - at(a) === 0 ? key(a).localeCompare(key(b)) : at(b) - at(a);
 
-const OPEN_STAGE: Partial<Record<Stage, string>> = { working: "working", watching: "checks running", ready: "ready for review", holding: "holding", blocked: "blocked" };
+const OPEN_STAGE: Record<Stage, string | null> = { working: "working", watching: "checks running", ready: "ready for review", holding: "holding", blocked: "blocked", done: null, cancelled: null };
+const pr = (prNumber: number | null) => prNumber === null ? "" : ` (PR #${prNumber})`;
 
 /** The brief's lines, most urgent first: stuck, open workers, awaiting review, recent landings, then the log. */
 export function recentWorkLines(input: RecentWorkInput): string[] {
-  const since = daysBefore(input.today, RECENT_WORK_DAYS);
+  const since = daysBefore(input.today, RECENT_DAYS);
   const lines: string[] = [];
   const stuck = input.raises.filter((raise) => raise.kind === "stuck" && raise.clearedAt === null).sort(byNewest((raise) => raise.raisedAt, (raise) => raise.id));
   for (const raise of stuck) lines.push(`- Stuck ${label(raise.taskKey)} since ${dayOf(raise.raisedAt)}: needs ${quotedData(raise.needed ?? raise.summary)}`);
-  const open = input.workers.filter((worker) => worker.closedAt === null && OPEN_STAGE[worker.stage]).sort(byNewest((worker) => worker.changedAt, (worker) => worker.taskKey));
-  for (const worker of open) lines.push(`- Worker on ${label(worker.taskKey)}: ${OPEN_STAGE[worker.stage]}${worker.prNumber ? ` (PR #${worker.prNumber})` : ""}${worker.reason ? `, ${quotedData(worker.reason)}` : ""}`);
+  const open = input.workers.flatMap((worker) => { const stage = OPEN_STAGE[worker.stage]; return worker.closedAt === null && stage !== null ? [{ worker, stage }] : []; })
+    .sort(byNewest(({ worker }) => worker.changedAt, ({ worker }) => worker.taskKey));
+  for (const { worker, stage } of open) lines.push(`- Worker on ${label(worker.taskKey)}: ${stage}${pr(worker.prNumber)}${worker.reason === "" ? "" : `, ${quotedData(worker.reason)}`}`);
   const awaiting = input.raises.filter((raise) => raise.kind === "done" && raise.reviewedAt === null).sort(byNewest((raise) => raise.raisedAt, (raise) => raise.id));
   for (const raise of awaiting) lines.push(`- Done ${label(raise.taskKey)} on ${dayOf(raise.raisedAt)}, awaiting review: ${quotedData(raise.summary)}`);
-  const reviewed = input.raises.filter((raise) => raise.kind === "done" && raise.reviewedAt !== null && dayOf(raise.reviewedAt) >= since).sort(byNewest((raise) => raise.reviewedAt!, (raise) => raise.id));
-  for (const raise of reviewed) {
+  const reviewed = input.raises.flatMap((raise) => raise.kind === "done" && raise.reviewedAt !== null && dayOf(raise.reviewedAt) >= since ? [{ raise, day: dayOf(raise.reviewedAt), at: raise.reviewedAt }] : [])
+    .sort(byNewest(({ at }) => at, ({ raise }) => raise.id));
+  for (const { raise, day } of reviewed) {
+    const note = raise.reviewNote ?? "";
     lines.push(raise.reviewOutcome === "sent_back"
-      ? `- Sent back ${label(raise.taskKey)} on ${dayOf(raise.reviewedAt!)}: ${raise.reviewNote ? quotedData(raise.reviewNote) : "see the review note"}`
-      : `- Landed ${label(raise.taskKey)} on ${dayOf(raise.reviewedAt!)}: ${quotedData(raise.summary)}`);
+      ? `- Sent back ${label(raise.taskKey)} on ${day}: ${note === "" ? "see the review note" : quotedData(note)}`
+      : `- Landed ${label(raise.taskKey)} on ${day}: ${quotedData(raise.summary)}`);
   }
-  const landed = input.workers.filter((worker) => worker.closedAt !== null && worker.stage === "done" && dayOf(worker.closedAt) >= since
-    && !reviewed.some((raise) => raise.taskKey === worker.taskKey)).sort(byNewest((worker) => worker.closedAt!, (worker) => worker.taskKey));
-  for (const worker of landed) lines.push(`- Landed ${label(worker.taskKey)} on ${dayOf(worker.closedAt!)}${worker.prNumber ? ` (PR #${worker.prNumber})` : ""}`);
+  const landed = input.workers.flatMap((worker) => worker.closedAt !== null && worker.stage === "done" && dayOf(worker.closedAt) >= since
+    && !reviewed.some(({ raise }) => raise.taskKey === worker.taskKey) ? [{ worker, at: worker.closedAt }] : []).sort(byNewest(({ at }) => at, ({ worker }) => worker.taskKey));
+  for (const { worker, at } of landed) lines.push(`- Landed ${label(worker.taskKey)} on ${dayOf(at)}${pr(worker.prNumber)}`);
   for (const { day, line } of input.logLines.slice(-LOG_LINES_MAX)) lines.push(`- Log ${label(day)}: ${quotedData(line.replace(/^-\s*/, ""))}`);
   return lines.map((line) => clip(line));
 }
@@ -104,7 +109,7 @@ function renderBrief(lines: readonly string[], hidden: number, maxLines: number,
     kept.push(line);
     size += 1 + line.length;
   }
-  if (!kept.length) return "";
+  if (kept.length === 0) return "";
   if (kept.length < total) kept.push(moreLine(total - kept.length));
   return `${RECENT_WORK_HEADING}\n${INTRO}\n${kept.join("\n")}`;
 }
@@ -116,15 +121,15 @@ function renderBrief(lines: readonly string[], hidden: number, maxLines: number,
  */
 export function recentWorkBrief(input: RecentWorkInput): string {
   const lines = recentWorkLines(input);
-  return lines.length ? renderBrief(lines, 0, RECENT_WORK_MAX_LINES, RECENT_WORK_MAX_CHARS) : "";
+  return lines.length > 0 ? renderBrief(lines, 0, RECENT_WORK_MAX_LINES, RECENT_WORK_MAX_CHARS) : "";
 }
 
 /** A brief made to fit `maxChars` by dropping whole trailing entries (the "more" line counts them); "" when not even
  * one entry fits. Never cuts an entry. */
 export function fitRecentWorkBrief(brief: string, maxChars: number): string {
-  if (!brief || brief.length <= maxChars) return maxChars > 0 ? brief : "";
+  if (brief === "" || brief.length <= maxChars) return maxChars > 0 ? brief : "";
   const lines = brief.split("\n").slice(HEADER_LINES);
-  const more = lines.at(-1)?.match(MORE_LINE);
+  const more = MORE_LINE.exec(lines.at(-1) ?? "");
   const entries = more ? lines.slice(0, -1) : lines;
   return renderBrief(entries, more ? Number(more[1]) : 0, RECENT_WORK_MAX_LINES, maxChars);
 }

@@ -10,7 +10,9 @@ import { BOT_MESSAGE_MARKER } from "./plugin-messages";
 import { REVIEW_BATCH_CONTEXT } from "./raises";
 
 type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
-type Part = MessageDispatchHookContext["input"]["blocks"][number];
+// Message content arrives loosely typed (queue rows, spawn inputs, replayed events): read its text parts once, here.
+const textPart = z.object({ type: z.literal("text"), text: z.string(), visibility: z.unknown().optional() });
+const textParts = (parts: readonly unknown[]) => parts.flatMap((part) => { const parsed = textPart.safeParse(part); return parsed.success ? [parsed.data] : []; });
 
 const urgentReason = z.enum(["stop-work", "blocking-question", "conflict"]);
 export type UrgentReason = z.infer<typeof urgentReason>;
@@ -38,8 +40,8 @@ export function sendMode(urgent: UrgentReason | null): "queue-if-active" | "stee
 }
 
 /** Who sent a message, as queue rows and the dispatch hook both tell it. */
-type Author = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly Part[] };
-const agentOnlyTexts = (parts: readonly Part[]) => parts.flatMap((part) => part.type === "text" && part.visibility === "agent-only" ? [part.text] : []);
+type Author = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
+const agentOnlyTexts = (parts: readonly unknown[]) => textParts(parts).flatMap((part) => part.visibility === "agent-only" ? [part.text] : []);
 
 /** First line of the agent-only part this plugin adds when it sends Dhiyaan's own words for him. */
 export const USER_WORDS_MARKER = "[user's own words]";
@@ -70,8 +72,8 @@ const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bot digest|bb-
  */
 export function isHumanReply(author: Author, pluginId: string): boolean {
   if (author.initiator !== "user" || author.senderThreadId !== null || author.originPluginId === "mixed" || !isTyped(author, pluginId)) return false;
-  return !(author.content ?? []).some((block) => block.type === "text"
-    && (block.text === REVIEW_BATCH_CONTEXT || (block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text))));
+  return !textParts(author.content ?? []).some((block) =>
+    block.text === REVIEW_BATCH_CONTEXT || (block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text)));
 }
 
 /** Whether a dispatch is his own message sent straight into the thread; a queued one is handled when it actually goes (message.dispatched). */

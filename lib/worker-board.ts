@@ -1,16 +1,19 @@
 // The worker board: one stage per (BB Task, attached worker thread), moved by a
 // deterministic sweep every 30 minutes. Pure decisions live here; reads, writes and
 // sends live in worker-board-server.ts. No model calls anywhere.
+import { z } from "zod";
 
 export const SWEEP_CRON = "*/30 * * * *";
 export const STALL_MS = 2 * 60 * 60 * 1000;
 /** Clean sweeps from Working to Ready: Watching 1/3, 2/3, 3/3, then Ready. */
 export const READY_TICKS = 4;
 
-export type Stage = "working" | "watching" | "ready" | "holding" | "blocked" | "done" | "cancelled";
-export type TaskStatus = "backlog" | "todo" | "in_progress" | "in_review" | "done" | "canceled";
+export const stageSchema = z.enum(["working", "watching", "ready", "holding", "blocked", "done", "cancelled"]);
+export type Stage = z.infer<typeof stageSchema>;
+export const taskStatusSchema = z.enum(["backlog", "todo", "in_progress", "in_review", "done", "canceled"]);
+export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
-export interface PullRequestFacts {
+export type PullRequestFacts = {
   number: number;
   url: string | null;
   state: "draft" | "open" | "merged" | "closed";
@@ -18,7 +21,7 @@ export interface PullRequestFacts {
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
   mergeStateStatus: string | null;
   review: "approved" | "changes_requested" | "review_required" | "review_requested" | "none";
-}
+};
 
 /**
  * Three-valued PR read. `unknown` (machine offline, read failed, or a PR named only in a
@@ -29,7 +32,7 @@ export type PullRequestRead =
   | { kind: "absent" }
   | { kind: "unknown"; number: number | null };
 
-export interface StageFacts {
+export type StageFacts = {
   taskStatus: TaskStatus;
   labels: readonly string[];
   thread: {
@@ -42,42 +45,38 @@ export interface StageFacts {
     askedSignOff: boolean;
   };
   pr: PullRequestRead;
-}
+};
 
-export interface StageRecord {
+export type StageRecord = {
   stage: Stage;
   /** Consecutive clean sweeps; Watching shows min(ticks, 3)/3 and READY_TICKS means Ready. */
   ticks: number;
-}
+};
 
-export interface StageDecision extends StageRecord {
-  reason: string;
-  /** Done or Cancelled: archive the worker and consider its worktree. */
-  close: boolean;
-}
+/** What a Blocked worker is blocked on: its kind, never its age. */
+export type Blocker = "stalled" | "thread in error" | "waiting on an approval or question";
+type Decided<S extends Stage> = { stage: S; ticks: number; reason: string; /** Done or Cancelled: archive the worker and consider its worktree. */ close: boolean };
+export type StageDecision = Decided<Exclude<Stage, "blocked">> | (Decided<"blocked"> & { blocker: Blocker });
 
 const HOLD_LABELS = new Set(["ask", "his-call"]);
 const SIGN_OFF = /\b(sign[- ]?off|your call|your decision|need(?:s)? (?:your|dhiyaan'?s?) (?:go|approval|decision|input)|waiting (?:on|for) (?:you|dhiyaan)|ok(?:ay)? to (?:merge|ship|proceed)\?|should i (?:merge|ship|proceed)|approve (?:this|it)\?)/i;
 
 /** Whether a worker's final reply hands a decision to Dhiyaan. */
-export function asksForSignOff(text: string | null | undefined): boolean {
-  if (!text) return false;
+export function asksForSignOff(text: string | null): boolean {
   // Only the closing paragraph: a report that quotes "sign-off" in its body is not a question.
-  const tail = text.trim().split(/\n\s*\n/).slice(-2).join("\n");
-  return SIGN_OFF.test(tail);
+  return SIGN_OFF.test((text ?? "").trim().split(/\n\s*\n/).slice(-2).join("\n"));
 }
 
 /**
  * Every PR named in the first title or branch that names any ("#1132 #1133", "bb/1192-..."), used
  * only when BB finds none for the worktree.
  */
-export function prNumbersFromText(...texts: (string | null | undefined)[]): number[] {
+export function prNumbersFromText(...texts: (string | null)[]): number[] {
   for (const text of texts) {
-    if (!text) continue;
-    const numbers = [...text.matchAll(/#(\d{2,6})\b/g)].map((match) => Number(match[1]));
-    const branch = text.match(/^bb\/(\d{3,6})-/);
+    const numbers = [...(text ?? "").matchAll(/#(\d{2,6})\b/g)].map((match) => Number(match[1]));
+    const branch = /^bb\/(\d{3,6})-/.exec(text ?? "");
     if (branch) numbers.push(Number(branch[1]));
-    if (numbers.length) return [...new Set(numbers)];
+    if (numbers.length > 0) return [...new Set(numbers)];
   }
   return [];
 }
@@ -89,12 +88,11 @@ export function prNumbersFromText(...texts: (string | null | undefined)[]): numb
  */
 export function combineNamedPullRequests(prs: readonly (PullRequestFacts & { mergedAt: number | null })[], workerCreatedAt: number): PullRequestFacts | null {
   const current = prs.filter((pr) => !(pr.state === "merged" && pr.mergedAt !== null && pr.mergedAt < workerCreatedAt));
-  if (!current.length) return null;
-  return current.find((pr) => pr.state === "open" || pr.state === "draft") ?? current.find((pr) => pr.state !== "merged") ?? current[0]!;
+  return current.find((pr) => pr.state === "open" || pr.state === "draft") ?? current.find((pr) => pr.state !== "merged") ?? current.at(0) ?? null;
 }
 
 type PrHealth = { kind: "clean" } | { kind: "pending" } | { kind: "dirty"; reason: string };
-export function prHealth(pr: PullRequestFacts): PrHealth {
+function prHealth(pr: PullRequestFacts): PrHealth {
   if (pr.checks === "failing") return { kind: "dirty", reason: "checks failing" };
   if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") return { kind: "dirty", reason: "merge conflicts" };
   if (pr.review === "changes_requested") return { kind: "dirty", reason: "changes requested" };
@@ -104,8 +102,10 @@ export function prHealth(pr: PullRequestFacts): PrHealth {
   return { kind: "clean" };
 }
 
+const decided = (stage: Exclude<Stage, "blocked">, ticks: number, reason: string, close = false): StageDecision => ({ stage, ticks, reason, close });
+const blocked = (blocker: Blocker, reason: string = blocker): StageDecision => ({ stage: "blocked", ticks: 0, reason, close: false, blocker });
 const watching = (ticks: number, reason: string): StageDecision =>
-  ticks >= READY_TICKS ? { stage: "ready", ticks: READY_TICKS, reason, close: false } : { stage: "watching", ticks, reason, close: false };
+  ticks >= READY_TICKS ? decided("ready", READY_TICKS, reason) : decided("watching", ticks, reason);
 
 /**
  * One sweep's stage for one worker. First match wins:
@@ -113,36 +113,33 @@ const watching = (ticks: number, reason: string): StageDecision =>
  * turn running, then the PR ladder or, with no PR, Stalled after STALL_MS idle.
  */
 export function decideStage(previous: StageRecord | null, facts: StageFacts, now: number): StageDecision {
-  const prior = previous ?? { stage: "working" as Stage, ticks: 0 };
+  const prior: StageRecord = previous ?? { stage: "working", ticks: 0 };
   const { thread, pr } = facts;
-  if (facts.taskStatus === "canceled") return { stage: "cancelled", ticks: 0, reason: "task canceled", close: true };
-  if (pr.kind === "available" && pr.pr.state === "merged") return { stage: "done", ticks: 0, reason: `#${pr.pr.number} merged`, close: true };
-  if (facts.taskStatus === "done") return { stage: "done", ticks: 0, reason: "task marked done without a merged PR", close: true };
-  if (thread.status === "error") return { stage: "blocked", ticks: 0, reason: "thread in error", close: false };
-  if (thread.pendingInteraction) return { stage: "blocked", ticks: 0, reason: "waiting on an approval or question", close: false };
-  if (!thread.busy) {
-    const label = facts.labels.find((name) => HOLD_LABELS.has(name));
-    if (label) return { stage: "holding", ticks: prior.ticks, reason: `task labelled ${label}`, close: false };
-    if (thread.askedSignOff) return { stage: "holding", ticks: prior.ticks, reason: "asked Dhiyaan for sign-off", close: false };
-  }
-  if (thread.busy) return { stage: "working", ticks: 0, reason: "turn running", close: false };
+  const laddered = prior.stage === "watching" || prior.stage === "ready";
+  if (facts.taskStatus === "canceled") return decided("cancelled", 0, "task canceled", true);
+  if (pr.kind === "available" && pr.pr.state === "merged") return decided("done", 0, `#${pr.pr.number} merged`, true);
+  if (facts.taskStatus === "done") return decided("done", 0, "task marked done without a merged PR", true);
+  if (thread.status === "error") return blocked("thread in error");
+  if (thread.pendingInteraction) return blocked("waiting on an approval or question");
+  if (thread.busy) return decided("working", 0, "turn running");
+  const label = facts.labels.find((name) => HOLD_LABELS.has(name));
+  if (label !== undefined) return decided("holding", prior.ticks, `task labelled ${label}`);
+  if (thread.askedSignOff) return decided("holding", prior.ticks, "asked Dhiyaan for sign-off");
   if (pr.kind === "unknown") {
-    const held = prior.stage === "watching" || prior.stage === "ready" ? watching(prior.ticks, "") : null;
-    const reason = pr.number ? `#${pr.number} state unknown` : "PR state unknown";
-    return held ? { ...held, reason } : { stage: "working", ticks: 0, reason, close: false };
+    const reason = pr.number === null ? "PR state unknown" : `#${pr.number} state unknown`;
+    return laddered ? watching(prior.ticks, reason) : decided("working", 0, reason);
   }
   if (pr.kind === "available" && pr.pr.state !== "closed") {
     const health = prHealth(pr.pr);
-    if (health.kind === "dirty") return { stage: "working", ticks: 0, reason: health.reason, close: false };
-    // Waiting on CI is Watching, but a pending tick never counts toward the ladder.
-    if (health.kind === "pending") return watching(prior.stage === "watching" || prior.stage === "ready" ? prior.ticks : 0, "checks pending");
-    return watching(Math.min(prior.ticks + 1, READY_TICKS), "PR clean");
+    switch (health.kind) {
+      case "dirty": return decided("working", 0, health.reason);
+      // Waiting on CI is Watching, but a pending tick never counts toward the ladder.
+      case "pending": return watching(laddered ? prior.ticks : 0, "checks pending");
+      case "clean": return watching(Math.min(prior.ticks + 1, READY_TICKS), "PR clean");
+    }
   }
-  if (now - thread.lastActivityAt >= STALL_MS) {
-    const hours = Math.floor((now - thread.lastActivityAt) / (60 * 60 * 1000));
-    return { stage: "blocked", ticks: 0, reason: `stalled ${hours}h, no PR`, close: false };
-  }
-  return { stage: "working", ticks: 0, reason: "no PR yet", close: false };
+  if (now - thread.lastActivityAt >= STALL_MS) return blocked("stalled", `stalled ${Math.floor((now - thread.lastActivityAt) / (60 * 60 * 1000))}h, no PR`);
+  return decided("working", 0, "no PR yet");
 }
 
 export function stageLabel(record: StageRecord): string {
@@ -161,7 +158,7 @@ export function stageLabel(record: StageRecord): string {
  * The stage a lead was last told about, after this sweep. A row that leaves the reported stage
  * forgets it, so coming back (Blocked, Working, Blocked again) wakes the lead again.
  */
-export function nextNotifiedStage(notified: string | null, stage: Stage): string | null {
+export function nextNotifiedStage(notified: Stage | null, stage: Stage): Stage | null {
   return notified === stage ? notified : null;
 }
 
@@ -171,7 +168,7 @@ export function nextNotifiedStage(notified: string | null, stage: Stage): string
  * is not told again ("stalled 5h", "6h", "7h"…). New progress (a commit or a PR), a different kind of
  * block, or a stage that settles it (anything but Working) makes the next Blocked a new one.
  */
-export interface BlockerAck {
+export type BlockerAck = {
   /** The block's kind, never its age: "stalled", "thread in error", "waiting on an approval or question". */
   blocker: string;
   prNumber: number | null;
@@ -181,8 +178,9 @@ export interface BlockerAck {
   detail?: string | null;
   /** When the lead was told. */
   at: number;
-}
+};
 
+/** A stored reason's blocker kind: "stalled" for any age, else the reason itself. */
 export function blockerKind(reason: string): string {
   return /^stalled \d+h\b/.test(reason) ? "stalled" : reason;
 }
@@ -192,7 +190,9 @@ export function blockerAlreadyTold(ack: BlockerAck | null, row: { stage: Stage; 
   if (!ack || row.stage !== "blocked") return false;
   if (ack.blocker !== blockerKind(row.reason) || ack.prNumber !== row.prNumber) return false;
   // A different error or a different question is a new blocker; an unreadable one is not evidence of change.
-  if (ack.detail && row.blockerDetail && ack.detail !== row.blockerDetail) return false;
+  const told = ack.detail ?? "";
+  const now = row.blockerDetail ?? "";
+  if (told !== "" && now !== "" && told !== now) return false;
   // A commit read as unknown is no progress; a known one counts only when it is newer than what the lead heard.
   return row.lastCommitAt === null || row.lastCommitAt <= (ack.commitAt ?? ack.at);
 }
@@ -218,23 +218,17 @@ export const LEAD_STALL_GAP_MS = 15 * 60 * 1000;
  * stamped in the future (a clock that moved back) is never a stall.
  */
 export function leadStalled(input: { status: string; pendingInteraction: boolean; lastEventAt: number; now: number; childActivityAt?: number | null }): boolean {
-  if (input.status !== "active" || input.pendingInteraction) return false;
-  const quiet = input.now - input.lastEventAt;
-  if (quiet < LEAD_STALL_MS) return false;
-  return input.childActivityAt == null || input.now - input.childActivityAt >= LEAD_STALL_MS || input.childActivityAt > input.now + 60_000;
+  if (input.status !== "active" || input.pendingInteraction || input.now - input.lastEventAt < LEAD_STALL_MS) return false;
+  const child = input.childActivityAt ?? null;
+  return child === null || input.now - child >= LEAD_STALL_MS || child > input.now + 60_000;
 }
 
 /** The stall alert's visible text. */
 export function formatStallAlert(input: { threadId: string; title: string; botName: string | null; quietMs: number }): string {
   const minutes = Math.floor(input.quietMs / 60000);
   const quiet = minutes >= 120 ? `${Math.floor(minutes / 60)}h` : `${minutes}m`;
-  const who = input.botName ? `${printable(input.botName)}'s conversation` : printable(input.title || "A lead thread");
+  const who = input.botName === null ? printable(input.title === "" ? "A lead thread" : input.title) : `${printable(input.botName)}'s conversation`;
   return `Stalled: ${who} (${input.threadId}) has been active for ${quiet} with no new events. It may be wedged: check it with \`bb thread log ${input.threadId}\`, and interrupt or restart it if it is.`;
-}
-
-/** Stages that wake a lead. Working and Watching steps ride along with the next wake. */
-export function wakesLead(stage: Stage): boolean {
-  return stage === "ready" || stage === "blocked" || stage === "holding" || stage === "done" || stage === "cancelled";
 }
 
 /**
@@ -243,18 +237,18 @@ export function wakesLead(stage: Stage): boolean {
  * else merged work means done and cancelled work means canceled.
  */
 export function taskStatusFor(stages: readonly Stage[], current: TaskStatus): TaskStatus | null {
+  // A task closed by hand stays closed: the sweep only reads it.
+  if (current === "done" || current === "canceled") return null;
   let next: TaskStatus | null = null;
   if (stages.some((stage) => stage === "working" || stage === "watching")) next = "in_progress";
   else if (stages.includes("ready")) next = "in_review";
   else if (stages.some((stage) => stage === "holding" || stage === "blocked")) next = null;
   else if (stages.includes("done")) next = "done";
-  else if (stages.length && stages.every((stage) => stage === "cancelled")) next = "canceled";
-  // A task closed by hand stays closed: the sweep only reads it.
-  if (current === "done" || current === "canceled") return null;
-  return next !== null && next !== current ? next : null;
+  else if (stages.length > 0 && stages.every((stage) => stage === "cancelled")) next = "canceled";
+  return next === current ? null : next;
 }
 
-export interface WorktreeFacts {
+type WorktreeFacts = {
   /** Only BB's git-worktree environments are ever considered. */
   isWorktree: boolean;
   /** Another unarchived thread still runs in this environment. */
@@ -262,104 +256,100 @@ export interface WorktreeFacts {
   git:
     | { kind: "available"; hasUncommittedChanges: boolean; hasCommittedUnmergedChanges: boolean; squashMergeCheckComplete: boolean }
     | { kind: "unknown" };
-}
-
-export type WorktreeDecision = { remove: true } | { remove: false; reason: string };
+};
 
 /**
  * A worktree is removable only when nothing in it can be lost: a clean tree, and every commit
  * already in the base branch (merged or squash-merged). Pushed but unmerged commits keep it,
  * because the read cannot see the remote.
  */
-export function worktreeDecision(facts: WorktreeFacts): WorktreeDecision {
-  if (!facts.isWorktree) return { remove: false, reason: "not a worktree" };
-  if (facts.sharedWithLiveThread) return { remove: false, reason: "another thread uses it" };
-  if (facts.git.kind !== "available") return { remove: false, reason: "git status unavailable" };
-  if (facts.git.hasUncommittedChanges) return { remove: false, reason: "uncommitted changes" };
-  if (facts.git.hasCommittedUnmergedChanges || !facts.git.squashMergeCheckComplete) return { remove: false, reason: "commits not in the base branch" };
+export function worktreeDecision(facts: WorktreeFacts): { remove: true } | { remove: false; reason: string } {
+  const keep = (reason: string) => ({ remove: false as const, reason });
+  if (!facts.isWorktree) return keep("not a worktree");
+  if (facts.sharedWithLiveThread) return keep("another thread uses it");
+  if (facts.git.kind === "unknown") return keep("git status unavailable");
+  if (facts.git.hasUncommittedChanges) return keep("uncommitted changes");
+  if (facts.git.hasCommittedUnmergedChanges || !facts.git.squashMergeCheckComplete) return keep("commits not in the base branch");
   return { remove: true };
 }
 
-export interface BoardRow {
+export type BoardRow = StageRecord & {
   taskKey: string;
   taskTitle: string;
   owner: string;
-  stage: Stage;
-  ticks: number;
   reason: string;
   prNumber: number | null;
   prUrl: string | null;
   threadId: string;
   leadThreadId: string | null;
   lastCommitAt: number | null;
-}
+};
 
-const printable = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-const utc = (at: number | null) => at === null ? "-" : new Date(at).toISOString().slice(0, 16).replace("T", " ") + "Z";
+const printable = (value: string) => value.replace(/\p{Cc}/gu, " ");
+const utc = (at: number | null) => at === null ? "-" : `${new Date(at).toISOString().slice(0, 16).replace("T", " ")}Z`;
+const prOrDash = (prNumber: number | null) => prNumber === null ? "-" : `#${prNumber}`;
 
 export function formatBoard(rows: readonly BoardRow[]): string {
-  if (!rows.length) return "No workers on open tasks.";
-  const header = ["TASK", "OWNER", "STAGE", "PR", "THREAD", "LAST COMMIT (UTC)", "WHY"];
-  const body = rows.map((row) => [
-    row.taskKey, printable(row.owner), stageLabel(row), row.prNumber ? `#${row.prNumber}` : "-", row.threadId, utc(row.lastCommitAt), printable(row.reason),
-  ]);
-  const widths = header.map((title, index) => Math.max(title.length, ...body.map((cells) => cells[index]!.length)));
-  const line = (cells: string[]) => cells.map((cell, index) => index === cells.length - 1 ? cell : cell.padEnd(widths[index]!)).join("  ").trimEnd();
-  return [line(header), ...body.map(line)].join("\n");
+  if (rows.length === 0) return "No workers on open tasks.";
+  const table = [
+    ["TASK", "OWNER", "STAGE", "PR", "THREAD", "LAST COMMIT (UTC)", "WHY"],
+    ...rows.map((row) => [row.taskKey, printable(row.owner), stageLabel(row), prOrDash(row.prNumber), row.threadId, utc(row.lastCommitAt), printable(row.reason)]),
+  ];
+  const widths = table.reduce((max, cells) => cells.map((cell, index) => Math.max(cell.length, max.at(index) ?? 0)), new Array<number>());
+  return table.map((cells) => cells.map((cell, index) => index === cells.length - 1 ? cell : cell.padEnd(widths.at(index) ?? 0)).join("  ").trimEnd()).join("\n");
 }
 
-export interface StageChange {
+export type StageChange = StageRecord & {
   taskKey: string;
   threadId: string;
   prNumber: number | null;
-  stage: Stage;
-  ticks: number;
   reason: string;
   /** Extra note, for example why a worktree was kept. */
-  note?: string;
-}
+  note?: string | undefined;
+};
+
+/** The order a lead message lists stages in. */
+export const LEAD_MESSAGE_ORDER: readonly Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
+
+type LooseWorker = { threadId: string; taskKey: string; taskTitle: string };
 
 /**
  * The batched lead message: one line per stage, in a fixed order, listing every change.
  * "Ready for review: GRAIL-712 #1192. Blocked: CONF-38 thr_x4y2i73uwg (stalled 2h, no PR)".
  */
-/** The order a lead message lists stages in. */
-export const LEAD_MESSAGE_ORDER: readonly Stage[] = ["blocked", "holding", "ready", "done", "cancelled", "watching", "working"];
-
-export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = [], unparented: readonly { threadId: string; taskKey: string; taskTitle: string }[] = [], reopened: readonly { threadId: string; taskKey: string; taskTitle: string }[] = []): string {
-  const order = LEAD_MESSAGE_ORDER;
+export function formatLeadMessage(changes: readonly StageChange[], untracked: readonly { threadId: string; title: string }[] = [], unparented: readonly LooseWorker[] = [], reopened: readonly LooseWorker[] = []): string {
   const lines: string[] = [];
-  for (const stage of order) {
+  for (const stage of LEAD_MESSAGE_ORDER) {
     const items = changes.filter((change) => change.stage === stage);
-    if (!items.length) continue;
+    if (items.length === 0) continue;
     const label = stage === "watching" ? "Watching" : stageLabel({ stage, ticks: 0 });
     lines.push(`${label}: ${items.map((change) => {
-      const subject = `${change.taskKey} ${change.prNumber ? `#${change.prNumber}` : change.threadId}`;
+      const subject = `${change.taskKey} ${change.prNumber === null ? change.threadId : `#${change.prNumber}`}`;
       const detail = [stage === "watching" ? stageLabel(change).slice("Watching ".length) : null, change.reason, change.note].filter(Boolean).join("; ");
-      return detail ? `${subject} (${printable(detail)})` : subject;
+      return detail === "" ? subject : `${subject} (${printable(detail)})`;
     }).join(", ")}.`);
   }
-  const loose = (worker: { threadId: string; taskKey: string; taskTitle: string }) => [worker.threadId, worker.taskKey, printable(worker.taskTitle)].filter(Boolean).join(" ");
-  if (unparented.length) lines.push(`Unparented: ${unparented.map(loose).join(", ")}.`);
-  if (reopened.length) lines.push(`Reopened and idle: ${reopened.map(loose).join(", ")}.`);
+  const loose = (worker: LooseWorker) => [worker.threadId, worker.taskKey, printable(worker.taskTitle)].filter(Boolean).join(" ");
+  if (unparented.length > 0) lines.push(`Unparented: ${unparented.map(loose).join(", ")}.`);
+  if (reopened.length > 0) lines.push(`Reopened and idle: ${reopened.map(loose).join(", ")}.`);
   // Idle children of the lead attached to no task, listed once so the lead attaches or archives them.
-  if (untracked.length) lines.push(`Untracked: ${untracked.map((child) => `${child.threadId} ${printable(child.title)}`).join(", ")}.`);
+  if (untracked.length > 0) lines.push(`Untracked: ${untracked.map((child) => `${child.threadId} ${printable(child.title)}`).join(", ")}.`);
   return lines.join("\n");
 }
+
+/** Stages that wake a lead. Working and Watching steps ride along with the next wake. */
+const WAKES_LEAD = new Set<Stage>(["ready", "blocked", "holding", "done", "cancelled"]);
 
 /**
  * Who hears about which rows this sweep: a lead is woken only when one of its rows reached a
  * waking stage it has not been told about, and then every unreported change rides along.
  */
-export function planLeadMessages<T extends StageChange & { leadThreadId: string | null; notifiedStage: string | null; notifiedTicks: number }>(rows: readonly T[]): Map<string, T[]> {
-  const unreported = (row: T) => row.notifiedStage !== row.stage || (row.stage === "watching" && row.notifiedTicks !== row.ticks);
+export function planLeadMessages<T extends StageChange & { leadThreadId: string | null; notifiedStage: Stage | null; notifiedTicks: number }>(rows: readonly T[]): Map<string, T[]> {
   const byLead = new Map<string, T[]>();
   for (const row of rows) {
-    if (!row.leadThreadId || !unreported(row)) continue;
-    const list = byLead.get(row.leadThreadId) ?? [];
-    list.push(row);
-    byLead.set(row.leadThreadId, list);
+    if (row.leadThreadId === null || (row.notifiedStage === row.stage && !(row.stage === "watching" && row.notifiedTicks !== row.ticks))) continue;
+    byLead.set(row.leadThreadId, [...byLead.get(row.leadThreadId) ?? [], row]);
   }
-  for (const [lead, list] of byLead) if (!list.some((row) => wakesLead(row.stage) && row.notifiedStage !== row.stage)) byLead.delete(lead);
+  for (const [lead, list] of byLead) if (!list.some((row) => WAKES_LEAD.has(row.stage) && row.notifiedStage !== row.stage)) byLead.delete(lead);
   return byLead;
 }

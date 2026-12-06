@@ -9,8 +9,8 @@ type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
 // A message's label never changes, so each id is read once per page and every message
 // that mounts in the same tick shares one RPC call.
 const labels = new Map<string, PluginMessageLabel | null>();
-const waiting = new Map<string, Array<(value: PluginMessageLabel | null) => void>>();
-let pending: string[] = [];
+const waiting = new Map<string, ((value: PluginMessageLabel | null) => void)[]>();
+const pending: string[] = [];
 let scheduled = false;
 
 function read(rpc: Rpc, id: string): Promise<PluginMessageLabel | null> {
@@ -55,7 +55,7 @@ export function PluginMessageLabelLine({ message }: ExperimentalMessageMetadataP
     void read(rpc, message.id).then((value) => { if (live) setLoaded({ id: message.id, value }); });
     return () => { live = false; };
   }, [eligible, message.id, rpc]);
-  const label = !eligible ? null : labels.has(message.id) ? labels.get(message.id)! : loaded?.id === message.id ? loaded.value : null;
+  const label = !eligible ? null : labels.has(message.id) ? labels.get(message.id) : loaded?.id === message.id ? loaded.value : null;
   if (!eligible || !label) return null;
   return <div className="ob-plugin-message-label" data-kind={label.kind} role="note">{label.label}</div>;
 }

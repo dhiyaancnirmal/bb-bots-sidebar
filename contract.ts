@@ -4,6 +4,7 @@ import { AVATAR_EXPRESSION_IDS, AVATAR_MOTION_IDS, AVATAR_SHAPE_IDS, normalizeAv
 import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
+import { pluginMessageLabelSchema } from "./lib/plugin-messages";
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
 
 const id = z.string().min(1);
@@ -153,6 +154,8 @@ export const workflowRunSchema = z.object({
   key: z.string().min(1), ownerThreadId: id, name: z.string(), runId: z.string().nullable(), status: workflowStatusSchema, startedAt: z.number(),
   agents: z.array(z.object({ threadId: id, title: z.string(), status: workflowStatusSchema, createdAt: z.number() }).strict()),
 }).strict();
+/** A live BB workflow run (lib/workflow-runs.ts), grouped per owning conversation. */
+export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 
 /** A bot's unreviewed greens and open reds (BOT-48), with when the newest of each was raised. */
 export const raiseCountSchema = z.object({ botId: id, done: z.number().int().nonnegative(), stuck: z.number().int().nonnegative(), doneAt: z.number(), stuckAt: z.number(), decide: z.number().int().nonnegative().optional(), decideAt: z.number().optional() }).strict();
@@ -353,7 +356,7 @@ export const rpcContract = defineRpcContract({
   /** Keyed by BB message id: a label for each user message this plugin sent without a sender (BOT-39), else null. */
   plugin_message_labels: {
     input: z.object({ keys: z.array(z.string().max(200)).max(100) }).strict(),
-    output: z.record(z.string(), z.object({ kind: z.enum(["worker-board", "bot-message"]), label: z.string() }).strict().nullable()),
+    output: z.record(z.string(), pluginMessageLabelSchema.nullable()),
   },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },

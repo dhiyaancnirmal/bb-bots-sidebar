@@ -40,7 +40,7 @@ export function useBotQuestions(threadId: string) {
 
 type Draft = { option: string | null; note: string };
 const EMPTY: Draft = { option: null, note: "" };
-const isAnswered = (draft: Draft | undefined) => Boolean(draft && (draft.option || draft.note.trim()));
+const isAnswered = (draft: Draft | undefined) => draft !== undefined && ((draft.option ?? "") !== "" || draft.note.trim() !== "");
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /**
@@ -48,7 +48,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
  * so they survive every refresh and BB folding the section: a decision that drops out and comes back
  * keeps what he picked, and only a successful send clears a draft.
  */
-type Drafts = Record<string, Draft>;
+type Drafts = Partial<Record<string, Draft>>;
 type FormProps = { threadId: string; drafts: Drafts; setDrafts: (update: (current: Drafts) => Drafts) => void } & Pick<ReturnType<typeof useBotQuestions>, "decisions" | "drop" | "refresh">;
 function QuestionsForm({ threadId, decisions, drop, refresh, drafts, setDrafts }: FormProps) {
   const rpc = useRpc<typeof rpcContract>();
@@ -60,8 +60,11 @@ function QuestionsForm({ threadId, decisions, drop, refresh, drafts, setDrafts }
     setDrafts((current) => ({ ...current, [id]: { ...current[id] ?? EMPTY, ...patch } }));
   };
   const send = async () => {
-    if (sending || !ready.length) return;
-    const answers = ready.map((decision) => ({ decisionId: decision.id, selectedOption: drafts[decision.id]!.option, customText: drafts[decision.id]!.note.trim() || null }));
+    if (sending || ready.length === 0) return;
+    const answers = ready.flatMap((decision) => {
+      const draft = drafts[decision.id];
+      return draft ? [{ decisionId: decision.id, selectedOption: draft.option, customText: draft.note.trim() === "" ? null : draft.note.trim() }] : [];
+    });
     setSending(true); setError(null);
     try {
       await rpc.call("bot_decisions_answer", { threadId, answers });
@@ -87,12 +90,12 @@ function QuestionsForm({ threadId, decisions, drop, refresh, drafts, setDrafts }
         ))}
       </ol>
       <div className="bq-footer">
-        {error ? <p className="bq-error" role="alert">Couldn’t send. Your answers are still here. <span className="bq-error-detail">{error}</span></p> : null}
+        {(error ?? "") !== "" ? <p className="bq-error" role="alert">Couldn’t send. Your answers are still here. <span className="bq-error-detail">{error}</span></p> : null}
         <div className="bq-footer-row">
           <span className="bq-progress" aria-live="polite">{ready.length} of {decisions.length} answered</span>
-          <button type="button" className="bq-send" disabled={!ready.length || sending} onClick={() => { void send(); }}
-            title={ready.length ? "Send (⌘↵)" : "Pick an option or write an answer first"}>
-            {sending ? "Sending…" : error ? "Retry" : ready.length ? `Send ${plural(ready.length, "answer")}` : "Send"}
+          <button type="button" className="bq-send" disabled={ready.length === 0 || sending} onClick={() => { void send(); }}
+            title={ready.length > 0 ? "Send (⌘↵)" : "Pick an option or write an answer first"}>
+            {sending ? "Sending…" : (error ?? "") !== "" ? "Retry" : ready.length > 0 ? `Send ${plural(ready.length, "answer")}` : "Send"}
           </button>
         </div>
       </div>
@@ -107,9 +110,9 @@ function QuestionCard({ decision, draft, disabled, onPick, onNote }: { decision:
   const answered = isAnswered(draft);
   return (
     <li className="bq-card" data-answered={answered || undefined}>
-      {subject ? <span className="bq-chip" data-kind={decision.taskKey ? "task" : "lane"}>{subject}</span> : null}
+      {subject !== null ? <span className="bq-chip" data-kind={decision.taskKey === null ? "lane" : "task"}>{subject}</span> : null}
       <p className="bq-question" id={`${name}-q`}>{decision.question}</p>
-      {decision.context ? <Context text={decision.context} /> : null}
+      {decision.context !== null ? <Context text={decision.context} /> : null}
       <div className="bq-options" role="radiogroup" aria-labelledby={`${name}-q`}>
         {decision.options.map((option, index) => (
           <label key={option} className="bq-option" data-checked={draft.option === option || undefined}>
@@ -122,9 +125,9 @@ function QuestionCard({ decision, draft, disabled, onPick, onNote }: { decision:
           </label>
         ))}
       </div>
-      {decision.recommendation && recommended < 0 ? <p className="bq-note-hint">Recommends: {decision.recommendation}</p> : null}
+      {decision.recommendation !== null && recommended < 0 ? <p className="bq-note-hint">Recommends: {decision.recommendation}</p> : null}
       <textarea className="bq-note" rows={1} value={draft.note} disabled={disabled} maxLength={2000}
-        placeholder={draft.option ? "Add a note…" : "Or write your own answer…"} aria-label={`Note or your own answer: ${decision.question}`}
+        placeholder={draft.option !== null ? "Add a note…" : "Or write your own answer…"} aria-label={`Note or your own answer: ${decision.question}`}
         onChange={(event) => onNote(event.target.value)} />
     </li>
   );
@@ -148,7 +151,7 @@ function Context({ text }: { text: string }) {
 function Section({ threadId }: { threadId: string }) {
   const questions = useBotQuestions(threadId);
   const [drafts, setDrafts] = useState<Drafts>({});
-  if (!questions.decisions.length) return null;
+  if (questions.decisions.length === 0) return null;
   return (
     <InfoSection label="Questions" count={questions.decisions.length}>
       <QuestionsForm threadId={threadId} drafts={drafts} setDrafts={setDrafts} {...questions} />
@@ -166,11 +169,11 @@ export function useBotQuestionsVisible({ threadId }: ExperimentalThreadContextSe
   return useBotQuestions(threadId).decisions.length > 0;
 }
 
-export function BotQuestionsBannerSummary({ threadId, isExpanded, onToggle, toggleRef }: ExperimentalThreadContextSegmentProps) {
-  const { decisions } = useBotQuestions(threadId);
-  if (!decisions.length) return null;
+export function BotQuestionsBannerSummary(props: ExperimentalThreadContextSegmentProps) {
+  const { decisions } = useBotQuestions(props.threadId);
+  if (decisions.length === 0) return null;
   return (
-    <button type="button" ref={toggleRef} className="bq-pill" aria-expanded={isExpanded} onClick={onToggle}>
+    <button type="button" ref={props.toggleRef} className="bq-pill" aria-expanded={props.isExpanded} onClick={() => { props.onToggle(); }}>
       <span className="bq-pill-dot" aria-hidden="true" />
       {plural(decisions.length, "question")}
     </button>
@@ -184,6 +187,6 @@ export function BotQuestionsBannerDetails(props: ExperimentalThreadContextSegmen
 function BannerDetails({ threadId, isExpanded }: ExperimentalThreadContextSegmentProps) {
   const questions = useBotQuestions(threadId);
   const [drafts, setDrafts] = useState<Drafts>({});
-  if (!isExpanded || !questions.decisions.length) return null;
+  if (!isExpanded || questions.decisions.length === 0) return null;
   return <div className="bq-banner-details"><QuestionsForm threadId={threadId} drafts={drafts} setDrafts={setDrafts} {...questions} /></div>;
 }

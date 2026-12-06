@@ -49,7 +49,7 @@ import { redactSecretsInText } from "./lib/memory/redact";
 import { logPath } from "./lib/memory/bot-memory";
 import { recentWorkBrief } from "./lib/recent-work";
 import { teamBoard } from "./lib/team-board";
-import { createTeamFiles, TeamFilesError } from "./lib/team-files";
+import { createTeamFiles } from "./lib/team-files";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -257,23 +257,13 @@ export default async function plugin(bb: BbPluginApi) {
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
     botName: (botId) => store.get(botId)?.name ?? null,
-    botConversation: async (botId) => {
-      const bot = store.get(botId);
-      if (!bot) return null;
-      const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
-      return mainConversationId(rows, store.segmentRule());
-    },
+    botConversation: conversationOf,
     isBotConversation: async (threadId) => (await conversationBot(threadId)) !== null,
   });
   const raises = createRaises(bb, {
     bots: () => store.list(),
     resolveOwner: (threadId) => resolveOwner(threadId, false),
-    botConversation: async (botId) => {
-      const bot = store.get(botId);
-      if (!bot) return null;
-      const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
-      return mainConversationId(rows, store.segmentRule());
-    },
+    botConversation: conversationOf,
     isConversation: async (botId, threadId) => (await conversationBot(threadId)) === botId,
     taskPullRequests: workerBoard.taskPullRequests,
     agentsRunning: workerBoard.agentsRunning,
@@ -944,29 +934,23 @@ export default async function plugin(bb: BbPluginApi) {
   };
   const memoryPanel = createMemoryPanel({ memory: state.memory, folder: state.directory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish, threadAlive, threadDeleted: (threadId) => deletedThreads.has(threadId) });
   const teamFiles = createTeamFiles(store.databasePath);
-  const TEAM_CHANGED = "team-files-changed";
-  /** A team-files operation; a stale hash returns the file as it is now (or null when it is gone) instead of failing. */
-  function teamSave(path: string, write: () => z.infer<typeof rpcContract.team_files_read.output>) {
-    try {
-      const file = write();
-      bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() });
-      return { status: "saved" as const, file };
-    } catch (error) {
-      if (!(error instanceof TeamFilesError) || error.code !== "conflict") throw error;
-      let file: z.infer<typeof rpcContract.team_files_read.output> | null = null;
-      try { file = teamFiles.read(path); } catch { /* gone */ }
-      return { status: "conflict" as const, file };
-    }
-  }
+  /** Tells an open Team panel to list the files again when a team-files operation changed them. */
+  const teamChanged = <T>(result: T, changed = true) => {
+    if (changed) bb.realtime.publish("team-files-changed", { updatedAt: Date.now() });
+    return result;
+  };
   registerHarnessFailover(bb, {
     store, serial,
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     switchHarness,
   });
 
-  registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender,
-    (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message),
-    { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) }, digest);
+  registerBotsCli(bb, {
+    store, resolveOwner, directory: botDirectory, publish, segmentsForBot: segments.forBot, board: workerBoard.board,
+    memory: state.memory, prepareMemory: (botId) => serial(botId, () => state.prepare(botId)), serial, standInSender,
+    onSent: (sent) => { raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message); },
+    pause: { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) }, digest,
+  });
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
     const threadIds = new Set([...(await segments.forBot(bot.id)).map((segment) => segment.threadId), ...store.branchThreadIds(bot.id)]);
@@ -1364,15 +1348,12 @@ export default async function plugin(bb: BbPluginApi) {
     },
     team_files_list: async ({ path }) => teamFiles.list(path),
     team_files_read: async ({ path }) => teamFiles.read(path),
-    team_files_write: ({ path, text, expectedHash }) => serial("team-files", async () => teamSave(path, () => teamFiles.write(path, redactSecretsInText(text), expectedHash))),
-    team_files_mkdir: ({ path }) => serial("team-files", async () => { const made = teamFiles.mkdir(path); bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() }); return made; }),
-    team_files_delete: ({ path, expectedKind, expectedHash }) => serial("team-files", async () => { const result = teamFiles.remove(path, expectedKind, expectedHash); if (result.removed) bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() }); return result; }),
+    team_files_write: ({ path, text, expectedHash }) => serial("team-files", async () => { const saved = teamFiles.save(path, redactSecretsInText(text), expectedHash); return teamChanged(saved, saved.status === "saved"); }),
+    team_files_mkdir: ({ path }) => serial("team-files", async () => teamChanged(teamFiles.mkdir(path))),
+    team_files_delete: ({ path, expectedKind, expectedHash }) => serial("team-files", async () => { const result = teamFiles.remove(path, expectedKind, expectedHash); return teamChanged(result, result.removed); }),
     raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
     raises_conversation_opened: ({ threadId, openedAt }) => raises.conversationOpened(threadId, openedAt),
-    bot_decisions_list: async ({ threadId }) => {
-      const { botId, decisions } = await raises.openForThread(threadId);
-      return { botId, decisions: decisions.map(({ id, taskKey, lane, question, context, options, recommendation, raisedAt, answeredAt }) => ({ id, taskKey, lane, question, context, options, recommendation, createdAt: raisedAt, answeredAt })) };
-    },
+    bot_decisions_list: ({ threadId }) => raises.openForThread(threadId),
     bot_decisions_answer: ({ threadId, answers }) => raises.answer(threadId, answers),
   });
 }
