@@ -16,6 +16,12 @@ export type SegmentThread = { id: string; parentThreadId: string | null; created
 export const isRoutineRunThread = (thread: Pick<SegmentThread, "originPluginId">) => thread.originPluginId === "automations";
 
 /** A thread is one of the bot's top-level threads when it is not below another of the bot's threads. */
+/** Oldest first; ties by id. */
+export function oldestFirst(a: { createdAt: number; id: string }, b: { createdAt: number; id: string }): number {
+  const age = a.createdAt - b.createdAt;
+  return age === 0 || Number.isNaN(age) ? a.id.localeCompare(b.id) : age;
+}
+
 export function isBotRoot(thread: Pick<SegmentThread, "parentThreadId">, ownerOf: (threadId: string) => string | null | undefined, botId: string): boolean {
   return thread.parentThreadId === null || thread.parentThreadId === "" || ownerOf(thread.parentThreadId) !== botId;
 }
@@ -38,7 +44,7 @@ export type SegmentRule = { links?: readonly HarnessLink[]; since?: number; late
 /** The bot's segments, oldest first. `threads` are the bot's own threads. */
 export function conversationSegments<T extends SegmentThread>(threads: readonly T[], ownerOf: (threadId: string) => string | null | undefined, botId: string, rule: SegmentRule = {}): T[] {
   const roots = threads.filter((thread) => isBotRoot(thread, ownerOf, botId) && !isRoutineRunThread(thread))
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    .sort(oldestFirst);
   if (rule.since === undefined) return roots;
   const since = rule.since;
   const late = new Set(rule.lateJoins);
@@ -98,28 +104,28 @@ export function segmentDivider(earlier: SegmentThread, later: SegmentThread, lin
 export type EarlierSegment = { threadId: string; title: string; divider: SegmentDivider };
 
 /** Every segment before `threadId`, oldest first, each with the divider that follows it. */
-export function earlierSegments<T extends SegmentThread & { title?: string | null }>(segments: readonly T[], threadId: string, links: readonly HarnessLink[] = []): EarlierSegment[] {
-  const index = segments.findIndex((segment) => segment.id === threadId);
-  return segments.slice(0, Math.max(0, index)).flatMap((segment, position) => {
-    const next = segments[position + 1];
-    return next ? [{ threadId: segment.id, title: segment.title ?? "", divider: segmentDivider(segment, next, links) }] : [];
-  });
+export function earlierSegments(segments: readonly (SegmentThread & { title?: string | null })[], threadId: string, links: readonly HarnessLink[] = []): EarlierSegment[] {
+  const out: EarlierSegment[] = [];
+  let previous: (SegmentThread & { title?: string | null }) | null = null;
+  for (const segment of segments.slice(0, Math.max(0, segments.findIndex((entry) => entry.id === threadId)) + 1)) {
+    if (previous) out.push({ threadId: previous.id, title: previous.title ?? "", divider: segmentDivider(previous, segment, links) });
+    previous = segment;
+  }
+  return out;
 }
 
 export type SegmentListingRow = { threadId: string; title: string; createdAt: number; providerId: string | null; archived: boolean; dividerAfter: string | null };
 export type SegmentListingBot = { id: string; name: string; conversationThreadId: string | null; segments: SegmentListingRow[] };
 
 /** One bot's segments for the migration listing, oldest first. `threads` are the bot's bound threads, archived ones included. */
-export function segmentListing<T extends SegmentThread & { title?: string | null; archivedAt?: number | null }>(
-  threads: readonly T[], botId: string, rule: SegmentRule,
-): SegmentListingRow[] {
+export function segmentListing(threads: readonly (SegmentThread & { title?: string | null; archivedAt?: number | null })[], botId: string, rule: SegmentRule): SegmentListingRow[] {
   const owned = new Set(threads.map((thread) => thread.id));
   const segments = conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, rule);
   const newest = segments.at(-1);
   const dividers = newest ? earlierSegments(segments, newest.id, rule.links) : [];
   return segments.map((segment, index) => ({
     threadId: segment.id, title: segment.title ?? "", createdAt: segment.createdAt, providerId: segment.providerId ?? null,
-    archived: Boolean(segment.archivedAt), dividerAfter: dividers[index]?.divider.label ?? null,
+    archived: (segment.archivedAt ?? 0) !== 0, dividerAfter: dividers[index]?.divider.label ?? null,
   }));
 }
 

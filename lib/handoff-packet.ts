@@ -230,7 +230,7 @@ export function adaptTimeline(threadId: string, rows: readonly TimelineRow[]): H
     const text = row.text?.trim() ?? "";
     if (row.kind === "turn") {
       for (const child of row.children ?? []) visit(child, true);
-    } else if (row.kind === "conversation" && text !== "" && row.role) {
+    } else if (row.kind === "conversation" && text !== "" && row.role !== undefined) {
       const kept = row.role === "user" ? stripHandoff(text) : text;
       const createdAt = typeof row.createdAt === "number" ? new Date(row.createdAt).toISOString() : row.createdAt;
       if (kept !== "") out.push({ threadId, ref: String(row.messageSeq ?? row.sourceSeqEnd ?? row.id), createdAt, author: row.role, text: kept });

@@ -22,7 +22,7 @@ export function failoverReason(event: PluginTurnFailedEvent): FailoverReason | n
 /** Fallback classifier for providers (such as ACP) that emit unstructured error strings without errorInfo. */
 export function failoverReasonFromMessage(message: string): FailoverReason | null {
   const text = message.trim();
-  if (!text) return null;
+  if (text === "") return null;
   if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[_ ]api[_ ]key|authentication|spend[- ]control|spend limit|budget exceeded/i.test(text)) return null;
   if (/\b429\b|rate[-_ ]?limit|too many requests|usage[-_ ]?limit|quota[-_ ]?exceeded|insufficient_quota|resource_exhausted/i.test(text)) return "usage-limit";
   if (/model_not_found|model_removed|model\s+\S+\s+(?:not found|does not exist|has been deprecated|removed|unavailable)/i.test(text)) return "model-removed";
@@ -34,7 +34,7 @@ const errorEventSchema = z.object({ message: z.string().optional().catch(undefin
 
 async function resolveFailoverReason(bb: BbPluginApi, event: PluginTurnFailedEvent): Promise<FailoverReason | null> {
   const structured = failoverReason(event);
-  if (structured || event.errorInfo !== null) return structured;
+  if (structured !== null || event.errorInfo !== null) return structured;
   try {
     const errors = await bb.sdk.threads.events.list({
       threadId: event.threadId, types: ["provider/error", "system/error"], order: "desc", limit: "5",
@@ -42,7 +42,7 @@ async function resolveFailoverReason(bb: BbPluginApi, event: PluginTurnFailedEve
     for (const row of errors) {
       const data = errorEventSchema.safeParse(row.data).data;
       const inferred = failoverReasonFromMessage(data?.message ?? data?.error ?? "");
-      if (inferred) return inferred;
+      if (inferred !== null) return inferred;
     }
   } catch { /* fall through to null */ }
   return null;
@@ -51,7 +51,7 @@ async function resolveFailoverReason(bb: BbPluginApi, event: PluginTurnFailedEve
 /** Why a thread cannot switch harness right now, or null when it can. */
 export function harnessSwitchBlock(thread: Pick<RoutingThread, "archivedAt" | "deletedAt" | "environmentId" | "status">): SwitchBlock | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return "archived";
-  if (!thread.environmentId) return "no-workspace";
+  if ((thread.environmentId ?? "") === "") return "no-workspace";
   return ["active", "pending", "starting", "stopping", "waiting", "queued"].includes(thread.status) ? "running" : null;
 }
 
@@ -63,9 +63,10 @@ const retryDecisionSchema = z.object({
 /** BB's built-in retry plugin gets first choice while it owns this turn. */
 export async function canFailOver(bb: BbPluginApi, event: PluginTurnFailedEvent, providerId: string, signal: AbortSignal) {
   if (providerId !== "codex" && providerId !== "claude-code") return true;
-  if (signal.aborted) return false;
+  const aborted = () => signal.aborted;
+  if (aborted()) return false;
   const deferred = (what: string, cause: unknown) => {
-    if (!signal.aborted) bb.log.warn(`Automatic harness switch for ${event.threadId} deferred: provider-retry ${what} unavailable: ${errorText(cause)}`);
+    if (!aborted()) bb.log.warn(`Automatic harness switch for ${event.threadId} deferred: provider-retry ${what} unavailable: ${errorText(cause)}`);
     return false;
   };
   let plugins: Awaited<ReturnType<BbPluginApi["sdk"]["plugins"]["list"]>>["plugins"];
@@ -77,7 +78,7 @@ export async function canFailOver(bb: BbPluginApi, event: PluginTurnFailedEvent,
   if (!plugins.some((plugin) => plugin.id === "provider-retry" && plugin.enabled && plugin.status === "running")) return true;
 
   const deadline = Date.now() + 60_000;
-  while (!signal.aborted) {
+  while (!aborted()) {
     try {
       const result = await bb.sdk.plugins.callRpc({
         pluginId: "provider-retry", method: "decision.get", input: { threadId: event.threadId },
@@ -109,11 +110,13 @@ export async function pendingFailover(bb: BbPluginApi, source: RoutingThread, ev
   const requests = await bb.sdk.threads.events.list({
     threadId: source.id, types: ["client/turn/requested"], order: "desc", limit: "25",
   });
-  const latest = requests[0];
+  const latest = requests.at(0);
   if (latest?.type !== "client/turn/requested" || latest.data.requestId !== event.requestId) return null;
   let original = latest;
   const seen = new Set([original.data.requestId]);
-  for (let previousId = original.data.retryOfRequestId; previousId; previousId = original.data.retryOfRequestId) {
+  for (;;) {
+    const previousId = original.data.retryOfRequestId ?? "";
+    if (previousId === "") break;
     if (seen.has(previousId)) return null;
     seen.add(previousId);
     const previous = requests.find((row) => row.type === "client/turn/requested" && row.data.requestId === previousId);
@@ -122,13 +125,13 @@ export async function pendingFailover(bb: BbPluginApi, source: RoutingThread, ev
   }
   // Accepted and rejected input can both contain attachments. Use the original
   // public blocks and leave the plugin's previous hidden payload in its own thread.
-  const blocks = (original.data.input ?? []).filter((block) => block.visibility !== "agent-only");
+  const blocks = original.data.input.filter((block) => block.visibility !== "agent-only");
   const execution = await bb.sdk.threads.defaultExecutionOptions({ threadId: source.id });
   if (!execution) return null;
   // Only a turn he started is resent as his words; a bot's, agent's or plugin's stays in their lane.
   const { initiator, senderThreadId } = original.data;
   const originPluginId = originSchema.safeParse(original.data).data?.originPluginId ?? null;
-  const his = isTyped({ initiator, senderThreadId: senderThreadId ?? null, originPluginId, content: original.data.input ?? [] }, bb.pluginId);
+  const his = isTyped({ initiator, senderThreadId: senderThreadId ?? null, originPluginId, content: original.data.input }, bb.pluginId);
   return { blocks, permissionMode: execution.permissionMode, execution, his };
 }
 
@@ -137,7 +140,7 @@ type SwitchHarness = (sourceThreadId: string, execution: HarnessSelection, failu
 /** The fallback when it can take over `thread`; logs why not when a configured one cannot. */
 function usableFallback(bb: BbPluginApi, fallback: HarnessSelection | null | undefined, thread: { id: string; providerId: string }) {
   if (!fallback) return null;
-  if (!fallback.model.trim()) {
+  if (fallback.model.trim() === "") {
     bb.log.warn(`Automatic harness switch for ${thread.id} skipped: the fallback harness has no model.`);
     return null;
   }
@@ -162,6 +165,7 @@ export function registerHarnessFailover(
 ) {
   const retryChecks = new AbortController();
   const signal = retryChecks.signal;
+  const aborted = () => signal.aborted;
   const inFlight = new Set<string>();
   bb.onDispose(() => { retryChecks.abort(); });
 
@@ -169,16 +173,16 @@ export function registerHarnessFailover(
     const configured = store.get(botId)?.fallback;
     if (!configured) return;
     const reason = initialReason ?? await resolveFailoverReason(bb, event);
-    if (!reason) return;
+    if (reason === null) return;
     const source = await bb.sdk.threads.get({ threadId: event.threadId });
     if (source.visibility === "hidden" || harnessSwitchBlock(source) !== null) return;
     // Cheap before provider-retry's wait, which can take a minute.
-    if (!usableFallback(bb, configured, source) || signal.aborted) return;
-    if (!await canFailOver(bb, event, source.providerId, signal) || signal.aborted) return;
+    if (!usableFallback(bb, configured, source) || aborted()) return;
+    if (!await canFailOver(bb, event, source.providerId, signal) || aborted()) return;
     // provider-retry can wait for a minute; a manual switch may have won meanwhile.
     if (store.harnessLink(event.threadId, "next")) return;
     await serial("registry", async () => {
-      if (signal.aborted || store.harnessLink(event.threadId, "next")) return;
+      if (aborted() || store.harnessLink(event.threadId, "next")) return;
       if (await resolveOwner(source.id) !== botId) return;
       const fallback = usableFallback(bb, store.require(botId).fallback, await bb.sdk.threads.get({ threadId: source.id }));
       if (fallback) await switchHarness(source.id, fallback, { event, reason });
@@ -187,14 +191,14 @@ export function registerHarnessFailover(
 
   bb.events.on("turn.failed", async (event) => {
     const initialReason = failoverReason(event);
-    if (!initialReason && (event.errorInfo !== null || event.rateLimits?.kind === "spend-control")) return;
+    if (initialReason === null && (event.errorInfo !== null || event.rateLimits?.kind === "spend-control")) return;
     if (inFlight.has(event.threadId) || store.harnessLink(event.threadId, "next")) return;
     inFlight.add(event.threadId);
     try {
       const botId = await resolveOwner(event.threadId);
-      if (botId) await failOver(event, botId, initialReason);
+      if (botId !== null && botId !== "") await failOver(event, botId, initialReason);
     } catch (cause) {
-      if (!signal.aborted) bb.log.warn(`Automatic harness switch for ${event.threadId} skipped: ${errorText(cause)}`);
+      if (!aborted()) bb.log.warn(`Automatic harness switch for ${event.threadId} skipped: ${errorText(cause)}`);
     } finally {
       inFlight.delete(event.threadId);
     }

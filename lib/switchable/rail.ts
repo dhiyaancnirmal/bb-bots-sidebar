@@ -11,12 +11,12 @@ type RailPreset = { harness: Harness; providerId: string; model: string; reasoni
  * first uncapped one a role names, in rail order. A plugin server must not read a person's home
  * directory, so the defaults are a snapshot.
  */
-export const PSTACK_DEFAULTS: readonly RailPreset[] = [
+export const PSTACK_DEFAULTS = [
   { harness: "claude", providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", label: "Claude Opus 5.5" },
   { harness: "codex", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "high", label: "GPT-6.2 Sol" },
   { harness: "antigravity", providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "high", label: "Gemini 4 Neon" },
   { harness: "devin", providerId: "acp-devin", model: "swe-2-1-medium", reasoningLevel: null, label: "SWE-2.1 Medium" },
-];
+] as const satisfies readonly RailPreset[];
 
 /** Claude Fable, GPT Astra, SWE-2 Flash and `max` effort (and the levels above it) stay off the default rail (pstack hard caps). */
 const CAPPED_MODELS = [/fable/i, /astra/i, /swe[-_ ]?2[-_. ]?flash/i];
@@ -110,7 +110,7 @@ type HarnessStatus = { available: boolean; loading: boolean; reason: string | nu
 
 type RailInput = {
   path: RailPath;
-  catalogs: Readonly<Record<string, Catalog>>;
+  catalogs: Readonly<Partial<Record<string, Catalog>>>;
   providers: readonly { id: string; available: boolean }[];
   favorites: readonly string[];
   current: { providerId: string; model: string; reasoningLevel: string };
@@ -156,7 +156,7 @@ function row(input: RailInput, harness: Harness, model: CatalogModel, status: Ha
   const listed = model.supportedReasoningEfforts?.map((entry) => entry.reasoningEffort) ?? [];
   const efforts = (listed.length > 0 ? listed : ["low", "medium", "high"]).filter((level) => level !== "none" && (showCapped || !isCappedEffort(level)));
   const current = input.current.providerId === providerId && input.current.model === model.id;
-  const preferred = [current ? input.current.reasoningLevel : null, effort, model.defaultReasoningEffort, "medium"].find((level) => typeof level === "string" && efforts.includes(level)) ?? efforts[0] ?? "medium";
+  const preferred = [current ? input.current.reasoningLevel : null, effort, model.defaultReasoningEffort, "medium"].find((level) => typeof level === "string" && efforts.includes(level)) ?? efforts.at(0) ?? "medium";
   return {
     key: favoriteKey(providerId, model.id), harness, providerId, model: model.id,
     // Switchable catalog names read "Codex · GPT-6.2 Sol"; the harness is already on the rail.
@@ -192,7 +192,7 @@ export function buildRailRows(input: RailInput) {
     if (found) return [found];
     const harness = harnessOf(parsed);
     // A pin for the other path (a native pin on a switchable thread) is not offered here.
-    if (!harness || catalogProviderId(input.path, harness) !== parsed.providerId) return [];
+    if (harness === null || catalogProviderId(input.path, harness) !== parsed.providerId) return [];
     return [{ key, harness, providerId: parsed.providerId, model: parsed.model, name: splitModel(parsed.model)?.native ?? parsed.model, efforts: [], effort: "medium", available: false, reason: status[harness].loading ? null : "Not in this machine's catalog", capped: false, current: false }];
   });
   return { status, defaults, favorites, models, currentHarness: harnessOf(input.current) };

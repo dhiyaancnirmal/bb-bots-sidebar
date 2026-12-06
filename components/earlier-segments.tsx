@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import type { z } from "zod";
 import type { rpcContract } from "../contract";
+import { BOTS_CHANGED } from "./harness-switch";
 
 export type ConversationSegmentsResult = z.infer<typeof rpcContract.conversation_segments.output>;
 
-const BOTS_CHANGED = "project-bots-changed";
 
 // One read per thread, shared by every caller of that thread, until the plugin publishes a change.
 const cache = new Map<string, Promise<ConversationSegmentsResult>>();
@@ -28,7 +28,7 @@ export function useConversationSegments(threadId: string) {
       cache.set(threadId, pending);
       pending.then((result) => { if (!result.anchorFinal) cache.delete(threadId); }, () => cache.delete(threadId));
     }
-    pending.then((result) => { if (live) setValue(result); }, () => {});
+    pending.then((result) => { if (live) setValue(result); }, () => undefined);
     return () => { live = false; };
   }, [rpc, threadId, generation]);
   return value;

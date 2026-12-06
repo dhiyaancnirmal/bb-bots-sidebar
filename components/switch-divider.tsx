@@ -26,7 +26,8 @@ function usePreviewDigest(preview: string | null): string | null {
 export function SwitchDivider({ message }: ExperimentalMessageMetadataProps) {
   const raw = experimental_useThreadExtensionState(message.threadId, SWITCHES_KIND);
   const outline = experimental_useConversationOutline(message.threadId, "user");
-  const { providers } = experimental_useProviders();
+  // ProviderIcon reads the record (id, logo, icon, tint); typed by the fields it is checked against.
+  const providers: readonly { id: string; logoUrl?: string | null }[] = experimental_useProviders().providers;
   const preview = outline.items.find((item) => item.id === message.id)?.preview ?? null;
   const key = usePreviewDigest(preview);
   if (message.role !== "user") return null;
@@ -34,13 +35,13 @@ export function SwitchDivider({ message }: ExperimentalMessageMetadataProps) {
   const record = switchFor(switches, message.createdAt, key);
   if (!record) return null;
   const harness = parseHarness(record.toHarness);
-  const providerId = harness ? HARNESS_SPECS[harness].nativeProviderId : null;
+  const providerId = harness === null ? null : HARNESS_SPECS[harness].nativeProviderId;
   const provider = providerId === null ? null : providers.find((entry) => entry.id === providerId) ?? { id: providerId };
   const time = new Date(record.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return <div className="bpr-divider" role="note" aria-label={`${record.text}, ${time}`} data-harness={record.toHarness}>
     <span className="bpr-divider-rule" aria-hidden />
     <span className="bpr-divider-text">
-      {provider ? <span className="bpr-divider-glyph" aria-hidden><ProviderIcon providerKind="agent" provider={provider} className="bpr-glyph" /></span> : null}
+      {provider === null ? null : <span className="bpr-divider-glyph" aria-hidden><ProviderIcon providerKind="agent" provider={provider} className="bpr-glyph" /></span>}
       <span className="bpr-divider-label">{record.text}</span>
       <span aria-hidden>·</span>
       <time className="bpr-divider-time" dateTime={new Date(record.at).toISOString()}>{time}</time>

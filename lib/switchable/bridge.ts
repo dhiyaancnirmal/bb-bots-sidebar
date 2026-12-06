@@ -55,8 +55,8 @@ export type SwitchableBridgeDeps = {
   inner: { handleLine(line: string): unknown };
   emit(line: string): void;
   persistence: BridgePersistence;
-  log?(message: string): void;
-  now?(): number;
+  log?: (message: string) => void;
+  now?: () => number;
   /** The plugin id BB started the bridge for; extension kinds are namespaced by it. */
   pluginId: string;
   /** BB_SWITCH_* the bridge process inherited; already removed from process.env. */
@@ -277,7 +277,7 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
         pending.delete(id);
         return [];
       }
-      const key = String(id);
+      const key = String(message.id);
       const failed = Boolean(message.error);
       const turnThread = turnRequests.get(key);
       turnRequests.delete(key);
@@ -357,7 +357,7 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
       send({ jsonrpc: "2.0", id, error: { code: -32000, message: `No harness listed models. ${errors.join("; ")}` } });
       return;
     }
-    const preferred = models.find((model) => model.id.startsWith("claude::")) ?? models[0];
+    const preferred = models.find((model) => model.id.startsWith("claude::")) ?? models.at(0);
     if (preferred) preferred.isDefault = true;
     send({ jsonrpc: "2.0", id, result: { models, selectedOnlyModels: [] } });
   }
@@ -443,9 +443,9 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     if (accepted) {
       st.switches.push(entry.record);
       if (st.switches.length > SWITCHES_MAX) st.switches.splice(0, st.switches.length - SWITCHES_MAX);
-    } else if (!st.pendingSwitch) {
+    } else {
       // The new session never took a turn, so it never read the note: carry it on the next one.
-      st.pendingSwitch = { from: entry.from.harness, fromModel: entry.from.model };
+      st.pendingSwitch ??= { from: entry.from.harness, fromModel: entry.from.model };
     }
     st.updatedAt = now();
     save(entry.threadId);
@@ -457,7 +457,7 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     const options = obj(params.options) ?? {};
     const st = loadThread(threadId);
     const target = splitModel(options.model)?.harness;
-    if (!st || !target) {
+    if (!st || target === undefined) {
       await deps.inner.handleLine(JSON.stringify(withoutSwitchEnv(message)));
       return;
     }
@@ -494,7 +494,7 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
         threadId, from,
         record: {
           at: now(),
-          clientRequestId: String(params.clientRequestId ?? ""),
+          clientRequestId: str(params.clientRequestId) ?? "",
           ...(text === "" ? {} : { messageKey: messageKey(text) }),
           fromHarness: from.harness,
           fromModel: from.model,

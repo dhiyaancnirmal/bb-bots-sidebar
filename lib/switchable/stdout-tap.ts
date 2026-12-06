@@ -21,8 +21,13 @@ export function installStdoutTap(
   onError: (error: unknown) => void = () => undefined,
 ) {
   if (Reflect.get(stream, INSTALLED) === true) throw new Error("The switchable bridge's stdout tap is already installed.");
-  const original = stream.write;
-  const real = (data: string, callback?: WriteCallback): boolean => original.call(stream, data, "utf8", callback);
+  // Kept by reference so uninstall restores the very same function.
+  const original: unknown = Reflect.get(stream, "write");
+  if (typeof original !== "function") throw new Error("The switchable bridge's stdout has no write.");
+  const real = (data: string, callback?: WriteCallback): boolean => {
+    const written: unknown = Reflect.apply(original, stream, [data, "utf8", callback]);
+    return written === true;
+  };
   const decoder = new StringDecoder("utf8");
   let pending = "";
 
@@ -41,15 +46,15 @@ export function installStdoutTap(
     const given = typeof encodingOrCallback === "function" ? encodingOrCallback : maybeCallback;
     const callback = typeof given === "function" ? (error?: Error | null) => { Reflect.apply(given, undefined, [error]); } : undefined;
     const encoding = typeof encodingOrCallback === "string" && Buffer.isEncoding(encodingOrCallback) ? encodingOrCallback : undefined;
-    if (typeof chunk === "string") pending += encoding && encoding !== "utf8" && encoding !== "utf-8" ? decoder.write(Buffer.from(chunk, encoding)) : chunk;
+    if (typeof chunk === "string") pending += encoding !== undefined && encoding !== "utf8" && encoding !== "utf-8" ? decoder.write(Buffer.from(chunk, encoding)) : chunk;
     else if (chunk instanceof Uint8Array) pending += decoder.write(chunk);
     let out = "";
     for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
       const line = pending.slice(0, newline);
       pending = pending.slice(newline + 1);
-      out += line ? outgoing(line) : "\n";
+      out += line === "" ? "\n" : outgoing(line);
     }
-    if (!out) {
+    if (out === "") {
       // Nothing complete yet: the bytes are held, which is a successful write.
       if (callback) queueMicrotask(() => { callback(null); });
       return true;
@@ -63,9 +68,9 @@ export function installStdoutTap(
     /** Writes one already-framed line (newline added) straight to the real stream. */
     emit: (line: string) => real(`${line}\n`),
     uninstall() {
-      if (stream.write === tapped) stream.write = original;
+      if (stream.write === tapped) Reflect.set(stream, "write", original);
       Reflect.deleteProperty(stream, INSTALLED);
-      if (pending) {
+      if (pending !== "") {
         real(pending);
         pending = "";
       }

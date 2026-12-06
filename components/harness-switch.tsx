@@ -14,6 +14,12 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { ProviderRail } from "./provider-rail";
 
+/** A selection as BB's model picker takes it: no `serviceTier` key when there is none. */
+export function pickerValue<T extends { serviceTier?: string | undefined }>(selection: T) {
+  const { serviceTier, ...rest } = selection;
+  return serviceTier === undefined ? rest : { ...rest, serviceTier };
+}
+
 export type HarnessContext = NonNullable<z.infer<typeof rpcContract.harness_context.output>>;
 export const BOTS_CHANGED = "project-bots-changed";
 
@@ -53,7 +59,7 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
   onSwitch: (nextThreadId: string) => void;
 }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [execution, setExecution] = useState<ExperimentalProviderModelPickerValue>(context.execution);
+  const [execution, setExecution] = useState<ExperimentalProviderModelPickerValue>(() => pickerValue(context.execution));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -89,16 +95,16 @@ export function SwitchDialog({ threadId, context, onClose, onSwitch }: {
         <div className="obf-picker-field">
           <ProviderModelPicker value={execution} onChange={setExecution} disabled={pending}
             className="obf-picker-control max-w-full"
-            routing={context.environmentId ? { kind: "environment", environmentId: context.environmentId } : undefined} />
+            {...(context.environmentId === null || context.environmentId === "" ? {} : { routing: { kind: "environment", environmentId: context.environmentId } })} />
         </div>
         <span className="obf-hint">{sameHarness ? "Nothing new is created; the next turn uses the new model." : "Earlier messages stay in view above the new thread, with a divider at the switch."}</span>
       </div>
       {unchanged ? <p role="status" className="obf-hint">{tierOnly ? "Change the service tier from the composer. Here, choose another model, reasoning level or harness." : "Choose another model, reasoning level or harness."}</p> : null}
-      {error ? <p role="alert" className="obf-error">{error}</p> : null}
+      {error === null || error === "" ? null : <p role="alert" className="obf-error">{error}</p>}
       {!context.canSwitch ? <p role="status" className="obf-hint">{switchBlockCopy(context.switchBlock)}</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
-        <Button type="button" disabled={pending || !context.canSwitch || !execution.model || unchanged} onClick={() => void submit()}>
+        <Button type="button" disabled={pending || !context.canSwitch || execution.model === "" || unchanged} onClick={() => void submit()}>
           {pending ? "Switching…" : sameHarness ? "Change model" : "Continue in new harness"}
         </Button>
       </DialogFooter>
@@ -119,8 +125,8 @@ export function useHarnessSwitchActionData(threadIds: readonly string[]): Harnes
   const idsKey = threadIds.join("\0");
   useEffect(() => {
     const request = ++sequence.current;
-    const ids = idsKey ? idsKey.split("\0") : [];
-    if (!ids.length) { setEntries({}); return; }
+    const ids = idsKey === "" ? [] : idsKey.split("\0");
+    if (ids.length === 0) { setEntries({}); return; }
     void Promise.all(ids.map(async (threadId) => {
       try { return [threadId, await rpc.call("harness_context", { threadId })] as const; }
       catch { return [threadId, null] as const; }
@@ -150,10 +156,10 @@ export function HarnessSwitch({ threadId, compact }: { threadId: string; compact
   const previous = context.previous;
   const next = context.next;
   const cause = previous?.reason === "usage-limit" ? "usage limit" : previous?.reason === "provider-error" ? "provider error" : previous?.reason === "model-removed" ? "model removed" : null;
-  const switchLabel = previous ? `Switched from ${previous.fromProviderId} to ${previous.providerId}${cause ? ` after ${cause}` : ""}` : "";
+  const switchLabel = previous ? `Switched from ${previous.fromProviderId} to ${previous.providerId}${cause === null ? "" : ` after ${cause}`}` : "";
   return <div className="flex items-center gap-1">
     {previous ? <Button type="button" size="sm" variant="ghost" aria-label={`${switchLabel}. Open previous thread`}
-      onClick={() => navigate.toThread(previous.sourceThreadId)}>{compact ? "←" : cause ? "← Automatic switch" : "← Switched harness"}</Button> : null}
+      onClick={() => navigate.toThread(previous.sourceThreadId)}>{compact ? "←" : cause === null ? "← Switched harness" : "← Automatic switch"}</Button> : null}
     {next ? <Button type="button" size="sm" variant="ghost" aria-label={`Continue in ${next.providerId}`}
       onClick={() => navigate.toThread(next.threadId)}>{compact ? "→" : "Continued →"}</Button> :
       <Button type="button" size="sm" variant="ghost" aria-label="Switch harness" onClick={() => { void refresh(); setOpen("rail"); }}>

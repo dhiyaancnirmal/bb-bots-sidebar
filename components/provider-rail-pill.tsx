@@ -18,18 +18,19 @@ import { useHarnessContext } from "./harness-switch";
 import { effortLabel, requestProviderRail } from "./provider-rail";
 import "../provider-rail.css";
 
-const SHORTCUT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘⇧H" : "Ctrl+Shift+H";
+const platform: unknown = typeof navigator === "undefined" ? null : Reflect.get(navigator, "platform");
+const SHORTCUT = typeof platform === "string" && /Mac|iPhone|iPad/.test(platform) ? "⌘⇧H" : "Ctrl+Shift+H";
 
 /** "Codex · GPT-6.2 Sol" for the current execution: the bridge's own label, else the catalog's name, else the id. */
 export function currentLabel(execution: { providerId: string; model: string }, lastSwitchLabel: string | null, catalogName: string | null = null): string {
   if (execution.providerId === SWITCHABLE_PROVIDER_ID) {
-    if (lastSwitchLabel) return lastSwitchLabel;
+    if (lastSwitchLabel !== null && lastSwitchLabel !== "") return lastSwitchLabel;
     // The switchable catalog already names models "Devin · SWE-2.1".
-    if (catalogName) return catalogName;
+    if (catalogName !== null && catalogName !== "") return catalogName;
     const split = splitModel(execution.model);
     return split ? harnessModelLabel(split.harness, split.native) : "Switchable";
   }
-  if (!execution.model) return harnessName(execution.providerId);
+  if (execution.model === "") return harnessName(execution.providerId);
   return `${harnessName(execution.providerId)} · ${catalogName ?? execution.model}`;
 }
 
@@ -39,15 +40,15 @@ function useCatalogName(providerId: string | null, model: string | null): string
   const [name, setName] = useState<{ key: string; value: string | null } | null>(null);
   const key = `${providerId}|${model}`;
   useEffect(() => {
-    if (!providerId || !model) return;
+    if (providerId === null || providerId === "" || model === null || model === "") return;
     const controller = new AbortController();
     sdk.providers.models({ providerId, preferCached: true, signal: controller.signal }).then(
       (result) => {
         if (controller.signal.aborted) return;
         const found = result.models.find((entry) => entry.id === model || entry.model === model);
-        setName({ key, value: found?.displayName || null });
+        setName({ key, value: found === undefined || found.displayName === "" ? null : found.displayName });
       },
-      () => {},
+      () => undefined,
     );
     return () => controller.abort();
   }, [sdk, providerId, model, key]);
@@ -60,7 +61,7 @@ function useFallbackHarness(threadId: string, wanted: boolean): Harness | null {
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    rpc.call("provider_rail_context", { threadId }).then((value) => { if (live) setHarness(value.fallbackHarness); }).catch(() => {});
+    rpc.call("provider_rail_context", { threadId }).then((value) => { if (live) setHarness(value.fallbackHarness); }).catch(() => undefined);
     return () => { live = false; };
   }, [rpc, threadId, wanted]);
   return harness;
@@ -70,7 +71,8 @@ export function ProviderRailPill({ threadId }: ExperimentalThreadHeaderRowProps)
   const { context } = useHarnessContext(threadId);
   const thread = experimental_useThread(threadId);
   const switches = switchesStateSchema.safeParse(experimental_useThreadExtensionState(threadId, SWITCHES_KIND));
-  const { providers } = experimental_useProviders();
+  // ProviderIcon reads the record (id, logo, icon, tint); typed by the fields it is checked against.
+  const providers: readonly { id: string; logoUrl?: string | null }[] = experimental_useProviders().providers;
   const failed = thread.status === "ready" && thread.thread.status === "error";
   const fallback = useFallbackHarness(threadId, failed);
   const catalogName = useCatalogName(context?.execution.providerId ?? null, context?.execution.model ?? null);
@@ -78,21 +80,21 @@ export function ProviderRailPill({ threadId }: ExperimentalThreadHeaderRowProps)
   if (!context || context.next) return null;
   const execution = context.execution;
   const last = switches.success ? switches.data.switches.at(-1) ?? null : null;
-  const requestedLabel = currentLabel(execution, last && last.toModel === execution.model ? last.toLabel : null, catalogName);
+  const requestedLabel = currentLabel(execution, last?.toModel === execution.model ? last.toLabel : null, catalogName);
   // BB's thread holds the requested model; the bridge reports what actually runs. They differ
   // until the next turn switches, and stay different after a switch that failed and rolled back.
   const active = execution.providerId === SWITCHABLE_PROVIDER_ID && switches.success ? switches.data.active ?? null : null;
   const pendingSwitch = active !== null && active.model !== execution.model;
   const label = pendingSwitch ? active.label : requestedLabel;
   const harness = harnessOf(pendingSwitch ? { providerId: execution.providerId, model: active.model } : execution);
-  const providerId = harness ? HARNESS_SPECS[harness].nativeProviderId : execution.providerId;
+  const providerId = harness === null ? execution.providerId : HARNESS_SPECS[harness].nativeProviderId;
   const provider = providers.find((entry) => entry.id === providerId) ?? { id: providerId };
   const target = fallback !== null && fallback !== harness ? fallback : undefined;
   return <div className="bpr-pill-row">
     {failed ? <div className="bpr-failed" role="status">
       <span>The last turn failed.</span>
       <button type="button" className="bpr-link" onClick={() => requestProviderRail(threadId, target)}>
-        {target ? `Switch to ${HARNESS_SPECS[target].label}…` : "Switch harness…"}
+        {target === undefined ? "Switch harness…" : `Switch to ${HARNESS_SPECS[target].label}…`}
       </button>
     </div> : null}
     <button type="button" className="bpr-pill" onClick={() => requestProviderRail(threadId)}

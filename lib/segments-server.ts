@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { BotStore } from "./bot-store";
 import { handoffSourceFromText } from "./handoff-source";
-import { conversationSegments, earlierSegments, segmentListing, type EarlierSegment } from "./segments";
+import { conversationSegments, earlierSegments, oldestFirst, segmentListing, type EarlierSegment } from "./segments";
 
 type ThreadRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 
@@ -59,7 +59,7 @@ export function createConversationSegments(
     const threads = await botThreads(botId);
     const owned = new Set(threads.map((thread) => thread.id));
     const segmentIds = new Set(conversationSegments(threads, (id) => owned.has(id) ? botId : null, botId, store.segmentRule()).map((thread) => thread.id));
-    const ordered = threads.filter((thread) => segmentIds.has(thread.id)).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    const ordered = threads.filter((thread) => segmentIds.has(thread.id)).sort(oldestFirst);
     for (const thread of ordered) {
       const sourceThreadId = handoffSourceFromText(thread.titleFallback);
       if (sourceThreadId !== null && segmentIds.has(sourceThreadId)) await recordNativeHandoff(botId, thread, sourceThreadId);

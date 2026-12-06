@@ -68,7 +68,7 @@ export function splitModel(model: unknown): { harness: Harness; native: string }
   const at = model.indexOf(MODEL_SEPARATOR);
   const harness = parseHarness(model.slice(0, at));
   const native = model.slice(at + MODEL_SEPARATOR.length);
-  return at > 0 && harness && native !== "" ? { harness, native } : null;
+  return at > 0 && harness !== null && native !== "" ? { harness, native } : null;
 }
 
 export const joinModel = (harness: Harness, native: string) => `${harness}${MODEL_SEPARATOR}${native}`;
@@ -96,7 +96,7 @@ export function withoutHarnessPrefix(name: string, harness: Harness): string {
 /** The harness a provider id stands for, as people say it: "Claude Code", "Codex". */
 export function harnessName(providerId: string): string {
   const harness = harnessForProvider(providerId);
-  if (harness) return HARNESS_SPECS[harness].label;
+  if (harness !== null) return HARNESS_SPECS[harness].label;
   if (providerId === "devin-cli") return "Devin";
   const words = providerId.replace(/^acp-/, "").split(/[-_]+/).filter((word) => word !== "");
   return words.length === 0 ? providerId : words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");

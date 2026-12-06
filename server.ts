@@ -347,8 +347,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return null;
   }
-  const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => (await roleOf(threadId))?.botId ?? null });
-  skillHomes.register();
+  const skillHomes = createProviderSkillHomes(bb, store, async (threadId) => (await roleOf(threadId))?.botId ?? null);
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
     const projects = await bb.sdk.projects.list();

@@ -2,8 +2,7 @@ import { useCallback, useRef } from "react";
 import type { NewThreadRequest, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata } from "../contract";
 import type { ConversationTarget } from "../components/conversation-dialog";
-import { allowsConversationProject } from "../lib/bot-start";
-import { ownedConversationProjectId, projectLaunchEnvironment, worktreeLaunchEnvironment } from "../lib/worktree-launch";
+import { allowsConversationProject, ownedConversationProjectId, projectLaunchEnvironment, worktreeLaunchEnvironment } from "../lib/worktree-launch";
 import type { useBotData } from "./use-bot-data";
 
 type BotData = ReturnType<typeof useBotData>;

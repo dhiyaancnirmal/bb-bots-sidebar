@@ -1,7 +1,8 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-const safeName = (value: string) => value.trim().length > 0
+/** A single path segment: not blank, no separators or NUL, not "." or "..". */
+export const isPathSegment = (value: string) => value.trim().length > 0
   && !value.includes("/")
   && !value.includes("\\")
   && !value.includes("\0")
@@ -9,7 +10,7 @@ const safeName = (value: string) => value.trim().length > 0
   && value !== "..";
 
 const botIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "Bot IDs may contain only letters, numbers, underscores, and hyphens");
-const skillNameSchema = z.string().min(1).max(240).refine(safeName, "Skill names must be single path segments");
+const skillNameSchema = z.string().min(1).max(240).refine(isPathSegment, "Skill names must be single path segments");
 
 export const prepareSkillHomeInputSchema = z.object({
   botId: botIdSchema,

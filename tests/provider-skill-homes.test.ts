@@ -232,15 +232,3 @@ it("throttles refreshes and invalidates them when bot_update saves new skills", 
   expect(hostCalls).toHaveLength(2);
   expect((hostCalls[1]!.input as { skillNames: string[] }).skillNames).toEqual(["beta"]);
 });
-
-it("registers the scripted test provider only when its environment variable is set", async () => {
-  vi.stubEnv("BB_BOTS_TEST_SKILL_ENV_PROVIDER", "acp-scripted-test");
-  const { host, createBot, createConversation, resolve } = await scope();
-  const bot = await createBot(["skill-alpha"]);
-  const threadId = await createConversation(bot.id);
-
-  expect(await resolve("acp-scripted-test", threadId)).toEqual([
-    expect.objectContaining({ name: "BB_BOT_SKILL_HOME", value: `/remote-skill-homes/${bot.id}/home` }),
-  ]);
-  expect(host.harness.inspection.registrations.providerEnvResolvers.has("acp-scripted-test")).toBe(true);
-});

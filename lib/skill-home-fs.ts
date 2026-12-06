@@ -1,16 +1,7 @@
-import {
-  copyFileSync,
-  constants as fsConstants,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  symlinkSync,
-  unlinkSync,
-} from "node:fs";
-import type { Dirent } from "node:fs";
+import { copyFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import { isPathSegment, type AdoptSessionsInput, type AdoptSessionsOutput, type PrepareSkillHomeOutput } from "../host-contract";
+import { errorCode, keyedSerial } from "./kernel";
 
 const NEVER_LINK = new Set([".credentials.json", "auth.json", ".env", "credentials.json"]);
 const HARNESS_SKILL_DIRS = new Set([".claude", ".codex", ".cursor", ".windsurf", ".gemini", ".opencode"]);
@@ -23,27 +14,12 @@ const MANAGED_REAL_DIRS = new Set(["skills", ".agents", ...HARNESS_SKILL_DIRS]);
 // built claude/ and codex/ homes; those stay on disk, and adoptProviderSessionsFs
 // below copies their session transcripts back to the real stores.
 
-export interface PrepareSkillHomeFsInput {
-  baseDir: string;
-  realHome: string;
-  botId: string;
-  skillNames: readonly string[];
-}
+type Dirs = { baseDir: string; realHome: string };
 
-export interface PrepareSkillHomeFsResult {
-  root: string;
-  home: string;
-  linkedSkills: string[];
-}
-
-function code(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
-}
+const missing = (error: unknown) => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR";
 
 function assertSegment(value: string, label: string) {
-  if (!value.trim() || value.includes("/") || value.includes("\\") || value.includes("\0") || value === "." || value === "..") {
-    throw new Error(`${label} must be a single path segment`);
-  }
+  if (!isPathSegment(value)) throw new Error(`${label} must be a single path segment`);
 }
 
 function mkdir(dir: string) {
@@ -54,7 +30,17 @@ function removeSymlink(file: string) {
   try {
     unlinkSync(file);
   } catch (error) {
-    if (code(error) !== "ENOENT") throw error;
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+}
+
+/** A directory's entries; none when it is missing or not a directory. */
+function entries(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (missing(error)) return [];
+    throw error;
   }
 }
 
@@ -62,14 +48,7 @@ function removeSymlink(file: string) {
 // Codex's generated config.toml. Real files and directories — including provider
 // session stores and anything a thread wrote into its shadow home — survive.
 function clearManagedSymlinks(dir: string) {
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return;
-    throw error;
-  }
-  for (const entry of entries) {
+  for (const entry of entries(dir)) {
     const file = path.join(dir, entry.name);
     if (entry.isSymbolicLink()) removeSymlink(file);
     else if (entry.isDirectory() && MANAGED_REAL_DIRS.has(entry.name)) clearManagedSymlinks(file);
@@ -90,49 +69,23 @@ function link(target: string, file: string) {
   } catch (error) {
     // The real home can change while it is mirrored. A missing source or a
     // competing creation simply leaves that entry out of this refresh.
-    if (code(error) === "ENOENT" || code(error) === "EEXIST") return false;
+    if (errorCode(error) === "ENOENT" || errorCode(error) === "EEXIST") return false;
     throw error;
   }
-}
-
-function readEntries(dir: string) {
-  try {
-    return readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return [];
-    throw error;
-  }
-}
-
-function readNames(dir: string) {
-  try {
-    return readdirSync(dir);
-  } catch (error) {
-    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return [];
-    throw error;
-  }
-}
-
-function skillRoots(realHome: string) {
-  return [path.join(realHome, ".agents", "skills"), path.join(realHome, ".claude", "skills"), path.join(realHome, ".codex", "skills")];
 }
 
 function discoverSkills(realHome: string, skillNames: readonly string[]) {
+  const roots = [path.join(realHome, ".agents", "skills"), path.join(realHome, ".claude", "skills"), path.join(realHome, ".codex", "skills")];
   const found = new Map<string, string>();
   for (const name of new Set(skillNames)) {
     assertSegment(name, "Skill name");
-    for (const root of skillRoots(realHome)) {
-      const candidate = path.join(root, name);
-      if (existsSync(path.join(candidate, "SKILL.md"))) {
-        found.set(name, candidate);
-        break;
-      }
-    }
+    const candidate = roots.map((root) => path.join(root, name)).find((dir) => existsSync(path.join(dir, "SKILL.md")));
+    if (candidate !== undefined) found.set(name, candidate);
   }
   return found;
 }
 
-function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillHomeFsResult {
+function prepareSkillHomeFsUnsafe(input: Dirs & { botId: string; skillNames: readonly string[] }): PrepareSkillHomeOutput {
   assertSegment(input.botId, "Bot ID");
   const baseDir = path.resolve(input.baseDir);
   const realHome = path.resolve(input.realHome);
@@ -153,59 +106,40 @@ function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillH
   // Devin: a shadow HOME. ~/.agents/skills holds only selected skills, while
   // other harness directories keep their non-skill children and the rest of the
   // top-level home remains shared by symlink.
-  for (const entry of readNames(realHome)) {
-    if (entry === ".agents" || NEVER_LINK.has(entry)) continue;
-    const source = path.join(realHome, entry);
+  for (const { name } of entries(realHome)) {
+    if (name === ".agents" || NEVER_LINK.has(name)) continue;
+    const source = path.join(realHome, name);
     if (path.resolve(source) === baseDir) continue;
     try {
-      if (HARNESS_SKILL_DIRS.has(entry)) {
-        const mirror = path.join(home, entry);
+      if (HARNESS_SKILL_DIRS.has(name)) {
+        const mirror = path.join(home, name);
         mkdir(mirror);
-        for (const child of readNames(source)) {
-          if (child !== "skills") link(path.join(source, child), path.join(mirror, child));
+        for (const child of entries(source)) {
+          if (child.name !== "skills") link(path.join(source, child.name), path.join(mirror, child.name));
         }
       } else {
-        link(source, path.join(home, entry));
+        link(source, path.join(home, name));
       }
     } catch (error) {
-      if (code(error) !== "ENOENT" && code(error) !== "ENOTDIR") throw error;
+      if (!missing(error)) throw error;
     }
   }
   const agentsHome = path.join(realHome, ".agents");
-  for (const entry of readNames(agentsHome)) {
-    if (entry !== "skills") link(path.join(agentsHome, entry), path.join(home, ".agents", entry));
+  for (const { name } of entries(agentsHome)) {
+    if (name !== "skills") link(path.join(agentsHome, name), path.join(home, ".agents", name));
   }
 
   return { root, home, linkedSkills };
 }
 
-const queues = new Map<string, Promise<unknown>>();
+const serial = keyedSerial();
 
 /** Prepare a bot home, serializing same-bot writes inside this host worker. */
-export async function prepareSkillHomeFs(input: PrepareSkillHomeFsInput): Promise<PrepareSkillHomeFsResult> {
-  const key = input.botId;
-  const run = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(() => prepareSkillHomeFsUnsafe(input));
-  queues.set(key, run);
-  void run.finally(() => {
-    if (queues.get(key) === run) queues.delete(key);
-  }).catch(() => {});
-  return run;
-}
+export const prepareSkillHomeFs = (input: Dirs & { botId: string; skillNames: readonly string[] }) =>
+  serial(input.botId, () => Promise.resolve().then(() => prepareSkillHomeFsUnsafe(input)));
 
-export interface AdoptProviderSessionsInput {
-  baseDir: string;
-  realHome: string;
-  providerId: "claude-code" | "codex";
-  homePath: string;
-}
-
-export interface AdoptProviderSessionsResult {
-  copied: number;
-  skipped: number;
-}
-
-function copyTreeNoOverwrite(source: string, destination: string, tally: AdoptProviderSessionsResult) {
-  for (const entry of readEntries(source)) {
+function copyTreeNoOverwrite(source: string, destination: string, tally: AdoptSessionsOutput) {
+  for (const entry of entries(source)) {
     const from = path.join(source, entry.name);
     const to = path.join(destination, entry.name);
     // Skip links and special files; a session store holds plain files and directories.
@@ -217,7 +151,7 @@ function copyTreeNoOverwrite(source: string, destination: string, tally: AdoptPr
         copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
         tally.copied += 1;
       } catch (error) {
-        if (code(error) === "EEXIST") {
+        if (errorCode(error) === "EEXIST") {
           // A transcript only grows. A copy taken while a sibling thread was
           // mid-turn is shorter than its source, so refresh it; never replace a
           // file that is as long or longer.
@@ -225,9 +159,17 @@ function copyTreeNoOverwrite(source: string, destination: string, tally: AdoptPr
             copyFileSync(from, to);
             tally.copied += 1;
           } else tally.skipped += 1;
-        } else if (code(error) !== "ENOENT") throw error;
+        } else if (errorCode(error) !== "ENOENT") throw error;
       }
     }
+  }
+}
+
+function realpathOrResolve(file: string) {
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
   }
 }
 
@@ -238,26 +180,17 @@ function copyTreeNoOverwrite(source: string, destination: string, tally: AdoptPr
  * transcripts in projects/, Codex in sessions/ and archived_sessions/. The pinned
  * path must sit inside the plugin's own skill-homes directory.
  */
-export function adoptProviderSessionsFs(input: AdoptProviderSessionsInput): AdoptProviderSessionsResult {
+export function adoptProviderSessionsFs(input: Dirs & AdoptSessionsInput): AdoptSessionsOutput {
+  const claude = input.providerId === "claude-code";
   const baseDir = realpathOrResolve(input.baseDir);
   const homePath = realpathOrResolve(input.homePath);
-  const leaf = input.providerId === "claude-code" ? "claude" : "codex";
   const relative = path.relative(baseDir, homePath);
   const segments = relative.split(path.sep);
-  if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length !== 2 || segments[1] !== leaf) {
+  if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length !== 2 || segments[1] !== (claude ? "claude" : "codex")) {
     throw new Error("Pinned home is not a Bots Sidebar skill home");
   }
-  const tally: AdoptProviderSessionsResult = { copied: 0, skipped: 0 };
-  const real = path.join(path.resolve(input.realHome), input.providerId === "claude-code" ? ".claude" : ".codex");
-  const stores = input.providerId === "claude-code" ? ["projects"] : ["sessions", "archived_sessions"];
-  for (const store of stores) copyTreeNoOverwrite(path.join(homePath, store), path.join(real, store), tally);
+  const tally = { copied: 0, skipped: 0 };
+  const real = path.join(path.resolve(input.realHome), claude ? ".claude" : ".codex");
+  for (const store of claude ? ["projects"] : ["sessions", "archived_sessions"]) copyTreeNoOverwrite(path.join(homePath, store), path.join(real, store), tally);
   return tally;
-}
-
-function realpathOrResolve(file: string) {
-  try {
-    return realpathSync(file);
-  } catch {
-    return path.resolve(file);
-  }
 }
