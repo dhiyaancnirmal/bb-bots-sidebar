@@ -338,7 +338,9 @@
 
 /* ---- Menus (OpenBot action menu) ---- */
 .ob-menu {
-  z-index: 60; width: max-content; min-width: 192px; max-width: min(288px, calc(100vw - 16px)); overflow: hidden; border-radius: var(--ob-radius-card); padding: 6px;
+  z-index: 60; width: max-content; min-width: 192px; max-width: min(288px, calc(100vw - 16px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  /* Many sections or a short window: the menu scrolls instead of running off screen. Radix sets the space it has. */
+  max-height: min(var(--radix-context-menu-content-available-height, var(--radix-dropdown-menu-content-available-height, 70vh)), calc(100dvh - 16px)); border-radius: var(--ob-radius-card); padding: 6px;
   background: light-dark(rgba(255, 255, 255, 0.65), rgba(20, 20, 20, 0.65));
   backdrop-filter: blur(32px); border: 0;
   box-shadow: inset 0 1px 0 var(--ob-menu-highlight), 0 0 0 1px var(--ob-menu-edge), 0 4px 6px -1px var(--ob-menu-shadow), 0 2px 4px -2px var(--ob-menu-shadow);

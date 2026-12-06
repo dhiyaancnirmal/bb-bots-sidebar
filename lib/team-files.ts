@@ -17,6 +17,16 @@ export class TeamFilesError extends Error {
 }
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+/**
+ * A file's revision: the hash of its text, or for a binary or oversized file (no text to show) a hash of its bytes
+ * when they were read, else of its identity on disk (device, inode, size, change time). Never empty, so a delete is
+ * always checked against the exact file the person saw.
+ */
+function revision(file: { text: string; binary: boolean; bytes: Buffer | null; info: Stats }) {
+  if (!file.binary) return sha256(file.text);
+  if (file.bytes) return createHash("sha256").update("binary\0").update(file.bytes).digest("hex");
+  return sha256(`stat\0${file.info.dev}:${file.info.ino}:${file.info.size}:${file.info.mtimeMs}:${file.info.ctimeMs}`);
+}
 
 /** "" is the root. Anything else: up to MAX_DEPTH plain names joined by "/". */
 export function teamPathSegments(path: string): string[] {
@@ -75,15 +85,31 @@ export function createTeamFiles(databasePath: string) {
     return { absolute: current, info, segments };
   }
 
-  function readText(absolute: string): { text: string; bytes: number; modifiedAt: number; binary: boolean } {
-    const fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
+  /** Walks `path` again immediately before a write, rename or delete, and checks the parent's real path, so a folder
+   * swapped for a link since the first walk is refused. */
+  function recheck(path: string, absolute: string) {
+    const again = resolve(path);
+    if (again.absolute !== absolute) throw new TeamFilesError("path", "That path moved.");
+    const parent = realpathSync(dirname(absolute));
+    const realRoot = realpathSync(root);
+    if (parent !== realRoot && !parent.startsWith(realRoot + sep)) throw new TeamFilesError("path", "That path leaves the team files folder.");
+    return again.info;
+  }
+
+  function readText(absolute: string): { text: string; bytes: number; modifiedAt: number; binary: boolean; hash: string; ino: number } {
+    let fd: number;
+    try { fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new TeamFilesError("path", "Team files cannot be links.");
+      throw error;
+    }
     try {
       const info = fstatSync(fd);
       if (!info.isFile() || info.nlink !== 1) throw new TeamFilesError("path", "Not a plain file.");
-      if (info.size > TEAM_FILE_MAX_BYTES) return { text: "", bytes: info.size, modifiedAt: Math.round(info.mtimeMs), binary: true };
+      if (info.size > TEAM_FILE_MAX_BYTES) return { text: "", bytes: info.size, modifiedAt: Math.round(info.mtimeMs), binary: true, hash: revision({ text: "", binary: true, bytes: null, info }), ino: info.ino };
       const buffer = readFileSync(fd);
       const binary = buffer.includes(0);
-      return { text: binary ? "" : buffer.toString("utf8"), bytes: info.size, modifiedAt: Math.round(info.mtimeMs), binary };
+      const text = binary ? "" : buffer.toString("utf8");
+      return { text, bytes: info.size, modifiedAt: Math.round(info.mtimeMs), binary, hash: revision({ text, binary, bytes: binary ? buffer : null, info }), ino: info.ino };
     } finally { closeSync(fd); }
   }
 
@@ -106,9 +132,9 @@ export function createTeamFiles(databasePath: string) {
     read(path: string): TeamFile {
       const { absolute, info } = resolve(path);
       if (!info || !info.isFile()) throw new TeamFilesError("missing", "No such file.");
-      const file = readText(absolute);
-      // A binary or oversized file has no text to edit, so no hash to save against.
-      return { path, ...file, hash: file.binary ? "" : sha256(file.text) };
+      const { ino: _ino, ...file } = readText(absolute);
+      // A binary or oversized file has no text to edit; its hash is still a revision a delete is checked against.
+      return { path, ...file };
     },
     /** Creates or replaces a text file. `expectedHash` null means "create only"; a string must match the file now. */
     write(path: string, text: string, expectedHash: string | null): TeamFile {
@@ -118,16 +144,19 @@ export function createTeamFiles(databasePath: string) {
       if (info && !info.isFile()) throw new TeamFilesError("exists", "A folder already has that name.");
       if (info) {
         const current = readText(absolute);
-        const currentHash = current.binary ? null : sha256(current.text);
-        if (expectedHash === null) throw new TeamFilesError("exists", "A file already has that name.", currentHash);
-        if (current.binary || currentHash !== expectedHash) throw new TeamFilesError("conflict", "This file changed since you opened it.", currentHash);
+        if (expectedHash === null) throw new TeamFilesError("exists", "A file already has that name.", current.hash);
+        if (current.binary || current.hash !== expectedHash) throw new TeamFilesError("conflict", "This file changed since you opened it.", current.hash);
       } else if (expectedHash !== null) {
         throw new TeamFilesError("conflict", "This file was deleted since you opened it.", null);
       }
+      recheck(path, absolute);
       const temporary = join(dirname(absolute), `.team-${randomUUID()}.tmp`);
       const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       try {
         try { writeFileSync(fd, text, "utf8"); } finally { closeSync(fd); }
+        // The target as checked: still missing (create) or still the same file (replace), parents still real folders.
+        const now = recheck(path, absolute);
+        if (Boolean(now) !== Boolean(info) || (now && info && now.ino !== info.ino)) throw new TeamFilesError("conflict", "This file changed since you opened it.");
         renameSync(temporary, absolute);
       } finally {
         try { unlinkSync(temporary); } catch { /* renamed */ }
@@ -138,23 +167,33 @@ export function createTeamFiles(databasePath: string) {
       const { absolute, info, segments } = resolve(path);
       if (!segments.length) throw new TeamFilesError("path", "Name the folder.");
       if (info) throw new TeamFilesError("exists", "Something already has that name.");
+      recheck(path, absolute);
       mkdirSync(absolute, { mode: 0o700 });
       const made = lstatSync(absolute);
       return { name: segments.at(-1)!, path: segments.join("/"), kind: "folder", bytes: 0, modifiedAt: Math.round(made.mtimeMs) };
     },
-    /** Deletes a file (checked against its hash) or an empty folder. Never recursive. */
-    remove(path: string, expectedHash: string | null) {
+    /**
+     * Deletes the file or empty folder the person saw: `expectedKind` must match what is there now, and a file must
+     * still have the revision (hash) they read, binary files included. Never recursive.
+     */
+    remove(path: string, expectedKind: "file" | "folder", expectedHash: string | null) {
       const { absolute, info, segments } = resolve(path);
       if (!segments.length) throw new TeamFilesError("path", "The team files folder itself cannot be deleted.");
       if (!info) return { removed: false };
-      if (info.isDirectory()) {
+      const kind = info.isDirectory() ? "folder" : "file";
+      if (kind !== expectedKind) throw new TeamFilesError("conflict", kind === "folder" ? "A folder now has that name; nothing was deleted." : "A file now has that name; nothing was deleted.");
+      if (kind === "folder") {
         if (readdirSync(absolute).length) throw new TeamFilesError("not-empty", "Empty the folder before deleting it.");
+        const now = recheck(path, absolute);
+        if (!now?.isDirectory() || now.ino !== info.ino) throw new TeamFilesError("conflict", "That folder changed; nothing was deleted.");
         rmdirSync(absolute);
         return { removed: true };
       }
+      if (!expectedHash) throw new TeamFilesError("conflict", "Open the file again before deleting it.");
       const current = readText(absolute);
-      const currentHash = current.binary ? null : sha256(current.text);
-      if (expectedHash !== currentHash) throw new TeamFilesError("conflict", "This file changed since you opened it.", currentHash);
+      if (expectedHash !== current.hash) throw new TeamFilesError("conflict", "This file changed since you opened it.", current.hash);
+      const now = recheck(path, absolute);
+      if (!now?.isFile() || now.ino !== current.ino) throw new TeamFilesError("conflict", "This file changed since you opened it.", current.hash);
       unlinkSync(absolute);
       return { removed: true };
     },

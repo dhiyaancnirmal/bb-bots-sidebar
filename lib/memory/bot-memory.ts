@@ -8,7 +8,7 @@ import { appendLine, editMemoryText, loadedMemory, memoryDate, memoryLogLine, me
 import { foldForMatch } from "./entries";
 import { redactSecretsInText } from "./redact";
 import {
-  ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, deleteMemoryDoc, ensureMemoryFolder, hashMemoryText, isMemoryThreadId, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
+  ARCHIVE_TOPIC, MEMORY_INDEX, MemoryStoreError, canonicalMemoryPath, deleteMemoryDoc, ensureMemoryFolder, hashMemoryText, isMemoryThreadId, isMemoryTopicName, listMemoryLogs, listMemoryTopics,
   memoryOverview, parseMemoryPath, readMemoryDoc, resolveMemoryPath, threadNotePath, writeMemoryDoc, type MemoryDoc, type MemoryFolder,
 } from "./store";
 import { mergeTopicText, parseTopicHeader, readTopicHead, renderTopicIndex } from "./topics";
@@ -38,8 +38,10 @@ export const READ_MAX_CHARS = 24_000;
 
 /** A topic as the bot names it: "clients", "clients.md" or "memory/clients.md". */
 export function topicPath(topic: string): string {
-  const name = topic.trim().replace(/^memory\//, "");
-  const file = name.endsWith(".md") ? name : `${name}.md`;
+  const name = topic.trim().replace(/^memory\//i, "");
+  const file = /\.md$/i.test(name) ? name : `${name}.md`;
+  // "Archive" and "archive.md" are one file on a case-insensitive disk: the archive has one reserved spelling.
+  if (file.toLowerCase() === ARCHIVE_TOPIC) return `memory/${ARCHIVE_TOPIC}`;
   if (!isMemoryTopicName(file)) throw new MemoryStoreError("path", `not a topic name: ${JSON.stringify(topic)}. Use letters, numbers, spaces, dots, dashes or underscores, with no slashes.`);
   return `memory/${file}`;
 }
@@ -86,7 +88,8 @@ export function createBotMemory(deps: BotMemoryDeps) {
 
   function read(botId: string, path: string): MemoryDoc {
     requireMigrated(botId);
-    return readMemoryDoc(folder(botId), path);
+    const where = folder(botId);
+    return readMemoryDoc(where, canonicalMemoryPath(where, path));
   }
 
   /** MEMORY.md as it is now; before the migration, the row's copy. */
@@ -135,7 +138,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
       return { path, ...(edit.entry ? { entry: edit.entry } : {}), moved: [], truncated: false, journal: [written.entry] };
     }
     if (change.topic !== undefined) {
-      const path = topicPath(change.topic);
+      const path = canonicalMemoryPath(where, topicPath(change.topic));
       if (path === `memory/${ARCHIVE_TOPIC}` && change.action !== "remove") throw new MemoryStoreError("forbidden", "memory/archive.md is filled by MEMORY.md's budget; only remove works on it.");
       const doc = readMemoryDoc(where, path);
       let next: string;
@@ -265,14 +268,17 @@ export function createBotMemory(deps: BotMemoryDeps) {
   /** A whole-file save from the Memory panel, checked against the hash the person read. */
   function writeDoc(botId: string, path: string, text: string, expectedHash: string, who: MemoryWho) {
     requireMigrated(botId);
-    assertEditable(path, text);
-    return journal.write(folder(botId), path, text, { ...who, expectedHash });
+    const where = folder(botId);
+    const canonical = canonicalMemoryPath(where, path);
+    assertEditable(canonical, text);
+    return journal.write(where, canonical, text, { ...who, expectedHash });
   }
 
   /** Deletes a topic, a log day or a conversation note, journaled so it can be undone. MEMORY.md is never deleted. */
   function deleteDoc(botId: string, path: string, expectedHash: string, who: MemoryWho) {
     requireMigrated(botId);
     const where = folder(botId);
+    path = canonicalMemoryPath(where, path);
     const current = readMemoryDoc(where, path);
     if (!current.exists) return null;
     if (current.hash !== expectedHash) throw new MemoryStoreError("conflict", `${path} changed since you read it.`, { currentHash: current.hash });
@@ -317,9 +323,22 @@ export function createBotMemory(deps: BotMemoryDeps) {
     writeDoc, deleteDoc, restore, threadNote, pruneThread,
     entry: (botId: string, entryId: string) => deps.rows.get(botId, entryId),
     journal: (botId: string, limit = 50) => journal.list(botId, limit),
-    undo: (botId: string, entryId: string, who: { actor?: MemoryActor; threadId?: string } = {}) => {
+    /** `editor: true` (the Memory panel) holds an undo to the panel's own rules: never a work log, and never past
+     * MEMORY.md's or a conversation note's budget. */
+    undo: (botId: string, entryId: string, who: { actor?: MemoryActor; threadId?: string; editor?: boolean } = {}) => {
       requireMigrated(botId);
-      return journal.revert(folder(botId), entryId, who);
+      const { editor, ...rest } = who;
+      if (editor) {
+        const entry = deps.rows.get(botId, entryId);
+        if (entry) {
+          const ref = parseMemoryPath(entry.path);
+          if (ref.kind === "log") return { ok: false as const, error: "Work logs are the bot's record of what it did; their changes are not undone from the Memory panel." };
+          // What the undo would leave: nothing for a created topic or note, empty for a created MEMORY.md, else the text before.
+          const next = entry.kind === "created" ? "" : entry.before ?? "";
+          try { assertEditable(entry.path, next); } catch (error) { return { ok: false as const, error: (error as Error).message }; }
+        }
+      }
+      return journal.revert(folder(botId), entryId, rest);
     },
   };
 }

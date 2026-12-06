@@ -148,6 +148,7 @@ describe("conversation notes", () => {
   it("are deleted with their thread, journal rows included, and leave other notes alone", async () => {
     const { host, bot, rpc, tool, exists } = await setup();
     const other = "thread-other";
+    host.threads.set(other, makeThreadResponse({ id: other, projectId: "project" }));
     await tool("memory_update", { action: "append", thread: true, text: "Gone with the thread" });
     await rpc("memory_file_write", { botId: bot.id, path: `memory/threads/${other}.md`, text: "- Stays\n", expectedHash: EMPTY });
     const { errors } = await host.harness.behavior.emitThreadEvent("thread.deleted", { thread: { ...host.threads.get(bot.id)!, deletedAt: Date.now() } });

@@ -19,6 +19,10 @@ export interface MemoryPanelDeps {
   prepare: (botId: string) => Promise<unknown>;
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
   publish: () => void;
+  /** Whether a conversation still exists and is not deleted; a deleted one's note is never written back. */
+  threadAlive?: (threadId: string) => Promise<boolean>;
+  /** Synchronous: BB reported this thread deleted (checked again inside the bot's queue, just before the write). */
+  threadDeleted?: (threadId: string) => boolean;
 }
 
 export interface MemoryPanelDoc { path: string; kind: MemoryDocKind; text: string; hash: string; exists: boolean; editable: boolean; maxChars: number | null; maxLines: number | null }
@@ -43,7 +47,19 @@ function journalView(entry: MemoryJournalEntry, liveHash: string | null) {
   };
 }
 
+const DELETED_NOTE = "This conversation was deleted, so its note was removed and cannot be saved again.";
+const noteThread = (path: string) => { const ref = parseMemoryPath(path); return ref.kind === "thread" ? ref.name.slice(0, -".md".length) : null; };
+
 export function createMemoryPanel(deps: MemoryPanelDeps) {
+  /** Before the queue: the thread must still exist. Inside it: BB must not have reported it deleted meanwhile. */
+  async function noteWritable(path: string) {
+    const threadId = noteThread(path);
+    if (threadId && deps.threadAlive && !(await deps.threadAlive(threadId))) throw new Error(DELETED_NOTE);
+  }
+  function noteStillWritable(path: string) {
+    const threadId = noteThread(path);
+    if (threadId && deps.threadDeleted?.(threadId)) throw new Error(DELETED_NOTE);
+  }
   const ready = async (botId: string) => { if (!deps.memory.migrated(botId)) await deps.prepare(botId); };
   const where = (botId: string) => ({ botId, dir: deps.folder(botId) });
   const read = (botId: string, path: string) => panelDoc(deps.memory.read(botId, path));
@@ -81,7 +97,8 @@ export function createMemoryPanel(deps: MemoryPanelDeps) {
     },
     async write(botId: string, path: string, text: string, expectedHash: string) {
       await ready(botId);
-      return deps.serial(botId, async () => saving(botId, path, () => deps.memory.writeDoc(botId, path, text, expectedHash, PERSON)));
+      await noteWritable(path);
+      return deps.serial(botId, async () => { noteStillWritable(path); return saving(botId, path, () => deps.memory.writeDoc(botId, path, text, expectedHash, PERSON)); });
     },
     async remove(botId: string, path: string, expectedHash: string) {
       await ready(botId);
@@ -106,8 +123,11 @@ export function createMemoryPanel(deps: MemoryPanelDeps) {
     },
     async undo(botId: string, entryId: string) {
       await ready(botId);
+      const target = deps.memory.entry(botId, entryId);
+      if (target) await noteWritable(target.path);
       return deps.serial(botId, async () => {
-        const result = deps.memory.undo(botId, entryId, { actor: "person" });
+        if (target) noteStillWritable(target.path);
+        const result = deps.memory.undo(botId, entryId, { actor: "person", editor: true });
         if (!result.ok) throw new Error(result.error);
         deps.publish();
         return { ok: true as const, path: result.doc.path };
@@ -115,9 +135,12 @@ export function createMemoryPanel(deps: MemoryPanelDeps) {
     },
     async restore(botId: string, entryId: string, expectedHash: string | null) {
       await ready(botId);
+      const target = deps.memory.entry(botId, entryId);
+      if (target) await noteWritable(target.path);
       return deps.serial(botId, async () => {
         const entry = deps.memory.entry(botId, entryId);
         if (!entry) throw new Error("No such memory change for this bot.");
+        noteStillWritable(entry.path);
         // A file that is gone now has the hash of empty text, as readMemoryDoc reports it.
         const current = readMemoryDoc(where(botId), entry.path);
         return saving(botId, entry.path, () => deps.memory.restore(botId, entryId, expectedHash ?? (current.exists ? "" : current.hash), PERSON));

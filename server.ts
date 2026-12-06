@@ -25,7 +25,7 @@ import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, validateMemory } from "./lib/m
 import { MEMORY_TOOL_NAMES, registerMemoryTools } from "./lib/memory/tools";
 import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
-import { createStandInSender } from "./lib/plugin-send";
+import { createStandInSender, isNotFound as isThreadNotFound } from "./lib/plugin-send";
 import { createRaises, raiseToolSchema, REVIEW_GUIDANCE, reviewToolSchema } from "./lib/raises-server";
 import { reviewerBot } from "./lib/raises";
 import { createMainDigest } from "./lib/main-digest-server";
@@ -53,6 +53,8 @@ export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
 const CHANGED = "project-bots-changed";
+/** The Team panel's work board: a worker's stage, reason or pull request changed (lib/worker-board-server.ts). */
+const TEAM_BOARD_CHANGED = "team-board-changed";
 const START_MARKER = /^\[bb-bot-start:([a-f0-9-]{36})\]/;
 /** The opening turn of a manual harness switch: no tools, one line the person reads under the divider. */
 const SWITCH_ACK = "You have taken over this conversation after the switch above. Do not run tools or repeat earlier work in this turn. Reply with one short sentence that you are ready to continue, then wait for the next message.";
@@ -130,6 +132,8 @@ export default async function plugin(bb: BbPluginApi) {
   // records the answer here; a thread that is not in the map gets nothing.
   type BotRole = { botId: string; kind: "conversation" | "agent" | "routine" };
   const roles = new Map<string, BotRole>();
+  /** Threads BB reported deleted while this plugin ran (bounded): memory writes queued from them must not land. */
+  const deletedThreads = new Set<string>();
   // A harness switch binds its new thread at dispatch, before spawn returns and the link is recorded.
   const switchStarts = new Map<string, string>(); // start token → the segment the switch leaves
   const startingSegments = new Set<string>();
@@ -183,6 +187,8 @@ export default async function plugin(bb: BbPluginApi) {
       // The bot's own conversations: its segments, and any conversation started for it (a bot-start token).
       const started = thread !== null && thread.originPluginId === bb.pluginId && !thread.parentThreadId && !thread.sourceThreadId;
       if (started || await isSegment(threadId, botId)) return { botId, kind: "conversation" };
+      // A branch from the bot menu (conversation_branch) is a whole conversation of the bot, not an agent of it.
+      if (store.branchOf(threadId)?.botId === botId) return { botId, kind: "conversation" };
       if (!thread) return { botId, kind: "agent" };
       // A fork of the bot's thread is what that thread is; anything else bound on purpose is an agent.
       if (thread.sourceThreadId && store.owner(thread.sourceThreadId) === botId) return (await readRole(thread.sourceThreadId, seen)) ? { botId, kind: "agent" } : null;
@@ -246,6 +252,7 @@ export default async function plugin(bb: BbPluginApi) {
     publish: () => publish(),
     mainConversation: async () => { const chief = reviewerBot(store.list()); return chief ? conversationOf(chief.id) : null; },
     botConversations: async () => (await Promise.all(store.list().map((bot) => conversationOf(bot.id).catch(() => null)))).filter((id): id is string => id !== null),
+    boardChanged: () => bb.realtime.publish(TEAM_BOARD_CHANGED, { updatedAt: Date.now() }),
     resolveOwner: (threadId) => resolveOwner(threadId, false),
     projectOwner: (projectId) => store.projectOwner(projectId)?.botId ?? null,
     botName: (botId) => store.get(botId)?.name ?? null,
@@ -846,6 +853,7 @@ export default async function plugin(bb: BbPluginApi) {
     prepare: (botId) => serial(botId, () => state.prepare(botId)),
     serial,
     publish,
+    threadDeleted: (threadId) => deletedThreads.has(threadId),
   });
   bb.agents.registerTool({
     name: "bot_raise",
@@ -919,10 +927,21 @@ export default async function plugin(bb: BbPluginApi) {
   bb.background.schedule("routines-sweep", "*/10 * * * *", () => routines.sweep());
   void routines.cleanupOrphans().catch((error) => bb.log.warn(`Routine cleanup at start failed: ${error instanceof Error ? error.message : String(error)}`));
   // A deleted conversation's own note goes with it, whichever bot wrote it (lib/memory/bot-memory.ts pruneThread).
+  // Recorded first, so a memory write already queued behind the prune (a tool call, a panel save) sees it and stops.
   bb.events.on("thread.deleted", async ({ thread }) => {
-    await Promise.all(store.list().map((bot) => serial(bot.id, async () => { state.memory.pruneThread(bot.id, thread.id); })));
+    deletedThreads.add(thread.id);
+    if (deletedThreads.size > 10_000) deletedThreads.delete(deletedThreads.values().next().value!);
+    store.forgetBranch(thread.id);
+    const pruned = await Promise.all(store.list().map((bot) => serial(bot.id, async () => state.memory.pruneThread(bot.id, thread.id))));
+    // An open Memory panel reloads, so a stale editor cannot save the note back.
+    if (pruned.some(Boolean)) publish();
   });
-  const memoryPanel = createMemoryPanel({ memory: state.memory, folder: state.directory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish });
+  const threadAlive = async (threadId: string) => {
+    if (deletedThreads.has(threadId)) return false;
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    return thread !== null && thread.deletedAt === null;
+  };
+  const memoryPanel = createMemoryPanel({ memory: state.memory, folder: state.directory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish, threadAlive, threadDeleted: (threadId) => deletedThreads.has(threadId) });
   const teamFiles = createTeamFiles(store.databasePath);
   const TEAM_CHANGED = "team-files-changed";
   /** A team-files operation; a stale hash returns the file as it is now (or null when it is gone) instead of failing. */
@@ -1258,6 +1277,90 @@ export default async function plugin(bb: BbPluginApi) {
     check_back_cancel: ({ id }) => routines.cancelCheckBack(id),
     pause_set: ({ scope, targetId, paused }) => routines.setPause(scope, targetId, paused),
     pause_state: async () => routines.pauseState(),
+    // Wave 5: the Memory panel. Every write is checked against the hash the person read.
+    memory_overview: async ({ botId }) => { store.require(botId); return memoryPanel.overview(botId); },
+    memory_file_read: async ({ botId, path }) => { store.require(botId); return memoryPanel.read(botId, path); },
+    memory_file_write: async ({ botId, path, text, expectedHash }) => { store.require(botId); return memoryPanel.write(botId, path, text, expectedHash); },
+    memory_file_delete: async ({ botId, path, expectedHash }) => { store.require(botId); return memoryPanel.remove(botId, path, expectedHash); },
+    memory_journal_list: async ({ botId, path, limit }) => { store.require(botId); return memoryPanel.journal(botId, path, limit ?? 50); },
+    memory_journal_undo: async ({ botId, entryId }) => { store.require(botId); return memoryPanel.undo(botId, entryId); },
+    memory_journal_restore: async ({ botId, entryId, expectedHash }) => { store.require(botId); return memoryPanel.restore(botId, entryId, expectedHash); },
+    // Wave 5: the bot menu.
+    bot_pin_set: ({ botId, pinned }) => serial("registry", async () => {
+      if (store.setPinned(botId, pinned)) publish();
+      return { pinnedBotIds: store.pins() };
+    }),
+    bot_section_set: ({ botId, sectionId }) => serial("registry", () => serial(botId, async () => {
+      validateSection(sectionId);
+      const bot = store.require(botId);
+      if (bot.sectionId === sectionId) return present(bot);
+      // Last in the section it joins: the order is global, so after every other bot.
+      const order = Math.max(-1, ...store.list().map((entry) => entry.order)) + 1;
+      const next = store.save({ ...bot, sectionId, order, updatedAt: nextTimestamp(bot.updatedAt) });
+      publish();
+      return present(next);
+    })),
+    /**
+     * A new bot with the source's persona, harness, model and section: never its memory, journal, settings,
+     * conversations or projects. Its private folder starts empty.
+     */
+    bot_duplicate: ({ botId }) => serial("registry", async () => {
+      const source = store.require(botId);
+      const id = `bot_${randomUUID().replaceAll("-", "")}`;
+      const name = `${source.name.slice(0, 115)} copy`;
+      const copy: BotMetadata = {
+        id, name, role: source.role, hostId: source.hostId, stateReady: true, legacyHomeProjectId: null, avatar: source.avatar, sectionId: source.sectionId,
+        linkedProjectIds: [], soul: source.soul, agents: "", memory: "", settings: {}, stateHashes: { ...EMPTY_HASHES }, order: Math.max(-1, ...store.list().map((entry) => entry.order)) + 1,
+        mainThreadId: null, hiddenUntilActivity: false, hiddenAt: null, updatedAt: Date.now(), legacyProjectId: null,
+        ...(source.launchPreset !== undefined ? { launchPreset: source.launchPreset } : {}),
+        ...(source.fallback !== undefined ? { fallback: source.fallback } : {}),
+        ...(source.skillIds !== undefined ? { skillIds: [...source.skillIds] } : {}),
+        ...(source.favoriteModels?.length ? { favoriteModels: [...source.favoriteModels] } : {}),
+        ...(source.preferSwitchableProvider ? { preferSwitchableProvider: true } : {}),
+      };
+      store.saveWithProjects(copy, []);
+      const ready = await serial(id, () => state.prepare(id));
+      publish();
+      return present(ready);
+    }),
+    /** Branch conversation: a native fork of the bot's conversation, in its environment, with no new message. */
+    conversation_branch: async ({ botId, threadId }) => serial(botId, async () => {
+      store.require(botId);
+      const source = await bb.sdk.threads.get({ threadId });
+      if (source.archivedAt !== null || source.deletedAt !== null) throw new Error("The source conversation is archived or deleted.");
+      if (await resolveOwner(threadId, false) !== botId) throw new Error("The source conversation does not belong to this bot.");
+      if (!source.environmentId) throw new Error("This conversation has no environment to branch from yet. Send it a message first.");
+      const thread = await bb.sdk.threads.fork({ sourceThreadId: threadId, environment: { type: "reuse", environmentId: source.environmentId } });
+      // Recorded before the bind, so the role the bind's refresh reads is already "conversation": the branch gets the
+      // bot's full runtime (SOUL, memory, the state tools), not an agent's skills. Its transcript is the source
+      // segment's, which BB copies; earlier segments stay with the source conversation, as a harness handoff summary
+      // inside that transcript where one happened.
+      store.recordBranch(thread.id, botId, threadId);
+      store.bind(thread.id, botId);
+      await refreshRole(thread.id);
+      publish();
+      return { threadId: thread.id };
+    }),
+    // Wave 5: the Team panel.
+    team_board: async () => {
+      const board = teamBoard({ workers: workerBoard.stored(), raises: raises.all(), leadBot: (threadId) => store.owner(threadId), now: Date.now() });
+      // A deleted thread leaves the board; one BB cannot read just now stays, but not as a link.
+      const threads = new Map(await Promise.all([...new Set(board.items.map((item) => item.threadId))].map(async (threadId) => {
+        const thread = await bb.sdk.threads.get({ threadId }).then((found) => found, (error: unknown) => (isThreadNotFound(error) ? "gone" as const : null));
+        return [threadId, thread] as const;
+      })));
+      const items = board.items.flatMap((item) => {
+        const thread = threads.get(item.threadId);
+        if (thread === "gone" || (thread && thread.deletedAt !== null)) return [];
+        return [{ ...item, botName: item.botId ? store.get(item.botId)?.name ?? null : null, title: thread ? thread.title || thread.titleFallback || null : null, available: thread !== null && thread !== undefined }];
+      });
+      return { items, hidden: board.hidden };
+    },
+    team_files_list: async ({ path }) => teamFiles.list(path),
+    team_files_read: async ({ path }) => teamFiles.read(path),
+    team_files_write: ({ path, text, expectedHash }) => serial("team-files", async () => teamSave(path, () => teamFiles.write(path, redactSecretsInText(text), expectedHash))),
+    team_files_mkdir: ({ path }) => serial("team-files", async () => { const made = teamFiles.mkdir(path); bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() }); return made; }),
+    team_files_delete: ({ path, expectedKind, expectedHash }) => serial("team-files", async () => { const result = teamFiles.remove(path, expectedKind, expectedHash); if (result.removed) bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() }); return result; }),
     raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
     raises_conversation_opened: ({ threadId, openedAt }) => raises.conversationOpened(threadId, openedAt),
     bot_decisions_list: async ({ threadId }) => {

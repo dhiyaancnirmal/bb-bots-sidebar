@@ -1,7 +1,7 @@
 import type { BotMetadata } from "../contract";
 import { projectContextInstructions, type BotProjectContext } from "./project-context";
 import { MEMORY_MAX_CHARS, MEMORY_MAX_LINES, THREAD_NOTE_MAX_CHARS } from "./memory-limit";
-import { RECENT_WORK_MAX_CHARS } from "./recent-work";
+import { fitRecentWorkBrief, RECENT_WORK_MAX_CHARS } from "./recent-work";
 import type { PromptMemory } from "./memory/bot-memory";
 import { TOPIC_INDEX_MAX_CHARS } from "./memory/topics";
 
@@ -73,6 +73,8 @@ export function botInstructions(bot: BotMetadata, project: BotProjectContext | u
   const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + PROJECT_BLOCK_MAX) : "";
   const soul = `\n\n## Identity (SOUL.md)\n${bot.soul}`;
   const note = extras.threadNote?.trim() ? `${THREAD_NOTE_HEADING}${extras.threadNote.slice(0, THREAD_NOTE_MAX_CHARS)}` : "";
-  const brief = extras.recentWork ? `\n\n${extras.recentWork.slice(0, RECENT_WORK_MAX_CHARS)}` : "";
-  return excerpt(`${identity}${projectBlock}${scopedSkills}${soul}${memorySection(memory)}${note}${brief}`, DYNAMIC_MAX_CHARS);
+  const body = `${identity}${projectBlock}${scopedSkills}${soul}${memorySection(memory)}${note}`;
+  // The brief goes last and only whole entries of it: what does not fit is dropped, never cut mid-line.
+  const fitted = extras.recentWork ? fitRecentWorkBrief(extras.recentWork, Math.min(RECENT_WORK_MAX_CHARS, DYNAMIC_MAX_CHARS - body.length - 2)) : "";
+  return excerpt(`${body}${fitted ? `\n\n${fitted}` : ""}`, DYNAMIC_MAX_CHARS);
 }

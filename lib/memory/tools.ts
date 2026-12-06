@@ -46,14 +46,26 @@ export interface MemoryToolDeps {
   prepare: (botId: string) => Promise<unknown>;
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
   publish: () => void;
+  /** A thread BB has reported deleted: a write queued from it must not land (its note is already pruned). */
+  threadDeleted?: (threadId: string) => boolean;
 }
 
 export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
   /** The calling conversation's bot, its memory moved into files, writes serialised per bot. */
+<<<<<<< HEAD
   async function forThread<T>(threadId: string, run: (botId: string) => T, read = false): Promise<T> {
     const botId = await (read && deps.resolveReader ? deps.resolveReader : deps.resolveBot)(threadId);
+=======
+  async function forThread<T>(threadId: string, run: (botId: string) => T, signal?: AbortSignal): Promise<T> {
+    const botId = await deps.resolveBot(threadId);
+>>>>>>> 918337b (Wave 5 review fixes: confinement, deleted-note guards, ordered answers, safe Team deletes, brief bounds)
     if (!deps.memory.migrated(botId)) await deps.prepare(botId);
-    return deps.serial(botId, async () => run(botId));
+    return deps.serial(botId, async () => {
+      // A write queued behind another may outlive its call: a cancelled call or a deleted thread changes nothing.
+      if (signal?.aborted) throw new Error("This tool call was cancelled before memory changed.");
+      if (deps.threadDeleted?.(threadId)) throw new Error("This conversation was deleted; memory was not changed.");
+      return run(botId);
+    });
   }
   const who = (threadId: string, via: string) => ({ actor: "bot" as const, via, threadId, source: `thread ${threadId}` });
 
@@ -80,7 +92,7 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
         ...(result.moved.length ? { movedToArchive: result.moved.slice(0, 3), movedCount: result.moved.length, note: "These oldest entries moved to memory/archive.md to keep MEMORY.md within what loads. Add back anything that must stay loaded." } : {}),
         ...(result.truncated ? { warning: "MEMORY.md is still over what loads each session: the lines that never move (undated lines, health and safety facts) fill it. Ask the person to trim it." } : {}),
       });
-    }),
+    }, ctx.signal),
   });
 
   bb.agents.registerTool({
@@ -110,7 +122,7 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
       const result = deps.memory.appendLog(botId, input.text, who(ctx.threadId, "memory_log"));
       deps.publish();
       return JSON.stringify({ logged: result.path, line: result.line });
-    }),
+    }, ctx.signal),
   });
 
   bb.agents.registerTool({

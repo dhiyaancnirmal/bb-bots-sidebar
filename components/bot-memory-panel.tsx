@@ -93,14 +93,38 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
   const live = useRef({ path, doc, dirty, draft });
   live.current = { path, doc, dirty, draft };
 
-  const loadOverview = useCallback(() => rpc.call("memory_overview", { botId }).then(setOverview, (cause) => setError(errorText(cause))), [rpc, botId]);
-  const loadJournal = useCallback(() => rpc.call("memory_journal_list", { botId, ...(journalScope === "file" ? { path: live.current.path } : {}), limit: 100 }).then(setJournal, (cause) => setError(errorText(cause))), [rpc, botId, journalScope]);
+  /**
+   * Answers arrive out of order. Every read or save of the open file takes the next number; an answer lands only when
+   * it is for the file chosen now and no newer answer has landed, so a slow read of file A never fills file B's editor
+   * and an older read never replaces a newer save. The overview and the journal keep only their newest answer.
+   */
+  const wantPath = useRef("MEMORY.md");
+  const fileSeq = useRef(0);
+  const appliedSeq = useRef(0);
+  const overviewSeq = useRef(0);
+  const journalSeq = useRef(0);
+  const begin = (forPath: string) => { const mine = ++fileSeq.current; return () => mine > appliedSeq.current && wantPath.current === forPath ? ((appliedSeq.current = mine), true) : false; };
+
+  const loadOverview = useCallback(() => {
+    const mine = ++overviewSeq.current;
+    return rpc.call("memory_overview", { botId }).then((next) => { if (mine === overviewSeq.current) setOverview(next); }, (cause) => { if (mine === overviewSeq.current) setError(errorText(cause)); });
+  }, [rpc, botId]);
+  const loadJournal = useCallback(() => {
+    const mine = ++journalSeq.current;
+    return rpc.call("memory_journal_list", { botId, ...(journalScope === "file" ? { path: live.current.path } : {}), limit: 100 })
+      .then((next) => { if (mine === journalSeq.current) setJournal(next); }, (cause) => { if (mine === journalSeq.current) setError(errorText(cause)); });
+  }, [rpc, botId, journalScope]);
   const open = useCallback(async (next: string) => {
+    wantPath.current = next;
+    const current = begin(next);
     setError(null); setRemote(null); setKeptDraft(null); setComparing(false);
+    // Another file: the old text leaves the editor now, so it never shows (or saves) under the new name.
+    if (next !== live.current.path) { setPath(next); setDoc(null); setDraft(""); }
     try {
       const read = await rpc.call("memory_file_read", { botId, path: next });
+      if (!current()) return;
       setPath(next); setDoc(read); setDraft(read.text);
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { if (wantPath.current === next) setError(errorText(cause)); }
   }, [rpc, botId]);
   useEffect(() => { void loadOverview(); void open("MEMORY.md"); }, [loadOverview, open]);
   useEffect(() => { if (tab === "journal") void loadJournal(); }, [tab, loadJournal]);
@@ -110,10 +134,12 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     void loadOverview();
     if (tab === "journal") void loadJournal();
     const current = live.current;
-    if (!current.doc) return;
+    if (!current.doc || wantPath.current !== current.path) return;
+    const landing = begin(current.path);
     rpc.call("memory_file_read", { botId, path: current.path }).then((read) => {
       const now = live.current;
       if (now.path !== current.path || !now.doc || read.hash === now.doc.hash) return;
+      if (!landing()) return;
       if (!now.dirty) { setDoc(read); setDraft(read.text); return; }
       setRemote((existing) => existing?.doc.hash === read.hash ? existing : { doc: read, reason: "live" });
     }, () => { /* the next change or save reports it */ });
@@ -133,7 +159,9 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     if (dirty && !window.confirm("Discard your unsaved edits to this file?")) return;
     void open(next);
   }
-  function settle(result: MemorySave, message: Remote["reason"] = "saving") {
+  /** A save's answer, applied only when it is still the newest answer for the file on screen. */
+  function settle(result: MemorySave, landing: () => boolean, message: Remote["reason"] = "saving") {
+    if (!landing()) return result.status === "saved";
     if (result.status === "saved") {
       setDoc(result.doc); setDraft(result.doc.text); setRemote(null); setKeptDraft(null); setComparing(false);
       void loadOverview(); if (tab === "journal") void loadJournal();
@@ -147,15 +175,16 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     setPending(true); setError(null);
     try { await task(); } catch (cause) { setError(errorText(cause)); } finally { setPending(false); }
   }
-  const save = () => run(async () => { if (doc) settle(await rpc.call("memory_file_write", { botId, path, text: draft, expectedHash: doc.hash })); });
+  const save = () => run(async () => { if (doc) { const landing = begin(path); settle(await rpc.call("memory_file_write", { botId, path, text: draft, expectedHash: doc.hash }), landing); } });
   /** Overwrite with mine: the draft, saved over the bot's version the person has now seen. */
-  const overwrite = () => run(async () => { if (remote) settle(await rpc.call("memory_file_write", { botId, path, text: draft, expectedHash: remote.doc.hash })); });
+  const overwrite = () => run(async () => { if (remote) { const landing = begin(path); settle(await rpc.call("memory_file_write", { botId, path, text: draft, expectedHash: remote.doc.hash }), landing); } });
   /** Load the bot's version; the draft stays below, read-only, to copy from. */
   const loadTheirs = () => { if (!remote) return; setKeptDraft(draft); setDoc(remote.doc); setDraft(remote.doc.text); setRemote(null); setComparing(false); };
   const remove = () => run(async () => {
     if (!doc?.exists || !window.confirm(`Delete ${fileLabel(path)}? You can undo this from the journal.`)) return;
+    const landing = begin(path);
     const result = await rpc.call("memory_file_delete", { botId, path, expectedHash: doc.hash });
-    if (settle(result)) { await loadOverview(); await open("MEMORY.md"); }
+    if (settle(result, landing) && wantPath.current === path) { await loadOverview(); await open("MEMORY.md"); }
   });
   const createTopic = () => run(async () => {
     const name = topicDraft?.trim().replace(/\.md$/i, "") ?? "";
@@ -167,16 +196,20 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     setTopicDraft(null); await loadOverview(); await open(next);
   });
   const undo = (entry: MemoryJournalView) => run(async () => {
-    await rpc.call("memory_journal_undo", { botId, entryId: entry.id });
-    await Promise.all([loadOverview(), loadJournal()]);
-    if (entry.path === path && !dirty) await open(path);
+    try { await rpc.call("memory_journal_undo", { botId, entryId: entry.id }); } finally { await loadJournal(); }
+    await loadOverview();
+    if (entry.path === wantPath.current && !live.current.dirty) await open(entry.path);
   });
   const restore = (entry: MemoryJournalView) => run(async () => {
     if (!window.confirm(`Put ${fileLabel(entry.path)} back to this version? The current text stays in the journal.`)) return;
     const result = await rpc.call("memory_journal_restore", { botId, entryId: entry.id, expectedHash: journal?.liveHashes[entry.path] ?? null });
-    if (result.status === "conflict") throw new Error(`${fileLabel(entry.path)} changed meanwhile. The journal is refreshed; try again.`);
+    if (result.status === "conflict") {
+      // Refresh first, so the message is true when it shows.
+      await Promise.all([loadOverview(), loadJournal()]);
+      throw new Error(`${fileLabel(entry.path)} changed meanwhile. The journal is refreshed; try again.`);
+    }
     await Promise.all([loadOverview(), loadJournal()]);
-    if (entry.path === path && !dirty) await open(path);
+    if (entry.path === wantPath.current && !live.current.dirty) await open(entry.path);
   });
 
   const budget = doc?.maxLines && doc.maxChars ? memoryGauge(draft, doc.maxLines, doc.maxChars) : null;

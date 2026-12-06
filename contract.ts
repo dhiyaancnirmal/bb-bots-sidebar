@@ -241,6 +241,8 @@ export const teamItemSchema = z.object({
   id: z.string(), source: z.enum(["worker", "raise"]), status: z.enum(["needs-you", "working", "in-review", "done", "stopped"]),
   taskKey: z.string(), threadId: id, botId: id.nullable(), botName: z.string().nullable(), title: z.string().nullable(),
   label: z.string(), detail: z.string(), prNumber: z.number().int().nullable(), at: z.number(),
+  /** false when BB could not read the thread just now: shown, but not a link. Deleted threads are left out. */
+  available: z.boolean().optional(),
 }).strict();
 export type TeamItemView = z.infer<typeof teamItemSchema>;
 const teamPath = z.string().max(2400).refine((value) => !value.includes("\0"), "Path must not contain NUL");
@@ -275,12 +277,12 @@ export const rpcContract = defineRpcContract({
   bot_section_set: { input: z.object({ botId: id, sectionId: id.nullable() }).strict(), output: metadataSchema },
   bot_duplicate: { input: z.object({ botId: id }).strict(), output: metadataSchema },
   conversation_branch: { input: z.object({ botId: id, threadId: id }).strict(), output: z.object({ threadId: id }).strict() },
-  team_board: { input: z.null(), output: z.object({ items: z.array(teamItemSchema) }).strict() },
+  team_board: { input: z.null(), output: z.object({ items: z.array(teamItemSchema), hidden: z.record(z.string(), z.number().int().nonnegative()).optional() }).strict() },
   team_files_list: { input: z.object({ path: teamPath }).strict(), output: z.object({ path: z.string(), entries: z.array(teamEntrySchema), truncated: z.boolean() }).strict() },
   team_files_read: { input: z.object({ path: teamPath }).strict(), output: teamFileSchema },
   team_files_write: { input: z.object({ path: teamPath, text: z.string().max(256 * 1024), expectedHash: z.string().max(64).nullable() }).strict(), output: teamSaveSchema },
   team_files_mkdir: { input: z.object({ path: teamPath }).strict(), output: teamEntrySchema },
-  team_files_delete: { input: z.object({ path: teamPath, expectedHash: z.string().max(64).nullable() }).strict(), output: z.object({ removed: z.boolean() }).strict() },
+  team_files_delete: { input: z.object({ path: teamPath, expectedKind: z.enum(["file", "folder"]), expectedHash: z.string().max(64).nullable() }).strict(), output: z.object({ removed: z.boolean() }).strict() },
   bot_skill_catalog: { input: z.null(), output: z.array(skillCatalogItem) },
   bot_directory_search: { input: botDirectorySearchInput, output: z.array(botDirectoryEntry) },
   harness_context: {

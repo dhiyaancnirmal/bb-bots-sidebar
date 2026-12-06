@@ -2,6 +2,8 @@
 // Wave 5 UI: the bot menu, the pinned strip, the Memory panel's conflict banner and gauge, and the Team panel.
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot as renderSdkSlot } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
@@ -172,4 +174,141 @@ it("browses Team files, saves with the file's hash, and surfaces a conflict inst
   fireEvent.click(within(banner).getByRole("button", { name: /Load theirs/ }));
   await waitFor(() => expect((slot.getByRole("textbox", { name: "notes/plan.md text" }) as HTMLTextAreaElement).value).toBe("# Plan\n- theirs\n"));
   expect(writes).toHaveLength(1);
+});
+
+// Review fixes (PR #72): answers that arrive out of order, Team tab guard, pin focus, long menus.
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+const topicDoc = (path: string, text: string): MemoryPanelDoc => ({ path, kind: "topic", text, hash: hash(text), exists: true, editable: true, maxChars: null, maxLines: null });
+
+it("never puts a late answer for one memory file into another file's editor", async () => {
+  const pendingReads = new Map<string, ReturnType<typeof deferred<MemoryPanelDoc>>>();
+  const slot = renderSdkSlot({ component: BotMemoryPanel }, { botId: "orion" }, {
+    rpc: {
+      memory_overview: () => ({ botId: "orion", index: { lines: 0, chars: 0, maxLines: 200, maxChars: 18_000, loadedLines: 0, loadedChars: 0, truncated: false, hash: hash("") }, logs: [], threads: [],
+        topics: ["alpha", "beta"].map((name) => ({ path: `memory/${name}.md`, name: `${name}.md`, bytes: 1, modifiedAt: 1, title: name, description: null, aliases: [] })) }),
+      memory_journal_list: () => ({ entries: [], liveHashes: {} }),
+      memory_file_read: (raw: unknown) => {
+        const { path } = rpcContract.memory_file_read.input.parse(raw);
+        if (path === "MEMORY.md") return memoryDoc("");
+        const wait = deferred<MemoryPanelDoc>();
+        pendingReads.set(path, wait);
+        return wait.promise;
+      },
+    },
+  });
+  await slot.findByRole("textbox", { name: "MEMORY.md text" });
+  fireEvent.click(await slot.findByRole("button", { name: /^alpha/ }));
+  await waitFor(() => expect(pendingReads.has("memory/alpha.md")).toBe(true));
+  fireEvent.click(slot.getByRole("button", { name: /^beta/ }));
+  await waitFor(() => expect(pendingReads.has("memory/beta.md")).toBe(true));
+  // The old text left at once: nothing of MEMORY.md shows under beta's name.
+  expect(slot.queryByRole("textbox", { name: "MEMORY.md text" })).toBeNull();
+  pendingReads.get("memory/beta.md")!.resolve(topicDoc("memory/beta.md", "beta text"));
+  const box = await slot.findByRole("textbox", { name: "beta.md text" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("beta text"));
+  // Alpha's slow answer lands last and is ignored.
+  pendingReads.get("memory/alpha.md")!.resolve(topicDoc("memory/alpha.md", "alpha text"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect((slot.getByRole("textbox", { name: "beta.md text" }) as HTMLTextAreaElement).value).toBe("beta text");
+  expect(slot.queryByRole("textbox", { name: "alpha.md text" })).toBeNull();
+});
+
+it("ignores a late save answer once the person has moved to another file", async () => {
+  const pendingSave = deferred<unknown>();
+  const slot = renderSdkSlot({ component: BotMemoryPanel }, { botId: "orion" }, {
+    rpc: {
+      memory_overview: () => ({ botId: "orion", index: { lines: 0, chars: 0, maxLines: 200, maxChars: 18_000, loadedLines: 0, loadedChars: 0, truncated: false, hash: hash("") }, logs: [], threads: [],
+        topics: [{ path: "memory/beta.md", name: "beta.md", bytes: 1, modifiedAt: 1, title: "beta", description: null, aliases: [] }] }),
+      memory_journal_list: () => ({ entries: [], liveHashes: {} }),
+      memory_file_read: (raw: unknown) => { const { path } = rpcContract.memory_file_read.input.parse(raw); return path === "MEMORY.md" ? memoryDoc("- a\n") : topicDoc(path, "beta text"); },
+      memory_file_write: () => pendingSave.promise,
+    },
+  });
+  const box = await slot.findByRole("textbox", { name: "MEMORY.md text" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("- a\n"));
+  fireEvent.change(box, { target: { value: "- b\n" } });
+  fireEvent.click(slot.getByRole("button", { name: "Save" }));
+  // The save is still in flight; the file list stays usable, and the person moves on after it lands late.
+  pendingSave.resolve({ status: "conflict", doc: memoryDoc("- bot\n") });
+  await waitFor(() => expect(slot.queryByRole("alert")).not.toBeNull());
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(slot.getByRole("button", { name: /^beta/ }));
+  const beta = await slot.findByRole("textbox", { name: "beta.md text" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(beta.value).toBe("beta text"));
+  expect(slot.queryByRole("alert")).toBeNull();
+});
+
+it("asks before switching Team tabs would drop an unsaved Team file", async () => {
+  const text = "# Plan\n";
+  const slot = renderSdkSlot({ component: TeamPanel }, { subPath: "" }, {
+    rpc: {
+      team_board: () => ({ items: [] }),
+      team_files_list: () => ({ path: "", entries: [{ name: "plan.md", path: "plan.md", kind: "file", bytes: text.length, modifiedAt: Date.now() }], truncated: false }),
+      team_files_read: () => ({ path: "plan.md", text, hash: hash(text), bytes: text.length, modifiedAt: Date.now(), binary: false }),
+    },
+  });
+  fireEvent.click(slot.getByRole("tab", { name: "Team files" }));
+  fireEvent.click(await slot.findByRole("button", { name: /^plan\.md/ }));
+  fireEvent.change(await slot.findByRole("textbox", { name: "plan.md text" }), { target: { value: "# Plan\n- mine\n" } });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  fireEvent.click(slot.getByRole("tab", { name: "Work board" }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(slot.getByRole("tab", { name: "Team files" }).getAttribute("aria-selected")).toBe("true");
+  expect((slot.getByRole("textbox", { name: "plan.md text" }) as HTMLTextAreaElement).value).toBe("# Plan\n- mine\n");
+  confirm.mockReturnValue(true);
+  fireEvent.click(slot.getByRole("tab", { name: "Work board" }));
+  expect(slot.getByRole("tab", { name: "Work board" }).getAttribute("aria-selected")).toBe("true");
+});
+
+it("sends the kind and the revision when deleting a Team file, binary files included", async () => {
+  const calls: unknown[] = [];
+  const slot = renderSdkSlot({ component: TeamPanel }, { subPath: "" }, {
+    rpc: {
+      team_board: () => ({ items: [] }),
+      team_files_list: () => ({ path: "", entries: [{ name: "logo.bin", path: "logo.bin", kind: "file", bytes: 3, modifiedAt: Date.now() }], truncated: false }),
+      team_files_read: () => ({ path: "logo.bin", text: "", hash: "a".repeat(64), bytes: 3, modifiedAt: Date.now(), binary: true }),
+      team_files_delete: (raw: unknown) => { calls.push(rpcContract.team_files_delete.input.parse(raw)); return { removed: true }; },
+    },
+  });
+  fireEvent.click(slot.getByRole("tab", { name: "Team files" }));
+  fireEvent.click(await slot.findByRole("button", { name: /^logo\.bin/ }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(await slot.findByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(calls).toEqual([{ path: "logo.bin", expectedKind: "file", expectedHash: "a".repeat(64) }]));
+});
+
+it("shows a board row whose thread BB cannot read as text, not a link", async () => {
+  const slot = renderSdkSlot({ component: TeamPanel }, { subPath: "" }, {
+    rpc: { team_board: () => ({ items: [item({ available: false })], hidden: { working: 4 } }), team_files_list: () => ({ path: "", entries: [], truncated: false }) },
+  });
+  const group = await slot.findByRole("region", { name: /^Working/ });
+  expect(within(group).queryByRole("button", { name: /BOT-7/ })).toBeNull();
+  expect(within(group).getByText(/conversation unavailable/)).toBeTruthy();
+  expect(within(group).getByText("…and 4 more")).toBeTruthy();
+});
+
+it("keeps keyboard focus on a bot's row after Pin moves it to the Pinned strip", async () => {
+  const slot = await mountSidebar();
+  fireEvent.contextMenu(slot.getByText("Lyra"));
+  fireEvent.click(await slot.findByRole("menuitem", { name: "Pin bot" }));
+  await slot.emitRealtime("project-bots-changed", {});
+  await slot.findByRole("region", { name: "Pinned bots" });
+  // The row as it is now (a refresh may re-render it): focused, and inside the Pinned strip.
+  await waitFor(() => {
+    const focused = document.activeElement as HTMLElement | null;
+    expect(focused?.getAttribute("data-bot-id")).toBe("lyra");
+    expect(focused?.closest(".ob-pinned-bots")).not.toBeNull();
+  }, { timeout: 3000 });
+});
+
+it("lets a long bot menu scroll inside the window", () => {
+  const css = readFileSync(join(__dirname, "..", "openbot.css"), "utf8");
+  const start = css.indexOf("\n.ob-menu {");
+  const rule = css.slice(start, css.indexOf("}", start));
+  expect(rule).toMatch(/overflow-y: auto/);
+  expect(rule).toMatch(/max-height:/);
 });

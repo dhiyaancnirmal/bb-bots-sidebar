@@ -7,7 +7,8 @@ export type TeamStatus = "needs-you" | "working" | "in-review" | "done" | "stopp
 export const TEAM_STATUS_ORDER: readonly TeamStatus[] = ["needs-you", "working", "in-review", "done", "stopped"];
 /** Closed workers and reviewed raises stay on the board this long. */
 export const TEAM_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
-export const TEAM_BOARD_MAX = 60;
+/** Each status group shows at most this many rows, so one busy group never pushes the others off the board. */
+export const TEAM_GROUP_MAX = 20;
 
 export interface TeamWorkerRow { taskId: string; threadId: string; taskKey: string; stage: Stage; ticks: number; reason: string; prNumber: number | null; leadThreadId: string | null; changedAt: number; closedAt: number | null }
 export interface TeamItem {
@@ -26,7 +27,9 @@ export interface TeamItem {
 
 const WORKER_STATUS: Record<Stage, TeamStatus> = { blocked: "needs-you", holding: "needs-you", ready: "needs-you", working: "working", watching: "working", done: "done", cancelled: "stopped" };
 
-export function teamBoard(input: { workers: readonly TeamWorkerRow[]; raises: readonly Raise[]; leadBot: (threadId: string) => string | null; now: number }): TeamItem[] {
+export interface TeamBoard { items: TeamItem[]; /** Rows of each status past TEAM_GROUP_MAX. */ hidden: Partial<Record<TeamStatus, number>> }
+
+export function teamBoard(input: { workers: readonly TeamWorkerRow[]; raises: readonly Raise[]; leadBot: (threadId: string) => string | null; now: number }): TeamBoard {
   const since = input.now - TEAM_RECENT_MS;
   const items: TeamItem[] = [];
   for (const row of input.workers) {
@@ -51,5 +54,15 @@ export function teamBoard(input: { workers: readonly TeamWorkerRow[]; raises: re
     }
   }
   const rank = (status: TeamStatus) => TEAM_STATUS_ORDER.indexOf(status);
-  return items.sort((a, b) => rank(a.status) - rank(b.status) || b.at - a.at || a.id.localeCompare(b.id)).slice(0, TEAM_BOARD_MAX);
+  items.sort((a, b) => rank(a.status) - rank(b.status) || b.at - a.at || a.id.localeCompare(b.id));
+  const shown = new Map<TeamStatus, number>();
+  const hidden: Partial<Record<TeamStatus, number>> = {};
+  const kept = items.filter((item) => {
+    const count = shown.get(item.status) ?? 0;
+    shown.set(item.status, count + 1);
+    if (count < TEAM_GROUP_MAX) return true;
+    hidden[item.status] = (hidden[item.status] ?? 0) + 1;
+    return false;
+  });
+  return { items: kept, hidden };
 }

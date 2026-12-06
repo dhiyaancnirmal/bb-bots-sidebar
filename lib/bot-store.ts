@@ -197,6 +197,14 @@ export function createBotStore(bb: BbPluginApi) {
   }
   return {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
+    /** A conversation branched from one of the bot's (bot menu → Branch conversation), kept in bot_state: never in
+     * bots.data, and an unknown key to old code. Counts only while the thread is still bound to that bot. */
+    branchOf(threadId: string): { botId: string; sourceThreadId: string; at: number } | null {
+      const branch = state<{ botId: string; sourceThreadId: string; at: number }>(`${BRANCH_KEY}${threadId}`);
+      return branch && owner(threadId) === branch.botId ? branch : null;
+    },
+    recordBranch(threadId: string, botId: string, sourceThreadId: string) { setState(`${BRANCH_KEY}${threadId}`, { botId, sourceThreadId, at: Date.now() }); },
+    forgetBranch(threadId: string) { db.prepare("DELETE FROM bot_state WHERE key = ?").run(`${BRANCH_KEY}${threadId}`); },
     /** Pinned bot ids, first pinned first; ids of deleted bots are dropped. */
     pins: () => { const known = new Set(list().map((bot) => bot.id)); return pins().filter((id) => known.has(id)); },
     setPinned(botId: string, pinned: boolean) {
@@ -286,6 +294,7 @@ export function createBotStore(bb: BbPluginApi) {
         for (const threadId of threadIds) ack.run(`stall:${threadId}`, `blocked:${threadId}:%`);
         const pinned = pins();
         if (pinned.includes(id)) setState(PINS_KEY, pinned.filter((botId) => botId !== id));
+        for (const threadId of threadIds) db.prepare("DELETE FROM bot_state WHERE key = ?").run(`${BRANCH_KEY}${threadId}`);
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();
@@ -453,6 +462,7 @@ export function createBotStore(bb: BbPluginApi) {
   };
 }
 const PINS_KEY = "bot_pins";
+const BRANCH_KEY = "bot_branch:";
 export const SWITCH_HISTORY_MAX_PER_THREAD = 200;
 export type SwitchReason = "manual" | "usage-limit" | "provider-error" | "model-removed" | "picker";
 export interface SwitchHistoryEntry { id: string; threadId: string; botId: string | null; at: number; clientRequestId: string | null; fromHarness: string; fromModel: string; toHarness: string; toModel: string; reason: SwitchReason; noteChars: number }

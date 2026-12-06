@@ -38,10 +38,10 @@ describe("team files", () => {
     expect(() => team.write("notes/plan.md", "again", null)).toThrow(/already has that name/);
     expect(() => team.write("notes/plan.md", "stale", sha("nope"))).toThrow(/changed since you opened it/);
     expect(team.write("notes/plan.md", "# Plan v2\n", created.hash).text).toBe("# Plan v2\n");
-    expect(() => team.remove("notes", null)).toThrow(/Empty the folder/);
-    expect(() => team.remove("notes/plan.md", created.hash)).toThrow(/changed since/);
-    expect(team.remove("notes/plan.md", sha("# Plan v2\n"))).toEqual({ removed: true });
-    expect(team.remove("notes", null)).toEqual({ removed: true });
+    expect(() => team.remove("notes", "folder", null)).toThrow(/Empty the folder/);
+    expect(() => team.remove("notes/plan.md", "file", created.hash)).toThrow(/changed since/);
+    expect(team.remove("notes/plan.md", "file", sha("# Plan v2\n"))).toEqual({ removed: true });
+    expect(team.remove("notes", "folder", null)).toEqual({ removed: true });
   });
 
   it("rejects traversal, absolute paths, dot-files, control characters and empty segments", () => {
@@ -68,7 +68,7 @@ describe("team files", () => {
     expect(() => team.read("file-link.txt")).toThrow(/links/);
     expect(() => team.write("file-link.txt", "x", sha("outside"))).toThrow(/links/);
     expect(() => team.read("hard.txt")).toThrow(/hard links/);
-    expect(() => team.remove("hard.txt", sha("outside"))).toThrow(/hard links/);
+    expect(() => team.remove("hard.txt", "file", sha("outside"))).toThrow(/hard links/);
     expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("outside");
   });
 
@@ -98,7 +98,7 @@ const day = (iso: string) => new Date(`${iso}T12:00:00`).getTime();
 describe("team board", () => {
   it("speaks one calm vocabulary, needs-you first, and drops closed work older than a week", () => {
     const now = day("2026-12-06");
-    const items = teamBoard({
+    const { items } = teamBoard({
       now, leadBot: (threadId) => threadId === "lead" ? "bot_a" : null,
       workers: [
         { taskId: "a", threadId: "w1", taskKey: "GRAIL-1", stage: "working", ticks: 0, reason: "", prNumber: null, leadThreadId: "lead", changedAt: now - 10, closedAt: null },
@@ -136,11 +136,11 @@ describe("recent-work brief", () => {
       logLines: [{ day: "2026-12-06", line: "- 09:10 · from thread t2 · Opened the PR" }],
     });
     expect(brief.split("\n").slice(2)).toEqual([
-      "- Stuck GRAIL-1 since 2026-12-04: needs the staging token",
-      "- Worker on GRAIL-9: checks running (PR #41), checks pending",
-      "- Done GRAIL-2 on 2026-12-05, awaiting review: Billing page",
-      "- Landed GRAIL-3 on 2026-12-03: Search",
-      "- Log 2026-12-06 09:10 · from thread t2 · Opened the PR",
+      '- Stuck GRAIL-1 since 2026-12-04: needs "the staging token"',
+      '- Worker on GRAIL-9: checks running (PR #41), "checks pending"',
+      '- Done GRAIL-2 on 2026-12-05, awaiting review: "Billing page"',
+      '- Landed GRAIL-3 on 2026-12-03: "Search"',
+      '- Log 2026-12-06: "09:10 · from thread t2 · Opened the PR"',
     ]);
     expect(brief).not.toMatch(/\bago\b|GRAIL-4/);
   });
@@ -151,7 +151,8 @@ describe("recent-work brief", () => {
     const two = recentWorkBrief({ raises: [...raises].reverse(), workers: [], logLines: [], today: "2026-12-06" });
     expect(one).toBe(two);
     expect(one.length).toBeLessThanOrEqual(RECENT_WORK_MAX_CHARS);
-    expect(one.split("\n").slice(2).length).toBeLessThanOrEqual(RECENT_WORK_MAX_LINES);
+    // The heading and the intro count toward the 10 lines.
+    expect(one.split("\n").length).toBeLessThanOrEqual(RECENT_WORK_MAX_LINES);
     expect(one).toMatch(/…and \d+ more/);
   });
 

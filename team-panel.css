@@ -66,3 +66,5 @@
   .tp-files-split { grid-template-columns: minmax(0, 1fr); }
   .tp-bot { display: none; }
 }
+.tp-row[data-unavailable="true"] { cursor: default; opacity: 0.72; }
+.tp-row[data-unavailable="true"]:hover { background: transparent; }
