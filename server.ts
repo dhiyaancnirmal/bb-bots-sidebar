@@ -774,7 +774,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.agents.registerTool({
     name: "bot_raise",
-    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message. decide hands Dhiyaan a product call or one-way door only he can make: question, 2-4 plain-English options, your recommendation, optional context, and the taskKey or lane it is about; it shows a red decision card on your row until he replies, and raising the same one again returns the open card.",
+    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message. decide hands Dhiyaan a product call or one-way door only he can make: question, 2-4 plain-English options, your recommendation, optional context, and the taskKey or lane it is about; it shows a red decision card on your row, and raising the same one again returns the open card. His reply clears your only open card; with several open, call resolve with the decisionId (or taskKey or lane) of each one he answered.",
     parameters: raiseToolSchema,
     execute: async (input, ctx) => JSON.stringify(await raises.raise(ctx.threadId, input)),
   });

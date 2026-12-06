@@ -41,14 +41,26 @@ Goes straight through, never held:
 - Anything from Dhiyaan's own command line (no sender thread), and Main's own messages.
 - `bot_raise` `stuck` and `decide`: they never message Main; they are red on the bot's row.
 
-Delivered: when the oldest held relay has waited 30 minutes (checked every 5), when 20 are held, about a
-second after Dhiyaan writes to Main (queued behind his turn, never ahead of it), with a pass-through message,
-or on `bb bots digest --flush`. One queued message, grouped by sender, each relay whole; the same words from
-the same sender appear once with `(×N)`.
+Delivered: when the oldest held relay has waited 30 minutes (checked every minute), when 20 are held, about a
+second after Dhiyaan's own message to that conversation goes (queued behind his turn, never ahead of it; Send
+now counts), with a pass-through message, or on `bb bots digest --flush`. One queued message per batch, grouped
+by sender, each relay whole; the same words from the same sender appear once with `(×N)` (case counts). Two
+conversations of one bot are told apart by thread id. A batch carries at most 20 relays and 24,000 characters;
+the rest go in the next. A pass-through carries the held relays only when all of them fit beside it; otherwise
+it goes alone and the digest follows it, queued.
 
-Never dropped: a relay is claimed for a send and released if the send fails, so the next flush carries it.
-Held relays are rows in `bot_digest_items` and survive restarts. Before rolling the plugin back to a build
-without the digest, run `bb bots digest --flush`: older code does not read the table.
+Per conversation: relays are held for the conversation they were sent to. A relay to Main's conversation goes to
+its newest segment; one sent with `--thread` to a side chat stays in that chat, and a pass-through to one never
+carries the other's. When a conversation is archived, deleted or missing at delivery, its relays are dropped and
+logged once, not retried forever. Deleting a bot removes the relays held for it; relays it sent are kept, named by
+their thread.
+
+At least once, never zero: a send claims its relays (a lease) and marks them delivered only after BB accepted
+it. A failed send releases them; a claim left by a process that died mid-send is cleared at the next start, and a
+lease older than 10 minutes is taken again. Relays BB accepted are never put back, even if recording or pruning
+fails afterwards (a failure to record them can, after the lease, deliver them twice). Held relays are rows in
+`bot_digest_items` and survive restarts. Before rolling the plugin back to a build without the digest, run
+`bb bots digest --flush`: older code does not read the table.
 
 ### Urgent and peer threads
 
@@ -63,8 +75,11 @@ cannot interrupt a busy thread without naming why. Use `bb bots message … --ur
 `bot_raise({"action":"decide", "taskKey" | "lane", "question", "options": [2–4], "recommendation", "context"?})`
 records a decision card. The bot's row shows a red decision marker (red like stuck, listed first), lifts
 the bot into Needs you, and survives compaction and restarts because it is a row in `bot_decisions`. Raising
-the same task or lane again returns the open card instead of a second one. Dhiyaan's reply in the bot's
-conversation clears it; so does Mark seen. The tool returns the card as Markdown and the bot ends its turn with
+the same task or lane again returns the open card instead of a second one. Dhiyaan's own message in the bot's
+conversation clears it when it is the bot's only open card, once the message actually goes (a queued message
+when it is sent, Send now included; another plugin's notice never). With several open, his message marks them
+answered and none clears: the bot calls `bot_raise({"action":"resolve","decisionId"})` (or the card's taskKey or
+lane) for the one he answered, which is refused until he has replied since it was raised. Mark seen clears all. The tool returns the card as Markdown and the bot ends its turn with
 it, so the red marker opens onto the question.
 
 ## Worker board
@@ -72,10 +87,16 @@ it, so the red marker opens onto the question.
 - **Blocked once per blocker.** When a lead is told a worker is Blocked, the plugin records the block's kind
   (stalled, thread error, a pending question), the PR and the newest commit. A later Blocked with the same kind
   and PR and no newer commit is not reported again, however long the stall grows and however often a nudge
-  flapped it through Working. A new commit or PR, a different kind of block, or a stage that settles it
-  (Watching, Ready, Holding, Done, Cancelled) makes the next Blocked a new one.
+  flapped it through Working. A new commit or PR, a different kind of block (even while the worker never left
+  Blocked: stalled, then a thread error), a different error or question (its newest event), or a stage that
+  settles it (Watching, Ready, Holding, Done, Cancelled) makes the next Blocked a new one. What a lead heard is
+  kept per lead: a worker handed to another lead while Blocked is reported to the new one.
 - **Stalled-lead watchdog.** Every 5 minutes, every lead thread on the board and every bot conversation except
-  Main's is checked. One that is `active`, has no pending question, and whose newest thread event is 30 minutes
-  old or more (`LEAD_STALL_MS`) is reported to Main once, from that thread, as possibly wedged. The stall is
-  identified by its newest event: once the thread logs another, the next stall is reported again. A thread
-  whose events cannot be read is never reported. The `workerBoardSweep` setting turns this off with the sweep.
+  Main's is checked. One that is `active`, has no pending question, whose newest thread event (or, with none
+  yet, its last update) is 30 minutes old or more (`LEAD_STALL_MS`), and none of whose busy children or board
+  workers logged anything in that window, is reported to Main once, from that thread, as possibly wedged. The
+  stall is identified by its newest event: once the thread logs another, the next stall is reported again. It
+  counts as reported only once Main's conversation accepted the alert; with no Main conversation yet, the next
+  tick tries again. A thread whose events cannot be read is never reported, an event stamped in the future is
+  never a stall, and a tick more than 15 minutes after the last (a sleeping laptop, a clock jump) only
+  re-baselines. The `workerBoardSweep` setting turns this off with the sweep.

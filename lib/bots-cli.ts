@@ -340,9 +340,9 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         // agent's row, not the user's bubble. The framing still says no sender was identified.
         const senderThreadId = sender?.threadId ?? await standInSender({ projectId: thread.projectId, environmentId: thread.environmentId });
         ctx.signal?.throwIfAborted();
-        // A message that goes now carries Main's held relays with it (one wake); an urgent steer stays alone.
-        // Claimed here, right before the send, so nothing between can strand them.
-        const ride = bot && digest && !options.urgent ? digest.rideAlong(bot.id) : null;
+        // A message that goes now carries what is held for this same conversation (one wake) when it all fits
+        // beside it; an urgent steer stays alone. Claimed right before the send, so nothing between can strand it.
+        const ride = bot && digest && !options.urgent ? digest.rideAlong(bot.id, threadId, message.length) : null;
         const request = {
           threadId, mode: sendMode(options.urgent ?? null), senderThreadId,
           input: (() => {
@@ -358,9 +358,9 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         try { result = await sendFromThread(bb, request); }
         catch (error) { ride?.failed(); throw error; }
         ride?.done();
-        // Urgent steers into the running turn alone; what was held follows it, queued.
-        if (options.urgent && bot && digest && bot.id === digest.mainBotId() && digest.pending(bot.id).length) {
-          void digest.flush(bot.id).catch((error) => bb.log.warn(`Main digest: ${error instanceof Error ? error.message : String(error)}`));
+        // Whatever this send did not carry (an urgent steer, or too much to fit) follows it, queued, as its own digest.
+        if (bot && digest && bot.id === digest.mainBotId() && digest.available(bot.id, threadId).length) {
+          void digest.flush(bot.id, threadId).catch((error) => bb.log.warn(`Main digest: ${error instanceof Error ? error.message : String(error)}`));
         }
         if (bot) onSent({ fromBotId: sender?.bot?.id ?? null, fromThreadId: sender?.threadId ?? null, toBotId: bot.id, message });
         // What happened to it: steered into the running turn, started a turn, or queued behind N rows.

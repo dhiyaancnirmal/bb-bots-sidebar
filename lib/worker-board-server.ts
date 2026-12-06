@@ -6,7 +6,7 @@ import { sendFromThread } from "./plugin-send";
 import { sendMode } from "./message-lanes";
 import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import {
-  asksForSignOff, blockerAlreadyTold, blockerKind, combineNamedPullRequests, decideStage, formatLeadMessage, formatStallAlert, LEAD_MESSAGE_ORDER, LEAD_STALL_CRON, leadStalled, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, resolvesBlocker, SWEEP_CRON, taskStatusFor, worktreeDecision,
+  asksForSignOff, blockerAlreadyTold, blockerKind, combineNamedPullRequests, decideStage, formatLeadMessage, formatStallAlert, LEAD_MESSAGE_ORDER, LEAD_STALL_CRON, LEAD_STALL_GAP_MS, leadStalled, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, resolvesBlocker, SWEEP_CRON, taskStatusFor, worktreeDecision,
   type BlockerAck, type BoardRow, type PullRequestRead, type Stage, type StageRecord, type TaskStatus,
 } from "./worker-board";
 
@@ -119,6 +119,8 @@ export interface SweepRow extends BoardRow {
   unparented: boolean;
   /** Blocked on what its lead already heard about, with no progress since: not reported again. */
   blockerTold?: boolean;
+  /** Which error or question the worker is blocked on (newest such event's seq), when it could be read. */
+  blockerDetail?: string | null;
   /** The PR's state as read this time; `unknown` is never "no PR". Null with no PR. */
   prState: "draft" | "open" | "merged" | "closed" | "unknown" | null;
 }
@@ -190,15 +192,25 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   const readAck = db.prepare("SELECT fingerprint, alerted_at AS alertedAt FROM board_alert_acks WHERE key = ?");
   const writeAck = db.prepare("INSERT INTO board_alert_acks(key, fingerprint, alerted_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET fingerprint = excluded.fingerprint, alerted_at = excluded.alerted_at");
   const dropAck = db.prepare("DELETE FROM board_alert_acks WHERE key = ?");
-  const blockedKey = (row: { taskId: string; threadId: string }) => `blocked:${row.taskId}:${row.threadId}`;
-  const blockerAck = (row: { taskId: string; threadId: string }): BlockerAck | null => {
+  // Per lead: a worker handed to another lead is news to that lead.
+  const blockedKey = (row: { leadThreadId: string | null; taskId: string; threadId: string }) => `blocked:${row.leadThreadId}:${row.taskId}:${row.threadId}`;
+  const dropBlocked = db.prepare("DELETE FROM board_alert_acks WHERE key LIKE ?");
+  const blockerAck = (row: { leadThreadId: string | null; taskId: string; threadId: string }): BlockerAck | null => {
     const stored = readAck.get(blockedKey(row)) as { fingerprint: string; alertedAt: number } | undefined;
     if (!stored) return null;
     try {
       const value = JSON.parse(stored.fingerprint) as Partial<BlockerAck>;
-      return typeof value.blocker === "string" ? { blocker: value.blocker, prNumber: value.prNumber ?? null, commitAt: value.commitAt ?? null, at: stored.alertedAt } : null;
+      return typeof value.blocker === "string" ? { blocker: value.blocker, prNumber: value.prNumber ?? null, commitAt: value.commitAt ?? null, detail: value.detail ?? null, at: stored.alertedAt } : null;
     } catch { return null; }
   };
+  /** Which error or question blocks a worker: the newest such event, so a new one reads as a new blocker. */
+  async function blockerDetail(threadId: string, reason: string): Promise<string | null> {
+    const types = reason === "thread in error" ? ["system/error"] as const
+      : reason === "waiting on an approval or question" ? ["system/interaction/lifecycle", "system/userQuestion/lifecycle", "system/permissionGrant/lifecycle"] as const : null;
+    if (!types) return null;
+    const [event] = await bb.sdk.threads.events.list({ threadId, types: [...types], order: "desc", limit: "1" }).catch(() => []);
+    return event ? `${event.type}#${event.seq}` : null;
+  }
 
   const rpc = <T>(pluginId: string, method: string, input: unknown, outputSchema: z.ZodType<T>) =>
     bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema });
@@ -441,9 +453,21 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         });
       }
     }
-    // A nudge flaps a stalled worker Blocked ↔ Working: the same blocker is not reported twice.
+    // A nudge flaps a stalled worker Blocked ↔ Working: the same blocker is not reported twice. A different
+    // blocker is reported, even while the row never left Blocked (stalled, then a thread error).
     for (const row of rows) {
-      if (row.stage !== "blocked" || row.notifiedStage === "blocked" || !blockerAlreadyTold(blockerAck(row), row)) continue;
+      if (row.stage !== "blocked" || !row.leadThreadId) continue;
+      row.blockerDetail = await blockerDetail(row.threadId, row.reason);
+      const ack = blockerAck(row);
+      const told = blockerAlreadyTold(ack, row);
+      if (row.notifiedStage === "blocked") {
+        // Still Blocked: tell this lead when the blocker changed, or when the worker was handed over from a lead
+        // that heard about it (this lead never did).
+        const handedOver = !ack && db.prepare("SELECT 1 FROM board_alert_acks WHERE key LIKE ? LIMIT 1").get(`blocked:%:${row.taskId}:${row.threadId}`) !== undefined;
+        if ((ack && !told) || handedOver) row.notifiedStage = null;
+        continue;
+      }
+      if (!told) continue;
       row.blockerTold = true;
       row.notifiedStage = "blocked";
     }
@@ -517,7 +541,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
               prNumber: row.prNumber, leadThreadId: row.leadThreadId, notifiedStage: nextNotifiedStage(row.blockerTold ? "blocked" : before?.notifiedStage ?? null, row.stage), notifiedTicks: before?.notifiedTicks ?? 0,
               changedAt: changed ? now : before.changedAt, sweptAt: now, closedAt: row.stage === "done" || row.stage === "cancelled" ? before?.closedAt ?? now : null,
             });
-            if (resolvesBlocker(row.stage)) dropAck.run(blockedKey(row));
+            if (resolvesBlocker(row.stage)) dropBlocked.run(`blocked:%:${row.taskId}:${row.threadId}`);
           }
         })();
         // A bot's row counts the questions of the agents it leads, read from these rows: without a
@@ -546,7 +570,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
             await sendFromThread(bb, { threadId: message.leadThreadId, mode: sendMode(null), senderThreadId, input: frameWorkerBoardMessage(text) });
             for (const row of message.rows) {
               markNotified.run(row.stage, row.ticks, row.taskId, row.threadId);
-              if (row.stage === "blocked") writeAck.run(blockedKey(row), JSON.stringify({ blocker: blockerKind(row.reason), prNumber: row.prNumber, commitAt: row.lastCommitAt }), now);
+              if (row.stage === "blocked") writeAck.run(blockedKey(row), JSON.stringify({ blocker: blockerKind(row.reason), prNumber: row.prNumber, commitAt: row.lastCommitAt, detail: row.blockerDetail ?? null }), now);
             }
             for (const child of message.untracked) markUntracked.run(child.threadId, now);
             for (const worker of message.unparented) markUntracked.run(worker.threadId, now);
@@ -567,48 +591,75 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   });
 
   let watching: Promise<{ alerted: string[] }> | null = null;
+  let lastWatchAt: number | null = null;
+  const unsent = new Set<string>();
+  /** The newest event of a thread, or null when its log cannot be read. A thread with no events yet reads as its last update. */
+  async function lastEvent(thread: SdkThread): Promise<{ at: number; episode: string } | null> {
+    const events = await bb.sdk.threads.events.list({ threadId: thread.id, order: "desc", limit: "1" }).catch(() => null);
+    if (!events) return null;
+    const last = events[0];
+    if (last) return { at: last.createdAt, episode: `${last.seq}` };
+    const at = thread.updatedAt || thread.createdAt;
+    return { at, episode: `status@${at}` };
+  }
+  /** The newest event among the busy agents a lead runs (its children and the board's workers that report to it). */
+  async function childActivityAt(leadThreadId: string): Promise<number | null> {
+    const children = await bb.sdk.threads.list({ parentThreadId: leadThreadId, archived: false, includeHidden: true, limit: 200 }).catch(() => []);
+    const workers = readRows().filter((row) => row.closedAt === null && row.leadThreadId === leadThreadId).map((row) => row.threadId);
+    const ids = new Set([...children.filter((child) => child.parentThreadId === leadThreadId).map((child) => child.id), ...workers]);
+    const busy = [...(await liveThreads([...ids])).values()].filter((thread) => sdkThreadBusy(thread));
+    const times = (await Promise.all(busy.map((thread) => lastEvent(thread)))).flatMap((event) => event ? [event.at] : []);
+    return times.length ? Math.max(...times) : null;
+  }
   /**
    * The stalled-lead watchdog: every lead the board knows and every bot's conversation (Main's aside) that has
-   * been active for LEAD_STALL_MS with no new thread event is reported to Main once per stall episode. An
-   * episode is its newest event: once the thread logs another, the next stall is new. Unreadable events never alert.
+   * been active for LEAD_STALL_MS with no new thread event, while no agent it runs is logging work, is reported to
+   * Main once per stall episode. An episode is its newest event: once the thread logs another, the next stall is
+   * new. An episode counts as reported only once Main's conversation accepted the alert; unreadable logs never
+   * alert, and a tick long after the last (sleep, clock jump) only re-baselines.
    */
   function watchStalls(now = Date.now()): Promise<{ alerted: string[] }> {
     watching ??= (async () => {
       const alerted: string[] = [];
-      try {
-        const main = await deps.mainConversation?.().catch(() => null) ?? null;
-        const leads = new Set(readRows().filter((row) => row.closedAt === null && row.leadThreadId).map((row) => row.leadThreadId!));
-        for (const threadId of await deps.botConversations?.().catch(() => []) ?? []) leads.add(threadId);
-        if (main) leads.delete(main);
-        const threads = await liveThreads([...leads]);
-        for (const threadId of leads) {
-          const key = `stall:${threadId}`;
-          const thread = threads.get(threadId);
-          const events = thread ? await bb.sdk.threads.events.list({ threadId, order: "desc", limit: "1" }).catch(() => null) : null;
-          const last = events?.[0];
-          if (!thread || !last || !leadStalled({ status: thread.status, pendingInteraction: thread.hasPendingInteraction === true, lastEventAt: last.createdAt, now })) {
-            // Not stalled (or unreadable): forget the episode, so the next stall is reported.
-            if (thread && events) dropAck.run(key);
-            continue;
-          }
-          const episode = `${last.seq}`;
-          if ((readAck.get(key) as { fingerprint: string } | undefined)?.fingerprint === episode) continue;
-          const owner = await ownerOf(threadId);
-          const text = formatStallAlert({ threadId, title: thread.title || thread.titleFallback || "", botName: owner ? deps.botName(owner) : null, quietMs: now - last.createdAt });
-          if (!main) {
-            bb.log.warn(`Worker board: ${text} (no Chief of Staff conversation to tell)`);
-            writeAck.run(key, episode, now);
-            continue;
-          }
-          try {
-            await sendFromThread(bb, { threadId: main, mode: sendMode(null), senderThreadId: threadId, input: frameStallAlert(text) });
-            writeAck.run(key, episode, now);
-            alerted.push(threadId);
-          } catch (error) { bb.log.warn(`Worker board: stall alert for ${threadId}: ${errorText(error)}`); }
+      const gap = lastWatchAt === null ? 0 : now - lastWatchAt;
+      lastWatchAt = now;
+      if (gap < 0 || gap > LEAD_STALL_GAP_MS) return { alerted };
+      const main = await deps.mainConversation?.().catch(() => null) ?? null;
+      const leads = new Set(readRows().filter((row) => row.closedAt === null && row.leadThreadId).map((row) => row.leadThreadId!));
+      for (const threadId of await deps.botConversations?.().catch(() => []) ?? []) leads.add(threadId);
+      if (main) leads.delete(main);
+      const threads = await liveThreads([...leads]);
+      for (const threadId of leads) {
+        const key = `stall:${threadId}`;
+        const thread = threads.get(threadId);
+        if (!thread) continue;
+        const last = await lastEvent(thread);
+        if (!last) continue;
+        const looksStalled = leadStalled({ status: thread.status, pendingInteraction: thread.hasPendingInteraction === true, lastEventAt: last.at, now });
+        if (!looksStalled || !leadStalled({ status: thread.status, pendingInteraction: thread.hasPendingInteraction === true, lastEventAt: last.at, now, childActivityAt: await childActivityAt(threadId) })) {
+          // Working, waiting on live agents, or idle: forget the episode, so the next stall is reported.
+          dropAck.run(key);
+          continue;
         }
-      } finally { watching = null; }
+        if ((readAck.get(key) as { fingerprint: string } | undefined)?.fingerprint === last.episode) continue;
+        const owner = await ownerOf(threadId);
+        const text = formatStallAlert({ threadId, title: thread.title || thread.titleFallback || "", botName: owner ? deps.botName(owner) : null, quietMs: now - last.at });
+        if (!main) {
+          // Not recorded: once Main has a conversation, the next tick tells it. Logged once per episode.
+          if (!unsent.has(`${key}:${last.episode}`)) bb.log.warn(`Worker board: ${text} (no Chief of Staff conversation to tell yet)`);
+          unsent.add(`${key}:${last.episode}`);
+          continue;
+        }
+        try {
+          await sendFromThread(bb, { threadId: main, mode: sendMode(null), senderThreadId: threadId, input: frameStallAlert(text) });
+          writeAck.run(key, last.episode, now);
+          alerted.push(threadId);
+        } catch (error) { bb.log.warn(`Worker board: stall alert for ${threadId}: ${errorText(error)}`); }
+      }
       return { alerted };
-    })();
+    // Cleared in a later microtask: a tick that returns before its first await would otherwise clear the
+    // guard before it is assigned, and leave it set for good.
+    })().finally(() => { watching = null; });
     return watching;
   }
 

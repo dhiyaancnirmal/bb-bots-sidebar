@@ -164,6 +164,8 @@ export interface Decision {
   raisedAt: number;
   seenAt: number | null;
   clearedAt: number | null;
+  /** He replied in the bot's conversation while several cards were open: the bot resolves the one he answered. */
+  answeredAt: number | null;
 }
 
 /** Decisions still waiting on Dhiyaan, per bot: the count and the newest. */
@@ -184,12 +186,19 @@ export function decisionSubject(input: { taskKey: string | null; lane: string | 
   return input.taskKey ? `task:${input.taskKey}` : `lane:${(input.lane ?? "").trim().toLowerCase()}`;
 }
 
+/** Text as a Markdown blockquote, with any line that would open a fence escaped. */
+export function quoteBlock(text: string): string {
+  return text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ").split(/\r?\n/)
+    .map((line) => `> ${line.replace(/^(\s*)(`{3,}|~{3,})/, (_, indent: string, fence: string) => `${indent}\\${fence}`)}`.trimEnd()).join("\n");
+}
+
 /** The card a bot ends its turn with, so Dhiyaan reads the decision where the red badge opens. */
 export function formatDecisionCard(decision: Pick<Decision, "question" | "options" | "recommendation" | "context" | "taskKey" | "lane">): string {
   const subject = decision.taskKey ?? (decision.lane ? `${printable(decision.lane)} lane` : null);
   return [
     `**Decision needed${subject ? ` · ${subject}` : ""}:** ${printable(decision.question)}`,
-    ...(decision.context ? ["", printable(decision.context)] : []),
+    // Context is pasted prose or logs: quoted, so a code fence it opens ends with the quote and never swallows the options.
+    ...(decision.context ? ["", quoteBlock(decision.context)] : []),
     "",
     ...decision.options.map((option, index) => `${index + 1}. ${printable(option)}`),
     ...(decision.recommendation ? ["", `**Recommended:** ${printable(decision.recommendation)}`] : []),

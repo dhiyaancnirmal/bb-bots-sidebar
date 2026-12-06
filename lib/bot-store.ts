@@ -60,9 +60,9 @@ export function createBotStore(bb: BbPluginApi) {
     // Quiet Main (docs/quiet-main-posture.md). Additive tables with no foreign keys: a code-only rollback
     // ignores them and can still delete any bot.
     // #31: bot_raise action "decide", a product decision card waiting on Dhiyaan (red on the bot's row).
-    "CREATE TABLE IF NOT EXISTS bot_decisions (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, task_key TEXT, lane TEXT, thread_id TEXT NOT NULL, question TEXT NOT NULL, options TEXT NOT NULL, recommendation TEXT, context TEXT, raised_at INTEGER NOT NULL, seen_at INTEGER, cleared_at INTEGER)",
+    "CREATE TABLE IF NOT EXISTS bot_decisions (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, task_key TEXT, lane TEXT, thread_id TEXT NOT NULL, question TEXT NOT NULL, options TEXT NOT NULL, recommendation TEXT, context TEXT, raised_at INTEGER NOT NULL, seen_at INTEGER, cleared_at INTEGER, answered_at INTEGER)",
     // #32: routine bb bots message relays to Main, held for one digest instead of a wake each.
-    "CREATE TABLE IF NOT EXISTS bot_digest_items (id TEXT PRIMARY KEY, to_bot_id TEXT NOT NULL, thread_id TEXT NOT NULL, from_bot_id TEXT, sender_thread_id TEXT NOT NULL, text TEXT NOT NULL, dedup_key TEXT NOT NULL, repeats INTEGER NOT NULL DEFAULT 1, queued_at INTEGER NOT NULL, last_at INTEGER NOT NULL, flushed_at INTEGER)",
+    "CREATE TABLE IF NOT EXISTS bot_digest_items (id TEXT PRIMARY KEY, to_bot_id TEXT NOT NULL, thread_id TEXT NOT NULL, from_bot_id TEXT, sender_thread_id TEXT NOT NULL, text TEXT NOT NULL, dedup_key TEXT NOT NULL, repeats INTEGER NOT NULL DEFAULT 1, queued_at INTEGER NOT NULL, last_at INTEGER NOT NULL, claimed_at INTEGER, flushed_at INTEGER, outcome TEXT)",
     // #33: what the worker board already told a lead (a Blocked worker's blocker) or Main (a stalled lead), by key.
     "CREATE TABLE IF NOT EXISTS board_alert_acks (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, alerted_at INTEGER NOT NULL)",
   ]);
@@ -246,6 +246,13 @@ export function createBotStore(bb: BbPluginApi) {
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
         db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(id);
+        // Quiet Main (#31–33): its decisions, relays held for it, and what the board told its threads. Relays it
+        // sent to Main stay (they still reach Main), named by their thread instead.
+        db.prepare("DELETE FROM bot_decisions WHERE bot_id = ?").run(id);
+        db.prepare("DELETE FROM bot_digest_items WHERE to_bot_id = ?").run(id);
+        db.prepare("UPDATE bot_digest_items SET from_bot_id = NULL WHERE from_bot_id = ?").run(id);
+        const ack = db.prepare("DELETE FROM board_alert_acks WHERE key = ? OR key LIKE ?");
+        for (const threadId of threadIds) ack.run(`stall:${threadId}`, `blocked:${threadId}:%`);
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();
