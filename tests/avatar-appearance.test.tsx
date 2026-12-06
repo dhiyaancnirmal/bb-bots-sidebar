@@ -66,7 +66,7 @@ function mountPanel(avatar = base, onChange = vi.fn()) {
 async function mountSidebar() {
   const slot = renderSlot(app.threadLists[0]!, {
     activeThreadId: "main", activeProjectId: "project", isCompactViewport: false,
-    onNavigate: vi.fn(), searchQuery: "",
+    onNavigate: vi.fn(), experimental_scrollElement: document.body,
   }, {
     sidebarThreads: {
       projects: [{ id: "project", name: "Test bot", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }],

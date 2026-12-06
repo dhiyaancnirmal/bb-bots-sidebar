@@ -16,4 +16,4 @@ A bot's `+` starts a conversation in a project it owns, or a personal workspace.
 
 ## Requirements
 
-BB 0.47.1+ with Plugin SDK 0.6.79+ and a configured agent provider. No extra account or service; provider costs apply. Bot instructions and memory enter provider context. Plugins run with BB's full trust; bot membership is not a security boundary. Project-folder creation accepts POSIX paths (including WSL).
+BB 0.51.0+ with Plugin SDK 0.6.216+ and a configured agent provider. No extra account or service; provider costs apply. Bot instructions and memory enter provider context. Plugins run with BB's full trust; bot membership is not a security boundary. Project-folder creation accepts POSIX paths (including WSL).

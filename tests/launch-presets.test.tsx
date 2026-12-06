@@ -28,7 +28,7 @@ function props() { if (!composer.props) throw new Error("Missing composer"); ret
 
 async function mount(launchPreset?: LaunchPreset | null, owned = false, bound = true) {
   let current: BotMetadata = { ...bot, ...(launchPreset === undefined ? {} : { launchPreset }) };
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: "main", activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: "main", activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body }, {
     sidebarThreads: { projects: [{ id: "project", name: "Example project", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: [thread("main", 1)] },
     rpc: {
       bots_list: () => ({ bots: [current], hosts: [{ id: "host", name: "Example machine", connected: true }], sections: [], projects: [{ id: "project", name: "Example project" }], threadBindings: bound ? [{ botId: bot.id, threadId: "main" }] : [], warnings: [], personalProjectId, projectOwners: owned ? [{ botId: bot.id, projectId: "project" }] : [] }),

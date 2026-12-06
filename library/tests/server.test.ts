@@ -38,7 +38,7 @@ async function setup({ listings = {}, perThread = {}, offline: initiallyOffline 
     pluginId: "library",
     sdk: {
       threads: {
-        list: async ({ offset = 0 } = {}) => (offset === 0 ? threads : []),
+        list: async ({ offset = 0 }) => (offset === 0 ? threads : []),
         storageLocation: async ({ threadId }) => locationOf(threadId),
         storageFiles: async ({ threadId }) => ({ files: (perThread[threadId] ?? []).map((path) => ({ path })) }),
       },

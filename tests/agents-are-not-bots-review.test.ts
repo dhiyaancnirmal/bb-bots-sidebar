@@ -21,7 +21,7 @@ async function setup() {
   host.harness.inspection.sdk.stub("skills.list", async () => ({
     skills: [{
       id: "skill-review", name: "review", description: null, filePath: "/skills/review/SKILL.md",
-      manageable: false, pluginId: null, provider: null, registrySkillId: null, scope: "bb-user" as const,
+      manageable: false, pluginId: null, providers: [], registrySkillId: null, scope: "bb-user" as const,
     }],
   }));
   return host;

@@ -60,7 +60,7 @@ async function fixture() {
     .get(taskKey) as { raisedAt: number; seenAt: number | null; reviewedAt: number | null };
 
   function mount(activeThreadId: string | null, onOpened = (input: unknown) => rpc("raises_conversation_opened", input)) {
-    const props = { activeThreadId, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" };
+    const props = { activeThreadId, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body };
     const slot = renderSlot(registration, props, {
       sidebarThreads: {
         projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }],

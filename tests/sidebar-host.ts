@@ -16,7 +16,7 @@ export function renderSlot<Props extends object>(registration: { component: Reac
       { key: "bb--core/rename", pluginId: "bb--core", group: "settings", action: { label: "Rename…", icon: "Pencil", run: async () => requestRename(thread.id) } },
       ...[
         ["open-in-split", "Open in split"],
-        [thread.isUnread ? "mark-read" : "mark-unread", thread.isUnread ? "Mark as read" : "Mark as unread"],
+        [(thread as { isUnread?: boolean }).isUnread ? "mark-read" : "mark-unread", (thread as { isUnread?: boolean }).isUnread ? "Mark as read" : "Mark as unread"],
         ["archive", "Archive conversation"],
       ].map(([id, label]) => ({
         key: `bb--core/${id}`, pluginId: "bb--core", group: "lifecycle",
