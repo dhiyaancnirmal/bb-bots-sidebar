@@ -34,7 +34,7 @@ it("preserves migrated bindings for historical bots-origin threads; their childr
   expect(host.store.owner(legacy.id)).toBe(member.id); expect(host.store.owner(child.id)).toBeNull();
   const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: legacy.id }, project: { id: "project" } }));
   expect(config.instructions).toContain("You are Historical bot.");
-  expect(config.tools.map(tool => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "memory_update", "memory_read", "memory_log", "memory_search", "bot_raise"]);
+  expect(config.tools.map(tool => tool.name)).toEqual(["bot_read_skill", "bot_read_state", "bot_update_state", "memory_update", "memory_read", "memory_log", "memory_search", "bot_raise", "routine_no_update", "check_back"]);
 });
 
 it("does not trust another plugin named bots as a new explicit start", async () => {

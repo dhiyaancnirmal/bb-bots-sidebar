@@ -157,6 +157,52 @@ export const workflowRunSchema = z.object({
 /** A bot's unreviewed greens and open reds (BOT-48), with when the newest of each was raised. */
 export const raiseCountSchema = z.object({ botId: id, done: z.number().int().nonnegative(), stuck: z.number().int().nonnegative(), doneAt: z.number(), stuckAt: z.number() }).strict();
 export type RaiseCount = z.infer<typeof raiseCountSchema>;
+
+// ── Wave 3: routines, check-backs and pause holds ──
+const routineTriggerSchema = z.discriminatedUnion("triggerType", [
+  z.object({ triggerType: z.literal("schedule"), cron: z.string().trim().min(9).max(100), timezone: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ triggerType: z.literal("once"), runAt: z.number().int().positive() }).strict(),
+]);
+export type RoutineTrigger = z.infer<typeof routineTriggerSchema>;
+export const routineExecutionSchema = z.object({
+  providerId: id.max(160), model: id.max(240), reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
+  permissionMode: z.enum(["accept-edits", "auto", "full"]),
+}).strict();
+export type RoutineExecution = z.infer<typeof routineExecutionSchema>;
+/** main: the run arrives in the bot's conversation; fresh: each run is a new thread under the bot. */
+export const routineTargetSchema = z.enum(["main", "fresh"]);
+export type RoutineTarget = z.infer<typeof routineTargetSchema>;
+const routineRunStatusSchema = z.enum(["running", "quiet", "reported", "failed", "skipped"]);
+const routineLastRunSchema = z.object({ status: routineRunStatusSchema, at: z.number(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable() }).strict();
+export const routineViewSchema = z.object({
+  automationId: id, name: z.string(), prompt: z.string(), enabled: z.boolean(), pausedByHold: z.boolean(), quietEnabled: z.boolean(),
+  trigger: routineTriggerSchema.nullable(), lastDay: z.boolean(), target: routineTargetSchema, projectId: id, targetThreadId: id.nullable(),
+  execution: routineExecutionSchema.nullable(), nextRunAt: z.number().nullable(), lastRun: routineLastRunSchema.nullable(),
+  lastError: z.string().nullable(), problem: z.string().nullable(),
+}).strict();
+export type RoutineView = z.infer<typeof routineViewSchema>;
+export type RoutineLastRunView = z.infer<typeof routineLastRunSchema>;
+const routineFields = {
+  botId: id, name: z.string().trim().min(1).max(200), prompt: z.string().trim().min(1).max(20_000), trigger: routineTriggerSchema,
+  lastDay: z.boolean().optional(), target: routineTargetSchema, projectId: id.optional(), execution: routineExecutionSchema, quietEnabled: z.boolean(),
+};
+const routineRef = { botId: id, automationId: id };
+export const routineRunViewSchema = z.object({ runKey: id, status: routineRunStatusSchema, quiet: z.boolean(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable(), startedAt: z.number(), finishedAt: z.number().nullable() }).strict();
+export type RoutineRunView = z.infer<typeof routineRunViewSchema>;
+export const checkBackViewSchema = z.object({ id, botId: id, threadId: id, messageId: id.nullable(), dueAt: z.number(), note: z.string(), status: z.enum(["pending", "firing", "done", "cancelled", "failed"]), finishedAt: z.number().nullable() }).strict();
+export type CheckBackView = z.infer<typeof checkBackViewSchema>;
+export const pauseScopeSchema = z.enum(["bot", "routines", "section", "all"]);
+export type PauseScope = z.infer<typeof pauseScopeSchema>;
+export const pauseStateSchema = z.object({
+  holds: z.array(z.object({ kind: pauseScopeSchema, targetId: id, pausedAt: z.number() }).strict()),
+  /** Bots that are paused by their own hold, their section's, or the global one. */
+  pausedBotIds: z.array(id),
+  /** Bots whose routines are held (a paused bot, or Pause routines). */
+  routinesPausedBotIds: z.array(id),
+}).strict();
+export type PauseState = z.infer<typeof pauseStateSchema>;
+const availabilitySchema = { available: z.boolean(), reason: z.string().nullable() };
+
 export const rpcContract = defineRpcContract({
   bot_skill_catalog: { input: z.null(), output: z.array(skillCatalogItem) },
   bot_directory_search: { input: botDirectorySearchInput, output: z.array(botDirectoryEntry) },
@@ -232,7 +278,7 @@ export const rpcContract = defineRpcContract({
   },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
-  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional() }).strict() },
+  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional(), pause: pauseStateSchema.optional() }).strict() },
   raises_mark_seen: { input: z.object({ botId: id }).strict(), output: z.object({ cleared: z.number().int().nonnegative() }).strict() },
   raises_conversation_opened: { input: z.object({ threadId: id, openedAt: z.number().int().nonnegative().optional() }).strict(), output: z.object({ cleared: z.number().int().nonnegative() }).strict() },
   project_browse: { input: projectBrowseInputSchema, output: projectBrowseOutputSchema },
@@ -257,5 +303,16 @@ export const rpcContract = defineRpcContract({
   state_read: { input: z.object({ botId: id, file: stateFileSchema }).strict(), output: stateOutput },
   state_update: { input: stateUpdateSchema.safeExtend({ botId: id }), output: stateOutput },
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
+  routines_list: { input: z.object({ botId: id }).strict(), output: z.object({ ...availabilitySchema, routines: z.array(routineViewSchema), mainThreadId: id.nullable(), defaults: routineExecutionSchema.nullable() }).strict() },
+  routine_create: { input: z.object(routineFields).strict(), output: routineViewSchema },
+  routine_update: { input: z.object({ ...routineFields, automationId: id }).strict(), output: routineViewSchema },
+  routine_delete: { input: z.object(routineRef).strict(), output: z.object({ ok: z.literal(true) }).strict() },
+  routine_set_enabled: { input: z.object({ ...routineRef, enabled: z.boolean() }).strict(), output: routineViewSchema },
+  routine_run_now: { input: z.object(routineRef).strict(), output: z.object({ runKey: id }).strict() },
+  routine_runs: { input: z.object({ ...routineRef, limit: z.number().int().min(1).max(200).optional() }).strict(), output: z.object({ runs: z.array(routineRunViewSchema) }).strict() },
+  check_backs_list: { input: z.object({ threadId: id }).strict(), output: z.object({ checkBacks: z.array(checkBackViewSchema) }).strict() },
+  check_back_cancel: { input: z.object({ id }).strict(), output: checkBackViewSchema },
+  pause_set: { input: z.object({ scope: pauseScopeSchema, targetId: id.nullable(), paused: z.boolean() }).strict(), output: pauseStateSchema },
+  pause_state: { input: z.null(), output: pauseStateSchema },
   sidebar_toggle: { input: z.null(), output: z.object({ threadList: z.string() }).strict() },
 });

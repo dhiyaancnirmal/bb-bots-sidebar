@@ -1,5 +1,5 @@
 import type { BbPluginApi, PluginCliContext } from "@get-bb/plugin-sdk";
-import type { BotMetadata } from "../contract";
+import type { BotMetadata, PauseScope, PauseState } from "../contract";
 import type { BotStore } from "./bot-store";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
 import { createStandInSender, sendFromThread } from "./plugin-send";
@@ -20,6 +20,8 @@ bb bots subagents [--json] [--unbind <thread-id>]
 bb bots segments [--json]
 bb bots board [--bot <bot-id>] [--json]
 bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [--undo <entry-id>] [--json]
+bb bots pause <bot-id-or-exact-name> [--routines] [--json] | bb bots pause --section <section-id-or-name> | bb bots pause --all
+bb bots resume <bot-id-or-exact-name> [--routines] [--json] | bb bots resume --section <section-id-or-name> | bb bots resume --all
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy,
 behind any message Dhiyaan typed there. A thread ID instead of a bot sends to that thread: a worker,
@@ -31,7 +33,10 @@ Quote names/messages containing spaces. Use -- before positional values beginnin
 List output contains public bot metadata, never private state.
 memory prints one bot's private memory files: MEMORY.md and the topic and log lists, one file with --file
 (MEMORY.md, memory/<topic>.md, memory/log/<YYYY-MM-DD>.md), the journal of changes, newest first, with --log, and
-undoes one change with --undo. From a bot's own conversation it reaches only that bot.`;
+undoes one change with --undo. From a bot's own conversation it reaches only that bot.
+pause stops a bot's running threads, pauses its routines and refuses new messages until resume. --routines pauses
+only its routines. --section holds every bot in a section (and any bot moved into it); --all holds every bot.
+resume --all leaves bots and sections paused on their own still paused.`;
 const MESSAGE_MAX_CHARS = 12000;
 const THREAD_ID = /^thr_[A-Za-z0-9]{1,64}$/;
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -41,11 +46,11 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board" | "memory"; botId?: string; json: boolean; limit: number; offset: number; threadId?: string; urgent?: UrgentReason; category?: string; unbind?: string; log?: boolean; undo?: string; file?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board" | "memory" | "pause" | "resume"; botId?: string; routinesOnly?: boolean; all?: boolean; section?: string; json: boolean; limit: number; offset: number; threadId?: string; urgent?: UrgentReason; category?: string; unbind?: string; log?: boolean; undo?: string; file?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board" && command !== "memory") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board" && command !== "memory" && command !== "pause" && command !== "resume") throw new Error(`Unknown command: ${command}\n${USAGE}`);
   const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : command === "memory" ? 30 : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
@@ -57,13 +62,16 @@ function parse(argv: string[]): Options | null {
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
     if (command === "memory" && arg === "--log") { options.log = true; continue; }
-    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "memory" && ["--undo", "--file", "--limit"].includes(arg)) || (command === "message" && ["--thread", "--urgent"].includes(arg)) || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "board" && arg === "--bot"))) throw new Error(`Unknown option: ${arg}`);
+    if ((command === "pause" || command === "resume") && arg === "--routines") { options.routinesOnly = true; continue; }
+    if ((command === "pause" || command === "resume") && arg === "--all") { options.all = true; continue; }
+    if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "memory" && ["--undo", "--file", "--limit"].includes(arg)) || (command === "message" && ["--thread", "--urgent"].includes(arg)) || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "board" && arg === "--bot") || ((command === "pause" || command === "resume") && arg === "--section"))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
     if (arg === "--thread") options.threadId = value;
     else if (arg === "--urgent") options.urgent = parseUrgentReason(value);
     else if (arg === "--unbind") options.unbind = value;
     else if (arg === "--bot") options.botId = value;
+    else if (arg === "--section") options.section = value;
     else if (arg === "--undo") options.undo = value;
     else if (arg === "--file") options.file = value;
     else if (arg === "--category") options.category = value;
@@ -80,6 +88,11 @@ function parse(argv: string[]): Options | null {
   if (command === "memory" && options.positional.length !== 1) throw new Error(`Supply one bot ID or exact name\n${USAGE}`);
   if (command === "memory" && [options.log, options.undo, options.file].filter(Boolean).length > 1) throw new Error("Use one of --file, --log or --undo at a time.");
   if (command === "memory" && seen.has("--limit") && !options.log) throw new Error("--limit goes with --log.");
+  if (command === "pause" || command === "resume") {
+    const targets = [options.positional.length ? 1 : 0, options.section ? 1 : 0, options.all ? 1 : 0].reduce((a, b) => a + b, 0);
+    if (targets !== 1 || options.positional.length > 1) throw new Error(`Name one bot, or use --section <section> or --all\n${USAGE}`);
+    if (options.routinesOnly && !options.positional.length) throw new Error("--routines goes with one bot.");
+  }
   if (command === "directory" && options.positional.length > 1) throw new Error(`Supply at most one directory query; quote queries containing spaces\n${USAGE}`);
   return options;
 }
@@ -134,7 +147,12 @@ export interface MemoryCliAccess {
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
 }
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}) {
+export interface PauseCliAccess {
+  isPaused: (botId: string) => boolean;
+  set: (scope: PauseScope, targetId: string | null, paused: boolean) => Promise<PauseState>;
+}
+
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, pauseAccess?: PauseCliAccess) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -145,6 +163,10 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       { name: "board", summary: "List every worker on an open BB Task with its stage, PR, thread and last commit, as the 30-minute sweep sees it now. Read-only", usage: "bb bots board [--bot <bot-id>] [--json]" },
       { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
       { name: "memory", summary: "Show one bot's memory files and the journal of their changes, or undo one change", usage: "bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [--undo <entry-id>] [--json]" },
+      ...(pauseAccess ? [
+        { name: "pause", summary: "Pause a bot (stops its running threads, pauses its routines, refuses messages), only its routines, a section, or every bot", usage: "bb bots pause <bot-id-or-exact-name> [--routines] | --section <section> | --all [--json]" },
+        { name: "resume", summary: "Resume a paused bot, its routines, a section, or every bot; resuming all keeps bots and sections paused on their own", usage: "bb bots resume <bot-id-or-exact-name> [--routines] | --section <section> | --all [--json]" },
+      ] : []),
     ],
     async run(argv, ctx) {
       try {
@@ -249,6 +271,31 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           const value = { bots, writes: 0 };
           return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : formatSegmentListing(bots) };
         }
+        if (options.command === "pause" || options.command === "resume") {
+          if (!pauseAccess) throw new Error("Pause controls are unavailable.");
+          const paused = options.command === "pause";
+          let scope: PauseScope; let targetId: string | null = null; let label: string;
+          if (options.all) { scope = "all"; label = "every bot"; }
+          else if (options.section) {
+            const sections = store.sections();
+            const section = sections.find((entry) => entry.id === options.section) ?? (() => {
+              const named = sections.filter((entry) => entry.name === options.section);
+              if (named.length > 1) throw new Error("Several sections have that name. Use the section ID.");
+              return named[0];
+            })();
+            if (!section) throw new Error("Section not found.");
+            scope = "section"; targetId = section.id; label = `section ${printable(section.name)}`;
+          } else {
+            const bot = recipient(store.list(), options.positional[0]!);
+            scope = options.routinesOnly ? "routines" : "bot"; targetId = bot.id; label = options.routinesOnly ? `${printable(bot.name)}'s routines` : printable(bot.name);
+          }
+          const value = await pauseAccess.set(scope, targetId, paused);
+          const stillPaused = !paused && scope !== "routines" ? value.pausedBotIds.map((id) => store.get(id)?.name ?? id) : [];
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
+            `${paused ? "Paused" : "Resumed"} ${label}.`,
+            ...(stillPaused.length ? [`Still paused on their own or by their section: ${stillPaused.map(printable).join(", ")}.`] : []),
+          ].join("\n") };
+        }
         if (options.command === "directory") {
           ctx.signal?.throwIfAborted();
           const query = options.positional[0];
@@ -295,6 +342,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           }
           threadId = earlier ? current : requestedThread ?? current;
         }
+        if (bot && pauseAccess?.isPaused(bot.id)) throw new Error(`${bot.name} is paused. Resume it from the sidebar (or bb bots resume) to send messages.`);
         if (!threadId) throw new Error("This bot has no visible conversation. Open one in the sidebar first, or choose a bound conversation with --thread.");
         if (ctx.threadId === threadId) throw new Error("Cannot message the current conversation. Choose another bot or conversation.");
         ctx.signal?.throwIfAborted();
