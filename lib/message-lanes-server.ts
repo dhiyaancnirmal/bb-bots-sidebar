@@ -1,41 +1,33 @@
 // Applies lib/message-lanes.ts to every thread on the server: the dispatch hook's answer, and
 // the reorder of each thread's queue whenever a row is queued.
 import type { BbPluginApi, MessageDispatchHookContext, MessageDispatchHookDecision, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
-
-type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
+import { errorText, keyedSerial } from "./kernel";
 import { laneDecision, lanePlan, pendingTyped } from "./message-lanes";
 
-type TypedRow = Pick<ThreadQueuedMessage, "id" | "initiator" | "senderThreadId" | "originPluginId" | "state" | "sendAt" | "content">;
+type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
 
 export function createMessageLanes(bb: BbPluginApi) {
   // Typed rows per thread, kept from queue events, so a dispatch of his row releases what waited behind it.
-  const typed = new Map<string, Map<string, TypedRow>>();
-  const chains = new Map<string, Promise<void>>();
+  const typed = new Map<string, Set<string>>();
+  const serial = keyedSerial();
 
-  function remember(threadId: string, row: TypedRow) {
-    const rows = typed.get(threadId) ?? new Map<string, TypedRow>();
+  function remember(threadId: string, row: ThreadQueuedMessage) {
+    const rows = typed.get(threadId) ?? new Set<string>();
     // A sendAt is judged when the hook decides, so keep every typed row that is still waiting.
-    if (pendingTyped(row, bb.pluginId, Number.POSITIVE_INFINITY)) rows.set(row.id, row); else rows.delete(row.id);
-    if (rows.size) typed.set(threadId, rows); else typed.delete(threadId);
+    if (pendingTyped(row, bb.pluginId, Number.POSITIVE_INFINITY)) rows.add(row.id); else rows.delete(row.id);
+    if (rows.size > 0) typed.set(threadId, rows); else typed.delete(threadId);
   }
   /** Replace a thread's typed rows from a fresh list; true when one that was waiting is gone. */
   function refresh(threadId: string, rows: readonly ThreadQueuedMessage[]): boolean {
-    const before = new Set(typed.get(threadId)?.keys() ?? []);
+    const before = [...typed.get(threadId) ?? []];
     typed.delete(threadId);
     for (const row of rows) remember(threadId, row);
     const after = typed.get(threadId);
-    return [...before].some((id) => !after?.has(id));
+    return before.some((id) => after?.has(id) !== true);
   }
-  async function released() { await bb.experimental_hooks.recheck("message.dispatch"); }
-
-  function onThread(threadId: string, work: () => Promise<void>) {
-    const next = (chains.get(threadId) ?? Promise.resolve()).then(work).catch((error) => {
-      bb.log.warn(`Message lanes: ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
-    });
-    chains.set(threadId, next);
-    void next.finally(() => { if (chains.get(threadId) === next) chains.delete(threadId); });
-    return next;
-  }
+  const released = () => bb.experimental_hooks.recheck("message.dispatch");
+  const onThread = (threadId: string, work: () => Promise<void>) =>
+    serial(threadId, work).catch((error: unknown) => { bb.log.warn(`Message lanes: ${threadId}: ${errorText(error)}`); });
 
   const timers = new Set<ReturnType<typeof setTimeout>>();
   bb.onDispose(() => { for (const timer of timers) clearTimeout(timer); timers.clear(); });
@@ -52,13 +44,14 @@ export function createMessageLanes(bb: BbPluginApi) {
       for (let pass = 0; pass < 2; pass++) {
         const ops = lanePlan(rows, bb.pluginId, Date.now());
         for (const op of ops) {
-          if (op.kind === "move") { const { kind: _, ...move } = op; await bb.sdk.threads.queuedMessages.reorder({ threadId, ...move }); }
-          else {
-            const { kind: _, ...group } = op;
-            // Grouping only saves turns; a queue that changed under it is laid out again on the next event.
-            await bb.sdk.threads.queuedMessages.setGroupBoundary({ threadId, ...group }).catch((error: unknown) => {
-              bb.log.debug(`Message lanes: ${threadId}: group skipped: ${error instanceof Error ? error.message : String(error)}`);
-            });
+          switch (op.kind) {
+            case "move":
+              await bb.sdk.threads.queuedMessages.reorder({ threadId, queuedMessageId: op.queuedMessageId, previousQueuedMessageId: op.previousQueuedMessageId, nextQueuedMessageId: op.nextQueuedMessageId });
+              break;
+            case "group":
+              // Grouping only saves turns; a queue that changed under it is laid out again on the next event.
+              await bb.sdk.threads.queuedMessages.setGroupBoundary({ threadId, groupBoundaryQueuedMessageId: op.groupBoundaryQueuedMessageId, expectedGroupedPrefixQueuedMessageIds: op.expectedGroupedPrefixQueuedMessageIds })
+                .catch((error: unknown) => { bb.log.debug(`Message lanes: ${threadId}: group skipped: ${errorText(error)}`); });
           }
         }
         if (!ops.some((op) => op.kind === "move")) break;
@@ -75,8 +68,9 @@ export function createMessageLanes(bb: BbPluginApi) {
   bb.events.on("message.queued", async ({ entry }) => { remember(entry.threadId, entry); await order(entry.threadId); });
   for (const name of ["message.dispatched", "message.cancelled"] as const) {
     bb.events.on(name, async ({ entry }) => {
-      const had = typed.get(entry.threadId)?.delete(entry.id) ?? false;
-      if (!typed.get(entry.threadId)?.size) typed.delete(entry.threadId);
+      const rows = typed.get(entry.threadId);
+      const had = rows?.delete(entry.id) ?? false;
+      if (rows === undefined || rows.size === 0) typed.delete(entry.threadId);
       if (had) await released();
       // Theirs that waited behind his can now go together.
       await order(entry.threadId, 4);
@@ -93,13 +87,10 @@ export function createMessageLanes(bb: BbPluginApi) {
   });
   for (const name of ["thread.archived", "thread.deleted"] as const) bb.events.on(name, ({ thread }) => { typed.delete(thread.id); });
 
-  async function start() {
-    const rows = await bb.sdk.threads.queue.list();
-    for (const row of rows) remember(row.threadId, row);
-  }
-
   return {
-    start,
+    async start() {
+      for (const row of await bb.sdk.threads.queue.list()) remember(row.threadId, row);
+    },
     async decide(ctx: MessageDispatchHookContext): Promise<MessageDispatchHookDecision> {
       const decision = laneDecision(ctx, bb.pluginId, false);
       if (decision.action !== "proceed" || laneDecision(ctx, bb.pluginId, true).action === "proceed") return decision;

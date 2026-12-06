@@ -25,7 +25,8 @@ import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, validateMemory } from "./lib/m
 import { MEMORY_TOOL_NAMES, registerMemoryTools } from "./lib/memory/tools";
 import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
-import { createStandInSender, isNotFound as isThreadNotFound } from "./lib/plugin-send";
+import { createStandInSender } from "./lib/plugin-send";
+import { isNotFound } from "./lib/kernel";
 import { createRaises, raiseToolSchema, REVIEW_GUIDANCE, reviewToolSchema } from "./lib/raises-server";
 import { reviewerBot } from "./lib/raises";
 import { createMainDigest } from "./lib/main-digest-server";
@@ -1349,7 +1350,7 @@ export default async function plugin(bb: BbPluginApi) {
       const board = teamBoard({ workers: workerBoard.stored(), raises: raises.all(), leadBot: (threadId) => store.owner(threadId), now: Date.now() });
       // A deleted thread leaves the board; one BB cannot read just now stays, but not as a link.
       const threads = new Map(await Promise.all([...new Set(board.items.map((item) => item.threadId))].map(async (threadId) => {
-        const thread = await bb.sdk.threads.get({ threadId }).then((found) => found, (error: unknown) => (isThreadNotFound(error) ? "gone" as const : null));
+        const thread = await bb.sdk.threads.get({ threadId }).then((found) => found, (error: unknown) => (isNotFound(error) ? "gone" as const : null));
         return [threadId, thread] as const;
       })));
       const items = board.items.flatMap((item) => {
