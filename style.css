@@ -289,9 +289,8 @@
 .conversation-status-working,
 .conversation-status-waiting { color: var(--primary); }
 .conversation-status-done[data-unread="true"] { color: var(--success); }
-.conversation-status-working { animation: conversation-working-spin 1s linear infinite; }
+.conversation-status-working { display: inline-flex; align-items: center; justify-content: center; }
 .conversation-status-error { color: var(--destructive); }
-@keyframes conversation-working-spin { to { transform: rotate(360deg); } }
 .recent-section {
   background: transparent;
 }

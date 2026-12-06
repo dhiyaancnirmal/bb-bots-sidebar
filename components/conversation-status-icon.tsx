@@ -1,4 +1,5 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import { orbState, WorkingOrb } from "./ob/working-orb";
 import { isWorking } from "../lib/conversations";
 
 export function conversationStatus(thread: PluginSidebarThread) {
@@ -25,6 +26,7 @@ export function conversationStatus(thread: PluginSidebarThread) {
 
 export function ConversationStatusIcon({ thread }: { thread: PluginSidebarThread }) {
   const { state, label } = conversationStatus(thread);
+  if (state === "working") return <span className="conversation-status conversation-status-working" data-unread={thread.isUnread} role="img" aria-label={label} title={label}><WorkingOrb state={orbState(thread)} size={14} /></span>;
   return <svg
     className={`conversation-status conversation-status-${state}`}
     data-unread={thread.isUnread}
@@ -33,10 +35,6 @@ export function ConversationStatusIcon({ thread }: { thread: PluginSidebarThread
     role="img" aria-label={label}
   >
     <title>{label}</title>
-    {state === "working" ? <>
-      <circle cx="8" cy="8" r="5.5" opacity="0.2" />
-      <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" />
-    </> : null}
     {state === "done" ? <circle cx="8" cy="8" r={thread.isUnread ? 3 : 2} fill="currentColor" stroke="none" /> : null}
     {state === "error" ? <><circle cx="8" cy="8" r="5.5" /><path d="m6 6 4 4m0-4-4 4" /></> : null}
     {state === "waiting" ? <><circle cx="8" cy="8" r="5.5" /><path d="M6.3 6v4M9.7 6v4" /></> : null}
