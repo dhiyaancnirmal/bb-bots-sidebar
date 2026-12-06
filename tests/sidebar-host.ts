@@ -8,7 +8,11 @@ export function renderSlot<Props extends object>(registration: { component: Reac
   const nativeActionCalls: Array<{ key: string; threadId: string }> = [];
   const slot = renderSdkSlot(registration, props, {
     ...options,
-    sdk: { ...options.sdk, threads: {
+    sdk: { ...options.sdk, providers: {
+      // The Provider Rail lists catalogs; an empty one unless a test supplies models.
+      models: async () => ({ models: [], selectedOnlyModels: [], modelLoadError: null }) as never,
+      ...options.sdk?.providers,
+    }, threads: {
       update: async ({ threadId, title }) => makeThreadResponse({ id: threadId, title }),
       ...options.sdk?.threads,
     } },

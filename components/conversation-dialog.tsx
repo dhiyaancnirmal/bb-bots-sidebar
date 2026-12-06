@@ -23,7 +23,7 @@ export function ConversationDialog({ target, onClose, onCreate }: {
   // The target is captured when the popup opens. Let the host's own project
   // picker handle changes without re-seeding and resetting the user's choices.
   const projectId = target.projectId;
-  const seeds = target.kind === "fork" ? {} : launchComposerSeeds(target.bot.launchPreset);
+  const seeds = target.kind === "fork" ? {} : launchComposerSeeds(target.bot.launchPreset, target.bot.preferSwitchableProvider === true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);

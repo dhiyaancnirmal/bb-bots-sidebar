@@ -3,6 +3,10 @@ import path from "node:path";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { hostContract } from "./host-contract";
 import { adoptProviderSessionsFs, prepareSkillHomeFs } from "./lib/skill-home-fs";
+import { switchableProviderBridge } from "./lib/switchable/host-bridge";
+
+/** The bots-switchable provider (one thread, four harnesses). BB loads it by this export name. */
+export const experimental_providerBridge = switchableProviderBridge;
 
 export default experimental_defineHostEntry({
   contract: hostContract,

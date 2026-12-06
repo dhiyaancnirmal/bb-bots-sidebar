@@ -25,6 +25,8 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const personal = { ...project(PERSONAL_ID), kind: "personal" as const, sources: [] };
   const threads = new Map<string, ReturnType<typeof makeThreadResponse>>();
   const timelines = new Map<string, unknown[]>();
+  // Thread extension states as the provider bridge left them (bots-switchable's switch records).
+  const extensionStates = new Map<string, Record<string, unknown>>();
   const turnEvents = new Map<string, unknown[]>();
   const queuedMessages = new Map<string, unknown[]>();
   const executionOptions = new Map<string, unknown>();
@@ -84,6 +86,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       context: async ({ threadId }: { threadId: string }) => { const usage = contexts.get(threadId); return { usage: usage ? { usedTokens: usage.usedTokens, snapshot: { capturedAt: new Date(usage.capturedAt).toISOString() } } : null }; },
       compact: async ({ threadId }: { threadId: string }) => { compactions.push(threadId); const usage = contexts.get(threadId); if (usage) contexts.set(threadId, { ...usage, usedTokens: 20_000 }); return { ok: true }; },
       timeline: async ({ threadId }: { threadId: string }) => ({ rows: timelines.get(threadId) ?? [] }),
+      experimental_headState: async ({ threadId }: { threadId: string }) => ({ extensionStates: extensionStates.get(threadId) ?? {} }) as never,
       defaultExecutionOptions: async ({ threadId }: { threadId: string }) => executionOptions.get(threadId) ?? { model: "source-model", permissionMode: "accept-edits", reasoningLevel: "medium", serviceTier: "standard" },
       events: {
         list: async ({ threadId, types, afterSeq, order = "asc", limit = "100" }: { threadId: string; types?: readonly string[]; afterSeq?: string; order?: "asc" | "desc"; limit?: string }) => {
@@ -162,7 +165,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   store.setState("segments_since", Number.MAX_SAFE_INTEGER);
   return {
     projects, threads, files, offline, put, get, initialConfigurations, spawnInputs,
-    timelines, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers, updates, contexts, compactions,
+    timelines, extensionStates, turnEvents, queuedMessages, executionOptions, installedPlugins, pluginRpcHandlers, updates, contexts, compactions,
     get bb() { return host.bb; }, get harness() { return host.harness; }, get store() { return store; },
     stateDirectory(botId: string) { return join(dirname(store.databasePath), "state", botId); },
     seedLegacy(value: unknown) { const parsed = value as { id: string }; host.bb.storage.database().prepare("INSERT OR REPLACE INTO bots(id,data) VALUES (?,?)").run(parsed.id, JSON.stringify(value)); },

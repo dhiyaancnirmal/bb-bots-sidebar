@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
@@ -48,6 +49,14 @@ export function createBotStore(bb: BbPluginApi) {
     // allow stuck. Greens wait in the Chief's review queue until reviewed.
     "CREATE TABLE IF NOT EXISTS bot_raises (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, task_key TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('done','stuck','escalation')), thread_id TEXT NOT NULL, summary TEXT NOT NULL, proof TEXT, needed TEXT, out_of_scope TEXT, raised_at INTEGER NOT NULL, seen_at INTEGER, cleared_at INTEGER, notified_at INTEGER, reviewed_at INTEGER, review_outcome TEXT CHECK (review_outcome IN ('accepted','sent_back')), review_note TEXT)",
     "CREATE TABLE IF NOT EXISTS worker_reopened (thread_id TEXT PRIMARY KEY, reopened_at INTEGER NOT NULL, reported_at INTEGER)",
+    // #28–29 (GrokBots v2 Wave 1): every harness or model switch on a bot conversation, both the
+    // single-thread switches of bots-switchable and native-provider segment handoffs. Audit only: the
+    // bridge's own state drives the switch, so a rollback of this build loses nothing but history.
+    "CREATE TABLE IF NOT EXISTS switch_history (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, bot_id TEXT, at INTEGER NOT NULL, client_request_id TEXT, from_harness TEXT NOT NULL, from_model TEXT NOT NULL, to_harness TEXT NOT NULL, to_model TEXT NOT NULL, reason TEXT NOT NULL DEFAULT 'manual', note_chars INTEGER NOT NULL DEFAULT 0)",
+    "CREATE INDEX IF NOT EXISTS switch_history_by_thread ON switch_history(thread_id, at)",
+    // #30: the Provider Rail's per-bot preferences. Kept out of bots.data on purpose: main's strict bot
+    // decoder skips a row with keys it does not know, so a code-only rollback must find bots.data unchanged.
+    "CREATE TABLE IF NOT EXISTS bot_switchable_prefs (bot_id TEXT PRIMARY KEY, favorite_models TEXT NOT NULL DEFAULT '[]', prefer_switchable INTEGER NOT NULL DEFAULT 0)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
@@ -59,14 +68,26 @@ export function createBotStore(bb: BbPluginApi) {
     const { homePath: _path, homeProjectId, ...legacy } = legacySchema.parse(parsed);
     return { ...legacy, legacyHomeProjectId: homeProjectId, stateReady: false };
   }
+  type PrefsRow = { favorite_models: string; prefer_switchable: number };
+  /** The Wave 1 fields live in bot_switchable_prefs (#30); bots.data never carries them. */
+  function withPrefs(bot: BotMetadata): BotMetadata {
+    const row = db.prepare("SELECT favorite_models, prefer_switchable FROM bot_switchable_prefs WHERE bot_id = ?").get(bot.id) as PrefsRow | undefined;
+    if (!row) return bot;
+    let favorites: unknown = [];
+    try { favorites = JSON.parse(row.favorite_models); } catch { /* a torn value reads as no pins */ }
+    const out: BotMetadata = { ...bot };
+    if (Array.isArray(favorites) && favorites.length) out.favoriteModels = favorites.filter((key): key is string => typeof key === "string");
+    if (row.prefer_switchable) out.preferSwitchableProvider = true;
+    return out;
+  }
   const get = (id: string): BotMetadata | null => {
     const row = raw(id);
-    return row ? decode(row.data) : null;
+    return row ? withPrefs(decode(row.data)) : null;
   };
   const list = (): BotMetadata[] => (db.prepare("SELECT id, data FROM bots").all() as { id: string; data: string }[])
     .flatMap((row) => {
       try {
-        return [decode(row.data)];
+        return [withPrefs(decode(row.data))];
       } catch (error) {
         bb.log.warn(`Skipping corrupt bot row ${row.id}: ${error instanceof Error ? error.message : String(error)}`);
         return [];
@@ -82,7 +103,12 @@ export function createBotStore(bb: BbPluginApi) {
         if (!state(`legacy-record:${bot.id}`)) setState(`legacy-record:${bot.id}`, legacy.data);
       }
     }
-    db.prepare("INSERT INTO bots(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(value.id, JSON.stringify(value));
+    const { favoriteModels, preferSwitchableProvider, ...base } = value;
+    db.prepare("INSERT INTO bots(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(value.id, JSON.stringify(base));
+    if (favoriteModels?.length || preferSwitchableProvider) {
+      db.prepare("INSERT INTO bot_switchable_prefs(bot_id,favorite_models,prefer_switchable) VALUES (?,?,?) ON CONFLICT(bot_id) DO UPDATE SET favorite_models=excluded.favorite_models, prefer_switchable=excluded.prefer_switchable")
+        .run(value.id, JSON.stringify(favoriteModels ?? []), preferSwitchableProvider ? 1 : 0);
+    } else db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(value.id);
     return value;
   }).immediate();
   const state = <T>(key: string): T | null => {
@@ -211,6 +237,7 @@ export function createBotStore(bb: BbPluginApi) {
         // The legacy importer must not bring back a bot the user deleted.
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
+        db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();
@@ -351,7 +378,36 @@ export function createBotStore(bb: BbPluginApi) {
     pendingStart(token: string): string | null { return (db.prepare("SELECT bot_id FROM bot_starts WHERE token = ?").get(token) as { bot_id: string } | undefined)?.bot_id ?? null; },
     finishStart(token: string, threadId: string) { db.transaction(() => { const botId = this.pendingStart(token); if (!botId) throw new Error("Unknown bot conversation start"); bind(threadId, botId); db.prepare("DELETE FROM bot_starts WHERE token = ?").run(token); })(); },
     cancelStart(token: string) { db.prepare("DELETE FROM bot_starts WHERE token = ?").run(token); },
+    switchHistory: {
+      /** Records one switch; a repeated client request id for the same thread is recorded once. */
+      record(entry: Omit<SwitchHistoryEntry, "id"> & { id?: string }): SwitchHistoryEntry | null {
+        return db.transaction(() => {
+          if (entry.clientRequestId && db.prepare("SELECT 1 FROM switch_history WHERE thread_id = ? AND client_request_id = ?").get(entry.threadId, entry.clientRequestId)) return null;
+          const row: SwitchHistoryEntry = { ...entry, id: entry.id ?? `sw_${randomUUID().replaceAll("-", "")}` };
+          db.prepare("INSERT INTO switch_history(id,thread_id,bot_id,at,client_request_id,from_harness,from_model,to_harness,to_model,reason,note_chars) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+            .run(row.id, row.threadId, row.botId, row.at, row.clientRequestId, row.fromHarness, row.fromModel, row.toHarness, row.toModel, row.reason, row.noteChars);
+          // Bounded per thread: the newest SWITCH_HISTORY_MAX_PER_THREAD rows.
+          db.prepare("DELETE FROM switch_history WHERE thread_id = ? AND id NOT IN (SELECT id FROM switch_history WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)").run(row.threadId, row.threadId, SWITCH_HISTORY_MAX_PER_THREAD);
+          return row;
+        }).immediate();
+      },
+      forThread(threadId: string, limit = SWITCH_HISTORY_MAX_PER_THREAD): SwitchHistoryEntry[] {
+        return (db.prepare(`${switchSelect} WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT ?`).all(threadId, Math.max(1, Math.min(limit, SWITCH_HISTORY_MAX_PER_THREAD))) as SwitchRow[]).map(switchEntry);
+      },
+      last(threadId: string): SwitchHistoryEntry | null {
+        const row = db.prepare(`${switchSelect} WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT 1`).get(threadId) as SwitchRow | undefined;
+        return row ? switchEntry(row) : null;
+      },
+    },
   };
+}
+export const SWITCH_HISTORY_MAX_PER_THREAD = 200;
+export type SwitchReason = "manual" | "usage-limit" | "provider-error" | "model-removed" | "picker";
+export interface SwitchHistoryEntry { id: string; threadId: string; botId: string | null; at: number; clientRequestId: string | null; fromHarness: string; fromModel: string; toHarness: string; toModel: string; reason: SwitchReason; noteChars: number }
+type SwitchRow = { id: string; thread_id: string; bot_id: string | null; at: number; client_request_id: string | null; from_harness: string; from_model: string; to_harness: string; to_model: string; reason: SwitchReason; note_chars: number };
+const switchSelect = "SELECT id, thread_id, bot_id, at, client_request_id, from_harness, from_model, to_harness, to_model, reason, note_chars FROM switch_history";
+function switchEntry(row: SwitchRow): SwitchHistoryEntry {
+  return { id: row.id, threadId: row.thread_id, botId: row.bot_id, at: row.at, clientRequestId: row.client_request_id, fromHarness: row.from_harness, fromModel: row.from_model, toHarness: row.to_harness, toModel: row.to_model, reason: row.reason, noteChars: row.note_chars };
 }
 export const MEMORY_JOURNAL_MAX_ROWS = 1000;
 export const MEMORY_JOURNAL_MAX_CHARS = 4 * 1024 * 1024;

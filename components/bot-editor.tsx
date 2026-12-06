@@ -14,7 +14,7 @@ import { AvatarAppearance } from "./avatar-appearance";
 import { BotIcon } from "./bot-icon";
 import { MEMORY_MAX_CHARS, SOUL_MAX_CHARS } from "../lib/memory-limit";
 import { emptyLaunchPreset, launchPresetSchema, type LaunchPreset } from "../lib/launch-preset";
-import { LaunchPresetEditor } from "./launch-preset-editor";
+import { LaunchPresetEditor, type ConversationMode } from "./launch-preset-editor";
 import { BotSkillsEditor } from "./bot-skills-editor";
 
 export function ownedProjectIdsFor(botId: string, owners: ProjectOwner[]): string[] {
@@ -23,7 +23,7 @@ export function ownedProjectIdsFor(botId: string, owners: ProjectOwner[]): strin
 
 export type HostOption = { id: string; name: string; connected: boolean };
 export type ProjectOption = { id: string; name: string };
-export type BotEditFields = Pick<BotMetadata, "hostId" | "name" | "role" | "avatar" | "sectionId" | "linkedProjectIds" | "soul" | "settings" | "launchPreset" | "fallback" | "skillIds"> & { ownedProjectIds: string[]; memory?: string };
+export type BotEditFields = Pick<BotMetadata, "hostId" | "name" | "role" | "avatar" | "sectionId" | "linkedProjectIds" | "soul" | "settings" | "launchPreset" | "fallback" | "skillIds" | "preferSwitchableProvider"> & { ownedProjectIds: string[]; memory?: string };
 type ProjectRole = "none" | "member" | "owner";
 function canonicalSettingsText(text: string) {
   try { return JSON.stringify(JSON.parse(text)); } catch { return `invalid:${text}`; }
@@ -51,6 +51,9 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const [launchPreset, setLaunchPreset] = useState<LaunchPreset>(initialLaunchPreset);
   const initialFallback = editing ? target.metadata.fallback ?? null : null;
   const [fallback, setFallback] = useState<HarnessSelection | null>(initialFallback);
+  // Existing bots keep their provider; Switchable is an explicit choice (Wave 1 zero-regression default).
+  const initialMode: ConversationMode = editing && target.metadata.preferSwitchableProvider ? "switchable" : "native";
+  const [mode, setMode] = useState<ConversationMode>(initialMode);
   const initialSkillIds = editing ? target.metadata.skillIds ?? [] : [];
   const [skillIds, setSkillIds] = useState(initialSkillIds);
   const initialSettingsText = `${JSON.stringify(editing ? target.metadata.settings : {}, null, 2)}\n`;
@@ -84,13 +87,14 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const tabs = [{ id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }] as const;
   const changedSkills = JSON.stringify(skillIds) !== JSON.stringify(initialSkillIds);
   const changedFallback = JSON.stringify(fallback) !== JSON.stringify(initialFallback);
-  const initialDraft = useRef({ name, role, hostId, sectionId, avatar, soul, memory, settingsText, launchPreset, fallback, skillIds, linkedProjectIds, ownedProjectIds }).current;
+  const initialDraft = useRef({ name, role, hostId, sectionId, avatar, soul, memory, settingsText, launchPreset, fallback, skillIds, linkedProjectIds, ownedProjectIds, mode }).current;
   const dirty = name !== initialDraft.name || role !== initialDraft.role || hostId !== initialDraft.hostId || sectionId !== initialDraft.sectionId
     || soul !== initialDraft.soul || memory !== initialDraft.memory || canonicalSettingsText(settingsText) !== canonicalSettingsText(initialDraft.settingsText)
     || JSON.stringify(avatar) !== JSON.stringify(initialDraft.avatar)
     || JSON.stringify(launchPreset) !== JSON.stringify(initialDraft.launchPreset)
     || JSON.stringify(fallback) !== JSON.stringify(initialDraft.fallback)
     || JSON.stringify(skillIds) !== JSON.stringify(initialDraft.skillIds)
+    || mode !== initialDraft.mode
     || JSON.stringify(linkedProjectIds) !== JSON.stringify(initialDraft.linkedProjectIds)
     || JSON.stringify(ownedProjectIds) !== JSON.stringify(initialDraft.ownedProjectIds);
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -156,7 +160,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
       const memoryChanged = !editing || memory !== target.metadata.memory;
       if (memoryChanged && memory.length > MEMORY_MAX_CHARS) { setTab("context"); setStateFile("MEMORY.md"); throw new Error(`MEMORY.md must be at most ${MEMORY_MAX_CHARS.toLocaleString("en-US")} characters. Shorten your draft before saving; it has been kept.`); }
       const fields = { hostId, name: name.trim(), role: role.trim(), avatar, sectionId, soul, ...(memoryChanged ? { memory } : {}), settings: parsed as BotMetadata["settings"], linkedProjectIds, ownedProjectIds, launchPreset: preset.data.execution || preset.data.initialPrompt || preset.data.workspace !== "checkout" ? preset.data : null };
-      const options = { ...(changedFallback ? { fallback } : {}), ...(changedSkills ? { skillIds } : {}) };
+      const options = { ...(changedFallback ? { fallback } : {}), ...(changedSkills ? { skillIds } : {}), ...(mode !== initialMode ? { preferSwitchableProvider: mode === "switchable" } : {}) };
       if (target.kind === "edit") await onUpdate({ ...fields, ...options });
       else await onCreate({ ...fields, ...options, hostId });
       onClose();
@@ -217,7 +221,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
                 <MachineSelect hosts={hosts} value={hostId} onValueChange={setHostId} disabled={pending} />
               </div>
               <p className="obf-hint">State is stored privately in BB. Machine is the default for new conversations.</p>
-              <LaunchPresetEditor value={launchPreset} onChange={setLaunchPreset} hostId={hostId} disabled={pending} fallback={fallback} onFallbackChange={setFallback} />
+              <LaunchPresetEditor value={launchPreset} onChange={setLaunchPreset} hostId={hostId} disabled={pending} fallback={fallback} onFallbackChange={setFallback} mode={mode} onModeChange={setMode} />
             </div> : null}
             {skillsMounted ? <div hidden={tab !== "skills"} className="obf-tab-motion" data-motion=""><BotSkillsEditor selected={skillIds} onChange={setSkillIds} disabled={pending} /></div> : null}
             {tab === "context" ? <div className="obf-context-editor obf-tab-motion" data-motion="">

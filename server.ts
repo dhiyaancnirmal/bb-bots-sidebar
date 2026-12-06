@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { BbPluginApi, PluginAgentConfigurationContext, PluginTurnFailedEvent } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
 import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation, type HarnessSelection } from "./contract";
-import { createBotStore, EMPTY_HASHES, nextTimestamp } from "./lib/bot-store";
+import { createBotStore, EMPTY_HASHES, nextTimestamp, type SwitchReason } from "./lib/bot-store";
 import { applyState, BotStateConflictError, createPrivateBotState, stateContent } from "./lib/private-state";
 import { memoryFacts, mutateSettings } from "./lib/state-actions";
 import { createLegacyImporter } from "./lib/migrate-bots";
@@ -34,6 +34,10 @@ import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
 import { createMessageLanes } from "./lib/message-lanes-server";
 import { userWordsPart } from "./lib/message-lanes";
+import { commandSettings, registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
+import { SWITCHABLE_PROVIDER_ID, harnessOf } from "./lib/switchable/harnesses";
+import { toggleFavorite } from "./lib/switchable/rail";
+import { SWITCHES_KIND, switchesExtensionKind, switchesStateSchema } from "./lib/switchable/records";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -75,8 +79,18 @@ function registerPlushAssets(bb: BbPluginApi) {
 
 export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
-  bb.settings.define({
+  const pluginSettings = bb.settings.define({
     newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
+    ...switchableSettings(),
+  });
+  // Model discovery and health use the declaration's launches, so they follow the command settings
+  // the same way sessions do: re-declare when one changes.
+  const initialSettings: Readonly<Record<string, unknown>> = await pluginSettings.get().catch(() => ({}));
+  let switchableProvider = registerSwitchableProvider(bb, initialSettings);
+  pluginSettings.onChange((next, prev) => {
+    if (commandSettings(next) === commandSettings(prev)) return;
+    switchableProvider.dispose();
+    switchableProvider = registerSwitchableProvider(bb, next);
   });
   const store = createBotStore(bb);
   const segments = createConversationSegments(bb, {
@@ -398,6 +412,54 @@ export default async function plugin(bb: BbPluginApi) {
     return bb.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
   }
 
+  // Switch history (#28–29): every harness or model change on a conversation, whichever path made it.
+  type Execution = { providerId: string; model: string };
+  function recordSwitch(threadId: string, botId: string | null, from: Execution, to: Execution, reason: SwitchReason, clientRequestId: string | null = null) {
+    if (from.providerId === to.providerId && from.model === to.model) return null;
+    return store.switchHistory.record({
+      threadId, botId, at: Date.now(), clientRequestId,
+      fromHarness: harnessOf(from) ?? from.providerId, fromModel: from.model,
+      toHarness: harnessOf(to) ?? to.providerId, toModel: to.model, reason, noteChars: 0,
+    });
+  }
+  const railPendingKey = (threadId: string) => `switch-rail-pending:${threadId}`;
+  /**
+   * On bots-switchable the bridge decides whether a switch happened (a target that fails to start
+   * rolls back), so history mirrors the bridge's own records instead of what was requested. The
+   * first record after a Provider Rail request, if it went where the rail asked, is "manual";
+   * anything else came from BB's picker. Either way that first record ends the rail request, so a
+   * stale one never labels a later switch.
+   */
+  async function syncBridgeSwitches(threadId: string) {
+    const head = await bb.sdk.threads.experimental_headState({ threadId });
+    const states = (head.extensionStates ?? {}) as Record<string, unknown>;
+    const parsed = switchesStateSchema.safeParse(states[switchesExtensionKind(bb.pluginId)] ?? states[SWITCHES_KIND]);
+    if (!parsed.success || !parsed.data.switches.length) return false;
+    const botId = await resolveOwner(threadId, false).catch(() => null);
+    let pending = store.state<{ model: string; at: number }>(railPendingKey(threadId));
+    let added = false;
+    for (const entry of parsed.data.switches) {
+      const answersRail = pending !== null && entry.at >= pending.at;
+      const manual = answersRail && pending!.model === entry.toModel;
+      if (answersRail) { store.deleteState(railPendingKey(threadId)); pending = null; }
+      const row = store.switchHistory.record({
+        threadId, botId, at: entry.at, clientRequestId: entry.clientRequestId,
+        fromHarness: entry.fromHarness, fromModel: entry.fromModel ?? "", toHarness: entry.toHarness, toModel: entry.toModel ?? "",
+        reason: manual ? "manual" : "picker", noteChars: entry.noteChars,
+      });
+      if (row) added = true;
+    }
+    return added;
+  }
+  /** Each dispatch on a switchable thread picks up the switches the bridge made on earlier turns. */
+  async function noteDispatchedModel(thread: { id: string; providerId: string }, model: string | null) {
+    if (thread.providerId !== SWITCHABLE_PROVIDER_ID) return;
+    // A rail request the composer has since overridden no longer describes the next switch.
+    const intent = store.state<{ model: string }>(railPendingKey(thread.id));
+    if (intent && model && intent.model !== model) store.deleteState(railPendingKey(thread.id));
+    if (await syncBridgeSwitches(thread.id)) publish();
+  }
+
   async function readHarnessHistory(sourceThreadId: string, botId: string) {
     const messages: HandoffMessage[] = [];
     let threadId: string | undefined = sourceThreadId;
@@ -437,6 +499,10 @@ export default async function plugin(bb: BbPluginApi) {
         throw new Error("BB changes the service tier from the composer. Choose another model or reasoning level here.");
       }
       await bb.sdk.threads.update({ threadId: sourceThreadId, model: execution.model, reasoningLevel: execution.reasoningLevel });
+      // On bots-switchable the switch happens (or rolls back) in the bridge on the next turn;
+      // history picks it up from there. A native model change applies here and now.
+      if (source.providerId === SWITCHABLE_PROVIDER_ID) store.setState(railPendingKey(sourceThreadId), { model: execution.model, at: Date.now() });
+      else recordSwitch(sourceThreadId, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, "manual");
       publish();
       return { threadId: sourceThreadId, inPlace: true };
     }
@@ -489,6 +555,7 @@ export default async function plugin(bb: BbPluginApi) {
         threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId,
         fromModel: sourceExecution?.model ?? "", model: execution.model, switchedAt: Date.now(), reason,
       }, root);
+      recordSwitch(thread.id, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, reason);
       publish();
       return { threadId: thread.id };
     } finally {
@@ -705,6 +772,7 @@ export default async function plugin(bb: BbPluginApi) {
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     await raises.onDispatch(ctx);
+    await noteDispatchedModel(ctx.thread, ctx.requestedExecution.model).catch((error) => bb.log.warn(`Could not record a model switch: ${error instanceof Error ? error.message : String(error)}`));
     for (const block of ctx.input.blocks) {
       if (block.type !== "text" || block.visibility !== "agent-only") continue;
       const token = block.text.match(START_MARKER)?.[1];
@@ -770,6 +838,25 @@ export default async function plugin(bb: BbPluginApi) {
       };
     },
     harness_switch: ({ sourceThreadId, execution }) => serial("registry", () => switchHarness(sourceThreadId, execution)),
+    provider_rail_context: async ({ threadId }) => {
+      const [botId, thread] = await Promise.all([resolveOwner(threadId, false), bb.sdk.threads.get({ threadId })]);
+      if (thread.providerId === SWITCHABLE_PROVIDER_ID) await syncBridgeSwitches(threadId).catch((error) => bb.log.warn(`Could not read switches: ${error instanceof Error ? error.message : String(error)}`));
+      const bot = botId ? store.get(botId) : null;
+      const preset = bot?.launchPreset?.execution ?? null;
+      return {
+        botId: bot?.id ?? null,
+        path: thread.providerId === SWITCHABLE_PROVIDER_ID ? "switchable" as const : "native" as const,
+        favoriteModels: bot?.favoriteModels ?? [],
+        botDefault: preset ? { providerId: preset.providerId, model: preset.model, reasoningLevel: preset.reasoningLevel, ...(preset.serviceTier ? { serviceTier: preset.serviceTier } : {}) } : null,
+        fallbackHarness: bot?.fallback ? harnessOf(bot.fallback) : null,
+        history: store.switchHistory.forThread(threadId, 20),
+      };
+    },
+    provider_rail_favorite: ({ botId, key, pinned }) => serial(botId, async () => {
+      const next = store.mutate(botId, (bot) => ({ ...bot, favoriteModels: toggleFavorite(bot.favoriteModels ?? [], key, pinned), updatedAt: nextTimestamp(bot.updatedAt) }));
+      publish();
+      return { favoriteModels: next.favoriteModels ?? [] };
+    }),
     conversation_segments: ({ threadId }) => segments.forThread(threadId),
     thread_last_messages: ({ threads }) => segments.lastMessages(threads),
     bots_list: async () => {
@@ -784,7 +871,7 @@ export default async function plugin(bb: BbPluginApi) {
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
       return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
-    bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds }) => serial("registry", async () => {
+    bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds, favoriteModels, preferSwitchableProvider }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
       if (!(await bb.sdk.hosts.list()).some((host) => host.id === hostId)) throw new Error("Choose an enrolled execution machine");
       const id = `bot_${randomUUID().replaceAll("-", "")}`;
@@ -793,6 +880,8 @@ export default async function plugin(bb: BbPluginApi) {
       if (launchPreset !== undefined) created.launchPreset = launchPreset;
       if (fallback !== undefined) created.fallback = fallback;
       if (skillIds !== undefined) created.skillIds = skillIds;
+      if (favoriteModels !== undefined) created.favoriteModels = favoriteModels;
+      if (preferSwitchableProvider !== undefined) created.preferSwitchableProvider = preferSwitchableProvider;
       if (settings !== undefined) created = applyState(created, "settings.json", stateContent({ ...created, settings }, "settings.json"));
       store.saveWithProjects(created, ownedProjectIds);
       const ready = await state.prepare(id);
