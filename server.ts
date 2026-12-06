@@ -481,7 +481,7 @@ export default async function plugin(bb: BbPluginApi) {
    */
   async function syncBridgeSwitches(threadId: string) {
     const head = await bb.sdk.threads.experimental_headState({ threadId });
-    const states = (head.extensionStates ?? {}) as Record<string, unknown>;
+    const states = head.extensionStates ?? {};
     const parsed = switchesStateSchema.safeParse(states[switchesExtensionKind(bb.pluginId)] ?? states[SWITCHES_KIND]);
     if (!parsed.success || !parsed.data.switches.length) return false;
     const botId = await resolveOwner(threadId, false).catch(() => null);
@@ -489,7 +489,7 @@ export default async function plugin(bb: BbPluginApi) {
     let added = false;
     for (const entry of parsed.data.switches) {
       const answersRail = pending !== null && entry.at >= pending.at;
-      const manual = answersRail && pending!.model === entry.toModel;
+      const manual = answersRail && pending?.model === entry.toModel;
       if (answersRail) { store.deleteState(railPendingKey(threadId)); pending = null; }
       const row = store.switchHistory.record({
         threadId, botId, at: entry.at, clientRequestId: entry.clientRequestId,
