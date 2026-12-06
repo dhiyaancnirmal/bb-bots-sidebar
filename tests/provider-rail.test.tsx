@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
-// The Provider Rail, its header pill, the inline switch divider, the ⌘⇧H command and the bot
+// The Provider Rail, the inline switch divider, the ⌘⇧H command and the bot
 // editor's Mode selector.
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
-import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { renderSlot } from "./sidebar-host";
 import { ProviderRail } from "../components/provider-rail";
-import { ProviderRailPill } from "../components/provider-rail-pill";
 import { SwitchDivider } from "../components/switch-divider";
 import { LaunchPresetEditor } from "../components/launch-preset-editor";
 import type { HarnessContext } from "../components/harness-switch";
@@ -55,9 +53,9 @@ function renderRail(options: { context?: HarnessContext; rail?: Record<string, u
 }
 
 describe("app registration", () => {
-  it("registers the divider, the header pill, the rail overlay and ⌘⇧H", () => {
+  it("registers the divider, the rail overlay and ⌘⇧H, and no header pill", () => {
     expect(app.messageMetadata.map((entry) => [entry.id, entry.placement])).toContainEqual(["switch-divider", "above"]);
-    expect(app.threadHeaderRows.map((entry) => entry.id)).toContain("provider-rail-pill");
+    expect(app.threadHeaderRows.map((entry) => entry.id)).not.toContain("provider-rail-pill");
     expect(app.appOverlays.map((entry) => entry.id)).toContain("provider-rail");
     expect(app.commands.find((entry) => entry.id === "provider-rail")).toMatchObject({ defaultShortcut: { key: "h", mod: true, shift: true } });
   });
@@ -195,62 +193,6 @@ describe("rail rows", () => {
     expect(switchOutcome("switchable", { providerId: SWITCHABLE, model: "claude::a" }, { providerId: SWITCHABLE, model: "codex::b" })).toBe("next-turn");
     expect(switchOutcome("switchable", { providerId: SWITCHABLE, model: "claude::a" }, { providerId: SWITCHABLE, model: "claude::b" })).toBe("in-place");
     expect(switchOutcome("native", { providerId: "claude-code", model: "a" }, { providerId: "codex", model: "b" })).toBe("new-segment");
-  });
-});
-
-describe("header pill", () => {
-  const thread = (status: "idle" | "error") => ({ thread: { status: "ready" as const, thread: { ...makeThreadResponse({ id: "thread", status }), runtime: null } as never } });
-  const props = { threadId: "thread", projectId: "project", environment: null };
-  it("names the current harness and model, and opens the rail", async () => {
-    const slot = renderSlot({ component: ProviderRailPill }, props, {
-      rpc: { harness_context: () => switchableContext({ execution: { providerId: SWITCHABLE, model: "codex::gpt-6.2-sol", reasoningLevel: "high" } }) } as never,
-      threads: { thread: thread("idle").thread },
-    });
-    const pill = await slot.findByRole("button", { name: /^Running on Codex · gpt-6.2-sol, High effort/ });
-    expect(pill.textContent).toContain("Switchable");
-    let opened: unknown = null;
-    window.addEventListener("bots-sidebar:open-provider-rail", (event) => { opened = (event as CustomEvent).detail; }, { once: true });
-    fireEvent.click(pill);
-    expect(opened).toEqual({ threadId: "thread" });
-  });
-
-  it("names the model the way the picker does once the catalog answers", async () => {
-    const slot = renderSlot({ component: ProviderRailPill }, props, {
-      rpc: { harness_context: () => switchableContext({ execution: { providerId: SWITCHABLE, model: "devin::swe-2-1-medium", reasoningLevel: "medium" } }) } as never,
-      sdk: { providers: { models: async () => ({ models: [{ id: "devin::swe-2-1-medium", model: "devin::swe-2-1-medium", displayName: "Devin · SWE-2.1" }], selectedOnlyModels: [], modelLoadError: null }) as never } },
-      threads: { thread: thread("idle").thread },
-    });
-    await slot.findByRole("button", { name: /^Running on Devin · SWE-2\.1, Medium effort/ });
-  });
-
-  it("shows what the bridge actually runs when a switch has not happened (yet)", async () => {
-    const slot = renderSlot({ component: ProviderRailPill }, props, {
-      rpc: { harness_context: () => switchableContext({ execution: { providerId: SWITCHABLE, model: "antigravity::gemini-4-neon", reasoningLevel: "high" } }) } as never,
-      threadExtensionStates: { thread: { switches: { switches: [], active: { harness: "claude", model: "claude::claude-opus-5-5", label: "Claude Code · Opus 5.5" } } } },
-      threads: { thread: thread("error").thread },
-    });
-    const pill = await slot.findByRole("button", { name: /^Running on Claude Code · Opus 5\.5, High effort\. The next message runs on Antigravity · gemini-4-neon\./ });
-    expect(pill.textContent).toContain("→ Antigravity · gemini-4-neon");
-  });
-
-  it("offers the bot's fallback harness after a failed turn", async () => {
-    const slot = renderSlot({ component: ProviderRailPill }, props, {
-      rpc: { harness_context: () => switchableContext(), provider_rail_context: () => railContext({ fallbackHarness: "codex" }) } as never,
-      threads: { thread: thread("error").thread },
-    });
-    const button = await slot.findByRole("button", { name: "Switch to Codex…" });
-    let opened: unknown = null;
-    window.addEventListener("bots-sidebar:open-provider-rail", (event) => { opened = (event as CustomEvent).detail; }, { once: true });
-    fireEvent.click(button);
-    expect(opened).toEqual({ threadId: "thread", harness: "codex" });
-  });
-
-  it("shows nothing on an older segment", async () => {
-    const slot = renderSlot({ component: ProviderRailPill }, props, {
-      rpc: { harness_context: () => switchableContext({ next: { threadId: "n", sourceThreadId: "thread", fromProviderId: "codex", providerId: "claude-code", fromModel: "", model: "", switchedAt: 1, reason: "manual" } }) } as never,
-    });
-    await waitFor(() => expect(slot.inspection.rpcCalls.some((call) => call.method === "harness_context")).toBe(true));
-    expect(slot.container.textContent).toBe("");
   });
 });
 

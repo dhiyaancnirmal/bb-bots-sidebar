@@ -34,7 +34,7 @@ async function openFullPicker(slot: ReturnType<typeof renderSlot>) {
 
 describe("harness switch registration", () => {
   it("registers the header-row marker, menu action, and app dialog overlay", () => {
-    expect(app.threadHeaderRows.map((entry) => [entry.id, entry.order])).toEqual([["harness-switch-marker", 0], ["provider-rail-pill", 1]]);
+    expect(app.threadHeaderRows.map((entry) => [entry.id, entry.order])).toEqual([["harness-switch-marker", 0]]);
     expect(app.threadActions.some((entry) => entry.id === "harness-switch" && entry.placement !== "header")).toBe(true);
     expect(app.appOverlays.map((entry) => entry.id)).toContain("harness-switch-dialog");
   });

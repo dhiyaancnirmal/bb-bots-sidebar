@@ -8,11 +8,11 @@ import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { BotsList } from "./components/ob/sidebar";
 import { registerSidebarToggle } from "./components/sidebar-toggle";
 import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
+import { headerIconRegistrations, NO_BOT_HEADER_ICON, useThreadBotHeaderIcons } from "./components/thread-bot-header-icon";
 import { PluginMessageLabelLine } from "./components/plugin-message-label";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
 import { HarnessSwitchOverlay, useHarnessSwitchActionData } from "./components/harness-switch";
 import { ProviderRailOverlay, requestProviderRail } from "./components/provider-rail";
-import { ProviderRailPill } from "./components/provider-rail-pill";
 import { SwitchDivider } from "./components/switch-divider";
 import { CheckBackLine } from "./components/check-back-line";
 import { switchBlockCopy } from "./lib/harness-copy";
@@ -28,9 +28,10 @@ function HomeSidebar({ activeThreadId, activeProjectId, isCompactViewport, onNav
 }
 
 export default definePluginApp((app) => {
-  // The menu action is the assignment picker; the header action shows the current
-  // bot and opens the Info tab because BB's replacement action API no longer
-  // renders plugin-owned select controls inside the header itself.
+  // The menu action is the assignment picker. The header action is the bot's avatar and name, and opens
+  // the Info tab: BB leaves header actions with `choices` out of the header, and takes only an icon name,
+  // so the avatar comes from a pool of registered icons (see thread-bot-header-icon).
+  for (const icon of headerIconRegistrations) app.experimental_icons.register(icon);
   app.slots.experimental_threadAction({
     id: "thread-bot", title: "Bot", icon: "Bot", group: experimental_THREAD_ACTION_GROUPS.organize,
     useData: ({ threadIds }) => useThreadBotActionData(threadIds),
@@ -59,15 +60,15 @@ export default definePluginApp((app) => {
   });
   app.slots.experimental_threadAction({
     id: "thread-bot-header", title: "Bot", icon: "Bot", group: experimental_THREAD_ACTION_GROUPS.organize, placement: "header",
-    useData: ({ threadIds }) => useThreadBotActionData(threadIds),
+    useData: ({ threadIds }) => useThreadBotHeaderIcons(threadIds, useThreadBotActionData(threadIds)),
     item({ thread, data, panel }) {
       const value = data.entries[thread.id];
       if (!value) return { label: "Bot", detail: "Loading…", icon: "Bot", disabled: true, run: () => {} };
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
       return {
-        label: current ? `Bot: ${current.name}` : "No bot",
-        detail: "Open Info to change",
-        icon: "Bot",
+        label: current ? current.name : "No bot",
+        detail: current ? "Bot. Open Info to change" : "Open Info to assign a bot",
+        icon: current ? data.icons[thread.id] ?? "Bot" : NO_BOT_HEADER_ICON,
         disabled: data.pending.has(thread.id),
         run: () => { openThreadInfoPanel(panel); },
       };
@@ -93,7 +94,6 @@ export default definePluginApp((app) => {
   // Always visible (the action row hides until hover): the bot said it will check back, and when.
   app.slots.experimental_messageMetadata({ id: "check-back", placement: "above", component: CheckBackLine });
   app.slots.experimental_threadHeaderRow({ id: "harness-switch-marker", order: 0, component: HarnessSwitchMarker });
-  app.slots.experimental_threadHeaderRow({ id: "provider-rail-pill", order: 1, component: ProviderRailPill });
   app.slots.experimental_appOverlay({ id: "harness-switch-dialog", component: HarnessSwitchOverlay });
   app.slots.experimental_appOverlay({ id: "provider-rail", component: ProviderRailOverlay });
   // ⌘⇧H (Ctrl+Shift+H elsewhere; H for harness): the Provider Rail for the thread in view. Bot conversations only;

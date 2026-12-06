@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
 import { bot, thread } from "./fixtures";
 import { selectOption } from "./select-helper";
 import type { ThreadBot } from "../contract";
+import { HEADER_AVATAR_SLOTS, useThreadBotHeaderIcons } from "../components/thread-bot-header-icon";
 import type { PluginSidebarThread, PluginThreadActionTarget } from "@get-bb/plugin-sdk/app";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -56,12 +57,35 @@ it("shows the current bot in the replacement header action and opens Info to cha
   const initial: ThreadBot = { botId: bot.id, explicit: false, detached: false, bots: [atlas, nova] };
   const data = { entries: { thread: initial }, pending: new Set<string>(), choose: vi.fn(async () => {}) };
   const panel = { getTabs: () => ({ tabs: [{ key: "info-tab", detail: { kind: "info" } }] }), selectTab: vi.fn(() => true) };
-  const action = registration.item({ thread: actionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, panel: panel as never, composer: null, threadRequests: {} as never });
-  expect(action?.label).toBe(`Bot: ${bot.name}`);
-  expect(action?.detail).toBe("Open Info to change");
+  const action = registration.item({ thread: actionTarget(thread("thread", 1)), data: { ...data, icons: { thread: "bots-sidebar-header-bot-0" } }, sdk: {} as never, navigate: {} as never, panel: panel as never, composer: null, threadRequests: {} as never });
+  expect(action?.label).toBe(bot.name);
+  expect(action?.icon).toBe("bots-sidebar-header-bot-0");
+  expect(action?.detail).toBe("Bot. Open Info to change");
   expect(action?.choices).toBeUndefined();
   await action?.run({ requestRename: () => {} });
   expect(panel.selectTab).toHaveBeenCalledWith("info-tab");
+  const none = registration.item({ thread: actionTarget(thread("thread", 1)), data: { ...data, entries: { thread: { ...initial, botId: null } }, icons: {} }, sdk: {} as never, navigate: {} as never, panel: panel as never, composer: null, threadRequests: {} as never });
+  expect([none?.label, none?.icon]).toEqual(["No bot", "bots-sidebar-header-no-bot"]);
+});
+
+it("draws each header's own bot avatar in its registered icon", async () => {
+  expect(app.icons.map((entry) => entry.name)).toEqual([...Array.from({ length: HEADER_AVATAR_SLOTS }, (_, slot) => `bots-sidebar-header-bot-${slot}`), "bots-sidebar-header-no-bot"]);
+  const violet = { ...nova, avatar: { ...bot.avatar, color: "#7c3aed" } };
+  const entries: Record<string, ThreadBot> = {
+    a: { botId: bot.id, explicit: true, detached: false, bots: [atlas, violet] },
+    b: { botId: "nova", explicit: true, detached: false, bots: [atlas, violet] },
+  };
+  const seen: Record<string, string>[] = [];
+  function Header() {
+    seen.push(useThreadBotHeaderIcons(["a", "b"], { entries, pending: new Set(), choose: async () => {} }).icons);
+    const First = app.icons[0]!.component;
+    const Second = app.icons[1]!.component;
+    return <><span data-testid="a"><First className="size-4" /></span><span data-testid="b"><Second className="size-4" /></span></>;
+  }
+  const view = render(<Header />);
+  expect(seen.at(-1)).toEqual({ a: "bots-sidebar-header-bot-0", b: "bots-sidebar-header-bot-1" });
+  await waitFor(() => expect(view.getByTestId("a").querySelector(".bot-avatar")?.getAttribute("data-color")).toBe(bot.avatar.color));
+  expect(view.getByTestId("b").querySelector(".bot-avatar")?.getAttribute("data-color")).toBe("#7c3aed");
 });
 
 it("shows the bot in the Info tab and refreshes when bots change", async () => {
