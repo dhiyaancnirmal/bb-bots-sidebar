@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["server.ts!", "app.tsx!", "host.ts!", "scripts/*.ts"],
+  "project": ["*.{ts,tsx}!", "{lib,components,hooks}/**/*.{ts,tsx}!", "tests/**/*.{ts,tsx}", "smoke/**/*.ts", "scripts/*.ts"],
+  "vitest": { "config": ["vitest.config.ts", "vitest.smoke.config.ts"] },
+  "ignoreBinaries": ["bb"],
+  "ignoreWorkspaces": ["library"]
+}

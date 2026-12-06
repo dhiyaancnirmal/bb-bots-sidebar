@@ -12,7 +12,10 @@
     "build": "bb plugin build",
     "test:library": "npm --prefix library test",
     "typecheck:library": "npm --prefix library run typecheck",
-    "smoke:harnesses": "vitest run --config vitest.smoke.config.ts"
+    "smoke:harnesses": "vitest run --config vitest.smoke.config.ts",
+    "lint": "eslint . --max-warnings 0",
+    "knip": "knip && knip --production",
+    "scorecard": "node scripts/scorecard.ts"
   },
   "engines": {
     "bb": ">=0.51.0",
@@ -39,6 +42,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@get-bb/plugin-sdk": "0.6.216",
     "@pierre/diffs": "~1.2.12",
     "@radix-ui/react-alert-dialog": "^1.2.1",
@@ -56,17 +60,23 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "better-sqlite3": "^12.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cron-parser": "^5.5.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "hono": "^4.13.23",
     "jsdom": "29.1.1",
+    "knip": "^6.53.0",
+    "prettier": "^3.10.2",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "sonner": "^1.7.4",
     "tailwind-merge": "^3.7.0",
     "typescript": "^5.7.0",
+    "typescript-eslint": "^8.74.0",
     "vaul": "^1.1.2",
     "vitest": "4.1.12"
   }
