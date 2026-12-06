@@ -13,7 +13,7 @@ async function setup() {
   const host = await backend([project()], {
     experimental_callHostRpc({ input }) {
       const { botId, skillNames } = input as { botId: string; skillNames: string[] };
-      return { root: `/skills/${botId}`, home: `/skills/${botId}/home`, linkedSkills: skillNames };
+      return { root: `/skills/${botId}`, home: `/skills/${botId}/home`, linkedSkills: skillNames, codexHome: "/home/user/.codex", claude: null };
     },
   });
   hosts.push(host);

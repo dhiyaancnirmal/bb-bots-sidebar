@@ -1,4 +1,5 @@
-// Live check that bot conversations on Claude Code and Codex keep their sign-in, natively and as
+// Live check that bot conversations on Claude Code and Codex see only their bot's
+// skills, keep their sign-in, and resume their sessions, natively and as
 // bots-switchable children.
 //   npm run smoke:harnesses
 // Env: SMOKE_REQUIRE=claude-code,codex  turn a skipped leg into a failure
@@ -6,14 +7,14 @@
 //
 // It computes the provider environment with the plugin's real resolver and real
 // host filesystem code, asserts the contribution for each harness, then starts the
-// real CLI with exactly that environment on top of the caller's own. It reads no
-// credential file: a leg whose CLI is not signed in on this host is reported as
-// skipped. On a host that signs in through env tokens (Dahj, Soji) a per-bot
-// CLAUDE_CONFIG_DIR still replies, so the environment assertions are what fail on
-// the old code; on a host that signs in through a credentials file the reply fails too.
+// real CLI with exactly that environment on top of the caller's own. The skill
+// views are built from a scratch home holding two skills, "alpha" (selected) and
+// "beta" (not); Claude Code's sign-in and Codex's CODEX_HOME are this host's real
+// ones, as on a live host. It reads no credential file: a leg whose CLI is not
+// signed in on this host is reported as skipped.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { avatar, backend, project, request } from "../tests/backend-fixture";
@@ -31,22 +32,28 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 const fakeHome = path.join(work, "real-home");
 const baseDir = path.join(work, "skill-homes");
 const cwd = path.join(work, "cwd");
-let adoptHome = fakeHome;
-mkdirSync(path.join(fakeHome, ".agents", "skills", "alpha"), { recursive: true });
-writeFileSync(path.join(fakeHome, ".agents", "skills", "alpha", "SKILL.md"), "# alpha\n");
+const realCodexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+let viewHome = fakeHome;
+for (const name of ["alpha", "beta"]) {
+  mkdirSync(path.join(fakeHome, ".agents", "skills", name), { recursive: true });
+  writeFileSync(path.join(fakeHome, ".agents", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: Smoke skill ${name}.\n---\n# ${name}\n`);
+}
+mkdirSync(path.join(fakeHome, ".claude", "skills"), { recursive: true });
 mkdirSync(cwd, { recursive: true });
 
 async function scope() {
   const host = await backend([project()], {
     experimental_callHostRpc(call) {
       const input = call.input as Record<string, unknown>;
-      if (call.method === "prepareSkillHome") return prepareSkillHomeFs({ baseDir, realHome: fakeHome, botId: String(input.botId), skillNames: input.skillNames as string[] });
-      if (call.method === "adoptSessions") return adoptProviderSessionsFs({ baseDir, realHome: adoptHome, providerId: input.providerId as "claude-code" | "codex", homePath: String(input.homePath) });
+      if (call.method === "prepareSkillHome") {
+        return prepareSkillHomeFs({ baseDir, realHome: viewHome, botId: String(input.botId), skillNames: input.skillNames as string[], env: { CODEX_HOME: realCodexHome } });
+      }
+      if (call.method === "adoptSessions") return adoptProviderSessionsFs({ baseDir, realHome: viewHome, providerId: input.providerId as "claude-code" | "codex", homePath: String(input.homePath) });
       throw new Error(`unexpected host call ${call.method}`);
     },
   });
   host.harness.inspection.sdk.stub("skills.list", async () => ({
-    skills: [{ id: "skill-alpha", name: "alpha", description: null, filePath: path.join(fakeHome, ".agents", "skills", "alpha", "SKILL.md"), manageable: false, pluginId: null, provider: null, registrySkillId: null, scope: "bb-user" as const }],
+    skills: ["alpha", "beta"].map((name) => ({ id: `skill-${name}`, name, description: null, filePath: path.join(fakeHome, ".agents", "skills", name, "SKILL.md"), manageable: false, pluginId: null, provider: null, registrySkillId: null, scope: "bb-user" as const })),
   }));
   const bot = await host.harness.behavior.callRpc("bot_create", {
     name: "Smoke", role: "Smoke test", hostId: "host-home", avatar, sectionId: null,
@@ -57,17 +64,20 @@ async function scope() {
   return { host, bot, thread, resolve };
 }
 
+type Contribution = readonly { name: string; value: string | { serverPath: string } }[];
+
 /** The caller's environment with the plugin's contribution applied, as BB's host does. */
-function launchEnv(entries: readonly { name: string; value: string | { serverPath: string } }[], extra: Record<string, string> = {}) {
-  const env: Record<string, string | undefined> = { ...process.env };
-  delete env.CLAUDE_CONFIG_DIR;
-  delete env.CODEX_HOME;
-  for (const entry of entries) env[entry.name] = typeof entry.value === "string" ? entry.value : entry.value.serverPath;
-  return { ...env, ...extra } as NodeJS.ProcessEnv;
+function launchEnv(entries: Contribution, extra: Record<string, string> = {}) {
+  const base: Record<string, string | undefined> = { ...process.env };
+  delete base.CLAUDE_CONFIG_DIR;
+  delete base.CLAUDE_SECURESTORAGE_CONFIG_DIR;
+  delete base.CODEX_HOME;
+  for (const entry of entries) base[entry.name] = typeof entry.value === "string" ? entry.value : entry.value.serverPath;
+  return { ...base, ...extra } as NodeJS.ProcessEnv;
 }
 
-function run(command: string, args: string[], env: NodeJS.ProcessEnv, timeout = 240_000) {
-  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
+function run(command: string, args: string[], vars: NodeJS.ProcessEnv, timeout = 240_000) {
+  const result = spawnSync(command, args, { cwd, env: vars, encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
   return { status: result.status, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
@@ -80,83 +90,126 @@ function skipOrFail(leg: string, reason: string) {
   report(leg, `SKIPPED (${reason})`);
 }
 
-describe("plugin-computed environment", () => {
-  it("leaves Claude Code and Codex sign-in alone for a fresh bot thread and a stale pin, and still gives Devin its shadow HOME", async () => {
-    const { host, bot, thread, resolve } = await scope();
-    for (const providerId of ["claude-code", "codex"]) {
-      expect(await resolve(providerId, await thread()), `${providerId} fresh thread`).toEqual([]);
+/** Signed in through a login (auth status) or, as behind the Account Pooler, an env token that status does not report. */
+function claudeSignedIn(vars: NodeJS.ProcessEnv) {
+  if (vars.ANTHROPIC_AUTH_TOKEN || vars.ANTHROPIC_API_KEY || vars.CLAUDE_CODE_OAUTH_TOKEN) return true;
+  return /"loggedIn":\s*true/.test(run("claude", ["auth", "status"], vars, 60_000).out);
+}
+
+const values = (entries: Contribution) => Object.fromEntries(entries.map((entry) => [entry.name, entry.value]));
+
+/** The smoke skills Claude Code lists at start-up (its stream-json init event), and its reply. */
+function claudeSmokeSkills(vars: NodeJS.ProcessEnv) {
+  const turn = run("claude", ["-p", "Reply with exactly: SMOKE-OK", "--model", claudeModel, "--max-turns", "1", "--output-format", "stream-json", "--verbose"], vars);
+  const init = turn.out.split("\n").map((line) => {
+    try {
+      return JSON.parse(line) as { type?: string; subtype?: string; skills?: string[] };
+    } catch {
+      return null;
     }
+  }).find((line) => line?.type === "system" && line.subtype === "init");
+  return { skills: (init?.skills ?? []).filter((name) => name === "alpha" || name === "beta"), out: turn.out };
+}
+
+describe("plugin-computed environment", () => {
+  it("gives Claude Code and Codex a skill view that keeps their sign-in, moves a legacy pin's sessions over, and still gives Devin its shadow HOME", async () => {
+    const { host, bot, thread, resolve } = await scope();
+    const claude = values(await resolve("claude-code", await thread()));
+    expect(Object.keys(claude)).toEqual(["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]);
+    expect(claude.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBe("");
+    expect(readdirSync(path.join(String(claude.CLAUDE_CONFIG_DIR), "skills"))).toEqual(["alpha"]);
+    expect(existsSync(path.join(String(claude.CLAUDE_CONFIG_DIR), ".credentials.json"))).toBe(false);
+    const codex = values(await resolve("codex", await thread()));
+    expect(codex.CODEX_HOME).toBe(realCodexHome);
+    expect(readdirSync(path.join(String(codex.HOME), ".agents", "skills"))).toEqual(["alpha"]);
 
     // A thread an older version pinned to a per-bot home, with a real transcript in it.
-    const legacy = await prepareSkillHomeFs({ baseDir, realHome: fakeHome, botId: bot.id, skillNames: ["alpha"] });
-    const staleClaude = path.join(legacy.root, "claude");
+    const staleClaude = path.join(baseDir, bot.id, "claude");
     mkdirSync(path.join(staleClaude, "projects", "-smoke"), { recursive: true });
     writeFileSync(path.join(staleClaude, "projects", "-smoke", "old.jsonl"), "{}\n");
     const stale = await thread();
     host.store.pinSkillHome({ threadId: stale, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: staleClaude });
-    expect(await resolve("claude-code", stale), "claude-code stale pin").toEqual([]);
-    expect(existsSync(path.join(fakeHome, ".claude", "projects", "-smoke", "old.jsonl"))).toBe(true);
+    const moved = values(await resolve("claude-code", stale));
+    expect(moved.CLAUDE_CONFIG_DIR).toBe(claude.CLAUDE_CONFIG_DIR);
+    expect(existsSync(path.join(String(moved.CLAUDE_CONFIG_DIR), "projects", "-smoke", "old.jsonl"))).toBe(true);
 
     const devin = await resolve("acp-devin", await thread());
     expect(devin).toEqual([expect.objectContaining({ name: "HOME" })]);
     expect(readdirSync(path.join(String(devin[0]!.value), ".agents", "skills"))).toEqual(["alpha"]);
-    report("environment", "claude-code: no override; codex: no override; stale pin ignored, session copied; devin: HOME shadow");
+    report("environment", "claude-code: config view + default secure storage; codex: shadow HOME + real CODEX_HOME; legacy pin moved, session copied; devin: HOME shadow");
   });
 });
 
 describe("real harness replies under the plugin-computed environment", () => {
-  it("Claude Code replies", async () => {
+  it("Claude Code stays signed in, sees only the bot's skill, and replies", async () => {
     const { thread, resolve } = await scope();
-    const env = launchEnv(await resolve("claude-code", await thread()));
-    expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
-    const status = run("claude", ["auth", "status"], env, 60_000);
-    if (!/"loggedIn":\s*true/.test(status.out)) return skipOrFail("claude-code", "claude is not signed in on this host");
-    const reply = run("claude", ["-p", "Reply with exactly: SMOKE-OK", "--model", claudeModel, "--max-turns", "1"], env);
-    report("claude-code", `${reply.status === 0 && reply.out.includes("SMOKE-OK") ? "PASS" : "FAIL"} model=${claudeModel} reply=${JSON.stringify(reply.out.trim().slice(0, 80))}`);
-    expect(reply.out).toContain("SMOKE-OK");
+    const vars = launchEnv(await resolve("claude-code", await thread()));
+    expect(vars.CLAUDE_CONFIG_DIR).toContain(baseDir);
+    if (!claudeSignedIn(vars)) return skipOrFail("claude-code", "claude is not signed in on this host");
+    const { skills, out } = claudeSmokeSkills(vars);
+    report("claude-code", `${out.includes("SMOKE-OK") ? "PASS" : "FAIL"} model=${claudeModel} skills=${JSON.stringify(skills)}`);
+    expect(skills).toEqual(["alpha"]);
+    expect(out).toContain("SMOKE-OK");
   });
 
-  // First turn runs under a retired per-bot CLAUDE_CONFIG_DIR, then the thread is
-  // resumed through the plugin-computed (empty) environment. "signed-out" strips the
-  // env tokens for the first turn, which is what Doji's threads did: Claude still
-  // wrote a session and transcript ("Not logged in") that the next turn must resume.
-  for (const first of ["signed-in", "signed-out"] as const) {
-    it(`Claude Code resumes a ${first} session a retired per-bot home recorded`, async () => {
-      const leg = `claude-code-resume-${first}`;
-      const { host, bot, thread, resolve } = await scope();
-      const home = path.join(work, `resume-home-${first}`);
-      const legacy = path.join(baseDir, `${bot.id}-${first}`, "claude");
-      mkdirSync(home, { recursive: true });
-      const probe = launchEnv([], { HOME: home });
-      if (!/"loggedIn":\s*true/.test(run("claude", ["auth", "status"], probe, 60_000).out)) return skipOrFail(leg, "claude's sign-in does not survive a different HOME on this host");
-      const firstEnv: NodeJS.ProcessEnv = { ...probe, CLAUDE_CONFIG_DIR: legacy };
-      if (first === "signed-out") for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"]) delete firstEnv[name];
-      const turn = run("claude", ["-p", "Remember the code word PINEAPPLE-42. Reply ok.", "--model", claudeModel, "--output-format", "json"], firstEnv);
-      const sessionId = /"session_id":\s*"([0-9a-f-]{36})"/.exec(turn.out)?.[1];
-      expect(sessionId, turn.out.slice(0, 200)).toBeTruthy();
-
-      const threadId = await thread();
-      host.store.pinSkillHome({ threadId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: legacy });
-      adoptHome = home;
-      const entries = await resolve("claude-code", threadId);
-      adoptHome = fakeHome;
-      expect(entries).toEqual([]);
-      expect(readdirSync(path.join(home, ".claude", "projects")).length).toBeGreaterThan(0);
-      const question = first === "signed-in" ? "What was the code word?" : "Reply with exactly: SMOKE-OK";
-      const resumed = run("claude", ["-p", question, "--resume", sessionId!, "--model", claudeModel], launchEnv(entries, { HOME: home }));
-      const expected = first === "signed-in" ? "PINEAPPLE-42" : "SMOKE-OK";
-      report(leg, `${resumed.out.includes(expected) ? "PASS" : "FAIL"} resumed=${sessionId}`);
-      expect(resumed.out).toContain(expected);
-    });
-  }
-
-  it("Codex replies", async () => {
+  // The bug that retired the first per-bot CLAUDE_CONFIG_DIR: Claude Code looked for its
+  // login in the per-bot folder and was signed out. A scratch HOME holds a made-up login
+  // (no real credential is read); the view must still find it, and must not without
+  // CLAUDE_SECURESTORAGE_CONFIG_DIR. macOS keeps the login in the Keychain, so this leg is Linux-only.
+  it("Claude Code finds its login through the view (made-up login in a scratch HOME)", async () => {
+    const leg = "claude-code-login-store";
+    if (process.platform === "darwin") return skipOrFail(leg, "macOS keeps the login in the Keychain");
     const { thread, resolve } = await scope();
-    const env = launchEnv(await resolve("codex", await thread()));
-    expect(env.CODEX_HOME).toBeUndefined();
-    if (run("codex", ["login", "status"], env, 60_000).out.includes("Not logged in")) return skipOrFail("codex", "codex is not signed in on this host");
+    const home = path.join(work, "login-home");
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    writeFileSync(path.join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "made-up-smoke-token", refreshToken: "made-up-smoke-refresh", expiresAt: Date.now() + 30 * 86_400_000, scopes: ["user:inference"], subscriptionType: "max" } }), { mode: 0o600 });
+    viewHome = home;
+    const entries = await resolve("claude-code", await thread());
+    viewHome = fakeHome;
+    const status = (contribution: Contribution) => {
+      const vars = launchEnv(contribution, { HOME: home });
+      for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"]) delete vars[name];
+      return /"loggedIn":\s*true/.test(run("claude", ["auth", "status"], vars, 60_000).out);
+    };
+    const withView = status(entries);
+    const withoutStore = status(entries.filter((entry) => entry.name !== "CLAUDE_SECURESTORAGE_CONFIG_DIR"));
+    report(leg, `${withView && !withoutStore ? "PASS" : "FAIL"} view=${withView} view-without-secure-storage=${withoutStore}`);
+    expect(withView).toBe(true);
+    expect(withoutStore).toBe(false);
+  });
+
+  // A session starts in the normal setup, continues in the bot's view, and is resumed
+  // in the normal setup again: the transcript is one file in the real store throughout.
+  it("Claude Code resumes a session across the normal setup and the bot's view, both ways", async () => {
+    const leg = "claude-code-resume";
+    // A scratch HOME has no Library, so on macOS it has no login Keychain and would prompt.
+    if (process.platform === "darwin") return skipOrFail(leg, "a scratch HOME on macOS has no login Keychain");
+    const { thread, resolve } = await scope();
+    const home = path.join(work, "resume-home");
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    const plain = launchEnv([], { HOME: home });
+    if (!(plain.ANTHROPIC_AUTH_TOKEN || plain.ANTHROPIC_API_KEY || plain.CLAUDE_CODE_OAUTH_TOKEN)) return skipOrFail(leg, "claude signs in through a file in HOME here, not an env token");
+    const first = run("claude", ["-p", "Remember the code word PINEAPPLE-42. Reply ok.", "--model", claudeModel, "--output-format", "json"], plain);
+    const sessionId = /"session_id":\s*"([0-9a-f-]{36})"/.exec(first.out)?.[1];
+    expect(sessionId, first.out.slice(0, 200)).toBeTruthy();
+
+    viewHome = home;
+    const entries = await resolve("claude-code", await thread());
+    viewHome = fakeHome;
+    const inView = run("claude", ["-p", "Also remember MANGO-7. What was the first code word?", "--resume", sessionId!, "--model", claudeModel], launchEnv(entries, { HOME: home }));
+    const back = run("claude", ["-p", "What was the second code word?", "--resume", sessionId!, "--model", claudeModel], plain);
+    report(leg, `${inView.out.includes("PINEAPPLE-42") && back.out.includes("MANGO-7") ? "PASS" : "FAIL"} resumed=${sessionId}`);
+    expect(inView.out).toContain("PINEAPPLE-42");
+    expect(back.out).toContain("MANGO-7");
+  });
+
+  it("Codex stays signed in and replies", async () => {
+    const { thread, resolve } = await scope();
+    const vars = launchEnv(await resolve("codex", await thread()));
+    expect(vars.CODEX_HOME).toBe(realCodexHome);
+    if (run("codex", ["login", "status"], vars, 60_000).out.includes("Not logged in")) return skipOrFail("codex", "codex is not signed in on this host");
     const args = ["exec", "--skip-git-repo-check", ...(codexModel ? ["-m", codexModel] : []), "Reply with exactly: SMOKE-OK"];
-    const reply = run("codex", args, env);
+    const reply = run("codex", args, vars);
     report("codex", `${reply.status === 0 && reply.out.includes("SMOKE-OK") ? "PASS" : "FAIL"}${codexModel ? ` model=${codexModel}` : ""}`);
     expect(reply.out).toContain("SMOKE-OK");
   });
@@ -188,7 +241,7 @@ describe("bots-switchable child environments", () => {
     const child = childLaunch("claude", HARNESS_SPECS.claude.acpLaunchSpec, poolShaped);
     const env = launchEnv([], child.acpLaunchSpec.env);
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
-    if (!/"loggedIn":\s*true/.test(run("claude", ["auth", "status"], env, 60_000).out)) return skipOrFail("switchable-claude", "claude is not signed in on this host");
+    if (!claudeSignedIn(env)) return skipOrFail("switchable-claude", "claude is not signed in on this host");
     const reply = run("claude", ["-p", "Reply with exactly: SMOKE-OK", "--model", claudeModel, "--max-turns", "1"], env);
     report("switchable-claude", `${reply.out.includes("SMOKE-OK") ? "PASS" : "FAIL"} model=${claudeModel}`);
     expect(reply.out).toContain("SMOKE-OK");

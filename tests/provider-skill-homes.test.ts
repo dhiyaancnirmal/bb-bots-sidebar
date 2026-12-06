@@ -24,16 +24,22 @@ function catalogSkill(id: string, name: string) {
   };
 }
 
-async function scope({ failHost = false } = {}) {
+async function scope({ failHost = false, failAdopt = false, claude = true } = {}) {
   const hostCalls: ExperimentalFakeHostRpcCall[] = [];
   const host = await backend([project()], {
     experimental_callHostRpc(call) {
       hostCalls.push(call);
       if (failHost) throw new Error("daemon unavailable");
-      if (call.method === "adoptSessions") return { copied: 1, skipped: 0 };
+      if (call.method === "adoptSessions") {
+        if (failAdopt) throw new Error("daemon unavailable");
+        return { copied: 1, skipped: 0 };
+      }
       const input = call.input as { botId: string; skillNames: string[] };
       const root = `/remote-skill-homes/${input.botId}`;
-      return { root, home: `${root}/home`, linkedSkills: input.skillNames };
+      return {
+        root, home: `${root}/home`, linkedSkills: input.skillNames, codexHome: "/home/user/.codex",
+        claude: claude ? { configDir: `${root}/claude-config`, secureStorageDir: "" } : null,
+      };
     },
   });
   hosts.push(host);
@@ -108,54 +114,81 @@ it("prepares, pins, and returns a shadow HOME for new Devin bot threads", async 
   expect(host.store.skillHomePin(threadId)).toMatchObject({ botId: bot.id, providerId: "acp-devin", homePath: `/remote-skill-homes/${bot.id}/home` });
 });
 
-it("never moves CLAUDE_CONFIG_DIR or CODEX_HOME for Claude Code and Codex bot threads, so their sign-in stays", async () => {
-  const { host, hostCalls, createBot, createConversation, resolve } = await scope();
+it("gives each harness a view with only the bot's skills, leaving its sign-in and session stores where they are", async () => {
+  const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
-  for (const providerId of ["claude-code", "codex"]) {
+  const root = `/remote-skill-homes/${bot.id}`;
+  const expected: Record<string, Record<string, string>> = {
+    "claude-code": { CLAUDE_CONFIG_DIR: `${root}/claude-config`, CLAUDE_SECURESTORAGE_CONFIG_DIR: "" },
+    codex: { HOME: `${root}/home`, CODEX_HOME: "/home/user/.codex" },
+    "acp-antigravity": { HOME: `${root}/home` },
+    "acp-devin": { HOME: `${root}/home` },
+  };
+  for (const [providerId, env] of Object.entries(expected)) {
     const threadId = await createConversation(bot.id);
-    expect(await resolve(providerId, threadId)).toEqual([]);
-    expect(host.store.skillHomePin(threadId)).toBeNull();
+    const entries = await resolve(providerId, threadId);
+    expect(Object.fromEntries(entries.map((entry) => [entry.name, entry.value])), providerId).toEqual(env);
+    expect(entries.every((entry) => entry.reason.includes(bot.id)), providerId).toBe(true);
+    expect(host.store.skillHomePin(threadId), providerId).toMatchObject({ botId: bot.id, providerId, homePath: Object.values(env)[0] });
   }
-  expect(hostCalls).toEqual([]);
 });
 
-it("ignores a stale Claude/Codex pin and carries its sessions into the real store once per thread", async () => {
-  const { host, hostCalls, createBot, createConversation, resolve } = await scope();
-  const bot = await createBot(["skill-alpha"]);
-  const claudeThread = await createConversation(bot.id);
-  const codexThread = await createConversation(bot.id);
-  const claudeHome = `/remote-skill-homes/${bot.id}/claude`;
-  const codexHome = `/remote-skill-homes/${bot.id}/codex`;
-  host.store.pinSkillHome({ threadId: claudeThread, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: claudeHome });
-  host.store.pinSkillHome({ threadId: codexThread, botId: bot.id, hostId: "host-home", providerId: "codex", homePath: codexHome });
-
-  expect(await resolve("claude-code", claudeThread)).toEqual([]);
-  expect(await resolve("claude-code", claudeThread)).toEqual([]);
-  expect(await resolve("codex", codexThread)).toEqual([]);
-
-  expect(hostCalls.map((call) => [call.method, call.input])).toEqual([
-    ["adoptSessions", { providerId: "claude-code", homePath: claudeHome }],
-    ["adoptSessions", { providerId: "codex", homePath: codexHome }],
-  ]);
-  expect(host.store.skillHomePin(claudeThread)?.homePath).toBe(claudeHome);
-});
-
-it("still starts a stale-pinned Claude thread in the default home when session carry-over fails, and retries next turn", async () => {
-  const { host, createBot, createConversation, resolve } = await scope({ failHost: true });
+it("leaves Claude Code alone when the host cannot build its view", async () => {
+  const { host, createBot, createConversation, resolve } = await scope({ claude: false });
   const bot = await createBot(["skill-alpha"]);
   const threadId = await createConversation(bot.id);
-  host.store.pinSkillHome({ threadId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: `/remote-skill-homes/${bot.id}/claude` });
+  expect(await resolve("claude-code", threadId)).toEqual([]);
+  expect(host.store.skillHomePin(threadId)).toBeNull();
+});
+
+it("carries a legacy Claude/Codex pin's sessions into the real store once, then moves the thread to its view", async () => {
+  const { host, hostCalls, createBot, createConversation, resolve } = await scope();
+  const bot = await createBot(["skill-alpha"]);
+  const root = `/remote-skill-homes/${bot.id}`;
+  const claudeThread = await createConversation(bot.id);
+  const codexThread = await createConversation(bot.id);
+  host.store.pinSkillHome({ threadId: claudeThread, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: `${root}/claude` });
+  host.store.pinSkillHome({ threadId: codexThread, botId: bot.id, hostId: "host-home", providerId: "codex", homePath: `${root}/codex` });
+
+  expect((await resolve("claude-code", claudeThread))[0]).toMatchObject({ name: "CLAUDE_CONFIG_DIR", value: `${root}/claude-config` });
+  expect((await resolve("claude-code", claudeThread))[0]).toMatchObject({ value: `${root}/claude-config` });
+  expect((await resolve("codex", codexThread))[0]).toMatchObject({ name: "HOME", value: `${root}/home` });
+
+  expect(hostCalls.filter((call) => call.method === "adoptSessions").map((call) => call.input)).toEqual([
+    { providerId: "claude-code", homePath: `${root}/claude` },
+    { providerId: "codex", homePath: `${root}/codex` },
+  ]);
+  expect(host.store.skillHomePin(claudeThread)?.homePath).toBe(`${root}/claude-config`);
+  expect(host.store.skillHomePin(codexThread)?.homePath).toBe(`${root}/home`);
+});
+
+it("keeps a legacy-pinned Claude thread in its normal setup while its sessions cannot be carried over, and retries next turn", async () => {
+  const { host, createBot, createConversation, resolve } = await scope({ failAdopt: true });
+  const bot = await createBot(["skill-alpha"]);
+  const threadId = await createConversation(bot.id);
+  const legacy = `/remote-skill-homes/${bot.id}/claude`;
+  host.store.pinSkillHome({ threadId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: legacy });
 
   expect(await resolve("claude-code", threadId)).toEqual([]);
   expect(await resolve("claude-code", threadId)).toEqual([]);
   expect(host.harness.inspection.logEntries.filter((entry) => entry.level === "warn" && entry.message.includes("Could not carry"))).toHaveLength(2);
+  expect(host.store.skillHomePin(threadId)?.homePath).toBe(legacy);
 });
 
-it("does not treat a Claude pin on a fork's source as an isolated Devin home", async () => {
+it("carries a legacy pin's sessions over even once its thread is no longer the bot's", async () => {
+  const { host, hostCalls, resolve } = await scope();
+  const legacy = "/remote-skill-homes/bot_gone/codex";
+  host.store.pinSkillHome({ threadId: "thr_detached", botId: "bot_gone", hostId: "host-home", providerId: "codex", homePath: legacy });
+
+  expect(await resolve("codex", "thr_detached")).toEqual([]);
+  expect(hostCalls.filter((call) => call.method === "adoptSessions").map((call) => call.input)).toEqual([{ providerId: "codex", homePath: legacy }]);
+});
+
+it("does not treat an unisolated pin on a fork's source as an isolated home", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
-  host.store.pinSkillHome({ threadId: parentId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: `/remote-skill-homes/${bot.id}/claude` });
+  host.store.pinSkillHome({ threadId: parentId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: "" });
   const fork = makeThreadResponse({ id: "devin-fork", projectId: "project", sourceThreadId: parentId, createdAt: host.store.skillHomesEnabledAt() - 1 });
   host.threads.set(fork.id, fork);
 

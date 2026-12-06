@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -15,7 +15,7 @@ function world() {
   const realHome = path.join(temp, "real-home");
   const baseDir = path.join(temp, "skill-homes");
   mkdirSync(realHome, { recursive: true });
-  const skill = (root: ".agents" | ".claude" | ".codex", name: string) => {
+  const skill = (root: string, name: string) => {
     const dir = path.join(realHome, root, "skills", name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "SKILL.md"), `# ${name}\n`);
@@ -28,8 +28,8 @@ function world() {
   return { temp, realHome, baseDir, skill, write };
 }
 
-const prepare = (baseDir: string, realHome: string, skillNames: string[], botId = "bot_test") =>
-  prepareSkillHomeFs({ baseDir, realHome, botId, skillNames });
+const prepare = (baseDir: string, realHome: string, skillNames: string[], botId = "bot_test", env: Record<string, string | undefined> = {}, platform = "linux") =>
+  prepareSkillHomeFs({ baseDir, realHome, botId, skillNames, env, platform });
 
 it("builds a shadow HOME that isolates skill roots without linking credential files", async () => {
   const w = world();
@@ -67,17 +67,109 @@ it("builds a shadow HOME that isolates skill roots without linking credential fi
   expect(existsSync(path.join(result.home, "credentials.json"))).toBe(false);
 });
 
-it("builds only the Devin home: no Claude or Codex directories that could be mistaken for a login", async () => {
+it("hides Antigravity's global skills and links its real store, creating it first on a fresh host", async () => {
   const w = world();
   w.skill(".agents", "alpha");
-  w.write(path.join(w.realHome, ".claude", ".credentials.json"), "secret");
-  w.write(path.join(w.realHome, ".codex", "auth.json"), "secret");
+  w.write(path.join(w.realHome, ".gemini", "config", "mcp_config.json"), "{}");
+  w.write(path.join(w.realHome, ".gemini", "config", "skills", "gemini-only", "SKILL.md"), "# gemini");
 
   const result = await prepare(w.baseDir, w.realHome, ["alpha"]);
 
-  expect(Object.keys(result).sort()).toEqual(["home", "linkedSkills", "root"]);
+  expect(lstatSync(path.join(result.home, ".gemini", "config", "mcp_config.json")).isSymbolicLink()).toBe(true);
+  expect(existsSync(path.join(result.home, ".gemini", "config", "skills"))).toBe(false);
+  expect(readlinkSync(path.join(result.home, ".gemini", "antigravity-cli"))).toBe(path.join(w.realHome, ".gemini", "antigravity-cli"));
+  expect(lstatSync(path.join(w.realHome, ".gemini", "antigravity-cli")).isDirectory()).toBe(true);
+});
+
+it("links a selected skill that lives only in Antigravity's global folders", async () => {
+  const w = world();
+  const configOnly = w.skill(path.join(".gemini", "config"), "config-only");
+  const geminiOnly = w.skill(".gemini", "gemini-only");
+  const result = await prepare(w.baseDir, w.realHome, ["config-only", "gemini-only"]);
+  expect(readlinkSync(path.join(result.home, ".agents", "skills", "config-only"))).toBe(configOnly);
+  expect(readlinkSync(path.join(result.home, ".agents", "skills", "gemini-only"))).toBe(geminiOnly);
+});
+
+it("builds a Claude Code config view with only the bot's skills that shares every store and links no credential", async () => {
+  const w = world();
+  const alpha = w.skill(".agents", "alpha");
+  w.skill(".claude", "beta");
+  w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
+  w.write(path.join(w.realHome, ".claude", ".credentials.json"), "secret");
+  w.write(path.join(w.realHome, ".claude", "file-history", "s", "a"), "x");
+  w.write(path.join(w.realHome, ".claude.json"), "{}");
+  w.write(path.join(w.realHome, ".codex", "auth.json"), "secret");
+
+  const result = await prepare(w.baseDir, w.realHome, ["alpha"]);
+  const view = path.join(result.root, "claude-config");
+
+  expect(result.claude).toEqual({ configDir: view, secureStorageDir: "" });
+  expect(readdirSync(path.join(view, "skills"))).toEqual(["alpha"]);
+  expect(readlinkSync(path.join(view, "skills", "alpha"))).toBe(alpha);
+  for (const name of ["projects", "settings.json", "file-history"]) expect(readlinkSync(path.join(view, name)), name).toBe(path.join(w.realHome, ".claude", name));
+  expect(readlinkSync(path.join(view, ".claude.json"))).toBe(path.join(w.realHome, ".claude.json"));
+  expect(lstatSync(path.join(w.realHome, ".claude", "projects")).isDirectory()).toBe(true);
+  expect(existsSync(path.join(view, ".credentials.json"))).toBe(false);
+  expect(result.codexHome).toBe(path.join(w.realHome, ".codex"));
   expect(existsSync(path.join(result.root, "claude"))).toBe(false);
   expect(existsSync(path.join(result.root, "codex"))).toBe(false);
+});
+
+it("builds no Claude Code view where it could not keep the sign-in or the sessions", async () => {
+  const none = world();
+  none.skill(".agents", "alpha");
+  expect((await prepare(none.baseDir, none.realHome, ["alpha"])).claude).toBeNull();
+
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
+  // The host names its own config folder: its Keychain entry is keyed by that name.
+  expect((await prepare(w.baseDir, w.realHome, ["alpha"], "bot_a", { CLAUDE_CONFIG_DIR: path.join(w.temp, "elsewhere") })).claude).toBeNull();
+  expect((await prepare(w.baseDir, w.realHome, ["alpha"], "bot_b", { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" })).claude).toBeNull();
+  // A view whose projects/ became a real folder would split the thread's transcripts.
+  w.write(path.join(w.baseDir, "bot_c", "claude-config", "projects", "-work", "s.jsonl"), "{}");
+  expect((await prepare(w.baseDir, w.realHome, ["alpha"], "bot_c")).claude).toBeNull();
+});
+
+it("uses the host's own CODEX_HOME", async () => {
+  const w = world();
+  expect((await prepare(w.baseDir, w.realHome, [], "bot_test", { CODEX_HOME: "~/codex-elsewhere" })).codexHome).toBe(path.join(w.realHome, "codex-elsewhere"));
+});
+
+it("refreshes without ever removing a link it keeps, so a running harness never loses a store", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
+  w.write(path.join(w.realHome, ".gemini", "antigravity-cli", "conversations", "c.db"), "x");
+  const first = await prepare(w.baseDir, w.realHome, ["alpha"]);
+  const kept = [
+    path.join(first.root, "claude-config", "projects"),
+    path.join(first.home, ".gemini", "antigravity-cli"),
+    path.join(first.home, ".agents", "skills", "alpha"),
+  ];
+  const before = kept.map((file) => lstatSync(file).ino);
+
+  await prepare(w.baseDir, w.realHome, ["alpha"]);
+
+  expect(kept.map((file) => lstatSync(file).ino)).toEqual(before);
+  expect(readdirSync(path.join(first.home, ".gemini"))).toEqual(["antigravity-cli"]);
+});
+
+it("retargets a moved link in place and drops links whose source is gone", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, ".claude", "rules", "r.md"), "x");
+  const first = await prepare(w.baseDir, w.realHome, ["alpha"]);
+  const view = path.join(first.root, "claude-config");
+  rmSync(path.join(w.realHome, ".claude", "rules"), { recursive: true });
+  symlinkSync(path.join(w.temp, "stale"), path.join(view, "settings.json"));
+  w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
+
+  await prepare(w.baseDir, w.realHome, ["alpha"]);
+
+  expect(existsSync(path.join(view, "rules"))).toBe(false);
+  expect(readlinkSync(path.join(view, "settings.json"))).toBe(path.join(w.realHome, ".claude", "settings.json"));
+  expect(readdirSync(view).filter((name) => name.includes("bots-swap"))).toEqual([]);
 });
 
 it("updates skills in place while preserving user files", async () => {
@@ -162,4 +254,20 @@ it("serializes concurrent same-bot preparation without symlink races", async () 
   const w = world();
   w.skill(".agents", "alpha");
   await expect(Promise.all(Array.from({ length: 12 }, () => prepare(w.baseDir, w.realHome, ["alpha"])))).resolves.toHaveLength(12);
+});
+
+// macOS opens the login Keychain at $HOME/Library/Keychains, so a shadow HOME is only
+// safe there while its Library is the real one.
+it("on macOS, refuses a shadow HOME whose Library is not the real one", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  w.write(path.join(w.realHome, "Library", "Keychains", "login.keychain-db"), "");
+  const result = await prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac", {}, "darwin");
+  expect(readlinkSync(path.join(result.home, "Library"))).toBe(path.join(w.realHome, "Library"));
+
+  // A real folder in its place (left by an older version) is never replaced by a refresh.
+  rmSync(path.join(result.home, "Library"));
+  mkdirSync(path.join(result.home, "Library"));
+  await expect(prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac", {}, "darwin")).rejects.toThrow(/Library/);
+  expect((await prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac")).linkedSkills).toEqual(["alpha"]);
 });

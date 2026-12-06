@@ -13,32 +13,48 @@ import {
 import type { BotStore } from "./bot-store";
 import type { BotMetadata } from "../contract";
 
-type ProviderSpec = { envName: string };
+type EnvEntry = { name: string; value: string };
+type ProviderView = (prepared: PrepareSkillHomeOutput) => EnvEntry[] | null;
 type HostClient = {
   call(method: "prepareSkillHome", input: PrepareSkillHomeInput, options: { hostId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<PrepareSkillHomeOutput>;
   call(method: "adoptSessions", input: AdoptSessionsInput, options: { hostId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<AdoptSessionsOutput>;
 };
 
-// Per-bot skill isolation applies to Devin only: a shadow HOME. Claude Code and
-// Codex keep their default CLAUDE_CONFIG_DIR / CODEX_HOME, because their sign-in
-// lives there and a per-bot directory cannot carry it without linking or copying
-// credentials (a link forks Claude's rotating OAuth token; on macOS the login is
-// in the Keychain, keyed by config dir). No env-only way to hide their skills
-// exists: the plugin can contribute env, not CLI flags or settings.
-const PROVIDERS: Record<string, ProviderSpec> = {
-  "acp-devin": { envName: "HOME" },
+// How each harness sees only its bot's skills, from the one folder prepared per bot
+// and host (see lib/skill-home-fs.ts). The first entry's value is what a thread pins.
+// No view moves a sign-in or a session store: they are all links to the real ones.
+// - Devin and Antigravity read ~/.agents/skills (and the harness skills folders) under
+//   HOME, so they get the shadow HOME. It links ~/Library, so on macOS the login
+//   Keychain is the same one.
+// - Codex reads ~/.agents/skills under HOME too; CODEX_HOME stays the real one, so
+//   auth.json, config.toml and sessions/ never move.
+// - Claude Code reads $CLAUDE_CONFIG_DIR/skills, so it gets the bot's config view;
+//   CLAUDE_SECURESTORAGE_CONFIG_DIR keeps its sign-in in the default store (on macOS,
+//   the same Keychain entry), with or without the Account Pooler's env token.
+const PROVIDERS: Record<string, ProviderView> = {
+  "acp-devin": (prepared) => [{ name: "HOME", value: prepared.home }],
+  "acp-antigravity": (prepared) => [{ name: "HOME", value: prepared.home }],
+  codex: (prepared) => [{ name: "HOME", value: prepared.home }, { name: "CODEX_HOME", value: prepared.codexHome }],
+  "claude-code": (prepared) => prepared.claude && [
+    { name: "CLAUDE_CONFIG_DIR", value: prepared.claude.configDir },
+    { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: prepared.claude.secureStorageDir },
+  ],
 };
-// Earlier versions pinned these providers to per-bot homes. The pins stay in the
-// database but are ignored; the resolver contributes nothing for them and copies
-// the pinned home's session transcripts into the real store once, so a thread
-// that already ran under a per-bot home can still resume.
-const LEGACY_SESSION_PROVIDERS = new Set(["claude-code", "codex"]);
+// Versions before these views pinned Claude Code and Codex threads to per-bot
+// folders with their own session stores (…/<bot>/claude, …/<bot>/codex). Such a
+// thread's transcripts are copied into the real store before it moves to its view.
+const LEGACY_LEAF: Record<string, string> = { "claude-code": "claude", codex: "codex" };
 const REFRESH_MS = 10_000;
 const HOST_CALL_TIMEOUT_MS = 4_000;
 
-function providerSpec(providerId: string): ProviderSpec | null {
-  if (providerId === process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) return { envName: "BB_BOT_SKILL_HOME" };
+function providerView(providerId: string): ProviderView | null {
+  if (providerId === process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) return (prepared) => [{ name: "BB_BOT_SKILL_HOME", value: prepared.home }];
   return PROVIDERS[providerId] ?? null;
+}
+
+function isLegacyPin(providerId: string, homePath: string) {
+  const leaf = LEGACY_LEAF[providerId];
+  return leaf !== undefined && homePath.replaceAll("\\", "/").split("/").filter(Boolean).at(-1) === leaf;
 }
 
 function fallbackSkillName(skillId: string) {
@@ -114,22 +130,23 @@ export function createProviderSkillHomes({
     }
   }
 
-  async function adoptLegacySessions(providerId: string, ctx: ExperimentalPluginProviderEnvContext) {
-    const pin = store.skillHomePin(ctx.threadId!);
-    if (!pin?.homePath || pin.providerId !== providerId || pin.hostId !== ctx.hostId) return;
-    const key = `${ctx.threadId}\0${pin.hostId}\0${providerId}\0${pin.homePath}`;
-    if (adopted.has(key)) return;
+  /** Copy a legacy pin's transcripts into the real store. False: not yet, keep the thread in its normal home. */
+  async function adoptLegacySessions(providerId: string, threadId: string, hostId: string, homePath: string) {
+    const key = `${threadId}\0${hostId}\0${providerId}\0${homePath}`;
+    if (adopted.has(key)) return true;
     try {
-      await host.call("adoptSessions", { providerId: providerId as AdoptSessionsInput["providerId"], homePath: pin.homePath }, { hostId: pin.hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
+      await host.call("adoptSessions", { providerId: providerId as AdoptSessionsInput["providerId"], homePath }, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
       adopted.add(key);
+      return true;
     } catch (error) {
-      // Not fatal: the thread starts in the default home either way. Retry next turn.
-      bb.log.warn(`Could not carry ${providerId} sessions from ${pin.homePath} for thread ${ctx.threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      // Not fatal: the thread starts in its normal home this turn. Retry next turn.
+      bb.log.warn(`Could not carry ${providerId} sessions from ${homePath} for thread ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
-  function entry(spec: ProviderSpec, homePath: string, botId: string): ExperimentalPluginProviderEnvEntry {
-    return { name: spec.envName, value: homePath, reason: `Bots Sidebar: isolated skill home for bot ${botId}` };
+  function entries(view: readonly EnvEntry[], botId: string): ExperimentalPluginProviderEnvEntry[] {
+    return view.map((entry) => ({ ...entry, reason: `Bots Sidebar: only bot ${botId}'s selected skills` }));
   }
 
   async function isolatedAncestorPin(thread: { parentThreadId: string | null; sourceThreadId: string | null }) {
@@ -139,7 +156,7 @@ export function createProviderSkillHomes({
       if (seen.has(current)) continue;
       seen.add(current);
       const pin = store.skillHomePin(current);
-      if (pin?.homePath && providerSpec(pin.providerId)) return true;
+      if (pin?.homePath && providerView(pin.providerId)) return true;
       const ancestor = await bb.sdk.threads.get({ threadId: current }).catch(() => null);
       if (ancestor?.parentThreadId && !seen.has(ancestor.parentThreadId)) pending.push(ancestor.parentThreadId);
       if (ancestor?.sourceThreadId && !seen.has(ancestor.sourceThreadId)) pending.push(ancestor.sourceThreadId);
@@ -149,52 +166,51 @@ export function createProviderSkillHomes({
 
   async function resolveUnsafe(providerId: string, ctx: ExperimentalPluginProviderEnvContext): Promise<readonly ExperimentalPluginProviderEnvEntry[]> {
     if (!ctx.threadId) return [];
-    if (LEGACY_SESSION_PROVIDERS.has(providerId)) {
-      await adoptLegacySessions(providerId, ctx);
-      return [];
-    }
-    const spec = providerSpec(providerId);
-    if (!spec) return [];
+    const view = providerView(providerId);
+    if (!view) return [];
     const threadId = ctx.threadId;
+    const existing = store.skillHomePin(threadId);
+    const ours = existing && existing.homePath && existing.hostId === ctx.hostId && existing.providerId === providerId;
+    // A legacy pin's folder holds transcripts the real store lacks. Copy them first, whatever
+    // the thread is now, so it resumes in any setup.
+    if (ours && isLegacyPin(providerId, existing.homePath) && !await adoptLegacySessions(providerId, threadId, ctx.hostId, existing.homePath)) return [];
 
-    // The bot's conversation and the agents below it share its skill home (BOT-52). A thread bound only
-    // by project ownership runs with the normal home, even one pinned to the bot's home before; Devin's
-    // sessions live outside the shadow home's skills, so it resumes either way.
+    // The bot's conversation and the agents below it share its skills (BOT-52). A thread bound only
+    // by project ownership runs with the normal setup, even one pinned to the bot's view before; every
+    // view shares the real session stores, so it resumes either way.
     const botId = await skillBot(threadId);
     if (!botId) return [];
-    const existing = store.skillHomePin(threadId);
-    if (existing) {
-      if (!existing.homePath || existing.hostId !== ctx.hostId || existing.providerId !== providerId) return [];
-      const bot = store.get(botId);
-      // Like its new threads, a bot with no selected skills runs a thread moved to it in the normal home.
-      if (!bot || (existing.botId !== botId && !bot.skillIds?.length)) return [];
-      const thread = ctx.projectId ? null : await bb.sdk.threads.get({ threadId });
-      const projectId = ctx.projectId ?? thread?.projectId;
-      if (!projectId) return [];
-      const prepared = await prepare(ctx.hostId, botId, await selectedSkillNames(bb, bot, projectId));
-      // A thread moved to another bot takes that bot's skills, so it moves to its home.
-      if (existing.botId !== botId) store.moveSkillHome(threadId, botId, prepared.home);
-      return [entry(spec, existing.botId === botId ? existing.homePath : prepared.home, botId)];
-    }
-
     const bot = store.get(botId);
-    if (!bot?.skillIds?.length) return [];
-    const thread = await bb.sdk.threads.get({ threadId });
-
-    // Threads that existed before this migration already have provider session
-    // state in their unrestricted homes. Pin that decision explicitly; a later
-    // skill-list edit must never move a live session underneath it.
-    if (thread.createdAt < store.skillHomesEnabledAt() && !await isolatedAncestorPin(thread)) {
-      store.pinSkillHome({ threadId, botId, hostId: ctx.hostId, providerId, homePath: "" });
-      return [];
+    let thread: Awaited<ReturnType<typeof bb.sdk.threads.get>> | null = null;
+    if (existing) {
+      if (!ours) return [];
+      // Like its new threads, a bot with no selected skills runs a thread moved to it in the normal setup.
+      if (!bot || (existing.botId !== botId && !bot.skillIds?.length)) return [];
+    } else {
+      if (!bot?.skillIds?.length) return [];
+      thread = await bb.sdk.threads.get({ threadId });
+      // Threads that existed before skill homes keep the normal setup for good; a later
+      // skill-list edit must never change it underneath them.
+      if (thread.createdAt < store.skillHomesEnabledAt() && !await isolatedAncestorPin(thread)) {
+        store.pinSkillHome({ threadId, botId, hostId: ctx.hostId, providerId, homePath: "" });
+        return [];
+      }
     }
 
-    const projectId = ctx.projectId ?? thread.projectId;
-    const skillNames = await selectedSkillNames(bb, bot, projectId);
-    const prepared = await prepare(ctx.hostId, botId, skillNames);
-    const pinned = store.pinSkillHome({ threadId, botId, hostId: ctx.hostId, providerId, homePath: prepared.home });
-    if (pinned.hostId !== ctx.hostId || pinned.providerId !== providerId || !pinned.homePath) return [];
-    return [entry(spec, pinned.homePath, botId)];
+    const projectId = ctx.projectId ?? (thread ?? await bb.sdk.threads.get({ threadId })).projectId;
+    if (!projectId) return [];
+    const prepared = await prepare(ctx.hostId, botId, await selectedSkillNames(bb, bot, projectId));
+    const env = view(prepared);
+    if (!env?.length) return [];
+    const homePath = env[0]!.value;
+    if (existing) {
+      // A thread moved to another bot takes that bot's skills; a legacy pin moves to its view.
+      if (existing.botId !== botId || existing.homePath !== homePath) store.moveSkillHome(threadId, botId, homePath);
+    } else {
+      const pinned = store.pinSkillHome({ threadId, botId, hostId: ctx.hostId, providerId, homePath });
+      if (pinned.hostId !== ctx.hostId || pinned.providerId !== providerId || !pinned.homePath) return [];
+    }
+    return entries(env, botId);
   }
 
   async function resolve(providerId: string, ctx: ExperimentalPluginProviderEnvContext): Promise<readonly ExperimentalPluginProviderEnvEntry[]> {
@@ -207,7 +223,7 @@ export function createProviderSkillHomes({
   }
 
   function register() {
-    const providerIds = new Set([...Object.keys(PROVIDERS), ...LEGACY_SESSION_PROVIDERS]);
+    const providerIds = new Set(Object.keys(PROVIDERS));
     if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) providerIds.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
     for (const providerId of providerIds) {
       bb.providers.experimental_contributeEnv(providerId, (ctx) => resolve(providerId, ctx));

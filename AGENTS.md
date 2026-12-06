@@ -8,6 +8,6 @@ A BB plugin in TypeScript: `server.ts` and `lib/` (backend), `app.tsx` and `comp
 - Back up the live `data.db`, and the bots' private `state/` folder with it, before deploying a schema or migration change: rolling the code back rewrites MEMORY.md from the database row.
 - Don't touch any other plugin's data.
 - Give the plugin its own id before it is installed anywhere next to Tobi's.
-- Never set a per-bot `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: those directories hold the harness sign-in. `npm run smoke:harnesses` guards this.
+- Never move a harness sign-in or session store. Never set a per-bot `CODEX_HOME`. A per-bot `CLAUDE_CONFIG_DIR` (the bot's skill view) must link every store to the real config folder and always comes with `CLAUDE_SECURESTORAGE_CONFIG_DIR` naming the default sign-in store, so no credential is linked or copied and macOS reads the same Keychain entry. A shadow `HOME` must link the real `~/Library`: macOS opens the login Keychain at `$HOME/Library/Keychains`, and without it a harness looks signed out and the Keychain prompts. `npm run smoke:harnesses` guards this.
 - Tracked screenshots use synthetic bots, projects, machines and conversations only. Crop to the component and open every image before committing.
 - Test message delivery with the SDK fake host; never send unsolicited live test messages.

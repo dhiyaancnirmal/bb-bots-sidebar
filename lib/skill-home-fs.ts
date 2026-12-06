@@ -5,7 +5,9 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
 } from "node:fs";
@@ -14,26 +16,56 @@ import path from "node:path";
 
 const NEVER_LINK = new Set([".credentials.json", "auth.json", ".env", "credentials.json"]);
 const HARNESS_SKILL_DIRS = new Set([".claude", ".codex", ".cursor", ".windsurf", ".gemini", ".opencode"]);
-const MANAGED_REAL_DIRS = new Set(["skills", ".agents", ...HARNESS_SKILL_DIRS]);
+// Mirrored in the shadow HOME without their skills/: the harness folders, and Antigravity's
+// global ~/.gemini/config/skills.
+const MIRRORED_DIRS = [...HARNESS_SKILL_DIRS, path.join(".gemini", "config")];
 
-// Claude Code and Codex are deliberately not isolated here. Their sign-in lives
-// in CLAUDE_CONFIG_DIR / CODEX_HOME (a credentials file, or the macOS Keychain
-// keyed by config dir), and a per-bot directory cannot carry it without linking
-// or copying credentials. Only Devin gets a shadow HOME. Older versions also
-// built claude/ and codex/ homes; those stay on disk, and adoptProviderSessionsFs
-// below copies their session transcripts back to the real stores.
+// A bot's skill views. Every one shares the provider's real sign-in and session
+// stores by symlink and differs from the normal setup only in its skill folders:
+//
+// - home/: a shadow HOME for Devin, Codex and Antigravity. ~/.agents/skills holds
+//   only the bot's skills; each harness folder (~/.claude, ~/.codex, ~/.gemini, ...)
+//   is mirrored without its skills/ child; everything else in HOME is linked.
+//   Codex keeps its real CODEX_HOME (auth.json, sessions/, config.toml), set
+//   explicitly by the resolver.
+// - claude-config/: a CLAUDE_CONFIG_DIR for Claude Code. skills/ holds only the
+//   bot's skills; every other entry of the real config folder (projects/, settings,
+//   plugins, ...) and the global .claude.json are linked. Claude Code finds its
+//   sign-in through CLAUDE_SECURESTORAGE_CONFIG_DIR, which the resolver sets to the
+//   default store, so no credential file is linked or copied and the macOS
+//   Keychain entry it reads is the one it always reads.
+//
+// A refresh never removes a link it keeps: it replaces a link whose target moved
+// by an atomic rename, so a running harness never sees projects/ (or any other
+// store) disappear and create a private copy in its place. Real files and folders
+// a harness wrote into a view are left alone. Older versions built claude/ and
+// codex/ folders with their own session stores; those stay on disk, and
+// adoptProviderSessionsFs below copies their transcripts back to the real stores.
 
 export interface PrepareSkillHomeFsInput {
   baseDir: string;
   realHome: string;
   botId: string;
   skillNames: readonly string[];
+  /** The host's own provider environment, for where the real Claude Code and Codex stores are. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** Defaults to this process's platform. */
+  platform?: string;
+}
+
+export interface ClaudeSkillView {
+  configDir: string;
+  /** CLAUDE_SECURESTORAGE_CONFIG_DIR: empty means the default (~/.claude) store and Keychain entry. */
+  secureStorageDir: string;
 }
 
 export interface PrepareSkillHomeFsResult {
   root: string;
   home: string;
   linkedSkills: string[];
+  codexHome: string;
+  /** Null when Claude Code is not set up on this host or its stores cannot be shared safely. */
+  claude: ClaudeSkillView | null;
 }
 
 function code(error: unknown) {
@@ -58,39 +90,45 @@ function removeSymlink(file: string) {
   }
 }
 
-// Re-running updates in place: remove only symlinks inside the mirror layout and
-// Codex's generated config.toml. Real files and directories — including provider
-// session stores and anything a thread wrote into its shadow home — survive.
-function clearManagedSymlinks(dir: string) {
-  let entries: Dirent[];
+function readLink(file: string) {
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return;
-    throw error;
-  }
-  for (const entry of entries) {
-    const file = path.join(dir, entry.name);
-    if (entry.isSymbolicLink()) removeSymlink(file);
-    else if (entry.isDirectory() && MANAGED_REAL_DIRS.has(entry.name)) clearManagedSymlinks(file);
+    return readlinkSync(file);
+  } catch {
+    return null;
   }
 }
 
+let swapCounter = 0;
+
+/** Point `file` at `target`. Never replaces a real file or folder; swaps a stale link atomically. */
 function link(target: string, file: string) {
   if (NEVER_LINK.has(path.basename(target))) return false;
   try {
     mkdir(path.dirname(file));
     const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (stat) {
-      if (!stat.isSymbolicLink()) return false;
-      removeSymlink(file);
+    if (stat && !stat.isSymbolicLink()) return false;
+    if (stat && readLink(file) === target) return true;
+    if (!stat) {
+      try {
+        symlinkSync(target, file);
+        return true;
+      } catch (error) {
+        if (code(error) !== "EEXIST") throw error;
+      }
     }
-    symlinkSync(target, file);
+    const swap = `${file}.bots-swap-${process.pid}-${swapCounter += 1}`;
+    symlinkSync(target, swap);
+    try {
+      renameSync(swap, file);
+    } catch (error) {
+      removeSymlink(swap);
+      throw error;
+    }
     return true;
   } catch (error) {
     // The real home can change while it is mirrored. A missing source or a
     // competing creation simply leaves that entry out of this refresh.
-    if (code(error) === "ENOENT" || code(error) === "EEXIST") return false;
+    if (code(error) === "ENOENT" || code(error) === "EEXIST" || code(error) === "EISDIR" || code(error) === "ENOTDIR") return false;
     throw error;
   }
 }
@@ -113,8 +151,29 @@ function readNames(dir: string) {
   }
 }
 
+/** Make `dir`'s links exactly `desired`: drop links no longer wanted, add or retarget the rest. */
+function syncLinks(dir: string, desired: ReadonlyMap<string, string>) {
+  mkdir(dir);
+  for (const entry of readEntries(dir)) {
+    if (entry.isSymbolicLink() && !desired.has(entry.name)) removeSymlink(path.join(dir, entry.name));
+  }
+  const linked: string[] = [];
+  for (const [name, target] of desired) if (link(target, path.join(dir, name))) linked.push(name);
+  return linked;
+}
+
+function childLinks(source: string, skip: (name: string) => boolean) {
+  const desired = new Map<string, string>();
+  for (const name of readNames(source)) if (!skip(name) && !NEVER_LINK.has(name)) desired.set(name, path.join(source, name));
+  return desired;
+}
+
+function isLinkTo(file: string, target: string) {
+  return lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true && readLink(file) === target;
+}
+
 function skillRoots(realHome: string) {
-  return [path.join(realHome, ".agents", "skills"), path.join(realHome, ".claude", "skills"), path.join(realHome, ".codex", "skills")];
+  return [".agents", ".claude", ".codex", path.join(".gemini", "config"), ".gemini"].map((dir) => path.join(realHome, dir, "skills"));
 }
 
 function discoverSkills(realHome: string, skillNames: readonly string[]) {
@@ -132,51 +191,74 @@ function discoverSkills(realHome: string, skillNames: readonly string[]) {
   return found;
 }
 
+function expandHome(value: string, realHome: string) {
+  return value === "~" ? realHome : value.startsWith("~/") ? path.join(realHome, value.slice(2)) : path.resolve(value);
+}
+
+function prepareShadowHome(home: string, realHome: string, baseDir: string, selected: ReadonlyMap<string, string>) {
+  mkdir(home);
+  const top = new Map<string, string>();
+  for (const entry of readNames(realHome)) {
+    if (entry === ".agents" || HARNESS_SKILL_DIRS.has(entry) || NEVER_LINK.has(entry)) continue;
+    const source = path.join(realHome, entry);
+    if (path.resolve(source) !== baseDir) top.set(entry, source);
+  }
+  syncLinks(home, top);
+  // agy-pool would create its shared store here under the shadow HOME, where a refresh
+  // could never replace it; make the real one first so the view links it.
+  mkdir(path.join(realHome, ".gemini", "antigravity-cli"));
+  for (const entry of MIRRORED_DIRS) {
+    const source = path.join(realHome, entry);
+    const mirror = path.join(home, entry);
+    if (!existsSync(source) && !existsSync(mirror)) continue;
+    syncLinks(mirror, childLinks(source, (name) => name === "skills" || MIRRORED_DIRS.includes(path.join(entry, name))));
+  }
+  syncLinks(path.join(home, ".agents"), childLinks(path.join(realHome, ".agents"), (name) => name === "skills"));
+  return syncLinks(path.join(home, ".agents", "skills"), selected);
+}
+
+/**
+ * Claude Code's view: the real config folder with only skills/ replaced. Returns
+ * null, and the resolver leaves Claude Code alone, when this host has no Claude
+ * Code setup, names its own config folder (whose Keychain entry this cannot name
+ * exactly), or a session store in the view is not a link to the real one.
+ */
+function prepareClaudeView(view: string, realHome: string, env: Readonly<Record<string, string | undefined>>, selected: ReadonlyMap<string, string>): ClaudeSkillView | null {
+  if (env.CLAUDE_CONFIG_DIR?.trim() || env.CLAUDE_SECURESTORAGE_CONFIG_DIR !== undefined) return null;
+  const realDir = path.join(realHome, ".claude");
+  if (!lstatSync(realDir, { throwIfNoEntry: false })?.isDirectory()) return null;
+  // Claude Code would create projects/ inside the view if the real one were missing.
+  const projects = path.join(realDir, "projects");
+  mkdir(projects);
+  const desired = childLinks(realDir, (name) => name === "skills");
+  const globalConfig = path.join(realHome, ".claude.json");
+  if (existsSync(globalConfig)) desired.set(".claude.json", globalConfig);
+  syncLinks(view, desired);
+  syncLinks(path.join(view, "skills"), selected);
+  if (!isLinkTo(path.join(view, "projects"), projects)) return null;
+  return { configDir: view, secureStorageDir: "" };
+}
+
 function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillHomeFsResult {
   assertSegment(input.botId, "Bot ID");
   const baseDir = path.resolve(input.baseDir);
   const realHome = path.resolve(input.realHome);
+  const env = input.env ?? {};
   const root = path.join(baseDir, input.botId);
-  const home = path.join(root, "home");
   mkdir(root);
-  mkdir(home);
-  clearManagedSymlinks(home);
-
   const selected = discoverSkills(realHome, input.skillNames);
-  const linkedSkills: string[] = [];
-  const homeSkills = path.join(home, ".agents", "skills");
-  mkdir(homeSkills);
-  for (const [name, target] of selected) {
-    if (link(target, path.join(homeSkills, name))) linkedSkills.push(name);
+  const home = path.join(root, "home");
+  const linkedSkills = prepareShadowHome(home, realHome, baseDir, selected);
+  // macOS opens the login Keychain at $HOME/Library/Keychains. Through this link that
+  // resolves to the real, already unlocked keychain; without it a harness would look
+  // signed out and the Keychain would prompt.
+  const library = path.join(realHome, "Library");
+  if ((input.platform ?? process.platform) === "darwin" && existsSync(library) && !isLinkTo(path.join(home, "Library"), library)) {
+    throw new Error("The skill home does not link the real Library folder");
   }
-
-  // Devin: a shadow HOME. ~/.agents/skills holds only selected skills, while
-  // other harness directories keep their non-skill children and the rest of the
-  // top-level home remains shared by symlink.
-  for (const entry of readNames(realHome)) {
-    if (entry === ".agents" || NEVER_LINK.has(entry)) continue;
-    const source = path.join(realHome, entry);
-    if (path.resolve(source) === baseDir) continue;
-    try {
-      if (HARNESS_SKILL_DIRS.has(entry)) {
-        const mirror = path.join(home, entry);
-        mkdir(mirror);
-        for (const child of readNames(source)) {
-          if (child !== "skills") link(path.join(source, child), path.join(mirror, child));
-        }
-      } else {
-        link(source, path.join(home, entry));
-      }
-    } catch (error) {
-      if (code(error) !== "ENOENT" && code(error) !== "ENOTDIR") throw error;
-    }
-  }
-  const agentsHome = path.join(realHome, ".agents");
-  for (const entry of readNames(agentsHome)) {
-    if (entry !== "skills") link(path.join(agentsHome, entry), path.join(home, ".agents", entry));
-  }
-
-  return { root, home, linkedSkills };
+  const claude = prepareClaudeView(path.join(root, "claude-config"), realHome, env, selected);
+  const codexHome = env.CODEX_HOME?.trim() ? expandHome(env.CODEX_HOME.trim(), realHome) : path.join(realHome, ".codex");
+  return { root, home, linkedSkills, codexHome, claude };
 }
 
 const queues = new Map<string, Promise<unknown>>();

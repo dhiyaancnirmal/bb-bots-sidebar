@@ -797,7 +797,7 @@ export default async function plugin(bb: BbPluginApi) {
   // state writes and no raises: a scheduled run reports, and the person decides what to keep.
   const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
     ({ tools: ["bot_read_skill", "bot_read_state", "memory_read", "memory_search", "routine_no_update"], skills: ["bots-sidebar"], instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot))}\n\n${ROUTINE_GUIDANCE}` });
-  // An agent keeps the bot's skills (bot_read_skill; on Devin also the skill home) and nothing else of it.
+  // An agent keeps the bot's skills (bot_read_skill and the harness skill view) and nothing else of it.
   const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
   bb.agents.configure((ctx) => {
     const role = knownRole(ctx.thread.id);

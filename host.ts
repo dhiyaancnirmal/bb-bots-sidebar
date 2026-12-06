@@ -16,6 +16,7 @@ export default experimental_defineHostEntry({
       realHome: os.homedir(),
       botId: input.botId,
       skillNames: input.skillNames,
+      env: process.env,
     }),
     adoptSessions: (input, context) => adoptProviderSessionsFs({
       baseDir: path.join(context.experimental_paths.dataDir, "skill-homes"),
