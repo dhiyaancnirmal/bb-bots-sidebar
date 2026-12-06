@@ -910,8 +910,7 @@
   inset: auto !important;
   left: 50% !important;
   top: 50% !important;
-  translate: none !important;
-  transform: translate(-50%, -50%) !important;
+  transform: none !important;
   box-sizing: border-box !important;
   display: block !important;
   width: min(560px, calc(100vw - 32px)) !important;
