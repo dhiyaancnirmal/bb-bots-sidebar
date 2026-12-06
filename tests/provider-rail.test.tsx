@@ -159,6 +159,38 @@ describe("rail rows", () => {
     expect(rows.defaults[0]).toMatchObject({ providerId: "claude-code", model: "claude-opus-5-5", current: true, available: true });
   });
 
+  it("matches every pstack default to a real switchable catalog, whatever each adapter calls it", () => {
+    // Shapes reported on doji: claude-agent-acp names Opus 5.5 "opus", and every name carries its harness.
+    const catalog = { models: [
+      { id: "claude::opus", displayName: "Claude Code · Opus 5.5" },
+      { id: "claude::sonnet", displayName: "Claude Code · Sonnet 5.5" },
+      { id: "codex::gpt-6.2-sol", displayName: "Codex · GPT-6.2 Sol" },
+      { id: "antigravity::gemini-4-neon", displayName: "Antigravity · Gemini 4 Neon" },
+      { id: "devin::swe-2-1-medium", displayName: "Devin · SWE-2.1 Medium" },
+      // A same-named model under another harness never stands in for Claude's.
+      { id: "devin::claude-opus-5-5-medium", displayName: "Devin · Claude Opus 5.5 Medium" },
+    ] };
+    const rows = buildRailRows({
+      path: "switchable", providers: [{ id: SWITCHABLE, available: true }], favorites: [], showCapped: false,
+      current: { providerId: SWITCHABLE, model: "claude::opus", reasoningLevel: "medium" },
+      catalogs: { [SWITCHABLE]: catalog },
+    });
+    expect(rows.defaults.map((row) => [row.model, row.available, row.reason ?? null])).toEqual([
+      ["claude::opus", true, null],
+      ["codex::gpt-6.2-sol", true, null],
+      ["antigravity::gemini-4-neon", true, null],
+      ["devin::swe-2-1-medium", true, null],
+    ]);
+    expect(rows.defaults[0]).toMatchObject({ current: true });
+    // With Claude's catalog missing Opus, the default is honestly unavailable rather than borrowed from Devin.
+    const withoutOpus = buildRailRows({
+      path: "switchable", providers: [{ id: SWITCHABLE, available: true }], favorites: [], showCapped: false,
+      current: { providerId: SWITCHABLE, model: "codex::gpt-6.2-sol", reasoningLevel: "high" },
+      catalogs: { [SWITCHABLE]: { models: catalog.models.filter((model) => model.id !== "claude::opus") } },
+    });
+    expect(withoutOpus.defaults[0]).toMatchObject({ available: false, reason: "Not in this machine's catalog" });
+  });
+
   it("names what a pick will do on each path", () => {
     expect(switchOutcome("switchable", { providerId: SWITCHABLE, model: "claude::a" }, { providerId: SWITCHABLE, model: "codex::b" })).toBe("next-turn");
     expect(switchOutcome("switchable", { providerId: SWITCHABLE, model: "claude::a" }, { providerId: SWITCHABLE, model: "claude::b" })).toBe("in-place");

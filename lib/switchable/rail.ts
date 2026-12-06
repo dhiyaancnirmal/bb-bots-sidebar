@@ -86,15 +86,40 @@ export function matchCatalogModel<T extends { id: string; displayName: string }>
   const wanted = presetExecution(preset, path).model;
   const exact = models.find((model) => model.id === wanted);
   if (exact) return exact;
-  const target = squash(preset.model);
-  const label = squash(preset.label);
+  // Catalogs and presets name the harness in different ways ("Claude Code · Opus 5.5" against
+  // "Claude Opus 5.5" and "claude-opus-5-5"), so compare with the harness words removed.
+  const target = bareName(preset.model, preset.harness);
+  const label = bareName(preset.label, preset.harness);
   return models.find((model) => {
     const native = path === "switchable" ? splitModel(model.id) : null;
+    // Switchable catalogs list every harness: never match across them.
     if (path === "switchable" && native?.harness !== preset.harness) return false;
-    const id = squash(native?.native ?? model.id);
-    const name = squash(model.displayName);
-    return id === target || name.endsWith(label) || name.endsWith(target);
+    const id = bareName(native?.native ?? model.id, preset.harness);
+    const name = bareName(model.displayName, preset.harness);
+    return Boolean(id || name) && (id === target || id === label || name === label || name === target
+      || (label.length > 0 && name.endsWith(label)) || (target.length > 0 && name.endsWith(target)));
   }) ?? null;
+}
+
+/** Leading words that only name the harness (squashed), longest first. */
+const HARNESS_WORDS: Readonly<Record<Harness, readonly string[]>> = {
+  claude: ["claudecode", "claude", "anthropic"],
+  codex: ["codex", "openai"],
+  antigravity: ["antigravity", "google"],
+  devin: ["devin", "cognition"],
+};
+
+/** A model name with the `<Harness> · ` prefix and leading harness words removed, squashed. */
+export function bareName(value: string, harness: Harness): string {
+  const prefix = `${HARNESS_SPECS[harness].label} · `;
+  let squashed = squash(value.startsWith(prefix) ? value.slice(prefix.length) : value);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const word of HARNESS_WORDS[harness]) {
+      if (squashed.startsWith(word) && squashed.length > word.length) { squashed = squashed.slice(word.length); changed = true; break; }
+    }
+  }
+  return squashed;
 }
 
 export function harnessLabel(harness: Harness): string {
