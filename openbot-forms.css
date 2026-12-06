@@ -864,15 +864,18 @@
 
 /* Wave 3: Routines tab, routine dialog and the editor's pause control. Text uses --obf-text-muted
    (≥ 4.5:1 on both themes' surfaces); state never relies on colour alone. */
-.obf-editor-title-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
+.obf-editor-title-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; padding-inline-end: 28px; } /* clears the 28px close button at 14px */
+.obf-editor-pause { min-width: 0; }
+.obf-editor-pause .obf-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obf-editor-pause { display: flex; flex: none; align-items: center; gap: 8px; }
 .obf-paused-badge, .obf-routine-state {
   border-radius: 999px; padding: 0 7px; background: var(--obf-hover); color: var(--obf-text-muted);
   font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap;
 }
 .obf-routines { display: grid; gap: 12px; }
-.obf-routines-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.obf-routines-intro { min-width: 0; }
+.obf-routines-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.obf-routines-head > .obf-button { flex: none; }
+.obf-routines-intro { min-width: 0; flex: 1 1 180px; }
 .obf-routines-title { margin: 0; color: var(--obf-text-primary); font-size: 14px; font-weight: 500; line-height: 20px; }
 .obf-routines-intro .obf-hint { margin-top: 2px; }
 .obf-banner { margin: 0; border-radius: 10px; padding: 8px 12px; background: var(--obf-hover); color: var(--obf-text-secondary); font-size: 13px; line-height: 18px; }
@@ -900,6 +903,35 @@
 .obf-routine-history li[data-status="failed"] .obf-routine-history-status { color: var(--obf-danger-text, light-dark(#c0141d, #ff8f98)); }
 .obf-routine-history-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obf-routine-dialog { max-width: 560px; }
+/* The routine dialog borrows the editor's field styles but is a centered modal, not the editor's side sheet. */
+@media (min-width: 768px) {
+.obf-routine-dialog.obf-editor.obf-dialog {
+  position: fixed !important;
+  inset: auto !important;
+  left: 50% !important;
+  top: 50% !important;
+  translate: none !important;
+  transform: translate(-50%, -50%) !important;
+  box-sizing: border-box !important;
+  display: block !important;
+  width: min(560px, calc(100vw - 32px)) !important;
+  max-width: min(560px, calc(100vw - 32px)) !important;
+  height: auto !important;
+  max-height: calc(100dvh - 48px) !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  border-width: 1px !important;
+  border-radius: 12px !important;
+  padding: 24px !important;
+  animation: none !important;
+}
+.obf-routine-dialog.obf-editor.obf-dialog > * + *:not(.obf-close) { margin-top: 14px; }
+.obf-routine-dialog.obf-editor .obf-two-column { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+/* Five editor tabs at the 360px sheet width: full labels, a scroll strip if they still don't fit. */
+.obf-editor .obf-tabs { display: flex; width: 100%; overflow-x: auto; scrollbar-width: none; }
+.obf-editor .obf-tabs::-webkit-scrollbar { display: none; }
+.obf-editor .obf-tab { flex: 1 0 auto; padding-inline: 8px; font-size: 13px; }
 .obf-routine-form fieldset { display: grid; gap: 14px; margin: 0; border: 0; padding: 0; min-width: 0; }
 .obf-routine-form .obf-field + .obf-field, .obf-routine-form .obf-two-column .obf-field { margin-top: 0; }
 .obf-routine-form textarea { min-height: 112px; resize: vertical; }

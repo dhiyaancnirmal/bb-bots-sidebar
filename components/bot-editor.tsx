@@ -222,7 +222,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               setTab(tabs[next]!.id); buttons[next]?.focus();
             }}>
               <span aria-hidden="true" className="obf-tab-pill" style={{ width: tabPill.width, transform: `translateX(${tabPill.left}px)` }} />
-              {tabs.map((entry) => <button key={entry.id} id={`${tabsId}-${entry.id}`} type="button" role="tab" aria-selected={tab === entry.id} aria-controls={`${tabsId}-panel`} tabIndex={tab === entry.id ? 0 : -1} className="obf-tab truncate" onClick={() => setTab(entry.id)}>{entry.label}</button>)}
+              {tabs.map((entry) => <button key={entry.id} id={`${tabsId}-${entry.id}`} type="button" role="tab" aria-selected={tab === entry.id} aria-controls={`${tabsId}-panel`} tabIndex={tab === entry.id ? 0 : -1} className="obf-tab" onClick={() => setTab(entry.id)}>{entry.label}</button>)}
             </div>
           </div>
           <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="obf-editor-panel">

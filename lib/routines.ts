@@ -120,9 +120,9 @@ export function resolveCheckBackTime(when: string, now: number): number {
   return at;
 }
 
-export function checkBackPrompt(note: string, condition: string | undefined, createdAt: number): string {
+export function checkBackPrompt(note: string, condition: string | undefined, createdAt: number, dueAt: number): string {
   return [
-    `Check-back you scheduled at ${new Date(createdAt).toISOString()}: ${note}`,
+    `Check-back due ${new Date(dueAt).toISOString()} (you scheduled it at ${new Date(createdAt).toISOString()}): ${note}`,
     ...(condition ? [`Act only if: ${condition}. If it is not true yet, say so in one line.`] : []),
     "Pick up from here in this conversation.",
   ].join("\n");

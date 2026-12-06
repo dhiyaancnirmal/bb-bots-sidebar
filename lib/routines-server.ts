@@ -433,7 +433,7 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
         projectId: thread.projectId, name: `${bot.name} · check back: ${input.note}`.slice(0, 200), enabled: true,
         trigger: { triggerType: "once", runAt: dueAt },
         execution: {
-          mode: "agent", prompt: checkBackPrompt(input.note, input.condition, now), providerId: thread.providerId, model,
+          mode: "agent", prompt: checkBackPrompt(input.note, input.condition, now, dueAt), providerId: thread.providerId, model,
           reasoningLevel: options?.reasoningLevel ?? "medium", ...(options?.serviceTier ? { serviceTier: options.serviceTier } : {}),
           permissionMode: permissionMode(options?.permissionMode), environment: environmentOf(thread), targetThreadId: threadId,
         },
