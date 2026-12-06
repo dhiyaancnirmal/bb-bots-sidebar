@@ -176,15 +176,17 @@ const routineRunStatusSchema = z.enum(["running", "quiet", "reported", "failed",
 const routineLastRunSchema = z.object({ status: routineRunStatusSchema, at: z.number(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable() }).strict();
 export const routineViewSchema = z.object({
   automationId: id, name: z.string(), prompt: z.string(), enabled: z.boolean(), pausedByHold: z.boolean(), quietEnabled: z.boolean(),
-  trigger: routineTriggerSchema.nullable(), lastDay: z.boolean(), target: routineTargetSchema, projectId: id, targetThreadId: id.nullable(),
+  trigger: routineTriggerSchema.nullable(), target: routineTargetSchema, projectId: id, targetThreadId: id.nullable(),
   execution: routineExecutionSchema.nullable(), nextRunAt: z.number().nullable(), lastRun: routineLastRunSchema.nullable(),
   lastError: z.string().nullable(), problem: z.string().nullable(),
+  /** BB's updatedAt for the automation: an edit made from an older copy is refused. */
+  revision: z.number(),
 }).strict();
 export type RoutineView = z.infer<typeof routineViewSchema>;
 export type RoutineLastRunView = z.infer<typeof routineLastRunSchema>;
 const routineFields = {
   botId: id, name: z.string().trim().min(1).max(200), prompt: z.string().trim().min(1).max(20_000), trigger: routineTriggerSchema,
-  lastDay: z.boolean().optional(), target: routineTargetSchema, projectId: id.optional(), execution: routineExecutionSchema, quietEnabled: z.boolean(),
+  target: routineTargetSchema, projectId: id.optional(), execution: routineExecutionSchema.optional(), quietEnabled: z.boolean(),
 };
 const routineRef = { botId: id, automationId: id };
 export const routineRunViewSchema = z.object({ runKey: id, status: routineRunStatusSchema, quiet: z.boolean(), manual: z.boolean(), threadId: id.nullable(), summary: z.string().nullable(), startedAt: z.number(), finishedAt: z.number().nullable() }).strict();
@@ -199,6 +201,8 @@ export const pauseStateSchema = z.object({
   pausedBotIds: z.array(id),
   /** Bots whose routines are held (a paused bot, or Pause routines). */
   routinesPausedBotIds: z.array(id),
+  /** Threads a pause could not stop (or `<botId>:threads` when the bot's threads could not be listed). */
+  stopFailed: z.array(z.string()).optional(),
 }).strict();
 export type PauseState = z.infer<typeof pauseStateSchema>;
 const availabilitySchema = { available: z.boolean(), reason: z.string().nullable() };
@@ -305,10 +309,11 @@ export const rpcContract = defineRpcContract({
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
   routines_list: { input: z.object({ botId: id }).strict(), output: z.object({ ...availabilitySchema, routines: z.array(routineViewSchema), mainThreadId: id.nullable(), defaults: routineExecutionSchema.nullable() }).strict() },
   routine_create: { input: z.object(routineFields).strict(), output: routineViewSchema },
-  routine_update: { input: z.object({ ...routineFields, automationId: id }).strict(), output: routineViewSchema },
+  routine_update: { input: z.object({ ...routineFields, automationId: id, expectedRevision: z.number() }).strict(), output: routineViewSchema },
   routine_delete: { input: z.object(routineRef).strict(), output: z.object({ ok: z.literal(true) }).strict() },
+  routine_set_quiet: { input: z.object({ ...routineRef, quietEnabled: z.boolean() }).strict(), output: routineViewSchema },
   routine_set_enabled: { input: z.object({ ...routineRef, enabled: z.boolean() }).strict(), output: routineViewSchema },
-  routine_run_now: { input: z.object(routineRef).strict(), output: z.object({ runKey: id }).strict() },
+  routine_run_now: { input: z.object(routineRef).strict(), output: z.object({ runKey: id, joined: z.boolean().optional() }).strict() },
   routine_runs: { input: z.object({ ...routineRef, limit: z.number().int().min(1).max(200).optional() }).strict(), output: z.object({ runs: z.array(routineRunViewSchema) }).strict() },
   check_backs_list: { input: z.object({ threadId: id }).strict(), output: z.object({ checkBacks: z.array(checkBackViewSchema) }).strict() },
   check_back_cancel: { input: z.object({ id }).strict(), output: checkBackViewSchema },

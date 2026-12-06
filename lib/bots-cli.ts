@@ -294,7 +294,8 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
             `${paused ? "Paused" : "Resumed"} ${label}.`,
             ...(stillPaused.length ? [`Still paused on their own or by their section: ${stillPaused.map(printable).join(", ")}.`] : []),
-          ].join("\n") };
+            ...(value.stopFailed?.length ? [`Could not stop: ${value.stopFailed.join(", ")}. Stop them with bb thread stop.`] : []),
+          ].join("\n"), ...(value.stopFailed?.length && !options.json ? { exitCode: 1 } : {}) };
         }
         if (options.command === "directory") {
           ctx.signal?.throwIfAborted();

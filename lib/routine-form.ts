@@ -36,7 +36,7 @@ export function formFromView(view: RoutineView, fallback: RoutineExecution | nul
   const projectId = view.target === "fresh" ? view.projectId : null;
   if (!view.trigger) return { ...form, projectId };
   if (view.trigger.triggerType === "once") return { ...form, projectId, preset: "once", onceAt: toLocalInput(view.trigger.runAt) };
-  const cadence = cadenceFromCron(view.trigger.cron, view.lastDay);
+  const cadence = cadenceFromCron(view.trigger.cron);
   const base = { ...form, projectId, timezone: view.trigger.timezone, cron: view.trigger.cron };
   switch (cadence.kind) {
     case "daily": case "weekdays": return { ...base, preset: cadence.kind, time: cadence.time };
@@ -59,48 +59,39 @@ export function cadenceOf(form: RoutineForm): Cadence {
 }
 
 /** The trigger BB stores. Throws a message for the form when a field is out of range. */
-export function triggerOf(form: RoutineForm, now = Date.now()): { trigger: RoutineTrigger; lastDay: boolean } {
+export function triggerOf(form: RoutineForm, now = Date.now()): RoutineTrigger {
   if (form.preset === "once") {
     const runAt = new Date(form.onceAt).getTime();
     if (!Number.isFinite(runAt)) throw new Error("Choose a date and time.");
     if (runAt <= now + 60_000) throw new Error("A one-time routine has to be at least a minute from now.");
-    return { trigger: { triggerType: "once", runAt }, lastDay: false };
+    return { triggerType: "once", runAt };
   }
   const cadence = cadenceOf(form) as Exclude<Cadence, { kind: "once" }>;
   const cron = cadenceCron(cadence);
   if (!isTimezone(form.timezone)) throw new Error("Choose a timezone like America/New_York.");
-  nextRuns({ triggerType: "schedule", cron, timezone: form.timezone }, false, now, 1);
-  return { trigger: { triggerType: "schedule", cron, timezone: form.timezone }, lastDay: cadence.kind === "monthly" && cadence.day === "last" };
+  const trigger = { triggerType: "schedule" as const, cron, timezone: form.timezone };
+  nextRuns(trigger, now, 1);
+  return trigger;
 }
 
 export function isTimezone(value: string) {
   try { new Intl.DateTimeFormat("en-US", { timeZone: value }); return Boolean(value); } catch { return false; }
 }
 
-const dayInZone = (at: number, timezone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: timezone, day: "numeric" }).format(at));
-
-/**
- * The next `count` times a trigger fires after `now`. "Last day" (cron 28–31) keeps only the days whose
- * next day is the 1st, as the routine itself does. Throws for a cron BB would refuse.
- */
-export function nextRuns(trigger: RoutineTrigger, lastDay: boolean, now: number, count = 3): number[] {
+/** The next `count` times a trigger fires after `now`, as BB's scheduler computes them. Throws for a cron BB would refuse. */
+export function nextRuns(trigger: RoutineTrigger, now: number, count = 3): number[] {
   if (trigger.triggerType === "once") return trigger.runAt > now ? [trigger.runAt] : [];
   let expression;
   try { expression = CronExpressionParser.parse(trigger.cron, { tz: trigger.timezone, currentDate: new Date(now) }); }
   catch { throw new Error("That cron does not parse. Use 5 fields: minute hour day-of-month month day-of-week."); }
-  const runs: number[] = [];
-  for (let guard = 0; runs.length < count && guard < 400; guard++) {
-    const at = expression.next().getTime();
-    if (!lastDay || dayInZone(at + 86_400_000, trigger.timezone) === 1) runs.push(at);
-  }
-  return runs;
+  return expression.take(count).map((at) => at.getTime());
 }
 
 /** "Daily at 09:00", or "One time" for a once trigger. */
-export function triggerLabel(trigger: RoutineTrigger | null, lastDay: boolean) {
+export function triggerLabel(trigger: RoutineTrigger | null) {
   if (!trigger) return "Schedule unavailable";
   if (trigger.triggerType === "once") return "One time";
-  return describeCadence(cadenceFromCron(trigger.cron, lastDay));
+  return describeCadence(cadenceFromCron(trigger.cron));
 }
 
 /** Short run times for a row: "Mon 9:00 AM" this week, "Dec 18, 9:00 AM" further out. */

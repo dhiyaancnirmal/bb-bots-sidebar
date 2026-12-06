@@ -94,6 +94,25 @@ export const automationRunSchema = z.object({
 export type AutomationRun = z.infer<typeof automationRunSchema>;
 const runsOutput = z.object({ runs: z.array(automationRunSchema), nextCursor: z.string().nullable() });
 
+// BB 0.51.0 push-notifications: a thread's own level ("inherit" follows its parent or the default) and its ancestors' cap.
+const notifyOutput = z.object({ ok: z.literal(true), channels: z.array(z.string()) });
+const effectiveLevel = z.enum(["all", "input-only", "muted"]);
+const ownLevel = z.enum(["inherit", "all", "input-only", "muted"]);
+const threadLevelSchema = z.object({ own: ownLevel, ancestorCap: z.object({ level: effectiveLevel, threadId: z.string() }).nullable() });
+const threadLevelsOutput = z.object({ threads: z.record(z.string(), threadLevelSchema) });
+export type ThreadLevel = z.infer<typeof threadLevelSchema>;
+export type NotificationLevel = z.infer<typeof effectiveLevel>;
+const QUIETER: Record<NotificationLevel, number> = { muted: 0, "input-only": 1, all: 2 };
+/**
+ * The level BB's push plugin applies to a thread, as far as a plugin can tell: its own level, else the
+ * plugin's defaults (BB 0.51.0: "all" for top-level threads, "input-only" for children; a person can
+ * change those, which no plugin can read), capped by its ancestors.
+ */
+export function effectiveNotificationLevel(level: ThreadLevel, isChild: boolean): NotificationLevel {
+  const own: NotificationLevel = level.own !== "inherit" ? level.own : isChild ? "input-only" : "all";
+  return level.ancestorCap && QUIETER[level.ancestorCap.level] < QUIETER[own] ? level.ancestorCap.level : own;
+}
+
 /** BB's automations plugin is not running: no routine can be created, changed or run until it is. */
 export class AutomationsUnavailableError extends Error {
   constructor(readonly reason: string) {
@@ -152,17 +171,40 @@ export function createAutomationsBridge(bb: Pick<BbPluginApi, "sdk" | "log">) {
     resume: (input: z.input<typeof automationRef>) => call("automations_resume", automationRef, input, automationSchema),
     run: (input: z.input<typeof runInput>) => call("automations_run", runInput, input, z.object({ run: automationRunSchema })),
     runs: (input: z.input<typeof runsInput>) => call("automations_runs", runsInput, input, runsOutput),
-    /** One push through BB's push-notifications plugin; a failure is logged, never thrown. */
-    async notify(input: { title: string; body: string; threadId?: string }) {
+    /**
+     * One push through BB's push-notifications plugin. Returns how many channels it reached (0 when
+     * none is set up or the send failed); a failure is logged, never thrown.
+     */
+    async notify(input: { title: string; body: string; threadId?: string }): Promise<number> {
       try {
-        await bb.sdk.plugins.callRpc({
+        const result = await bb.sdk.plugins.callRpc({
           pluginId: PUSH_PLUGIN_ID, method: "notifications.send",
           input: { title: input.title.slice(0, 4000), body: input.body.slice(0, 4000), ...(input.threadId ? { threadId: input.threadId } : {}) } as never,
           outputSchema: z.object({ ok: z.literal(true), channels: z.array(z.string()) }),
         });
-        return true;
+        return notifyOutput.parse(result).channels.length;
       } catch (error) {
         bb.log.warn(`Routine notification failed: ${error instanceof Error ? error.message : String(error)}`);
+        return 0;
+      }
+    },
+    /** A thread's own notification level and the cap its ancestors set, or null when the push plugin cannot say. */
+    async threadLevel(threadId: string): Promise<ThreadLevel | null> {
+      try {
+        const result = threadLevelsOutput.parse(await bb.sdk.plugins.callRpc({
+          pluginId: PUSH_PLUGIN_ID, method: "threadNotifications.list", input: { threadIds: [threadId] } as never, outputSchema: threadLevelsOutput,
+        }));
+        return result.threads[threadId] ?? { own: "inherit", ancestorCap: null };
+      } catch {
+        return null;
+      }
+    },
+    /** Set a thread's own level (a routine's own run thread only); false when the push plugin is unavailable. */
+    async setThreadLevel(threadId: string, level: z.infer<typeof ownLevel>) {
+      try {
+        await bb.sdk.plugins.callRpc({ pluginId: PUSH_PLUGIN_ID, method: "threadNotifications.set", input: { threadId, level } as never, outputSchema: threadLevelSchema });
+        return true;
+      } catch {
         return false;
       }
     },

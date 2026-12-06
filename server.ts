@@ -110,6 +110,7 @@ export default async function plugin(bb: BbPluginApi) {
         fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
       }, await conversationRoot(sourceThreadId));
       publish();
+      retargetRoutines(botId);
       return true;
     },
   });
@@ -270,6 +271,10 @@ export default async function plugin(bb: BbPluginApi) {
     roleOf: (threadId) => roleOf(threadId),
     onRoutineThread: (threadId, botId) => { roles.set(threadId, { botId, kind: "routine" }); },
   });
+  /** After a harness switch: point the bot's conversation routines at its new conversation thread. */
+  const retargetRoutines = (botId: string) => {
+    void routines.retargetMain(botId).catch((error) => bb.log.warn(`Could not retarget ${botId}'s routines after a harness switch: ${error instanceof Error ? error.message : String(error)}`));
+  };
   const botDirectory = createBotDirectorySearcher();
   const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
   let personalId: string | null = null;
@@ -585,6 +590,7 @@ export default async function plugin(bb: BbPluginApi) {
       }, root);
       recordSwitch(thread.id, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, reason);
       publish();
+      retargetRoutines(botId);
       return { threadId: thread.id };
     } finally {
       store.cancelStart(token);
@@ -628,6 +634,7 @@ export default async function plugin(bb: BbPluginApi) {
             }, await conversationRoot(handoffFrom), projectToJoin);
             if (joinedProject) await state.mirror(store.require(source));
             publish();
+            retargetRoutines(source);
             return source;
           } catch (error) {
             if (!store.harnessLinkBySource(handoffFrom)) throw error;
@@ -855,6 +862,12 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
   bb.events.on("experimental_thread.settled", (event) => routines.onSettled(event));
+  // Pause also holds turns that skip message.dispatch (BB's Send now on a queued message): they are stopped as they start.
+  bb.events.on("message.dispatched", ({ entry }) => { void routines.enforceHold(entry.threadId); });
+  bb.events.on("thread.active", ({ thread }) => { void routines.enforceHold(thread.id); });
+  // Schedules of deleted bots that BB could not delete at the time, and holds or conversation targets that drifted.
+  bb.background.schedule("routines-sweep", "*/10 * * * *", () => routines.sweep());
+  void routines.cleanupOrphans().catch((error) => bb.log.warn(`Routine cleanup at start failed: ${error instanceof Error ? error.message : String(error)}`));
   registerHarnessFailover(bb, {
     store, serial,
     resolveOwner: (threadId) => resolveOwner(threadId, false),
@@ -929,7 +942,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), pause: routines.pauseState(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings(), ...routines.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), pause: routines.pauseState(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds, favoriteModels, preferSwitchableProvider }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
@@ -987,8 +1000,9 @@ export default async function plugin(bb: BbPluginApi) {
     bot_delete: ({ botId }) => serial("registry", () => serial(botId, async () => {
       store.require(botId);
       // Its schedules go first (best effort), so nothing fires for a bot that is gone.
-      await routines.forgetBot(botId);
-      const { threadIds } = store.deleteBot(botId);
+      // One BB could not delete (Automations off) stays recorded as an orphan until a later sweep deletes it.
+      const { failed } = await routines.forgetBot(botId);
+      const { threadIds } = store.deleteBot(botId, new Set(failed));
       state.remove(botId);
       publish();
       return { unassignedConversations: threadIds.length };
@@ -1165,6 +1179,7 @@ export default async function plugin(bb: BbPluginApi) {
     routine_create: (input) => routines.createRoutine(input),
     routine_update: (input) => routines.updateRoutine(input),
     routine_delete: ({ botId, automationId }) => routines.deleteRoutine(botId, automationId),
+    routine_set_quiet: ({ botId, automationId, quietEnabled }) => routines.setRoutineQuiet(botId, automationId, quietEnabled),
     routine_set_enabled: ({ botId, automationId, enabled }) => routines.setRoutineEnabled(botId, automationId, enabled),
     routine_run_now: ({ botId, automationId }) => routines.runNow(botId, automationId),
     routine_runs: async ({ botId, automationId, limit }) => routines.runs(botId, automationId, limit),

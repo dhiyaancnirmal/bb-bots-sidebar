@@ -1,9 +1,9 @@
 // The pure Wave 3 rules: quiet detection, check_back times, cadence presets and status lines.
 import { describe, expect, it } from "vitest";
-import { cadenceCron, cadenceFromCron, checkBackInputSchema, describeCadence, isQuietRun, isQuietText, LAST_DAY_LINE, resolveCheckBackTime, routineStatusLine, stripQuietFooter, withQuietFooter, type QuietInput } from "../lib/routines";
+import { cadenceCron, cadenceFromCron, checkBackInputSchema, describeCadence, isQuietRun, isQuietText, resolveCheckBackTime, routineStatusLine, stripQuietFooter, withQuietFooter, type QuietInput } from "../lib/routines";
 
 const NOW = Date.UTC(2026, 11, 6, 12, 0, 0);
-const base: QuietInput = { quietEnabled: true, manual: false, outcome: "completed", noUpdateCalled: false, lastAssistantText: "[[no-update]]", pendingInteraction: false };
+const base: QuietInput = { quietEnabled: true, manual: false, outcome: "completed", noUpdateCalled: false, lastAssistantText: "[[no-update]]", turnTexts: ["[[no-update]]"], pendingInteraction: false };
 
 describe("quiet detection", () => {
   it("accepts only a bare sentinel or exactly {\"quiet\": true}", () => {
@@ -12,13 +12,24 @@ describe("quiet detection", () => {
   });
   it("is quiet only for an opted-in, scheduled, completed run with nothing pending", () => {
     expect(isQuietRun(base)).toBe(true);
-    expect(isQuietRun({ ...base, lastAssistantText: "Found two things", noUpdateCalled: true })).toBe(true);
+    expect(isQuietRun({ ...base, lastAssistantText: "", turnTexts: [], noUpdateCalled: true })).toBe(true);
     expect(isQuietRun({ ...base, quietEnabled: false })).toBe(false);
     expect(isQuietRun({ ...base, manual: true })).toBe(false);
     expect(isQuietRun({ ...base, outcome: "failed" })).toBe(false);
     expect(isQuietRun({ ...base, outcome: "cancelled" })).toBe(false);
     expect(isQuietRun({ ...base, pendingInteraction: true })).toBe(false);
     expect(isQuietRun({ ...base, lastAssistantText: "Found two things" })).toBe(false);
+  });
+  it("needs quiet evidence across the whole turn: any report in it wins over the sentinel or routine_no_update", () => {
+    // An actionable report earlier in the turn, then the sentinel at the end.
+    expect(isQuietRun({ ...base, turnTexts: ["CI is red on main: 3 failing tests.", "[[no-update]]"] })).toBe(false);
+    // routine_no_update was called, but the run still wrote prose.
+    expect(isQuietRun({ ...base, noUpdateCalled: true, lastAssistantText: "Found two things", turnTexts: ["Found two things"] })).toBe(false);
+    expect(isQuietRun({ ...base, noUpdateCalled: true, lastAssistantText: "", turnTexts: ["Checking the inbox", ""] })).toBe(false);
+    // An unreadable turn is never quiet.
+    expect(isQuietRun({ ...base, turnTexts: null })).toBe(false);
+    expect(isQuietRun({ ...base, turnTexts: ["[[no-update]]", "[[no-update]]"] })).toBe(true);
+    expect(isQuietRun({ ...base, noUpdateCalled: true, turnTexts: [""], lastAssistantText: "", pendingInteraction: true })).toBe(false);
   });
   it("adds the quiet footer once and strips it for editing", () => {
     const once = withQuietFooter("Check the inbox.", true);
@@ -56,9 +67,9 @@ describe("cadence presets", () => {
       { kind: "monthly", time: "08:00", day: 1 }, { kind: "monthly", time: "08:00", day: "last" },
       { kind: "interval", every: 15, unit: "minutes" }, { kind: "interval", every: 1, unit: "hours" }, { kind: "interval", every: 6, unit: "hours" },
       { kind: "custom", cron: "0 9 1,15 * *" },
-    ] as const) expect(cadenceFromCron(cadenceCron(cadence), cadence.kind === "monthly" && cadence.day === "last")).toEqual(cadence);
-    expect(cadenceCron({ kind: "monthly", time: "08:00", day: "last" })).toBe("0 8 28-31 * *");
-    expect(LAST_DAY_LINE).toContain("routine_no_update");
+    ] as const) expect(cadenceFromCron(cadenceCron(cadence))).toEqual(cadence);
+    // BB's cron (cron-parser) reads L, so the trigger itself runs only on the last day.
+    expect(cadenceCron({ kind: "monthly", time: "08:00", day: "last" })).toBe("0 8 L * *");
   });
   it("refuses cadences BB's cron would run unevenly", () => {
     expect(() => cadenceCron({ kind: "interval", every: 7, unit: "minutes" })).toThrow(/divide the hour/);
@@ -83,19 +94,18 @@ describe("routine form", async () => {
   const execution = { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "accept-edits" } as const;
   it("turns presets into BB triggers and back", () => {
     const form = { ...emptyForm(execution, NOW), preset: "monthly" as const, monthDay: "last" as const, time: "18:00", timezone: "UTC" };
-    const { trigger, lastDay } = triggerOf(form, NOW);
-    expect(trigger).toEqual({ triggerType: "schedule", cron: "0 18 28-31 * *", timezone: "UTC" });
-    expect(lastDay).toBe(true);
-    const back = formFromView({ automationId: "a", name: "x", prompt: "y", enabled: true, pausedByHold: false, quietEnabled: true, trigger, lastDay, target: "fresh", projectId: "personal", targetThreadId: null, execution, nextRunAt: null, lastRun: null, lastError: null, problem: null }, null, NOW);
+    const trigger = triggerOf(form, NOW);
+    expect(trigger).toEqual({ triggerType: "schedule", cron: "0 18 L * *", timezone: "UTC" });
+    const back = formFromView({ automationId: "a", name: "x", prompt: "y", enabled: true, pausedByHold: false, quietEnabled: true, trigger, target: "fresh", projectId: "personal", targetThreadId: null, execution, nextRunAt: null, lastRun: null, lastError: null, problem: null, revision: 1 }, null, NOW);
     expect(back).toMatchObject({ preset: "monthly", monthDay: "last", time: "18:00", timezone: "UTC" });
     expect(() => triggerOf({ ...form, preset: "custom", cron: "61 * * * *" }, NOW)).toThrow(/does not parse/);
     expect(() => triggerOf({ ...form, preset: "daily", timezone: "Mars/Olympus" }, NOW)).toThrow(/timezone/);
     expect(() => triggerOf({ ...form, preset: "once", onceAt: "2020-01-01T09:00" }, NOW)).toThrow(/a minute from now/);
   });
-  it("lists the next runs in the routine's timezone, keeping only real last days", () => {
-    expect(nextRuns({ triggerType: "schedule", cron: "0 9 * * 1-5", timezone: "UTC" }, false, NOW, 3)).toEqual([Date.UTC(2026, 11, 7, 9), Date.UTC(2026, 11, 8, 9), Date.UTC(2026, 11, 9, 9)]);
-    expect(nextRuns({ triggerType: "schedule", cron: "0 9 * * *", timezone: "America/New_York" }, false, NOW, 1)).toEqual([Date.UTC(2026, 11, 6, 14)]);
-    expect(nextRuns({ triggerType: "schedule", cron: "0 18 28-31 * *", timezone: "UTC" }, true, NOW, 3)).toEqual([Date.UTC(2026, 11, 31, 18), Date.UTC(2027, 0, 31, 18), Date.UTC(2027, 1, 28, 18)]);
+  it("lists the next runs in the routine's timezone, with L as the real last day", () => {
+    expect(nextRuns({ triggerType: "schedule", cron: "0 9 * * 1-5", timezone: "UTC" }, NOW, 3)).toEqual([Date.UTC(2026, 11, 7, 9), Date.UTC(2026, 11, 8, 9), Date.UTC(2026, 11, 9, 9)]);
+    expect(nextRuns({ triggerType: "schedule", cron: "0 9 * * *", timezone: "America/New_York" }, NOW, 1)).toEqual([Date.UTC(2026, 11, 6, 14)]);
+    expect(nextRuns({ triggerType: "schedule", cron: "0 18 L * *", timezone: "UTC" }, NOW, 3)).toEqual([Date.UTC(2026, 11, 31, 18), Date.UTC(2027, 0, 31, 18), Date.UTC(2027, 1, 28, 18)]);
   });
 });
 

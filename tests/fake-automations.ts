@@ -21,6 +21,12 @@ export function installAutomations(host: Host, { status = "running" as string, e
   const pushes: { title: string; body: string; threadId?: string }[] = [];
   const calls: { method: string; input: Record<string, unknown> }[] = [];
   let sequence = 0;
+  /** BB's monotonic updatedAt, so a revision check sees every write. */
+  let clock = 0;
+  const stamp = () => (clock = Math.max(clock + 1, Date.now()));
+  /** Per-thread push levels (threadNotifications), and how many channels a push reaches. */
+  const levels = new Map<string, { level: "inherit" | "all" | "input-only" | "muted"; ancestorCap?: { level: "input-only" | "muted"; threadId: string } | null }>();
+  const push = { channels: ["mobile"] as string[], levelsAvailable: true };
   host.installedPlugins.splice(0, host.installedPlugins.length, { id: "automations", enabled, status }, { id: "push-notifications", enabled: true, status: "running" });
   const find = (input: { automationId: string }) => {
     const found = automations.get(input.automationId);
@@ -38,7 +44,7 @@ export function installAutomations(host: Host, { status = "running" as string, e
     const row: Stored = {
       id: `auto_${++sequence}`, projectId: input.projectId as string, name: input.name as string, enabled: enabledNow, trigger,
       execution: input.execution as Stored["execution"], origin: input.origin as string, createdByThreadId: (input.createdByThreadId as string) ?? null,
-      nextRunAt: enabledNow ? nextRun(trigger) : null, lastRunAt: null, runCount: 0, lastRunStatus: null, lastRunThreadId: null, lastError: null, createdAt: Date.now(), updatedAt: Date.now(),
+      nextRunAt: enabledNow ? nextRun(trigger) : null, lastRunAt: null, runCount: 0, lastRunStatus: null, lastRunThreadId: null, lastError: null, createdAt: Date.now(), updatedAt: stamp(),
     };
     automations.set(row.id, row);
     return row;
@@ -51,6 +57,7 @@ export function installAutomations(host: Host, { status = "running" as string, e
     if (input.trigger) row.trigger = input.trigger as Stored["trigger"];
     if (input.execution) row.execution = input.execution as Stored["execution"];
     row.nextRunAt = row.enabled ? nextRun(row.trigger) : null;
+    row.updatedAt = stamp();
     return row;
   });
   handle("automations_delete", (input) => { find(input as { automationId: string }); automations.delete(input.automationId as string); return { ok: true }; });
@@ -62,12 +69,24 @@ export function installAutomations(host: Host, { status = "running" as string, e
   });
   handle("automations_run", (input) => {
     const row = find(input as { automationId: string });
+    // Single-flight: while a run is going, BB answers with that run instead of starting another.
+    const going = runs.find((run) => run.automationId === row.id && run.status === "running");
+    if (going) return { run: going };
     const run: Run = { id: `arun_${++sequence}`, automationId: row.id, threadId: null, status: "running", trigger: "manual", skipReason: null, error: null, scheduledFor: Date.now(), startedAt: Date.now(), finishedAt: null };
     runs.push(run);
     return { run };
   });
   handle("automations_runs", (input) => ({ runs: runs.filter((run) => run.automationId === input.automationId).reverse(), nextCursor: null }));
-  host.pluginRpcHandlers.set("push-notifications/notifications.send", (input) => { pushes.push(input as never); return { ok: true, channels: ["mobile"] }; });
+  host.pluginRpcHandlers.set("push-notifications/notifications.send", (input) => { if (push.channels.length) pushes.push(input as never); return { ok: true, channels: push.channels }; });
+  host.pluginRpcHandlers.set("push-notifications/threadNotifications.list", (input) => {
+    if (!push.levelsAvailable) throw new Error("threadNotifications unavailable");
+    const ids = ((input as { threadIds?: string[] }).threadIds ?? []);
+    return { threads: Object.fromEntries(ids.map((threadId) => [threadId, { own: levels.get(threadId)?.level ?? "inherit", ancestorCap: levels.get(threadId)?.ancestorCap ?? null }])) };
+  });
+  host.pluginRpcHandlers.set("push-notifications/threadNotifications.set", (input) => {
+    const { threadId, level } = input as { threadId: string; level: "inherit" | "all" | "input-only" | "muted" };
+    levels.set(threadId, { level }); return { own: level, ancestorCap: null };
+  });
 
   /**
    * One run as BB starts it: a fresh thread spawned by the automations plugin (or a turn on the target
@@ -82,13 +101,22 @@ export function installAutomations(host: Host, { status = "running" as string, e
     if (manual) manual.threadId = thread.id;
     else if (trigger === "schedule") runs.push({ id: `arun_${++sequence}`, automationId, threadId: thread.id, status: "running", trigger, skipReason: null, error: null, scheduledFor: Date.now(), startedAt: Date.now(), finishedAt: null });
     const text = `[bb automation due:${automationId}]\n\n${row.execution.prompt}`;
+    const timeline = host.timelines.get(thread.id) ?? [];
+    timeline.push({ id: `msg-${++sequence}`, role: "user", text });
+    host.timelines.set(thread.id, timeline);
     const decision = await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({
       thread, project: { id: row.projectId }, input: { blocks: [{ type: "text", text, mentions: [] }], text }, originPluginId: "automations", origin: "plugin",
     }));
     return { thread, decision };
   }
   /** The run's turn ends: completed with this text, or failed. */
-  async function settle(threadId: string, outcome: { text: string | null } | { error: string }) {
+  async function settle(threadId: string, outcome: { text: string | null; earlier?: string[] } | { error: string }) {
+    if (!("error" in outcome)) {
+      const timeline = host.timelines.get(threadId) ?? [];
+      for (const text of [...(outcome.earlier ?? []), outcome.text ?? ""]) timeline.push({ id: `msg-${++sequence}`, role: "assistant", text });
+      host.timelines.set(threadId, timeline);
+    }
+    for (const run of runs) if (run.threadId === threadId && run.status === "running") { run.status = "error" in outcome ? "failed" : "succeeded"; run.finishedAt = Date.now(); }
     const thread = { ...host.threads.get(threadId)!, status: "idle" as const };
     host.threads.set(threadId, thread);
     const result = "error" in outcome
@@ -96,5 +124,7 @@ export function installAutomations(host: Host, { status = "running" as string, e
       : await host.harness.behavior.emitThreadEvent("thread.idle", { thread, lastAssistantText: outcome.text });
     if (result.errors.length) throw result.errors[0];
   }
-  return { automations, runs, pushes, calls, fire, settle };
+  /** BB finishes the run record (single-flight frees up). */
+  const finishRun = (automationId: string) => { for (const run of runs) if (run.automationId === automationId && run.status === "running") { run.status = "succeeded"; run.finishedAt = Date.now(); } };
+  return { automations, runs, pushes, calls, fire, settle, levels, push, finishRun };
 }

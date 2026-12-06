@@ -32,19 +32,31 @@ export type QuietInput = {
   /** routine_no_update was called during the run. */
   noUpdateCalled: boolean;
   lastAssistantText: string | null;
+  /**
+   * Every assistant message of the run's turn (BB's outline previews), or null when the turn could not be
+   * read. BB's lastAssistantText is only the final item: an earlier report followed by a bare sentinel is a report.
+   */
+  turnTexts: readonly string[] | null;
   /** A question or approval is still open on the thread: someone has to look. */
   pendingInteraction: boolean;
 };
 
-/** Whether a settled routine run stays out of unread dots, previews and push notifications. */
+const silent = (text: string | null | undefined) => !text?.trim() || isQuietText(text);
+
+/**
+ * Whether a settled routine run stays out of unread dots, previews and push notifications. Quiet needs
+ * evidence across the whole turn: any prose that is not a bare sentinel, anywhere in the turn, and any
+ * open question make it a report, even when routine_no_update was called.
+ */
 export function isQuietRun(input: QuietInput): boolean {
   if (!input.quietEnabled || input.manual || input.outcome !== "completed" || input.pendingInteraction) return false;
-  return input.noUpdateCalled || isQuietText(input.lastAssistantText);
+  if (input.turnTexts === null || !input.turnTexts.every(silent) || !silent(input.lastAssistantText)) return false;
+  return input.noUpdateCalled || isQuietText(input.lastAssistantText) || input.turnTexts.some(isQuietText);
 }
 
 /** The line stored after the person's prompt when quiet is on. It is visible in BB's Automations panel too. */
 export const QUIET_FOOTER_MARK = "[bb-bots quiet]";
-export const QUIET_FOOTER = `${QUIET_FOOTER_MARK} If nothing here needs Dhiyaan's attention, call routine_no_update with a one-line reason (or reply with exactly [[no-update]]) instead of writing a report.`;
+export const QUIET_FOOTER = `${QUIET_FOOTER_MARK} If nothing here needs Dhiyaan's attention, call routine_no_update with a one-line reason and end your turn with no other text (or reply with exactly [[no-update]]). Any other text makes the run a report.`;
 
 export function withQuietFooter(prompt: string, quiet: boolean): string {
   const base = stripQuietFooter(prompt);
@@ -58,7 +70,7 @@ export function stripQuietFooter(prompt: string): string {
 
 export const ROUTINE_GUIDANCE = [
   "This turn is one of your scheduled routines, run by BB Automations. Do the routine's task with your usual tools.",
-  "If there is nothing new or actionable for Dhiyaan, call routine_no_update({ reason }) with a one-line reason and stop; do not write a report. Otherwise reply with a short report of what changed and what needs him.",
+  "If there is nothing new or actionable for Dhiyaan, call routine_no_update({ reason }) with a one-line reason and end the turn with no other text. Any text you write, anywhere in the turn, is treated as a report and notifies him. Otherwise reply with a short report of what changed and what needs him.",
   "check_back is not available inside a routine run.",
 ].join("\n");
 
@@ -134,10 +146,7 @@ function hm(time: string): [number, number] {
   return [Number(match[1]), Number(match[2])];
 }
 
-/**
- * The cron for a recurring cadence. BB's 5-field cron has no `L`, so "Last day of the month" runs on
- * days 28–31 and its prompt carries LAST_DAY_LINE, which ends the other days' runs quietly.
- */
+/** The cron for a recurring cadence. "Last day of the month" is cron `L`, which BB 0.51.0's scheduler (cron-parser 5) accepts. */
 export function cadenceCron(cadence: Exclude<Cadence, { kind: "once" }>): string {
   switch (cadence.kind) {
     case "daily": { const [h, m] = hm(cadence.time); return `${m} ${h} * * *`; }
@@ -145,7 +154,7 @@ export function cadenceCron(cadence: Exclude<Cadence, { kind: "once" }>): string
     case "weekly": { const [h, m] = hm(cadence.time); if (!Number.isInteger(cadence.day) || cadence.day < 0 || cadence.day > 6) throw new Error("Choose a weekday."); return `${m} ${h} * * ${cadence.day}`; }
     case "monthly": {
       const [h, m] = hm(cadence.time);
-      if (cadence.day === "last") return `${m} ${h} 28-31 * *`;
+      if (cadence.day === "last") return `${m} ${h} L * *`;
       if (!Number.isInteger(cadence.day) || cadence.day < 1 || cadence.day > 28) throw new Error("Choose a day from 1 to 28, or Last day.");
       return `${m} ${h} ${cadence.day} * *`;
     }
@@ -163,11 +172,9 @@ export function cadenceCron(cadence: Exclude<Cadence, { kind: "once" }>): string
   }
 }
 
-/** The prompt line that makes a "Last day" monthly routine (cron 28–31) skip the days that are not. */
-export const LAST_DAY_LINE = "[bb-bots last-day] This routine runs on days 28–31; if today is not the last day of the month in its timezone, call routine_no_update and stop.";
 
 /** Recover the preset a cron came from, for editing; anything else is Custom. */
-export function cadenceFromCron(cron: string, lastDay = false): Exclude<Cadence, { kind: "once" }> {
+export function cadenceFromCron(cron: string): Exclude<Cadence, { kind: "once" }> {
   const parts = cron.trim().split(/\s+/);
   const [m, h, dom, mon, dow] = parts;
   const time = (hour: string, minute: string) => `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
@@ -176,7 +183,7 @@ export function cadenceFromCron(cron: string, lastDay = false): Exclude<Cadence,
     if (dom === "*" && dow === "*") return { kind: "daily", time: time(h!, m!) };
     if (dom === "*" && dow === "1-5") return { kind: "weekdays", time: time(h!, m!) };
     if (dom === "*" && /^[0-6]$/.test(dow!)) return { kind: "weekly", time: time(h!, m!), day: Number(dow) };
-    if (dow === "*" && dom === "28-31" && lastDay) return { kind: "monthly", time: time(h!, m!), day: "last" };
+    if (dow === "*" && dom === "L") return { kind: "monthly", time: time(h!, m!), day: "last" };
     if (dow === "*" && num(dom) && Number(dom) >= 1 && Number(dom) <= 28) return { kind: "monthly", time: time(h!, m!), day: Number(dom) };
   }
   const every = cron.match(/^\*\/(\d+) \* \* \* \*$/);

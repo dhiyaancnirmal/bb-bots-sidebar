@@ -27,6 +27,8 @@ const checkBack = (row: Raw<CheckBackRow>): CheckBackRow => ({ ...row, pausedByH
 export const ROUTINE_RUNS_KEPT = 200;
 /** Settled check-backs kept per thread for their inline lines; pending ones are never trimmed. */
 export const CHECK_BACKS_KEPT_PER_THREAD = 50;
+/** A Run now that BB has not dispatched within this window never claims a later scheduled run. */
+export const MANUAL_ATTACH_WINDOW_MS = 10 * 60_000;
 
 export function createRoutineStore(db: Db) {
   return {
@@ -39,6 +41,8 @@ export function createRoutineStore(db: Db) {
       get: (automationId: string) => { const row = db.prepare(`${routineSelect} WHERE automation_id = ?`).get(automationId) as Raw<RoutineRow> | undefined; return row ? routine(row) : null; },
       forBot: (botId: string) => (db.prepare(`${routineSelect} WHERE bot_id = ? ORDER BY created_at, automation_id`).all(botId) as Raw<RoutineRow>[]).map(routine),
       all: () => (db.prepare(`${routineSelect} ORDER BY created_at, automation_id`).all() as Raw<RoutineRow>[]).map(routine),
+      /** Routines of a deleted bot whose BB automation could not be deleted yet (Automations was off). */
+      orphans: () => (db.prepare(`${routineSelect} WHERE bot_id NOT IN (SELECT id FROM bots) ORDER BY created_at`).all() as Raw<RoutineRow>[]).map(routine),
       setPausedByHold(automationId: string, held: boolean) { db.prepare("UPDATE bot_routines SET paused_by_hold = ?, updated_at = ? WHERE automation_id = ?").run(held ? 1 : 0, Date.now(), automationId); },
       setQuiet(automationId: string, quiet: boolean) { db.prepare("UPDATE bot_routines SET quiet_enabled = ?, updated_at = ? WHERE automation_id = ?").run(quiet ? 1 : 0, Date.now(), automationId); },
       setProject(automationId: string, projectId: string) { db.prepare("UPDATE bot_routines SET project_id = ?, updated_at = ? WHERE automation_id = ?").run(projectId, Date.now(), automationId); },
@@ -62,7 +66,9 @@ export function createRoutineStore(db: Db) {
       /** The run a thread is executing now, if any: a routine's own thread, or a bot conversation a routine targets. */
       runningForThread: (threadId: string) => { const row = db.prepare(`${runSelect} WHERE thread_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1`).get(threadId) as Raw<RoutineRunRow> | undefined; return row ? run(row) : null; },
       /** A Run now this plugin started whose thread BB has not dispatched yet. */
-      unattachedManual: (automationId: string) => { const row = db.prepare(`${runSelect} WHERE automation_id = ? AND thread_id IS NULL AND status = 'running' AND manual = 1 ORDER BY started_at DESC LIMIT 1`).get(automationId) as Raw<RoutineRunRow> | undefined; return row ? run(row) : null; },
+      unattachedManual: (automationId: string, now = Date.now()) => { const row = db.prepare(`${runSelect} WHERE automation_id = ? AND thread_id IS NULL AND status = 'running' AND manual = 1 AND started_at >= ? ORDER BY started_at DESC LIMIT 1`).get(automationId, now - MANUAL_ATTACH_WINDOW_MS) as Raw<RoutineRunRow> | undefined; return row ? run(row) : null; },
+      /** A pre-recorded Run now that BB answered with a run already going (single-flight): it never ran. */
+      delete(runKey: string) { db.prepare("DELETE FROM bot_routine_runs WHERE run_key = ?").run(runKey); },
       forThreadAny: (threadId: string) => { const row = db.prepare(`${runSelect} WHERE thread_id = ? ORDER BY started_at DESC LIMIT 1`).get(threadId) as Raw<RoutineRunRow> | undefined; return row ? run(row) : null; },
       attach(runKey: string, threadId: string, wasUnread: boolean) { db.prepare("UPDATE bot_routine_runs SET thread_id = ?, was_unread = ? WHERE run_key = ?").run(threadId, wasUnread ? 1 : 0, runKey); },
       noteNoUpdate(runKey: string, reason: string) { db.prepare("UPDATE bot_routine_runs SET quiet_reason = ? WHERE run_key = ? AND status = 'running'").run(reason, runKey); },
@@ -78,6 +84,16 @@ export function createRoutineStore(db: Db) {
         return row ? run(row) : null;
       },
       running: () => (db.prepare(`${runSelect} WHERE status = 'running'`).all() as Raw<RoutineRunRow>[]).map(run),
+      /** Whether a push already reached someone for the failure streak this run continues. */
+      streakNotified(automationId: string, runKey: string) {
+        const rows = (db.prepare(`${runSelect} WHERE automation_id = ? AND run_key != ? AND status != 'running' ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC LIMIT ?`).all(automationId, runKey, ROUTINE_RUNS_KEPT) as Raw<RoutineRunRow>[]).map(run);
+        for (const row of rows) {
+          if (row.status === "skipped") continue;
+          if (row.status !== "failed") return false;
+          if (row.notified) return true;
+        }
+        return false;
+      },
     },
     checkBacks: {
       insert(row: Omit<CheckBackRow, "status" | "pausedByHold" | "messageId" | "finishedAt"> & { status?: CheckBackStatus }) {
@@ -91,6 +107,11 @@ export function createRoutineStore(db: Db) {
       openForBot: (botId: string) => (db.prepare(`${checkBackSelect} WHERE bot_id = ? AND status IN ('pending','firing')`).all(botId) as Raw<CheckBackRow>[]).map(checkBack),
       pendingCount: (column: "thread_id" | "bot_id", value: string) => (db.prepare(`SELECT COUNT(*) AS n FROM bot_check_backs WHERE ${column} = ? AND status = 'pending'`).get(value) as { n: number }).n,
       firingForThread: (threadId: string) => { const row = db.prepare(`${checkBackSelect} WHERE thread_id = ? AND status = 'firing' ORDER BY due_at DESC LIMIT 1`).get(threadId) as Raw<CheckBackRow> | undefined; return row ? checkBack(row) : null; },
+      /** Every follow-up admitted to the thread's current turn: two that land in one turn settle together. */
+      firingAllForThread: (threadId: string) => (db.prepare(`${checkBackSelect} WHERE thread_id = ? AND status = 'firing' ORDER BY due_at`).all(threadId) as Raw<CheckBackRow>[]).map(checkBack),
+      /** Open check-backs of a deleted bot whose BB automation could not be deleted yet. */
+      orphans: () => (db.prepare(`${checkBackSelect} WHERE status IN ('pending','firing') AND bot_id NOT IN (SELECT id FROM bots)`).all() as Raw<CheckBackRow>[]).map(checkBack),
+      delete(id: string) { db.prepare("DELETE FROM bot_check_backs WHERE id = ?").run(id); },
       unanchored: (threadId: string, before: number) => (db.prepare(`${checkBackSelect} WHERE thread_id = ? AND message_id IS NULL AND created_at <= ?`).all(threadId, before) as Raw<CheckBackRow>[]).map(checkBack),
       anchor(id: string, messageId: string) { db.prepare("UPDATE bot_check_backs SET message_id = ? WHERE id = ? AND message_id IS NULL").run(messageId, id); },
       setStatus(id: string, status: CheckBackStatus, from?: readonly CheckBackStatus[]) {
@@ -115,11 +136,19 @@ export function createRoutineStore(db: Db) {
       },
       remove(kind: HoldKind, targetId: string) { return db.prepare("DELETE FROM pause_holds WHERE kind = ? AND target_id = ?").run(kind, targetId).changes > 0; },
     },
-    /** Everything this plugin recorded about a deleted bot. The caller deletes the BB automations first. */
-    forgetBot(botId: string) {
+    /**
+     * Everything this plugin recorded about a deleted bot. The caller deletes the BB automations first;
+     * `pendingCleanup` names the ones BB could not delete yet (Automations off), whose rows stay as
+     * orphans until a later sweep deletes them, so they never run as plain BB automations.
+     */
+    forgetBot(botId: string, pendingCleanup: ReadonlySet<string> = new Set()) {
       db.prepare("DELETE FROM bot_routine_runs WHERE bot_id = ?").run(botId);
-      db.prepare("DELETE FROM bot_routines WHERE bot_id = ?").run(botId);
-      db.prepare("DELETE FROM bot_check_backs WHERE bot_id = ?").run(botId);
+      for (const row of db.prepare("SELECT automation_id AS id FROM bot_routines WHERE bot_id = ?").all(botId) as { id: string }[]) {
+        if (!pendingCleanup.has(row.id)) db.prepare("DELETE FROM bot_routines WHERE automation_id = ?").run(row.id);
+      }
+      for (const row of db.prepare("SELECT automation_id AS id FROM bot_check_backs WHERE bot_id = ?").all(botId) as { id: string }[]) {
+        if (!pendingCleanup.has(row.id)) db.prepare("DELETE FROM bot_check_backs WHERE automation_id = ?").run(row.id);
+      }
       db.prepare("DELETE FROM pause_holds WHERE kind IN ('bot','routines') AND target_id = ?").run(botId);
     },
     forgetSection(sectionId: string) { db.prepare("DELETE FROM pause_holds WHERE kind = 'section' AND target_id = ?").run(sectionId); },

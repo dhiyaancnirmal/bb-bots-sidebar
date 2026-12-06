@@ -378,7 +378,11 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const setPause = useCallback((action: PauseAction) => {
     if (action.disabled) return;
     setActionError(null);
-    data.rpc.call("pause_set", { scope: action.scope, targetId: action.targetId, paused: action.paused }).then(() => data.refresh(), reportError);
+    data.rpc.call("pause_set", { scope: action.scope, targetId: action.targetId, paused: action.paused }).then((state) => {
+      // The hold is on, but a running thread did not stop: say so rather than look paused while it works.
+      if (state.stopFailed?.length) setActionError(`Paused, but ${state.stopFailed.length === 1 ? "one running thread" : `${state.stopFailed.length} running threads`} could not be stopped. Stop ${state.stopFailed.length === 1 ? "it" : "them"} from the thread.`);
+      return data.refresh();
+    }, reportError);
   }, [data, reportError]);
   const toggle = (id: string) => setOpenBots((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const openThread = (thread: PluginSidebarThread) => {

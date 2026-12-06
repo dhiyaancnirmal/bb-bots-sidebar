@@ -1,6 +1,6 @@
 // The bot editor's Routines tab (GrokBots v2 Wave 3): the bot's scheduled prompts on BB Automations.
 // Changes here save at once through the routine RPCs; they are not part of the editor's Save.
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   experimental_PermissionModePicker as PermissionModePicker,
   experimental_ProviderModelPicker as ProviderModelPicker,
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { routineStatusLine, WEEKDAYS } from "../lib/routines";
 import { emptyForm, formFromView, isTimezone, localTimezone, nextRuns, PRESETS, runTime, triggerLabel, triggerOf, type RoutineForm } from "../lib/routine-form";
 
-type RoutineSave = { name: string; prompt: string; trigger: NonNullable<RoutineView["trigger"]>; lastDay: boolean; target: RoutineView["target"]; projectId?: string; execution: RoutineExecution; quietEnabled: boolean };
+type RoutineSave = { name: string; prompt: string; trigger: NonNullable<RoutineView["trigger"]>; target: RoutineView["target"]; projectId?: string; execution?: RoutineExecution; quietEnabled: boolean };
 type ListResult = { available: boolean; reason: string | null; routines: RoutineView[]; mainThreadId: string | null; defaults: RoutineExecution | null };
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
@@ -33,7 +33,13 @@ export function RoutinesPanel({ bot, hostId, projects, routinesPaused, onResumeR
   const [editing, setEditing] = useState<{ view: RoutineView | null } | null>(null);
   const [history, setHistory] = useState<{ automationId: string; runs: RoutineRunView[] } | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const refresh = useCallback(() => rpc.call("routines_list", { botId: bot.id }).then((result) => { setData(result); setNow(Date.now()); }, (cause) => setError(errorText(cause))), [rpc, bot.id]);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Only the newest list request may land: an older one finishing late never overwrites a newer result.
+  const fetchSeq = useRef(0);
+  const refresh = useCallback(() => {
+    const seq = ++fetchSeq.current;
+    return rpc.call("routines_list", { botId: bot.id }).then((result) => { if (seq !== fetchSeq.current) return; setData(result); setNow(Date.now()); }, (cause) => { if (seq === fetchSeq.current) setError(errorText(cause)); });
+  }, [rpc, bot.id]);
   useEffect(() => { void refresh(); }, [refresh]);
   useRealtime("project-bots-changed", refresh);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
@@ -41,7 +47,7 @@ export function RoutinesPanel({ bot, hostId, projects, routinesPaused, onResumeR
 
   async function act(key: string, run: () => Promise<unknown>) {
     if (busy) return;
-    setBusy(key); setError(null);
+    setBusy(key); setError(null); setNotice(null);
     try { await run(); await refresh(); } catch (cause) { setError(errorText(cause)); } finally { setBusy(null); }
   }
   async function toggleHistory(view: RoutineView) {
@@ -50,7 +56,7 @@ export function RoutinesPanel({ bot, hostId, projects, routinesPaused, onResumeR
     catch (cause) { setError(errorText(cause)); }
   }
   const save = async (input: RoutineSave & { botId: string }, automationId: string | null) => {
-    if (automationId) await rpc.call("routine_update", { ...input, automationId });
+    if (automationId) await rpc.call("routine_update", { ...input, automationId, expectedRevision: editing?.view?.revision ?? 0 });
     else await rpc.call("routine_create", input);
     await refresh();
   };
@@ -69,12 +75,13 @@ export function RoutinesPanel({ bot, hostId, projects, routinesPaused, onResumeR
       {routinesPaused === "routines" ? <Button type="button" size="sm" variant="ghost" onClick={onResumeRoutines}>Resume routines</Button> : null}
     </div> : null}
     {error ? <p role="alert" className="obf-error">{error}</p> : null}
+    {notice ? <p role="status" className="obf-hint">{notice}</p> : null}
     {!data ? <p className="obf-hint">Loading routines…</p> : data.routines.length === 0 ? <div className="obf-routines-empty">
       <p className="obf-routines-empty-title">No routines yet</p>
       <p className="obf-hint">A morning inbox sweep, a weekly review, a check on CI. Quiet routines stay out of your unread list when there is nothing new.</p>
     </div> : <ul className="obf-routine-list" aria-label={`${bot.name}'s routines`}>
       {data.routines.map((view) => {
-        const upcoming = view.enabled && view.trigger ? (() => { try { return nextRuns(view.trigger, view.lastDay, now, 3); } catch { return []; } })() : [];
+        const upcoming = view.enabled && view.trigger ? (() => { try { return nextRuns(view.trigger, now, 3); } catch { return []; } })() : [];
         const timezone = view.trigger?.triggerType === "schedule" ? view.trigger.timezone : null;
         const rowBusy = busy?.endsWith(view.automationId) ?? false;
         const state = view.problem ? "Unavailable" : view.pausedByHold ? "Held by pause" : view.enabled ? null : "Off";
@@ -85,25 +92,22 @@ export function RoutinesPanel({ bot, hostId, projects, routinesPaused, onResumeR
               {state ? <span className="obf-routine-state">{state}</span> : null}
             </div>
             <p className="obf-routine-meta">
-              {triggerLabel(view.trigger, view.lastDay)}{timezone ? <> · <span className="obf-routine-tz">{timezone}</span></> : null}
+              {triggerLabel(view.trigger)}{timezone ? <> · <span className="obf-routine-tz">{timezone}</span></> : null}
               {" · "}{view.target === "main" ? "In the conversation" : view.projectId && linked.some((project) => project.id === view.projectId) ? `Fresh thread in ${linked.find((project) => project.id === view.projectId)!.name}` : "Fresh thread"}
             </p>
             {upcoming.length ? <p className="obf-routine-next"><span className="obf-routine-next-label">Next</span> {upcoming.map((at) => runTime(at, now)).join(" · ")}</p> : null}
             <p className="obf-routine-last" data-status={view.lastRun?.status}>{routineStatusLine(view.lastRun, now, clock)}{view.lastError && view.lastRun?.status !== "quiet" ? ` · ${view.lastError}` : ""}</p>
           </div>
           <label className="obf-routine-quiet">
-            <input type="checkbox" checked={view.quietEnabled} disabled={rowBusy || !view.execution || !view.trigger} aria-label={`Quiet when nothing new: ${view.name}`}
+            <input type="checkbox" checked={view.quietEnabled} disabled={rowBusy || Boolean(view.problem) || !view.trigger} aria-label={`Quiet when nothing new: ${view.name}`}
               onChange={(event) => {
                 const quietEnabled = event.target.checked;
-                void act(`quiet:${view.automationId}`, () => rpc.call("routine_update", {
-                  botId: bot.id, automationId: view.automationId, name: view.name, prompt: view.prompt, trigger: view.trigger!, lastDay: view.lastDay,
-                  target: view.target, ...(view.target === "fresh" ? { projectId: view.projectId } : {}), execution: view.execution!, quietEnabled,
-                }));
+                void act(`quiet:${view.automationId}`, () => rpc.call("routine_set_quiet", { botId: bot.id, automationId: view.automationId, quietEnabled }));
               }} />
             <span>Quiet</span>
           </label>
           <div className="obf-routine-actions" role="group" aria-label={`${view.name} actions`}>
-            <Button type="button" size="sm" variant="ghost" disabled={Boolean(busy) || !data.available || Boolean(view.problem) || routinesPaused === "bot"} onClick={() => void act(`run:${view.automationId}`, () => rpc.call("routine_run_now", { botId: bot.id, automationId: view.automationId }))}>{busy === `run:${view.automationId}` ? "Starting…" : "Run now"}</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={Boolean(busy) || !data.available || Boolean(view.problem) || routinesPaused === "bot"} onClick={() => void act(`run:${view.automationId}`, async () => { const result = await rpc.call("routine_run_now", { botId: bot.id, automationId: view.automationId }); if (result.joined) setNotice(`“${view.name}” is already running; it was not started again.`); })}>{busy === `run:${view.automationId}` ? "Starting…" : "Run now"}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={Boolean(busy) || !data.available || Boolean(view.problem) || (!view.enabled && Boolean(routinesPaused))} onClick={() => void act(`toggle:${view.automationId}`, () => rpc.call("routine_set_enabled", { botId: bot.id, automationId: view.automationId, enabled: !view.enabled }))}>{view.enabled ? "Pause" : "Resume"}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={Boolean(busy) || !data.available || !view.trigger} onClick={() => setEditing({ view })}>Edit</Button>
             <Button type="button" size="sm" variant="ghost" aria-expanded={history?.automationId === view.automationId} onClick={() => void toggleHistory(view)}>History</Button>
@@ -136,7 +140,7 @@ function RoutineDialog({ bot, hostId, linked, view, defaults, hasConversation, o
   const set = <K extends keyof RoutineForm>(key: K, value: RoutineForm[K]) => setForm((current) => ({ ...current, [key]: value }));
   const routing = hostId ? { kind: "host" as const, hostId } : undefined;
   const preview = useMemo(() => {
-    try { const { trigger, lastDay } = triggerOf(form); return { runs: nextRuns(trigger, lastDay, Date.now(), 3), error: null }; }
+    try { return { runs: nextRuns(triggerOf(form), Date.now(), 3), error: null }; }
     catch (cause) { return { runs: [], error: errorText(cause) }; }
   }, [form]);
   const execution = form.execution;
@@ -146,10 +150,12 @@ function RoutineDialog({ bot, hostId, linked, view, defaults, hasConversation, o
     try {
       if (!form.name.trim()) throw new Error("Name the routine.");
       if (!form.prompt.trim()) throw new Error("Write what the routine should do.");
-      if (!execution?.providerId || !execution.model) throw new Error("Choose a model.");
-      const { trigger, lastDay } = triggerOf(form);
+      const fresh = form.target === "fresh";
+      if (fresh && (!execution?.providerId || !execution.model)) throw new Error("Choose a model.");
+      const trigger = triggerOf(form);
       setPending(true);
-      await onSave({ name: form.name.trim(), prompt: form.prompt.trim(), trigger, lastDay, target: form.target, ...(form.target === "fresh" && form.projectId ? { projectId: form.projectId } : {}), execution, quietEnabled: form.quietEnabled });
+      // A conversation routine runs with the conversation's own harness and model, so it sends none.
+      await onSave({ name: form.name.trim(), prompt: form.prompt.trim(), trigger, target: form.target, ...(fresh && form.projectId ? { projectId: form.projectId } : {}), ...(fresh && execution ? { execution } : {}), quietEnabled: form.quietEnabled });
     } catch (cause) { setError(errorText(cause)); } finally { setPending(false); }
   }
   return <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
@@ -203,6 +209,10 @@ function RoutineDialog({ bot, hostId, linked, view, defaults, hasConversation, o
             </label> : null}
           </div>
           <div className="obf-row-group">
+            {form.target === "main" ? <div className="obf-settings-row">
+              <span className="obf-settings-row-label">Model</span>
+              <span className="obf-settings-row-value obf-hint">Runs with the conversation's current harness and model</span>
+            </div> : <>
             <div className="obf-settings-row obf-settings-row-control">
               <span className="obf-settings-row-label">Model</span>
               <div className="obf-settings-row-value obf-picker-field">
@@ -217,6 +227,7 @@ function RoutineDialog({ bot, hostId, linked, view, defaults, hasConversation, o
                   onChange={(permissionMode) => { if (permissionMode === "accept-edits" || permissionMode === "auto" || permissionMode === "full") setForm((current) => current.execution ? { ...current, execution: { ...current.execution, permissionMode } } : current); }} />
               </div>
             </div> : null}
+            </>}
             <label className="obf-check-row obf-settings-row">
               <div><span className="obf-check-label">Quiet when nothing new</span><span className="obf-check-description">No unread dot or notification when the run has nothing to report</span></div>
               <input type="checkbox" checked={form.quietEnabled} onChange={(event) => set("quietEnabled", event.target.checked)} />

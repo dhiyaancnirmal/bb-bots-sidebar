@@ -237,7 +237,7 @@ export function createBotStore(bb: BbPluginApi) {
      * lose their binding (they become unassigned chats); BB threads, projects and
      * histories are never touched. One transaction, so a failure changes nothing.
      */
-    deleteBot(id: string) {
+    deleteBot(id: string, pendingCleanup: ReadonlySet<string> = new Set()) {
       return db.transaction(() => {
         const bot = get(id); if (!bot) throw new Error("Bot no longer exists");
         const threadIds = (db.prepare("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ?").all(id) as { threadId: string }[]).map((row) => row.threadId);
@@ -252,7 +252,7 @@ export function createBotStore(bb: BbPluginApi) {
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
         db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(id);
-        routineRecords.forgetBot(id);
+        routineRecords.forgetBot(id, pendingCleanup);
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();

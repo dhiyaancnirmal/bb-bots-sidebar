@@ -63,12 +63,12 @@ it("an active bot offers Pause bot, Pause routines and, under More, Pause every 
 
 const routine = (overrides: Partial<RoutineView> = {}): RoutineView => ({
   automationId: "auto_1", name: "Morning sweep", prompt: "Check the inbox.", enabled: true, pausedByHold: false, quietEnabled: true,
-  trigger: { triggerType: "schedule", cron: "0 9 * * 1-5", timezone: "UTC" }, lastDay: false, target: "fresh", projectId: personalProjectId, targetThreadId: null,
+  trigger: { triggerType: "schedule", cron: "0 9 * * 1-5", timezone: "UTC" }, target: "fresh", projectId: personalProjectId, targetThreadId: null,
   execution: { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "accept-edits" },
-  nextRunAt: null, lastRun: { status: "quiet", at: Date.UTC(2026, 11, 7, 9), manual: false, threadId: "run-1", summary: "Inbox empty" }, lastError: null, problem: null, ...overrides,
+  nextRunAt: null, lastRun: { status: "quiet", at: Date.UTC(2026, 11, 7, 9), manual: false, threadId: "run-1", summary: "Inbox empty" }, lastError: null, problem: null, revision: 1, ...overrides,
 });
 
-function mountRoutines(list: { available: boolean; reason: string | null; routines: RoutineView[] }, paused: "bot" | "routines" | null = null) {
+function mountRoutines(list: { available: boolean; reason: string | null; routines: RoutineView[] }, paused: "bot" | "routines" | null = null, rpc: Record<string, (input: never) => unknown> = {}) {
   const calls: { method: string; input: unknown }[] = [];
   const record = (method: string, result: unknown) => (input: unknown) => { calls.push({ method, input }); return result; };
   const onResume = vi.fn();
@@ -78,7 +78,9 @@ function mountRoutines(list: { available: boolean; reason: string | null; routin
       routine_run_now: record("routine_run_now", { runKey: "rrun_1" }),
       routine_set_enabled: record("routine_set_enabled", routine({ enabled: false })),
       routine_update: record("routine_update", routine()),
+      routine_set_quiet: record("routine_set_quiet", routine({ quietEnabled: false })),
       routine_runs: record("routine_runs", { runs: [{ runKey: "rrun_1", status: "quiet", quiet: true, manual: false, threadId: "run-1", summary: "Inbox empty", startedAt: Date.UTC(2026, 11, 7, 9), finishedAt: Date.UTC(2026, 11, 7, 9, 1) }] }),
+      ...rpc,
     } as never,
   });
   return { slot, calls, onResume };
@@ -97,9 +99,48 @@ it("lists a routine with its cadence, timezone, next three runs, last run and ac
   fireEvent.click(within(row).getByRole("button", { name: "Pause" }));
   await waitFor(() => expect(calls).toContainEqual({ method: "routine_set_enabled", input: { botId: bot.id, automationId: "auto_1", enabled: false } }));
   fireEvent.click(within(row).getByRole("checkbox", { name: /Quiet when nothing new/ }));
-  await waitFor(() => expect(calls.find((call) => call.method === "routine_update")?.input).toMatchObject({ automationId: "auto_1", quietEnabled: false, prompt: "Check the inbox.", projectId: personalProjectId }));
+  // The Quiet toggle sends only the toggle, never a full copy of the routine (#11).
+  await waitFor(() => expect(calls).toContainEqual({ method: "routine_set_quiet", input: { botId: bot.id, automationId: "auto_1", quietEnabled: false } }));
+  expect(calls.some((call) => call.method === "routine_update")).toBe(false);
   fireEvent.click(within(row).getByRole("button", { name: "History" }));
   expect(await within(row).findByText("Nothing new")).toBeTruthy();
+});
+
+it("says when Run now joined a run that was already going instead of starting one", async () => {
+  const { slot } = mountRoutines({ available: true, reason: null, routines: [routine()] }, null, { routine_run_now: () => ({ runKey: "rrun_existing", joined: true }) });
+  fireEvent.click(await slot.findByRole("button", { name: "Run now" }));
+  expect(await slot.findByText(/already running; it was not started again/)).toBeTruthy();
+});
+
+it("drops a routines list that comes back after a newer one", async () => {
+  let resolveSlow: (value: unknown) => void = () => {};
+  let calls = 0;
+  const list = (name: string) => ({ available: true, reason: null, routines: [routine({ name })], mainThreadId: "main", defaults: null });
+  const { slot } = mountRoutines({ available: true, reason: null, routines: [] }, null, {
+    // 1: the first load. 2: a refresh that BB answers slowly with what was true then. 3: a newer refresh.
+    routines_list: () => { calls++; return calls === 2 ? new Promise((resolve) => { resolveSlow = resolve; }) : list(calls === 1 ? "First" : "Fresh copy"); },
+  });
+  expect(await slot.findByText("First")).toBeTruthy();
+  await slot.behavior.emitRealtime("project-bots-changed", {});
+  await waitFor(() => expect(calls).toBe(2));
+  await slot.behavior.emitRealtime("project-bots-changed", {});
+  expect(await slot.findByText("Fresh copy")).toBeTruthy();
+  resolveSlow(list("Stale copy"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(slot.queryByText("Stale copy")).toBeNull();
+  expect(slot.getByText("Fresh copy")).toBeTruthy();
+});
+
+it("shows a conversation routine as running on the conversation's harness, with no model picker, and saves no execution", async () => {
+  const main = routine({ target: "main", targetThreadId: "main", execution: null, revision: 42 });
+  const { slot, calls } = mountRoutines({ available: true, reason: null, routines: [main] });
+  fireEvent.click(await slot.findByRole("button", { name: "Edit" }));
+  expect(await screen.findByText("Runs with the conversation's current harness and model")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save routine" }));
+  await waitFor(() => expect(calls.find((call) => call.method === "routine_update")).toBeTruthy());
+  const input = calls.find((call) => call.method === "routine_update")!.input as Record<string, unknown>;
+  expect(input).toMatchObject({ automationId: "auto_1", target: "main", expectedRevision: 42 });
+  expect(input).not.toHaveProperty("execution");
 });
 
 it("shows why routines cannot run: Automations off, or paused routines with a Resume", async () => {

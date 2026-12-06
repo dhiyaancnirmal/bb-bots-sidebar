@@ -21,7 +21,7 @@ async function setup(options: Parameters<typeof installAutomations>[1] = {}) {
   host.store.setState("segments_since", 1);
   const automations = installAutomations(host, options);
   const markRead = vi.fn(async () => ({ ok: true }));
-  const stop = vi.fn(async () => ({ ok: true }));
+  const stop = vi.fn(async (_input: { threadId: string }) => ({ ok: true }));
   host.harness.inspection.sdk.stub("threads.markRead", markRead);
   host.harness.inspection.sdk.stub("threads.stop", stop);
   const bot = await host.create("Atlas");
@@ -106,7 +106,9 @@ describe("routines", () => {
     const { automationId } = await createRoutine(rpc, bot.id);
     const run = async (finish: (threadId: string) => Promise<void>) => { const { thread } = await automations.fire(automationId); await finish(thread.id); return thread.id; };
 
-    const viaTool = await run(async (id) => { await tool(host, "routine_no_update", { reason: "Inbox empty" }, id); await automations.settle(id, { text: "Nothing to report." }); });
+    const viaTool = await run(async (id) => { await tool(host, "routine_no_update", { reason: "Inbox empty" }, id); await automations.settle(id, { text: "" }); });
+    // The run's own thread is set to Needs input, so BB's push sends its errors and questions and this plugin its reports.
+    expect(automations.levels.get(viaTool)).toEqual({ level: "input-only" });
     expect(markRead).toHaveBeenLastCalledWith({ threadId: viaTool });
     for (const sentinel of ["[[no-update]]", " [SILENT] ", "{\"quiet\": true}"]) await run((id) => automations.settle(id, { text: sentinel }));
     expect(markRead).toHaveBeenCalledTimes(4);
@@ -119,17 +121,16 @@ describe("routines", () => {
     expect(automations.pushes).toEqual([{ title: "Atlas · Morning sweep", body: "Done. [[no-update]]", threadId: prose }]);
     expect(markRead).toHaveBeenCalledTimes(4);
 
-    // Two failures in a row: one push for the streak.
+    // Failures on the run's own thread: BB's push already sends errors at Needs input, so this plugin does not.
     await run((id) => automations.settle(id, { error: "Provider overloaded" }));
-    await run((id) => automations.settle(id, { error: "Provider overloaded" }));
-    expect(automations.pushes.map((push) => push.body)).toEqual(["Done. [[no-update]]", "Routine failed: Provider overloaded"]);
+    expect(automations.pushes.map((push) => push.body)).toEqual(["Done. [[no-update]]"]);
 
     // Run now is always reported, even with a sentinel, and never pushes: the person is looking.
     await rpc("routine_run_now", { botId: bot.id, automationId });
     const { thread } = await automations.fire(automationId, { trigger: "manual" });
     await automations.settle(thread.id, { text: "[[no-update]]" });
     expect((await rpc("routine_runs", { botId: bot.id, automationId, limit: 1 }) as { runs: { status: string; manual: boolean }[] }).runs).toEqual([expect.objectContaining({ status: "reported", manual: true })]);
-    expect(automations.pushes).toHaveLength(2);
+    expect(automations.pushes).toHaveLength(1);
     expect(markRead).toHaveBeenCalledTimes(4);
   });
 
@@ -159,7 +160,8 @@ describe("routines", () => {
   it("edits, turns off and on, and deletes a routine; a routine deleted in BB's panel disappears here", async () => {
     const { bot, rpc, automations } = await setup();
     const { automationId } = await createRoutine(rpc, bot.id);
-    const edited = await rpc("routine_update", { botId: bot.id, automationId, name: "Evening sweep", prompt: "Check twice.", trigger: { ...DAILY, cron: "0 18 * * 1-5" }, target: "fresh", execution: EXECUTION, quietEnabled: false }) as RoutineView;
+    const { revision } = (await rpc("routines_list", { botId: bot.id }) as { routines: RoutineView[] }).routines[0]!;
+    const edited = await rpc("routine_update", { botId: bot.id, automationId, name: "Evening sweep", prompt: "Check twice.", trigger: { ...DAILY, cron: "0 18 * * 1-5" }, target: "fresh", execution: EXECUTION, quietEnabled: false, expectedRevision: revision }) as RoutineView;
     expect(edited).toMatchObject({ automationId, name: "Evening sweep", prompt: "Check twice.", quietEnabled: false, trigger: { cron: "0 18 * * 1-5" } });
     expect((await rpc("routine_set_enabled", { botId: bot.id, automationId, enabled: false }) as RoutineView).enabled).toBe(false);
     expect((await rpc("routine_set_enabled", { botId: bot.id, automationId, enabled: true }) as RoutineView).enabled).toBe(true);
@@ -186,7 +188,6 @@ describe("routines", () => {
 describe("check_back", () => {
   it("schedules a one-shot on the conversation, shows it under the reply, fires there and can be cancelled", async () => {
     const { host, bot, rpc, automations, conversation } = await setup();
-    host.timelines.set(conversation, [{ id: "msg-reply", role: "assistant", text: "I'll check back." }]);
     const before = Date.now();
     const result = JSON.parse(String(await tool(host, "check_back", { when: "in 2h", note: "See if CI is green", condition: "CI finished" }, conversation)));
     expect(result).toMatchObject({ scheduled: true, note: "See if CI is green" });
@@ -199,7 +200,8 @@ describe("check_back", () => {
     // The line is placed under the reply when the turn ends.
     await automations.settle(conversation, { text: "I'll check back." });
     const listed = await rpc("check_backs_list", { threadId: conversation }) as { checkBacks: { id: string; messageId: string | null; status: string }[] };
-    expect(listed.checkBacks).toEqual([expect.objectContaining({ botId: bot.id, messageId: "msg-reply", status: "pending" })]);
+    const reply = (host.timelines.get(conversation) as { id: string; role: string }[]).filter((item) => item.role === "assistant").at(-1)!.id;
+    expect(listed.checkBacks).toEqual([expect.objectContaining({ botId: bot.id, messageId: reply, status: "pending" })]);
 
     // Fires in the same conversation, then settles done.
     await automations.fire(stored!.id);
@@ -337,5 +339,206 @@ describe("pause", () => {
     expect(JSON.parse((await run(["resume", "Atlas", "--json"])).stdout!).pausedBotIds).toEqual([keep.id]);
     expect((await run(["pause", "Atlas", "--routines"])).stdout).toBe("Paused Atlas's routines.");
     expect(host.store.routines.holds.has("routines", bot.id)).toBe(true);
+  });
+});
+
+// Regression tests for the GPT-6.2 Sol review of PR #70 (findings #1–#12).
+describe("review fixes", () => {
+  const notRunning = () => { throw Object.assign(new Error("Plugin is not running"), { code: "plugin_not_running" }); };
+
+  it("#1 a turn that starts on a paused bot without passing dispatch (Send now) is stopped, with a sidebar warning", async () => {
+    const { host, bot, rpc, stop, conversation } = await setup();
+    await host.harness.behavior.callRpc("pause_set", { scope: "bot", targetId: bot.id, paused: true });
+    stop.mockClear();
+    host.threads.set(conversation, { ...host.threads.get(conversation)!, status: "active" });
+    await host.harness.behavior.emitThreadEvent("thread.active", { thread: host.threads.get(conversation)! });
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledWith({ threadId: conversation }));
+    expect((await rpc("bots_list", null) as { warnings: string[] }).warnings.join("\n")).toMatch(/Atlas is paused, so a turn that started anyway \(Send now\) was stopped/);
+    // Once resumed, a turn starting is left alone and the warning goes away.
+    await host.harness.behavior.callRpc("pause_set", { scope: "bot", targetId: bot.id, paused: false });
+    stop.mockClear();
+    await host.harness.behavior.emitThreadEvent("thread.active", { thread: host.threads.get(conversation)! });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stop).not.toHaveBeenCalled();
+    expect((await rpc("bots_list", null) as { warnings: string[] }).warnings.join("\n")).not.toMatch(/Send now/);
+  });
+
+  it("#2 deleting a bot while Automations is off keeps its schedules recorded, refuses them if they fire, and the sweep deletes them later", async () => {
+    const { host, bot, rpc, automations, conversation } = await setup();
+    const routine = await createRoutine(rpc, bot.id);
+    await tool(host, "check_back", { when: "in 2h", note: "x" }, conversation);
+    const deleteHandler = host.pluginRpcHandlers.get("automations/automations_delete")!;
+    host.pluginRpcHandlers.set("automations/automations_delete", notRunning);
+    await rpc("bot_delete", { botId: bot.id });
+    expect(automations.automations.size).toBe(2);
+    expect(host.store.routines.routines.get(routine.automationId)).toBeTruthy();
+    // A run that fires before cleanup is refused, never run as a plain automation.
+    expect((await automations.fire(routine.automationId)).decision).toEqual({ action: "reject", message: "This bot was deleted; its schedule is being removed." });
+    host.pluginRpcHandlers.set("automations/automations_delete", deleteHandler);
+    await host.harness.behavior.runSchedule("routines-sweep");
+    expect(automations.automations.size).toBe(0);
+    expect(host.store.routines.routines.get(routine.automationId)).toBeNull();
+    expect(host.store.routines.checkBacks.orphans()).toEqual([]);
+  });
+
+  it("#3 every check-back admitted to one turn settles with it, and a cancelled check-back is never admitted", async () => {
+    const { host, rpc, automations, conversation } = await setup();
+    await tool(host, "check_back", { when: "in 2h", note: "one" }, conversation);
+    await tool(host, "check_back", { when: "in 3h", note: "two" }, conversation);
+    const [first, second] = [...automations.automations.values()];
+    await automations.fire(first!.id);
+    await automations.fire(second!.id);
+    await automations.settle(conversation, { text: "Both checked." });
+    expect((await rpc("check_backs_list", { threadId: conversation }) as { checkBacks: { status: string }[] }).checkBacks.map((row) => row.status)).toEqual(["done", "done"]);
+
+    // Cancel wins even when BB could not delete the schedule: its run is refused.
+    await tool(host, "check_back", { when: "in 4h", note: "three" }, conversation);
+    const third = [...automations.automations.values()].at(-1)!;
+    const id = (await rpc("check_backs_list", { threadId: conversation }) as { checkBacks: { id: string; status: string }[] }).checkBacks.find((row) => row.status === "pending")!.id;
+    host.pluginRpcHandlers.set("automations/automations_delete", () => { throw new Error("BB is busy"); });
+    expect(await rpc("check_back_cancel", { id })).toMatchObject({ status: "cancelled" });
+    expect((await automations.fire(third.id)).decision).toEqual({ action: "reject", message: "This check-back was cancelled." });
+  });
+
+  it("#3 Cancel and a dispatch racing for the same check-back: exactly one wins", async () => {
+    const { host, rpc, automations, conversation } = await setup();
+    await tool(host, "check_back", { when: "in 2h", note: "race" }, conversation);
+    const [row] = [...automations.automations.values()];
+    const { checkBacks: [view] } = await rpc("check_backs_list", { threadId: conversation }) as { checkBacks: { id: string }[] };
+    const [fired, cancelled] = await Promise.allSettled([automations.fire(row!.id), rpc("check_back_cancel", { id: view!.id })]);
+    const admitted = fired.status === "fulfilled" && (fired.value.decision as { action?: string } | undefined)?.action !== "reject";
+    const status = (await rpc("check_backs_list", { threadId: conversation }) as { checkBacks: { status: string }[] }).checkBacks[0]!.status;
+    if (admitted) { expect(cancelled.status).toBe("rejected"); expect(status).toBe("firing"); }
+    else { expect(cancelled.status).toBe("fulfilled"); expect(status).toBe("cancelled"); }
+  });
+
+  it("#4 quiet needs the whole turn: a report earlier in the turn, or prose after routine_no_update, is a report", async () => {
+    const { host, bot, rpc, automations, markRead } = await setup();
+    const { automationId } = await createRoutine(rpc, bot.id);
+    const first = (await automations.fire(automationId)).thread.id;
+    await automations.settle(first, { earlier: ["CI is red on main: 3 failing tests."], text: "[[no-update]]" });
+    const second = (await automations.fire(automationId)).thread.id;
+    await tool(host, "routine_no_update", { reason: "Nothing" }, second);
+    await automations.settle(second, { text: "Actually, your flight moved to 6pm." });
+    const { runs } = await rpc("routine_runs", { botId: bot.id, automationId }) as { runs: { status: string }[] };
+    expect(runs.map((run) => run.status)).toEqual(["reported", "reported"]);
+    expect(markRead).not.toHaveBeenCalled();
+    expect(automations.pushes.map((push) => push.threadId)).toEqual([first, second]);
+  });
+
+  it("#5 a bot moved out of a paused section while the pause is still waiting on BB ends up running", async () => {
+    const { host, bot, rpc, automations } = await setup();
+    const routine = await createRoutine(rpc, bot.id);
+    const section = await rpc("section_create", { name: "Night shift" }) as { id: string };
+    await rpc("bots_reorder", { bots: [{ botId: bot.id, sectionId: section.id }] });
+    const pauseHandler = host.pluginRpcHandlers.get("automations/automations_pause")!;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    host.pluginRpcHandlers.set("automations/automations_pause", async (input) => { await gate; return pauseHandler(input); });
+    const pausing = rpc("pause_set", { scope: "section", targetId: section.id, paused: true });
+    await vi.waitFor(() => expect(automations.calls.some((call) => call.method === "automations_get")).toBe(true));
+    const moving = rpc("bots_reorder", { bots: [{ botId: bot.id, sectionId: null }] });
+    release();
+    await Promise.all([pausing, moving]);
+    expect((await rpc("pause_state", null) as PauseState).pausedBotIds).toEqual([]);
+    expect(automations.automations.get(routine.automationId)!.enabled).toBe(true);
+    expect(host.store.routines.routines.get(routine.automationId)!.pausedByHold).toBe(false);
+  });
+
+  it("#6 pausing stops the bot's subagents too, and reports the threads it could not stop", async () => {
+    const { host, bot, stop, conversation } = await setup();
+    const worker = makeThreadResponse({ id: "worker", projectId: "project", parentThreadId: conversation, status: "active", createdAt: Date.now() + 1 });
+    const nested = makeThreadResponse({ id: "nested", projectId: "project", parentThreadId: "worker", status: "active", createdAt: Date.now() + 2 });
+    host.threads.set(worker.id, worker); host.threads.set(nested.id, nested);
+    stop.mockImplementation(async ({ threadId }: { threadId: string }) => { if (threadId === "nested") throw new Error("stop failed"); return { ok: true }; });
+    const state = await host.harness.behavior.callRpc("pause_set", { scope: "bot", targetId: bot.id, paused: true }) as PauseState;
+    expect(stop).toHaveBeenCalledWith({ threadId: "worker" });
+    expect(stop).toHaveBeenCalledWith({ threadId: "nested" });
+    expect(state.stopFailed).toEqual(["nested"]);
+    expect(state.pausedBotIds).toEqual([bot.id]);
+    await host.harness.behavior.callRpc("pause_set", { scope: "bot", targetId: bot.id, paused: false });
+    const cli = await host.harness.behavior.runCli(["pause", "Atlas"]);
+    expect(cli.stdout).toMatch(/Could not stop: nested/);
+  });
+
+  it("#7 Run now while a scheduled run is going joins it instead of leaving a phantom running row", async () => {
+    const { bot, rpc, automations } = await setup();
+    const { automationId } = await createRoutine(rpc, bot.id);
+    const { thread } = await automations.fire(automationId);
+    const result = await rpc("routine_run_now", { botId: bot.id, automationId }) as { runKey: string; joined?: boolean };
+    expect(result.joined).toBe(true);
+    const { runs } = await rpc("routine_runs", { botId: bot.id, automationId }) as { runs: { runKey: string; status: string; threadId: string | null }[] };
+    expect(runs).toEqual([expect.objectContaining({ status: "running", threadId: thread.id, runKey: result.runKey })]);
+    await automations.settle(thread.id, { text: "Done" });
+    // With nothing going, Run now starts a real run.
+    expect(await rpc("routine_run_now", { botId: bot.id, automationId })).toMatchObject({ joined: false });
+  });
+
+  it("#8 a conversation routine shows inherited execution and follows the bot to its new thread after a harness switch", async () => {
+    const { host, bot, rpc, automations, conversation } = await setup();
+    const view = await createRoutine(rpc, bot.id, { target: "main", execution: undefined });
+    expect(view.execution).toBeNull();
+    host.threads.set(conversation, { ...host.threads.get(conversation)!, status: "idle", environmentId: "env", queuedMessageCount: 0 });
+    host.timelines.set(conversation, [{ id: "m1", kind: "conversation", role: "user", text: "Plan the week", createdAt: 1, messageSeq: 1 }]);
+    const { threadId } = await rpc("harness_switch", { sourceThreadId: conversation, execution: { providerId: "codex", model: "gpt", reasoningLevel: "medium" } }) as { threadId: string };
+    expect(threadId).not.toBe(conversation);
+    await vi.waitFor(() => expect(automations.automations.get(view.automationId)!.execution).toMatchObject({ targetThreadId: threadId, providerId: "codex" }));
+  });
+
+  it("#9 a fresh routine thread never becomes the bot's main conversation", async () => {
+    const { host, rpc, automations } = await setup();
+    const nova = await host.create("Nova");
+    const { automationId } = await createRoutine(rpc, nova.id);
+    const { thread } = await automations.fire(automationId);
+    expect(host.store.owner(thread.id)).toBe(nova.id);
+    expect((await rpc("routines_list", { botId: nova.id }) as { mainThreadId: string | null }).mainThreadId).toBeNull();
+    await expect(createRoutine(rpc, nova.id, { target: "main" })).rejects.toThrow(/has no conversation yet/);
+  });
+
+  it("#11 the Quiet toggle rewrites only the footer, and an edit from a stale copy is refused", async () => {
+    const { bot, rpc, automations } = await setup();
+    const view = await createRoutine(rpc, bot.id);
+    const before = structuredClone(automations.automations.get(view.automationId)!);
+    const quietOff = await rpc("routine_set_quiet", { botId: bot.id, automationId: view.automationId, quietEnabled: false }) as RoutineView;
+    const after = automations.automations.get(view.automationId)!;
+    expect(quietOff.quietEnabled).toBe(false);
+    expect(after.execution.prompt).toBe("Check the inbox.");
+    expect({ ...after.execution, prompt: "" }).toEqual({ ...before.execution, prompt: "" });
+    expect(after.trigger).toEqual(before.trigger);
+    expect(after.name).toBe(before.name);
+    // The editor was opened before the toggle: its save is refused rather than undoing the toggle.
+    await expect(rpc("routine_update", { botId: bot.id, automationId: view.automationId, name: "Stale", prompt: "Old", trigger: DAILY, target: "fresh", execution: EXECUTION, quietEnabled: true, expectedRevision: view.revision }))
+      .rejects.toThrow(/changed since you opened it/);
+    expect(automations.automations.get(view.automationId)!.name).toBe("Morning sweep");
+  });
+
+  it("#12 one push owner: BB's own push covers a conversation at All; this plugin pushes at Needs input", async () => {
+    const { bot, rpc, automations, conversation } = await setup();
+    const { automationId } = await createRoutine(rpc, bot.id, { target: "main" });
+    await automations.fire(automationId);
+    await automations.settle(conversation, { text: "Your 3pm moved." });
+    expect(automations.pushes).toEqual([]);
+    automations.levels.set(conversation, { level: "input-only" });
+    await automations.fire(automationId);
+    await automations.settle(conversation, { text: "Your 4pm moved." });
+    expect(automations.pushes.map((push) => push.body)).toEqual(["Your 4pm moved."]);
+    automations.levels.set(conversation, { level: "muted" });
+    await automations.fire(automationId);
+    await automations.settle(conversation, { text: "Your 5pm moved." });
+    expect(automations.pushes).toHaveLength(1);
+  });
+
+  it("#12 a failure streak counts as alerted only once a push reached a device", async () => {
+    const { bot, rpc, automations } = await setup();
+    const { automationId } = await createRoutine(rpc, bot.id);
+    automations.push.levelsAvailable = false; // the push plugin cannot say who owns it, so this plugin sends failures
+    automations.push.channels = [];
+    const fail = async () => { const { thread } = await automations.fire(automationId); await automations.settle(thread.id, { error: "Provider overloaded" }); };
+    await fail();
+    expect(automations.pushes).toEqual([]);
+    automations.push.channels = ["mobile"];
+    await fail();
+    await fail();
+    expect(automations.pushes.map((push) => push.body)).toEqual(["Routine failed: Provider overloaded"]);
   });
 });
