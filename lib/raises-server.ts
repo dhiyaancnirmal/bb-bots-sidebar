@@ -130,7 +130,20 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   }
 
   // bot_decisions is created by the bot store's append-only migrations (#31).
-  const decisions = () => (db.prepare(`SELECT ${DECISION_COLUMNS} FROM bot_decisions`).all() as (Omit<Decision, "options"> & { options: string })[]).map(readDecision);
+  // Answers BB accepted whose clear did not reach the database yet: never open again, so never sent twice.
+  const delivered = new Map<string, number>();
+  const clearAnswered = (ids: readonly string[], now: number) => {
+    const clear = db.prepare("UPDATE bot_decisions SET cleared_at = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ? AND cleared_at IS NULL");
+    db.transaction(() => { for (const id of ids) clear.run(now, now, id); })();
+    for (const id of ids) delivered.delete(id);
+  };
+  const decisions = () => {
+    if (delivered.size) {
+      try { for (const [id, at] of delivered) clearAnswered([id], at); } catch { /* Still pending; hidden below. */ }
+    }
+    return (db.prepare(`SELECT ${DECISION_COLUMNS} FROM bot_decisions`).all() as (Omit<Decision, "options"> & { options: string })[]).map(readDecision)
+      .filter((row) => !delivered.has(row.id));
+  };
   const openDecisions = (botId: string) => decisions().filter((row) => row.botId === botId && row.clearedAt === null && row.seenAt === null);
 
   /** A product call for Dhiyaan: one open card per bot and task (or lane), like stuck. */
@@ -333,8 +346,11 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
         userWordsPart(),
         { type: "text", text: agentOnly, mentions: [], visibility: "agent-only" },
       ] });
-      const clear = db.prepare("UPDATE bot_decisions SET cleared_at = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ? AND cleared_at IS NULL");
-      db.transaction(() => { for (const id of ids) clear.run(now, now, id); })();
+      // BB has the message: from here on this is a success, whatever the database says.
+      try { clearAnswered(ids, now); } catch (error) {
+        for (const id of ids) delivered.set(id, now);
+        bb.log.warn(`Raises: answers were sent but their decisions could not be cleared yet: ${error instanceof Error ? error.message : String(error)}`);
+      }
     } finally {
       for (const id of ids) answering.delete(id);
     }

@@ -104,6 +104,28 @@ describe("Questions panel", () => {
     expect(await answer(eng.id, [{ decisionId: checkout!.id, selectedOption: "Stripe Checkout" }])).toEqual({ sent: 1, remaining: 2 });
   });
 
+  it("never sends an accepted answer twice when clearing it fails after BB took the message", async () => {
+    const { host, eng, sent, list, answer, decide } = await setup();
+    const [checkout] = await decide();
+    const db = host.bb.storage.database();
+    const prepare = db.prepare.bind(db);
+    let failClear = true;
+    const spy = vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
+      if (failClear && sql.startsWith("UPDATE bot_decisions SET cleared_at = ?, answered_at = COALESCE")) throw new Error("SQLITE_BUSY");
+      return prepare(sql);
+    }) as typeof db.prepare);
+    expect(await answer(eng.id, [{ decisionId: checkout!.id, selectedOption: "Stripe Checkout" }])).toEqual({ sent: 1, remaining: 2 });
+    expect((await list(eng.id)).decisions.map((row) => row.id)).not.toContain(checkout!.id);
+    await expect(answer(eng.id, [{ decisionId: checkout!.id, selectedOption: "Stripe Checkout" }])).rejects.toThrow(/answered or cleared meanwhile/);
+    expect(sent).toHaveLength(1);
+    expect(prepare("SELECT cleared_at FROM bot_decisions WHERE id = ?").get(checkout!.id)).toEqual({ cleared_at: null });
+    // The database recovers: the pending clear lands on the next read.
+    failClear = false;
+    await list(eng.id);
+    spy.mockRestore();
+    expect(db.prepare("SELECT cleared_at IS NOT NULL AS cleared FROM bot_decisions WHERE id = ?").get(checkout!.id)).toEqual({ cleared: 1 });
+  });
+
   it("tags the option a free-text recommendation names", () => {
     expect(recommendedOption(["Stripe Checkout", "Our own form"], "Stripe Checkout: ships this week")).toBe(0);
     expect(recommendedOption(["A", "B"], "Option 2, because it is cheaper")).toBe(1);
