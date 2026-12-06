@@ -26,6 +26,7 @@ export function useBotData() {
   const [raiseCounts, setRaiseCounts] = useState<ReadonlyMap<string, RaiseCount>>(() => new Map());
   const [agentLeads, setAgentLeads] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [pause, setPause] = useState<PauseState>(EMPTY_PAUSE);
+  const [pinnedBotIds, setPinnedBotIds] = useState<readonly string[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refreshSequence = useRef(0);
@@ -53,6 +54,7 @@ export function useBotData() {
         setRaiseCounts(new Map((result.raiseCounts ?? []).map((entry) => [entry.botId, entry])));
         setAgentLeads(new Map((result.agentLeads ?? []).map(({ threadId, botId }) => [threadId, botId])));
         setPause(result.pause ?? EMPTY_PAUSE);
+        setPinnedBotIds(result.pinnedBotIds ?? []);
         setLoaded(true);
         setError(null);
         return result;
@@ -70,5 +72,5 @@ export function useBotData() {
     previousConnection.current = connectionState;
   }, [connectionState, refresh]);
   useRealtime("project-bots-changed", refresh);
-  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, visibleSubagentIds, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, agentLeads, pause, loaded, error, refresh };
+  return { rpc, bots, hosts, sections, projects, threadBindings, warnings, personalProjectId, projectOwners, completions, detachedThreadIds, visibleSubagentIds, harnessLinks, segmentsSince, lateBoundThreadIds, raiseCounts, pause, agentLeads, pinnedBotIds, loaded, error, refresh };
 }

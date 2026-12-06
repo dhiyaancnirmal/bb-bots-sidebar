@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  experimental_copyToClipboard,
+  experimental_showErrorToast,
   experimental_useSidebarThreads,
   useBbNavigate,
   useSdk,
@@ -26,7 +27,9 @@ import { ChevronDown, Plus } from "./icons";
 import { ThreadMenu } from "./thread-menu";
 import { OpenBotThreadStatus, StatusBadge, statusLabel } from "./thread-status";
 import { FlatThreadRow, type RowItem } from "./flat-row";
-import { CountMarkers, markSeenItems, NeedsBotRow, stripTarget } from "./count-markers";
+import { CountMarkers, NeedsBotRow, stripTarget } from "./count-markers";
+import { BotContextMenu, BotOverflowMenu, botMenuItems, type BotMenuContext, type BotMenuItem } from "./bot-menu";
+import { BotMemoryDialog } from "../bot-memory-panel";
 import { ViewRow, ViewRowButton } from "./view-menu";
 import { ArchivedSection } from "./archived-section";
 import { ChatDialog, type ChatTarget } from "../chat-dialog";
@@ -69,14 +72,15 @@ function PauseMenuItems({ actions, onPause }: { actions: readonly PauseAction[];
   return <>{actions.map((action) => <ContextMenu.Item key={action.key} className="ob-menu-item" disabled={action.disabled} onSelect={() => onPause(action)}>{action.label}</ContextMenu.Item>)}</>;
 }
 
-function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, pause, onPause, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility, onMarkSeen }: {
+function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, menu, onToggle, onOpenBot, onOpenThread, onComplete, onSubagentVisibility, onMenuOpenChange }: {
   row: BotViewRow; subtitle: string; showCompleted: boolean; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string;
   visibleSubagents: ReadonlySet<string>;
-  pause: PauseState; onPause: (action: PauseAction) => void;
-  onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
+  /** The row's menu (bot-menu.tsx), shared by right-click and the "…" button. */
+  menu: BotMenuItem[][];
+  onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void;
   onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
   onSubagentVisibility: (thread: PluginSidebarThread, visible: boolean) => void;
-  onMarkSeen: (bot: BotMetadata) => void;
+  onMenuOpenChange: (open: boolean) => void;
 }) {
   const portalScope = usePortalScopeProps();
   const { bot } = row;
@@ -145,8 +149,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
     <Popover.Anchor asChild>
     <li className="ob-item">
       <div className="agent-row-top" data-flip-key={flipKey}>
-        <ContextMenu.Root>
-        <ContextMenu.Trigger asChild>
+        <BotContextMenu groups={menu} label={`${bot.name} actions`}>
         <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
           aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}${paused ? ". Paused" : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
@@ -162,23 +165,8 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
           </span>
         </button>
-        </ContextMenu.Trigger>
-        <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${bot.name} actions`}>
-          {([["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
-            <ContextMenu.Item key={label} className="ob-menu-item" onSelect={run}>{label}</ContextMenu.Item>)}
-          {markSeenItems(row, onMarkSeen).map((entry) => <ContextMenu.Item key={entry.label} className="ob-menu-item" onSelect={entry.run}>{entry.label}</ContextMenu.Item>)}
-          <ContextMenu.Separator className="ob-menu-separator" />
-          <PauseMenuItems actions={botPauseActions(pause, bot.id, bot.sectionId)} onPause={onPause} />
-          <ContextMenu.Sub>
-            <ContextMenu.SubTrigger className="ob-menu-item ob-menu-sub-trigger">More<ChevronDown className="ob-menu-sub-chevron" /></ContextMenu.SubTrigger>
-            <ContextMenu.Portal><ContextMenu.SubContent {...portalScope} className="ob-menu" sideOffset={4} aria-label="More actions">
-              <PauseMenuItems actions={[everyBotAction(pause)]} onPause={onPause} />
-            </ContextMenu.SubContent></ContextMenu.Portal>
-          </ContextMenu.Sub>
-          <ContextMenu.Separator className="ob-menu-separator" />
-          <ContextMenu.Item className="ob-menu-item ob-menu-item-danger" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
-        </ContextMenu.Content></ContextMenu.Portal>
-        </ContextMenu.Root>
+        </BotContextMenu>
+        <BotOverflowMenu groups={menu} label={`More actions for ${bot.name}`} onOpenChange={onMenuOpenChange} />
         {hasSecondary ? <button type="button" className="agent-row-toggle" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${bot.name}’s threads`} title={`${open ? "Hide" : "Show"} what runs under ${bot.name}`} onClick={onToggle}>
           <ChevronDown className="agent-row-toggle-icon" />
         </button> : null}
@@ -285,6 +273,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const sectionInput = useRef<HTMLInputElement | null>(null);
   const [assigning, setAssigning] = useState<PluginSidebarThread | null>(null);
   const [deleting, setDeleting] = useState<BotMetadata | null>(null);
+  const [memoryBot, setMemoryBot] = useState<BotMetadata | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [openBots, setOpenBots] = useState<Set<string>>(() => new Set());
   const [showFlatCompleted, setShowFlatCompleted] = useState(false);
@@ -435,14 +424,41 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     setChat({ where: group.label, projectId: data.personalProjectId ?? undefined, environment: group.id ? { type: "host", hostId: group.id, workspace: { type: "personal" } } : undefined });
   };
 
+  // The bot menu's actions (bot-menu.tsx). Each reports its own failure; none blocks the list.
+  const pinnedIds = data.pinnedBotIds;
+  const botActions: BotMenuContext["actions"] = {
+    edit: (bot, tab) => void editor.edit(bot, tab),
+    memory: setMemoryBot,
+    delete: setDeleting,
+    markSeen,
+    pause: setPause,
+    pin: (bot, pinned) => { setActionError(null); data.rpc.call("bot_pin_set", { botId: bot.id, pinned }).then(() => data.refresh(), reportError); },
+    moveToSection: (bot, sectionId) => { setActionError(null); data.rpc.call("bot_section_set", { botId: bot.id, sectionId }).then(() => data.refresh(), reportError); },
+    markRead: (row) => {
+      setActionError(null);
+      const unread = [...row.all, ...row.background].filter((thread) => thread.isUnread);
+      Promise.all([...unread.map((thread) => sdk.threads.markRead({ threadId: thread.id })), ...(row.markable ? [data.rpc.call("raises_mark_seen", { botId: row.bot.id })] : [])])
+        .then(() => data.refresh(), reportError);
+    },
+    markUnread: (thread) => { setActionError(null); sdk.threads.markUnread({ threadId: thread.id }).catch(reportError); },
+    branch: (bot, thread) => {
+      setActionError(null);
+      data.rpc.call("conversation_branch", { botId: bot.id, threadId: thread.id }).then(({ threadId }) => { navigate.toThread(threadId); onNavigate(); }, reportError);
+    },
+    duplicate: (bot) => { setActionError(null); data.rpc.call("bot_duplicate", { botId: bot.id }).then(() => data.refresh(), reportError); },
+    copy: (text) => {
+      experimental_copyToClipboard({ text }).then((copied) => { if (!copied) experimental_showErrorToast({ error: null, fallbackMessage: "Could not copy to the clipboard." }); }, reportError);
+    },
+  };
   const renderBotRow = (row: BotViewRow, scope: string | null) => {
     const lastMessage = row.primary ? lastMessages.get(row.primary.id) : null;
     const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners), lastMessage) : scopedBotSubtitle(row, lastMessage);
     const id = scope === null ? row.bot.id : `${scope}:${row.bot.id}`;
+    const menu = botMenuItems({ row, sections: data.sections, pinned: pinnedIds.includes(row.bot.id), pause: data.pause, actions: botActions });
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} showCompleted={prefs.showCompleted} compact={compact}
       open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
-      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} pause={data.pause} onPause={setPause} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
-      onOpenThread={openThread} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} onMarkSeen={markSeen} />;
+      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} menu={menu} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
+      onOpenThread={openThread} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} onMenuOpenChange={setMenuOpen} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
     if (item.type === "bot") return renderBotRow(item.row, group.key);
@@ -482,8 +498,11 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   </div> : null;
 
   const agentMode = prefs.groupBy === "agent";
-  const unsectionedRows = view.rows.filter((row) => row.bot.sectionId === null);
-  const sectionGroups = data.sections.map((section) => ({ section, rows: view.rows.filter((row) => row.bot.sectionId === section.id) }));
+  // Pinned bots sit in their own strip at the top of Bots, in the order they were pinned, and leave their section.
+  const pinnedRows = pinnedIds.flatMap((botId) => view.rows.filter((row) => row.bot.id === botId));
+  const unpinned = view.rows.filter((row) => !pinnedIds.includes(row.bot.id));
+  const unsectionedRows = unpinned.filter((row) => row.bot.sectionId === null);
+  const sectionGroups = data.sections.map((section) => ({ section, rows: unpinned.filter((row) => row.bot.sectionId === section.id) }));
   const botsCollapsed = collapsed.has("bots");
   const chatsCollapsed = collapsed.has("chats");
   const completedFlat = prefs.showCompleted ? ordered.completed : [];
@@ -543,6 +562,10 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
         </div>
         {sectionForm}
         <div className="ob-collapse" data-collapsed={botsCollapsed ? "" : undefined} inert={botsCollapsed}><div>
+          {pinnedRows.length ? <section className="ob-bot-section ob-pinned-bots" aria-label="Pinned bots">
+            <p className="ob-pinned-label">Pinned</p>
+            <ul>{pinnedRows.map((row) => renderBotRow(row, null))}</ul>
+          </section> : null}
           {unsectionedRows.length ? <ul>{unsectionedRows.map((row) => renderBotRow(row, null))}</ul> : null}
           {sectionGroups.map(({ section, rows: sectionRows }) => {
             const key = `section:${section.id}`;
@@ -614,6 +637,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       await data.rpc.call("bot_delete", { botId });
       await data.refresh();
     }} /> : null}
+    {memoryBot ? <BotMemoryDialog bot={memoryBot} onClose={() => setMemoryBot(null)} onOpenThread={(threadId) => { setMemoryBot(null); navigate.toThread(threadId); onNavigate(); }} /> : null}
     {editor.element}
   </div></TooltipProvider>;
 }

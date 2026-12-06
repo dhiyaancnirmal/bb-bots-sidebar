@@ -18,6 +18,7 @@ import { CheckBackLine } from "./components/check-back-line";
 import { switchBlockCopy } from "./lib/harness-copy";
 import { useCompactViewport } from "./hooks/use-compact";
 import { BotQuestionsBannerDetails, BotQuestionsBannerSummary, BotQuestionsSection, useBotQuestionsVisible } from "./components/bot-questions";
+import { TeamPanel } from "./components/team-panel";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
 function HomeSidebar({ activeThreadId, activeProjectId, isCompactViewport, onNavigate }: PluginThreadListProps) {
@@ -123,4 +124,6 @@ export default definePluginApp((app) => {
     component: HomeSidebar,
   });
   registerSidebarToggle(app);
+  // Wave 5: a calm board of what the bots and their workers are doing, and the shared team files.
+  app.slots.navPanel({ id: "team", title: "Team", icon: "Users", path: "team", component: TeamPanel });
 });
