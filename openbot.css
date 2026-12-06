@@ -177,6 +177,13 @@
 .agent-row-name { display: flex; min-width: 0; align-items: center; gap: 3px; overflow: hidden; }
 .agent-row-title strong { min-width: 0; overflow: hidden; color: var(--ob-text-primary); font-size: var(--ob-text-lg); line-height: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row-time { min-width: 0; flex: 0 0 auto; color: var(--ob-text-readable); font-size: var(--ob-text-sm); line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Wave 3: a paused bot or section. Muted, never a colour that reads as an error; ≥ 4.5:1 in both themes. */
+.agent-row-paused, .ob-section-paused {
+  flex: 0 0 auto; border-radius: var(--ob-radius-pill); padding: 0 6px;
+  background: light-dark(rgba(20, 20, 20, 0.05), rgba(255, 255, 255, 0.06)); color: var(--ob-text-muted);
+  font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.01em; white-space: nowrap;
+}
+.ob-section-paused { margin-inline-start: 2px; }
 .agent-row-preview { display: block; margin-top: 0; overflow: hidden; color: var(--ob-text-muted); font-size: var(--ob-text-md); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row-top { display: flex; min-width: 0; align-items: center; border-radius: var(--ob-radius-md); transition: background-color var(--ob-duration-hover) ease; }
 .agent-row-top:hover, .agent-row-top:focus-within { background: var(--ob-hover); }
@@ -330,6 +337,10 @@
 .ob-menu-item[data-highlighted] { background: light-dark(rgba(20, 20, 20, 0.06), rgba(255, 255, 255, 0.06)); color: var(--ob-text-primary); }
 .ob-menu-item[data-disabled] { color: var(--ob-text-muted); opacity: 0.45; }
 .ob-menu-item-danger, .ob-menu-item-danger[data-highlighted] { color: var(--ob-danger-text); }
+.ob-menu-separator { height: 1px; margin: 4px 6px; background: var(--ob-menu-edge); }
+.ob-menu-sub-trigger { justify-content: space-between; }
+.ob-menu-sub-trigger[data-state="open"] { background: var(--ob-menu-highlight); }
+.ob-menu-sub-chevron { width: 12px; height: 12px; flex: 0 0 auto; transform: rotate(-90deg); color: var(--ob-text-muted); }
 @keyframes ob-menu-in { from { opacity: 0; transform: scale(0.95); } }
 .ob-menu.ob-threads-card { width: 304px; max-width: 304px; overflow-y: auto; }
 
@@ -548,3 +559,24 @@
   .ob-archived-spinner { animation: ob-archived-spin 700ms linear infinite; }
 }
 @keyframes ob-archived-spin { to { transform: rotate(360deg); } }
+
+/* Wave 3: the check-back line above a bot's reply. Its own tokens: it renders in the conversation,
+   outside .ob. Muted text ≥ 5.7:1 and the Cancel link ≥ 5.9:1 against both themes' backgrounds. */
+.cb-lines {
+  --cb-muted: light-dark(#66666a, #a1a1a1);
+  --cb-accent: light-dark(#0064c8, #42a0ff);
+  --cb-danger: light-dark(#c0141d, #ff8f98);
+  --cb-hover: light-dark(rgba(0, 100, 200, 0.08), rgba(66, 160, 255, 0.12));
+  display: grid; gap: 2px; margin: 0 0 4px;
+}
+.cb-line { display: flex; min-width: 0; align-items: center; gap: 6px; margin: 0; color: var(--cb-muted); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.cb-line[data-status="failed"] { color: var(--cb-danger); }
+.cb-glyph { flex: none; opacity: 0.9; }
+.cb-cancel {
+  margin: 0 -4px; border: 0; border-radius: 5px; padding: 0 4px; background: transparent; color: var(--cb-accent);
+  font: inherit; font-weight: 500; cursor: pointer; transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.cb-cancel:hover:not(:disabled) { background: var(--cb-hover); }
+.cb-cancel:focus-visible { outline: 2px solid var(--cb-accent); outline-offset: 1px; }
+.cb-cancel:disabled { cursor: default; opacity: 0.7; }
+.cb-error { color: var(--cb-danger); }

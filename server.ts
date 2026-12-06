@@ -38,6 +38,10 @@ import { commandSettings, registerSwitchableProvider, switchableSettings } from 
 import { SWITCHABLE_PROVIDER_ID, harnessOf } from "./lib/switchable/harnesses";
 import { toggleFavorite } from "./lib/switchable/rail";
 import { SWITCHES_KIND, switchesExtensionKind, switchesStateSchema } from "./lib/switchable/records";
+import { createAutomationsBridge } from "./lib/automations-bridge";
+import { createRoutines, pausedMessage } from "./lib/routines-server";
+import { CHECK_BACK_GUIDANCE, checkBackInputSchema, ROUTINE_GUIDANCE } from "./lib/routines";
+import { z as zod } from "zod";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -45,6 +49,8 @@ const CHANGED = "project-bots-changed";
 const START_MARKER = /^\[bb-bot-start:([a-f0-9-]{36})\]/;
 /** The opening turn of a manual harness switch: no tools, one line the person reads under the divider. */
 const SWITCH_ACK = "You have taken over this conversation after the switch above. Do not run tools or repeat earlier work in this turn. Reply with one short sentence that you are ready to continue, then wait for the next message.";
+/** Wave 3 tools in every bot conversation. Each refuses outside its scope (routine runs, subagents). */
+const ROUTINE_TOOL_NAMES = ["routine_no_update", "check_back"] as const;
 const sha256 = (content: string) => createHash("sha256").update(content).digest("hex");
 
 function plushAssetDirectory() {
@@ -104,6 +110,7 @@ export default async function plugin(bb: BbPluginApi) {
         fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
       }, await conversationRoot(sourceThreadId));
       publish();
+      retargetRoutines(botId);
       return true;
     },
   });
@@ -114,7 +121,7 @@ export default async function plugin(bb: BbPluginApi) {
   // skills and nothing else. A thread bound only because the bot owns its project gets nothing.
   // bb.agents.configure is synchronous, so the dispatch hook, which BB runs before a turn's configuration,
   // records the answer here; a thread that is not in the map gets nothing.
-  type BotRole = { botId: string; kind: "conversation" | "agent" };
+  type BotRole = { botId: string; kind: "conversation" | "agent" | "routine" };
   const roles = new Map<string, BotRole>();
   // A harness switch binds its new thread at dispatch, before spawn returns and the link is recorded.
   const switchStarts = new Map<string, string>(); // start token → the segment the switch leaves
@@ -160,6 +167,9 @@ export default async function plugin(bb: BbPluginApi) {
     const recordedDefault = botId ? store.boundByProjectDefault(threadId) : null;
     if (recordedDefault === true) return null;
     const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    // A routine's own run thread (Wave 3) is the bot doing its routine: its identity, read tools and
+    // routine_no_update, never check_back or state writes.
+    if (botId && thread && routines.routineThreadBot(thread) === botId) return { botId, kind: "routine" };
     if (botId) {
       // A thread bound only by project ownership gets nothing, even when it is the bot's first thread.
       if (recordedDefault === null && thread && await inferredProjectDefault(thread, botId, seen)) return null;
@@ -247,6 +257,24 @@ export default async function plugin(bb: BbPluginApi) {
     publish: () => publish(),
     standInSender,
   });
+  async function mainConversation(botId: string) {
+    const bot = store.get(botId);
+    if (!bot) return null;
+    const rows = (await listBotConversations(bb, bot, (threadId) => resolveOwner(threadId, false))).rows.map(toCompletionThread);
+    return mainConversationId(rows, store.segmentRule());
+  }
+  // Wave 3: routines and check-backs on BB's automations plugin, and pause holds.
+  const automations = createAutomationsBridge(bb);
+  const routines = createRoutines(bb, {
+    store, bridge: automations, publish: () => publish(), serial, mainConversation,
+    personalProjectId: () => personalProjectId(),
+    roleOf: (threadId) => roleOf(threadId),
+    onRoutineThread: (threadId, botId) => { roles.set(threadId, { botId, kind: "routine" }); },
+  });
+  /** After a harness switch: point the bot's conversation routines at its new conversation thread. */
+  const retargetRoutines = (botId: string) => {
+    void routines.retargetMain(botId).catch((error) => bb.log.warn(`Could not retarget ${botId}'s routines after a harness switch: ${error instanceof Error ? error.message : String(error)}`));
+  };
   const botDirectory = createBotDirectorySearcher();
   const messageLabels = createPluginMessageLabels(bb.sdk, bb.pluginId);
   let personalId: string | null = null;
@@ -326,6 +354,7 @@ export default async function plugin(bb: BbPluginApi) {
     return serial("registry", () => serial(botId, async () => {
       const bot = await state.prepare(botId);
       if (bot.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Reopen the editor or read identity again to avoid overwriting newer changes.");
+      const pausedBefore = new Set(routines.pauseState().pausedBotIds);
       if (JSON.stringify(fields.linkedProjectIds) !== JSON.stringify(bot.linkedProjectIds)) await validateLinks(fields.linkedProjectIds);
       if (ownedProjectIds) {
         const existingOwned = new Set(store.ownedProjects(botId));
@@ -370,7 +399,10 @@ export default async function plugin(bb: BbPluginApi) {
         return saved;
       }).immediate();
       if (fields.skillIds !== undefined) skillHomes.invalidateBot(botId);
-      await state.mirror(next); publish(); return present(next);
+      await state.mirror(next); publish();
+      // Moving the bot into a paused section pauses it; out of one, resumes it (Wave 3).
+      if (bot.sectionId !== next.sectionId) await routines.afterSectionChange([botId], pausedBefore).catch((error) => bb.log.warn(`Pause after a section move failed: ${error instanceof Error ? error.message : String(error)}`));
+      return present(next);
     }));
   }
   async function updateProjectRole(botId: string, action: "join" | "leave" | "own" | "release", projectId: string) {
@@ -474,6 +506,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function switchHarness(sourceThreadId: string, execution: HarnessSelection, failure?: { event: PluginTurnFailedEvent; reason: FailoverReason }) {
     const botId = await resolveOwner(sourceThreadId, false);
     if (!botId) throw new Error("Choose a conversation assigned to a bot.");
+    routines.assertNotPaused(botId);
     const existing = store.harnessLink(sourceThreadId, "next");
     if (existing) {
       if (existing.providerId === execution.providerId && await visibleHarnessLink(sourceThreadId, botId, "next")) return { threadId: existing.threadId };
@@ -557,6 +590,7 @@ export default async function plugin(bb: BbPluginApi) {
       }, root);
       recordSwitch(thread.id, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, reason);
       publish();
+      retargetRoutines(botId);
       return { threadId: thread.id };
     } finally {
       store.cancelStart(token);
@@ -600,6 +634,7 @@ export default async function plugin(bb: BbPluginApi) {
             }, await conversationRoot(handoffFrom), projectToJoin);
             if (joinedProject) await state.mirror(store.require(source));
             publish();
+            retargetRoutines(source);
             return source;
           } catch (error) {
             if (!store.harnessLinkBySource(handoffFrom)) throw error;
@@ -704,14 +739,18 @@ export default async function plugin(bb: BbPluginApi) {
   // Every bot marks its tasks done or stuck; only the reviewer (the Chief of Staff) gets the review queue.
   const isReviewer = (bot: BotMetadata) => reviewerBot(store.list())?.id === bot.id;
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : [])], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
+    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : []), ...ROUTINE_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
+  // A routine's own run thread: the bot's identity and memory, read tools and routine_no_update. No check_back, no
+  // state writes and no raises: a scheduled run reports, and the person decides what to keep.
+  const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
+    ({ tools: ["bot_read_skill", "bot_read_state", "memory_read", "memory_search", "routine_no_update"], skills: ["bots-sidebar"], instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot))}\n\n${ROUTINE_GUIDANCE}` });
   // An agent keeps the bot's skills (bot_read_skill; on Devin also the skill home) and nothing else of it.
   const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
   bb.agents.configure((ctx) => {
     const role = knownRole(ctx.thread.id);
     const bot = role ? store.get(role.botId) : null;
     if (!role || !bot) return { tools: [], skills: [] };
-    return role.kind === "conversation" ? botAgentConfiguration(bot, ctx.project) : AGENT_CONFIGURATION;
+    return role.kind === "conversation" ? botAgentConfiguration(bot, ctx.project) : role.kind === "routine" ? routineAgentConfiguration(bot, ctx.project) : AGENT_CONFIGURATION;
   });
   // A session configured before BOT-52 may still hold the state tools; only the conversation may use them.
   async function stateBot(threadId: string) {
@@ -719,6 +758,12 @@ export default async function plugin(bb: BbPluginApi) {
     if (!role) throw new Error("This conversation is not assigned to a bot");
     if (role.kind !== "conversation") throw new Error("Only the bot's own conversation reads or changes its state");
     return role.botId;
+  }
+  /** A routine run reads the bot's state and memory; only the conversation changes them. */
+  async function readStateBot(threadId: string) {
+    const role = await roleOf(threadId);
+    if (role?.kind === "routine") return role.botId;
+    return stateBot(threadId);
   }
   bb.agents.registerTool({
     name: "bot_read_skill",
@@ -736,7 +781,7 @@ export default async function plugin(bb: BbPluginApi) {
     instructions: BOT_GUIDANCE,
     parameters: stateReadSchema,
     execute: async (input, ctx) => {
-      const botId = await stateBot(ctx.threadId);
+      const botId = await readStateBot(ctx.threadId);
       return JSON.stringify(await readBotState(botId, input, ctx.projectId));
     },
   });
@@ -751,6 +796,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerMemoryTools(bb, {
     memory: state.memory,
     resolveBot: stateBot,
+    resolveReader: readStateBot,
     prepare: (botId) => serial(botId, () => state.prepare(botId)),
     serial,
     publish,
@@ -767,6 +813,19 @@ export default async function plugin(bb: BbPluginApi) {
     instructions: REVIEW_GUIDANCE,
     parameters: reviewToolSchema,
     execute: async (input, ctx) => JSON.stringify(await raises.review(ctx.threadId, input)),
+  });
+  bb.agents.registerTool({
+    name: "routine_no_update",
+    description: "End a scheduled routine run quietly: nothing new or actionable for Dhiyaan. The run is kept out of unread dots and push notifications. Only works inside a routine run; then end the turn without a report.",
+    parameters: zod.object({ reason: zod.string().trim().min(1).max(300).describe("One line on what you checked and why there is nothing to report.") }).strict(),
+    execute: async ({ reason }, ctx) => JSON.stringify(await routines.routineNoUpdate(ctx.threadId, reason)),
+  });
+  bb.agents.registerTool({
+    name: "check_back",
+    description: "Schedule one follow-up in this same conversation: you are woken here later with your note. when: \"in 15m\", \"in 2h\", \"in 3d\" or an ISO-8601 time with an offset, 1 minute to 90 days ahead. At most 10 pending per conversation. Not available in routine runs or subagents.",
+    instructions: CHECK_BACK_GUIDANCE,
+    parameters: checkBackInputSchema,
+    execute: async (input, ctx) => JSON.stringify(await routines.checkBack(ctx.threadId, input)),
   });
   const lanes = createMessageLanes(bb);
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
@@ -790,12 +849,25 @@ export default async function plugin(bb: BbPluginApi) {
       } else await refreshRole(ctx.thread.id);
       publish(); return { action: "proceed" };
     }
+    // A bot's routine or check-back run (Wave 3): binds a fresh routine thread to its bot, refuses a paused one.
+    const scheduled = await routines.onDispatch(ctx);
+    if (scheduled.decision) return scheduled.decision;
     await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
-    await refreshRole(ctx.thread.id);
+    const role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine" ? knownRole(ctx.thread.id) : await refreshRole(ctx.thread.id);
+    // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
+    const owner = role?.botId ?? null;
+    if (owner && routines.isPaused(owner)) return { action: "reject", message: pausedMessage(store.get(owner)?.name ?? "This bot") };
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
     return lanes.decide(ctx);
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
+  bb.events.on("experimental_thread.settled", (event) => routines.onSettled(event));
+  // Pause also holds turns that skip message.dispatch (BB's Send now on a queued message): they are stopped as they start.
+  bb.events.on("message.dispatched", ({ entry }) => { void routines.enforceHold(entry.threadId); });
+  bb.events.on("thread.active", ({ thread }) => { void routines.enforceHold(thread.id); });
+  // Schedules of deleted bots that BB could not delete at the time, and holds or conversation targets that drifted.
+  bb.background.schedule("routines-sweep", "*/10 * * * *", () => routines.sweep());
+  void routines.cleanupOrphans().catch((error) => bb.log.warn(`Routine cleanup at start failed: ${error instanceof Error ? error.message : String(error)}`));
   registerHarnessFailover(bb, {
     store, serial,
     resolveOwner: (threadId) => resolveOwner(threadId, false),
@@ -803,7 +875,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender,
-    (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message));
+    (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message),
+    { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) });
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
     for (const segment of await segments.forBot(bot.id)) await refreshRole(segment.threadId);
@@ -869,7 +942,7 @@ export default async function plugin(bb: BbPluginApi) {
       personalId = personal.id;
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
-      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings(), ...routines.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), pause: routines.pauseState(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds, favoriteModels, preferSwitchableProvider }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
@@ -899,8 +972,13 @@ export default async function plugin(bb: BbPluginApi) {
     bots_reorder: ({ bots: placements }) => serial("registry", async () => {
       const bots = store.list();
       if (placements.length !== bots.length || new Set(placements.map((entry) => entry.botId)).size !== bots.length) throw new Error("Reordering must include every bot exactly once");
+      const pausedBefore = new Set(routines.pauseState().pausedBotIds);
+      const moved = placements.filter(({ botId, sectionId }) => store.require(botId).sectionId !== sectionId).map(({ botId }) => botId);
       store.saveAll(placements.map(({ botId, sectionId }, order) => { validateSection(sectionId); const bot = store.require(botId); return { ...bot, sectionId, order, updatedAt: nextTimestamp(bot.updatedAt) }; }));
-      publish(); return { ok: true } as const;
+      publish();
+      // A bot moved into a paused section is paused with it; moved out, it resumes (unless held on its own).
+      if (moved.length) await routines.afterSectionChange(moved, pausedBefore).catch((error) => bb.log.warn(`Pause after a section move failed: ${error instanceof Error ? error.message : String(error)}`));
+      return { ok: true } as const;
     }),
     section_create: ({ name }) => serial("registry", async () => { const saved = store.sections(); const section = { id: randomUUID(), name, order: saved.length }; store.saveSections([...saved, section]); publish(); return section; }),
     section_update: ({ sectionId, name }) => serial("registry", async () => {
@@ -910,11 +988,21 @@ export default async function plugin(bb: BbPluginApi) {
     }),
     section_delete: ({ sectionId }) => serial("registry", async () => {
       validateSection(sectionId);
-      store.saveAll(store.list().filter((bot) => bot.sectionId === sectionId).map((bot) => ({ ...bot, sectionId: null, updatedAt: nextTimestamp(bot.updatedAt) })));
-      store.saveSections(store.sections().filter((section) => section.id !== sectionId)); publish(); return { ok: true } as const;
+      const pausedBefore = new Set(routines.pauseState().pausedBotIds);
+      const members = store.list().filter((bot) => bot.sectionId === sectionId);
+      store.saveAll(members.map((bot) => ({ ...bot, sectionId: null, updatedAt: nextTimestamp(bot.updatedAt) })));
+      store.saveSections(store.sections().filter((section) => section.id !== sectionId));
+      store.routines.forgetSection(sectionId);
+      publish();
+      if (members.length) await routines.afterSectionChange(members.map((bot) => bot.id), pausedBefore).catch((error) => bb.log.warn(`Resume after deleting a section failed: ${error instanceof Error ? error.message : String(error)}`));
+      return { ok: true } as const;
     }),
     bot_delete: ({ botId }) => serial("registry", () => serial(botId, async () => {
-      const { threadIds } = store.deleteBot(botId);
+      store.require(botId);
+      // Its schedules go first (best effort), so nothing fires for a bot that is gone.
+      // One BB could not delete (Automations off) stays recorded as an orphan until a later sweep deletes it.
+      const { failed } = await routines.forgetBot(botId);
+      const { threadIds } = store.deleteBot(botId, new Set(failed));
       state.remove(botId);
       publish();
       return { unassignedConversations: threadIds.length };
@@ -930,6 +1018,7 @@ export default async function plugin(bb: BbPluginApi) {
       const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return present(next);
     }),
     conversation_create: async ({ botId, request, makeMain }) => {
+      routines.assertNotPaused(botId);
       const candidate = await serial(botId, () => state.prepare(botId));
       await validateConversationProject(candidate, request.projectId);
       if (request.projectId !== await personalProjectId()) await updateProjectRole(botId, "join", request.projectId);
@@ -949,6 +1038,7 @@ export default async function plugin(bb: BbPluginApi) {
       });
     },
     conversation_fork: async ({ botId, sourceThreadId, request }) => serial(botId, async () => {
+      routines.assertNotPaused(botId);
       const bot = await state.prepare(botId);
       const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
       if (source.archivedAt !== null || source.deletedAt !== null) throw new Error("The source conversation is archived or deleted.");
@@ -1085,6 +1175,18 @@ export default async function plugin(bb: BbPluginApi) {
     state_update: ({ botId, file, content, expectedSha256 }) => serial(botId, async () => { await state.prepare(botId); return state.update(botId, file, content, expectedSha256); }),
     state_apply: ({ botId, change }) => applyBotState(botId, change),
     sidebar_toggle: () => toggleThreadList(bb.sdk.system.uiPreferences),
+    routines_list: ({ botId }) => routines.listRoutines(botId),
+    routine_create: (input) => routines.createRoutine(input),
+    routine_update: (input) => routines.updateRoutine(input),
+    routine_delete: ({ botId, automationId }) => routines.deleteRoutine(botId, automationId),
+    routine_set_quiet: ({ botId, automationId, quietEnabled }) => routines.setRoutineQuiet(botId, automationId, quietEnabled),
+    routine_set_enabled: ({ botId, automationId, enabled }) => routines.setRoutineEnabled(botId, automationId, enabled),
+    routine_run_now: ({ botId, automationId }) => routines.runNow(botId, automationId),
+    routine_runs: async ({ botId, automationId, limit }) => routines.runs(botId, automationId, limit),
+    check_backs_list: async ({ threadId }) => routines.listCheckBacks(threadId),
+    check_back_cancel: ({ id }) => routines.cancelCheckBack(id),
+    pause_set: ({ scope, targetId, paused }) => routines.setPause(scope, targetId, paused),
+    pause_state: async () => routines.pauseState(),
     raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
     raises_conversation_opened: ({ threadId, openedAt }) => raises.conversationOpened(threadId, openedAt),
   });

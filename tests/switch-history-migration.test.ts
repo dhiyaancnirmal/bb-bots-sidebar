@@ -38,6 +38,7 @@ function seededBaseline() {
   return { host, db };
 }
 
+const WAVE3_SCHEMA = ["bot_routines", "bot_routines_by_bot", "bot_routine_runs", "bot_routine_runs_by_automation", "bot_routine_runs_by_thread", "bot_check_backs", "bot_check_backs_by_thread", "bot_check_backs_by_bot", "pause_holds"];
 const TABLES = ["bots", "bot_threads", "harness_switches", "memory_journal", "bot_raises", "bot_state"] as const;
 const snapshot = (db: ReturnType<ReturnType<typeof createFakePluginHost>["bb"]["storage"]["database"]>) =>
   Object.fromEntries(TABLES.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
@@ -57,10 +58,11 @@ describe("migrations #28–30 on the 27-migration baseline", () => {
     for (const row of rowsBefore.bot_state!) expect(migrated.bot_state).toContainEqual(row);
     await plugin(host.bb);
 
-    expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 30 });
+    // 30 through Wave 1, then Wave 3's #31–34 (tests/routines-migration.test.ts covers those).
+    expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 34 });
     const schemaAfter = db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as { name: string; sql: string }[];
     for (const before of schemaBefore) expect(schemaAfter).toContainEqual(before);
-    expect(schemaAfter.filter((row) => !schemaBefore.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(["bot_switchable_prefs", "switch_history", "switch_history_by_thread"]);
+    expect(schemaAfter.filter((row) => !schemaBefore.some((old) => old.name === row.name)).map((row) => row.name).filter((name) => !WAVE3_SCHEMA.includes(name)).sort()).toEqual(["bot_switchable_prefs", "switch_history", "switch_history_by_thread"]);
     expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'switch_history_by_thread'").pluck().get()).toContain("ON switch_history(thread_id, at)");
     // Starting the plugin adds its bookkeeping keys and refreshes bot rows as it always has; everything else is untouched.
     const rowsAfter = snapshot(db);

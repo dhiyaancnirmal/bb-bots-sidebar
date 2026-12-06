@@ -9,7 +9,7 @@ type BotData = ReturnType<typeof useBotData>;
 
 /** The create and edit dialog for bots, shared by both sidebars and the bot page. */
 export function useBotEditor(data: BotData, options: { onCreated?: (bot: BotMetadata) => void; onError: (cause: unknown) => void }) {
-  const { rpc, refresh, hosts, sections, projects, bots, projectOwners } = data;
+  const { rpc, refresh, hosts, sections, projects, bots, projectOwners, pause } = data;
   const [target, setTarget] = useState<EditorTarget | null>(null);
   const actions: ProjectCreationActions = {
     onCreateProject: async (input) => { const project = await rpc.call("project_create", input); void refresh(); return project; },
@@ -39,6 +39,8 @@ export function useBotEditor(data: BotData, options: { onCreated?: (bot: BotMeta
     projects={projects}
     bots={bots}
     projectOwners={projectOwners}
+    pause={pause}
+    onPause={async (action) => { await rpc.call("pause_set", { scope: action.scope, targetId: action.targetId, paused: action.paused }); await refresh(); }}
     onCreateSection={async (name) => { const section = await rpc.call("section_create", { name }); void refresh(); return section; }}
     onClose={() => setTarget(null)}
     onCreate={async (value) => {

@@ -8,7 +8,7 @@ import mainMigrations from "./fixtures/main-migrations.json";
 // New migrations go after it, never at a used index: the SDK refuses a recorded index whose statement
 // changed, and the plugin fails to start (BOT-54).
 describe("upgrading a database written by main", () => {
-  it("adds bot_raises, worker_reopened, switch_history and bot_switchable_prefs at the next free indexes, starts the plugin, and is safe to run twice", async () => {
+  it("adds bot_raises, worker_reopened, switch_history, bot_switchable_prefs and the Wave 3 tables at the next free indexes, starts the plugin, and is safe to run twice", async () => {
     const host = createFakePluginHost({ pluginId: "bots-sidebar" });
     const db = host.bb.storage.database();
     host.bb.storage.migrate(db, mainMigrations);
@@ -21,9 +21,9 @@ describe("upgrading a database written by main", () => {
     createBotStore(host.bb);
     await plugin(host.bb);
     const after = shape();
-    expect(after.filter((row) => !before.some((old) => old.name === row.name)).map((row) => row.name)).toEqual(["switch_history_by_thread", "bot_raises", "bot_switchable_prefs", "switch_history", "worker_reopened"]);
+    expect(after.filter((row) => !before.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(["bot_check_backs", "bot_check_backs_by_bot", "bot_check_backs_by_thread", "bot_raises", "bot_routine_runs", "bot_routine_runs_by_automation", "bot_routine_runs_by_thread", "bot_routines", "bot_routines_by_bot", "bot_switchable_prefs", "pause_holds", "switch_history", "switch_history_by_thread", "worker_reopened"]);
     expect(after.filter((row) => before.some((old) => old.name === row.name && old.sql !== row.sql))).toEqual([]);
-    expect(migrations()).toBe(mainMigrations.length + 5);
+    expect(migrations()).toBe(mainMigrations.length + 9);
     expect(db.prepare("SELECT data FROM bot_state WHERE key = 'fixture'").get()).toEqual({ data: "{\"keep\":true}" });
     expect(db.prepare("PRAGMA integrity_check").pluck().get()).toBe("ok");
     await host.harness.lifecycle.dispose();

@@ -11,7 +11,9 @@ import { handoffSourceFromText } from "./handoff-source";
  * with several old conversations reads them as earlier segments in creation order.
  * No thread is moved, archived or rebound.
  */
-export type SegmentThread = { id: string; parentThreadId: string | null; createdAt: number; providerId?: string | null; titleFallback?: string | null };
+export type SegmentThread = { id: string; parentThreadId: string | null; createdAt: number; providerId?: string | null; titleFallback?: string | null; originPluginId?: string | null };
+/** BB's automations plugin spawns a fresh routine's run thread: the bot's work, never its conversation (Wave 3). */
+export const isRoutineRunThread = (thread: Pick<SegmentThread, "originPluginId">) => thread.originPluginId === "automations";
 
 /** A thread is one of the bot's top-level threads when it is not below another of the bot's threads. */
 export function isBotRoot(thread: Pick<SegmentThread, "parentThreadId">, ownerOf: (threadId: string) => string | null | undefined, botId: string): boolean {
@@ -37,7 +39,7 @@ export type SegmentRule = { links?: readonly HarnessLink[]; since?: number; late
 
 /** The bot's segments, oldest first. `threads` are the bot's own threads. */
 export function conversationSegments<T extends SegmentThread>(threads: readonly T[], ownerOf: (threadId: string) => string | null | undefined, botId: string, rule: SegmentRule = {}): T[] {
-  const roots = threads.filter((thread) => isBotRoot(thread, ownerOf, botId)).sort(bySegmentOrder);
+  const roots = threads.filter((thread) => isBotRoot(thread, ownerOf, botId) && !isRoutineRunThread(thread)).sort(bySegmentOrder);
   if (rule.since === undefined) return roots;
   const since = rule.since;
   const late = new Set(rule.lateJoins ?? []);

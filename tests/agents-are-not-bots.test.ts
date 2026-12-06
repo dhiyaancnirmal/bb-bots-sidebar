@@ -41,7 +41,7 @@ const devin = (host: Awaited<ReturnType<typeof backend>>, threadId: string) => h
 
 it("case 1: the bot's own conversation gets the bot: instructions, state tools, skill home and Info tab preview", async () => {
   const { host, bot, conversation } = await chief();
-  expect(host.initialConfigurations.find((entry) => entry.threadId === conversation)).toMatchObject({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise"] });
+  expect(host.initialConfigurations.find((entry) => entry.threadId === conversation)).toMatchObject({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", "routine_no_update", "check_back"] });
   const config = await host.turn(conversation);
   expect(config.instructions).toContain("CHIEF-SOUL-MARK");
   expect(config.skills).toEqual(["bots-sidebar"]);

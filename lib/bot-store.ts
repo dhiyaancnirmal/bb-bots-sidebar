@@ -4,6 +4,7 @@ import { z } from "zod";
 import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type HarnessLink } from "../contract";
 import type { SegmentRule } from "./segments";
 import type { MemoryActor, MemoryJournalEntry } from "./memory/journal";
+import { createRoutineStore } from "./routine-store";
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -57,7 +58,20 @@ export function createBotStore(bb: BbPluginApi) {
     // #30: the Provider Rail's per-bot preferences. Kept out of bots.data on purpose: main's strict bot
     // decoder skips a row with keys it does not know, so a code-only rollback must find bots.data unchanged.
     "CREATE TABLE IF NOT EXISTS bot_switchable_prefs (bot_id TEXT PRIMARY KEY, favorite_models TEXT NOT NULL DEFAULT '[]', prefer_switchable INTEGER NOT NULL DEFAULT 0)",
+    // #31–34 (GrokBots v2 Wave 3): routines and check-backs, which run on BB's own automations plugin, and
+    // pause holds. New tables only, with no foreign keys: a code-only rollback to Wave 1 deletes bots without
+    // knowing these tables, and must never trip over a row here. bots.data stays untouched.
+    // #31: the BB automations that are a bot's routines. paused_by_hold marks the ones a pause turned off,
+    // so Resume turns back on exactly those and never one the person paused by hand.
+    "CREATE TABLE IF NOT EXISTS bot_routines (automation_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, project_id TEXT NOT NULL, quiet_enabled INTEGER NOT NULL DEFAULT 1, paused_by_hold INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS bot_routines_by_bot ON bot_routines(bot_id)",
+    // #32: each routine run as it settled: quiet (marked read, no push) or reported, and whether it was a manual Run now.
+    "CREATE TABLE IF NOT EXISTS bot_routine_runs (run_key TEXT PRIMARY KEY, automation_id TEXT NOT NULL, bot_id TEXT NOT NULL, thread_id TEXT, manual INTEGER NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0, quiet_reason TEXT, was_unread INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL CHECK (status IN ('running','quiet','reported','failed','skipped')), summary TEXT, notified INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, finished_at INTEGER); CREATE INDEX IF NOT EXISTS bot_routine_runs_by_automation ON bot_routine_runs(automation_id, started_at); CREATE INDEX IF NOT EXISTS bot_routine_runs_by_thread ON bot_routine_runs(thread_id, status)",
+    // #33: one-shot check_back follow-ups a bot scheduled in its own conversation, each a BB one-shot automation.
+    "CREATE TABLE IF NOT EXISTS bot_check_backs (id TEXT PRIMARY KEY, automation_id TEXT NOT NULL UNIQUE, bot_id TEXT NOT NULL, thread_id TEXT NOT NULL, project_id TEXT NOT NULL, message_id TEXT, due_at INTEGER NOT NULL, note TEXT NOT NULL, condition TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','firing','done','cancelled','failed')), paused_by_hold INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, finished_at INTEGER); CREATE INDEX IF NOT EXISTS bot_check_backs_by_thread ON bot_check_backs(thread_id, status); CREATE INDEX IF NOT EXISTS bot_check_backs_by_bot ON bot_check_backs(bot_id, status)",
+    // #34: pause holds. A bot is paused by its own hold, its section's, or the global one; 'routines' pauses only its schedules.
+    "CREATE TABLE IF NOT EXISTS pause_holds (kind TEXT NOT NULL CHECK (kind IN ('bot','routines','section','all')), target_id TEXT NOT NULL, paused_at INTEGER NOT NULL, reason TEXT, PRIMARY KEY (kind, target_id))",
   ]);
+  const routineRecords = createRoutineStore(db);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
   const raw = (id: string) => db.prepare("SELECT data FROM bots WHERE id = ?").get(id) as { data: string } | undefined;
@@ -223,7 +237,7 @@ export function createBotStore(bb: BbPluginApi) {
      * lose their binding (they become unassigned chats); BB threads, projects and
      * histories are never touched. One transaction, so a failure changes nothing.
      */
-    deleteBot(id: string) {
+    deleteBot(id: string, pendingCleanup: ReadonlySet<string> = new Set()) {
       return db.transaction(() => {
         const bot = get(id); if (!bot) throw new Error("Bot no longer exists");
         const threadIds = (db.prepare("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ?").all(id) as { threadId: string }[]).map((row) => row.threadId);
@@ -238,6 +252,7 @@ export function createBotStore(bb: BbPluginApi) {
         const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
         db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(id);
+        routineRecords.forgetBot(id, pendingCleanup);
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();
@@ -329,6 +344,8 @@ export function createBotStore(bb: BbPluginApi) {
       }).immediate();
     },
     databasePath: db.name,
+    /** Wave 3: routines, routine runs, check-backs and pause holds (migrations #31–34). */
+    routines: routineRecords,
     deleteState(key: string) { db.prepare("DELETE FROM bot_state WHERE key = ?").run(key); },
     memoryJournal: {
       insert(entry: MemoryJournalEntry) {

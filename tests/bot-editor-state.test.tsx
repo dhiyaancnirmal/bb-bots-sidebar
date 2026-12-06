@@ -62,7 +62,7 @@ it("keeps the editor Save/Cancel footer pinned and bordered through the editor-s
 
 it("puts the three active logical files in Edit bot with one Save and no separate state action", async () => {
   const { slot, dialog, onNavigate } = await mount();
-  expect(within(dialog).getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Bot", "Skills", "Context", "Projects · 1"]);
+  expect(within(dialog).getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Bot", "Skills", "Context", "Projects · 1", "Routines"]);
   expect(file(dialog, "SOUL.md").value).toBe("Fresh private identity");
   expect(file(dialog, "MEMORY.md").value).toBe("- A private fact.\n");
   expect(JSON.parse(file(dialog, "settings.json").value)).toEqual({ style: "concise" });

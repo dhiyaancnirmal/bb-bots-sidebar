@@ -19,6 +19,8 @@ export interface CompletionThread {
   parentThreadId: string | null;
   createdAt: number;
   titleFallback?: string | null;
+  /** The plugin that spawned the thread; "automations" marks a routine's own run (never a segment). */
+  originPluginId?: string | null;
   updatedAt: number;
   latestAttentionAt: number;
   pinned: boolean;
