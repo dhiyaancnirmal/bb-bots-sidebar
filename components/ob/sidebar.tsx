@@ -164,7 +164,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}${paused ? ". Paused" : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
-            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} paused={paused} />
+            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} size={compact ? 48 : 46} paused={paused} />
             <StatusBadge status={row.status} unread={row.unread} />
           </span>
           <span className="agent-row-copy">

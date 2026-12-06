@@ -1,14 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BotAvatar } from "../lib/appearance";
 import { BORED_AFTER_MS, SLEEPY_AFTER_MS, expressionGlance, glanceDelay, glanceDuration, idleExpression } from "../lib/idle-expression";
-import { usePrefersReducedMotion } from "../components/ui/hooks/use-media-query";
-
-function subscribeVisibility(notify: () => void) {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", notify);
-  return () => document.removeEventListener("visibilitychange", notify);
-}
-const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+import { usePrefersReducedMotion } from "./use-media-query";
+import { useDocumentVisible } from "./use-window-focused";
 function activityTime(value: number | null, now: number) { return value !== null && Number.isFinite(value) && value > 0 ? Math.min(value, now) : null; }
 
 type Input = { botId: string; expression: BotAvatar["expression"]; motion: BotAvatar["motion"]; awake: boolean; lastActivityAt: number | null };
@@ -16,7 +10,7 @@ type Input = { botId: string; expression: BotAvatar["expression"]; motion: BotAv
 /** Presentation only. One timeout per idle bot; no intervals, metadata writes, or editor effects. */
 export function useIdleExpression({ botId, expression, motion, awake, lastActivityAt }: Input): BotAvatar["expression"] {
   const reducedMotion = usePrefersReducedMotion();
-  const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => true);
+  const visible = useDocumentVisible();
   const now = Date.now();
   const lastKnownActivity = useRef(activityTime(lastActivityAt, now) ?? now);
   const previous = useRef({ botId, expression, awake });

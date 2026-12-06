@@ -4,20 +4,18 @@ import { useIdleExpression } from "../hooks/use-idle-expression";
 import { isWorking } from "../lib/conversations";
 import { BotIcon } from "./bot-icon";
 
-export function SidebarBotIcon({ botId, avatar, threads, idleVariant, selected, size = 30, paused = false }: {
-  size?: number;
+/** A sidebar bot's face: failed, waiting or working from its threads, else an idle face that tires over time. */
+export function SidebarBotIcon({ botId, avatar, threads, size = 30, paused = false }: {
+  botId: string; avatar: BotAvatar; threads: readonly PluginSidebarThread[]; size?: number;
   /** A paused bot sleeps: Bloub's asleep face, whatever its threads were doing. */
   paused?: boolean;
-  botId: string; avatar: BotAvatar; threads: readonly PluginSidebarThread[]; idleVariant: number; selected: boolean;
 }) {
-  const current = threads.filter(thread => !thread.isArchived);
+  const current = threads.filter((thread) => !thread.isArchived);
   const working = current.some(isWorking);
-  const waiting = current.some(thread => thread.hasPendingInteraction || thread.indicator === "waiting-for-input");
-  const failed = current.some(thread => thread.isUnread && thread.indicator === "unread-error");
-  const mood = failed ? "failed" : waiting ? "waiting" : working ? "working" : "idle";
-  const needsAttention = waiting || failed;
-  const lastActivityAt = current.length ? current.reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0) : null;
-  const expression = useIdleExpression({ botId, expression: avatar.expression, motion: avatar.motion, awake: working || needsAttention, lastActivityAt });
-  if (paused) return <BotIcon avatar={avatar} size={size} mood="asleep" idleVariant={idleVariant} selected={selected} />;
-  return <BotIcon avatar={expression === avatar.expression ? avatar : { ...avatar, expression }} size={size} mood={mood} workingFaces idleVariant={idleVariant} selected={selected} />;
+  const waiting = current.some((thread) => thread.hasPendingInteraction || thread.indicator === "waiting-for-input");
+  const failed = current.some((thread) => thread.isUnread && thread.indicator === "unread-error");
+  const lastActivityAt = current.length > 0 ? current.reduce((latest, thread) => Math.max(latest, thread.updatedAt, thread.latestAttentionAt), 0) : null;
+  const expression = useIdleExpression({ botId, expression: avatar.expression, motion: avatar.motion, awake: working || waiting || failed, lastActivityAt });
+  if (paused) return <BotIcon avatar={avatar} size={size} mood="asleep" />;
+  return <BotIcon avatar={expression === avatar.expression ? avatar : { ...avatar, expression }} size={size} mood={failed ? "failed" : waiting ? "waiting" : working ? "working" : "idle"} workingFaces />;
 }

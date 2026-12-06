@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-function subscribe(notify: () => void) {
-  if (typeof window === "undefined") return () => {};
+function subscribeFocus(notify: () => void) {
   window.addEventListener("focus", notify);
   window.addEventListener("blur", notify);
   return () => {
@@ -10,9 +9,13 @@ function subscribe(notify: () => void) {
   };
 }
 
-const snapshot = () => typeof document !== "undefined" && document.hasFocus();
+function subscribeVisibility(notify: () => void) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+}
 
 /** Whether this BB window is focused, updating on focus and blur. */
-export function useWindowFocused() {
-  return useSyncExternalStore(subscribe, snapshot, () => false);
-}
+export const useWindowFocused = () => useSyncExternalStore(subscribeFocus, () => document.hasFocus(), () => false);
+
+/** Whether the page is visible (not in a background tab or a minimized window). */
+export const useDocumentVisible = () => useSyncExternalStore(subscribeVisibility, () => document.visibilityState !== "hidden", () => true);

@@ -108,14 +108,14 @@ function avatarValues(props: Record<string, unknown>) {
 }
 
 it("renders every Bloub shape and expression through the avatar component", async () => {
-  const shapes = render(<>{AVATAR_SHAPE_IDS.map((shape) => <BotIcon key={shape} variant="flat" avatar={{ ...base, shape }} size={40} label={shape} />)}</>);
+  const shapes = render(<>{AVATAR_SHAPE_IDS.map((shape) => <BotIcon key={shape} avatar={{ ...base, shape }} size={40} label={shape} />)}</>);
   await waitFor(() => expect(shapes.container.querySelectorAll("svg.bloub-avatar-svg")).toHaveLength(AVATAR_SHAPE_IDS.length));
   for (const shape of AVATAR_SHAPE_IDS) {
     expect(shapes.getByRole("img", { name: shape }).getAttribute("data-shape")).toBe(shape);
   }
   shapes.unmount();
 
-  const expressions = render(<>{AVATAR_EXPRESSIONS.map((expression) => <BotIcon key={expression.id} variant="flat" avatar={{ ...base, expression: expression.id }} size={40} label={expression.label} selected />)}</>);
+  const expressions = render(<>{AVATAR_EXPRESSIONS.map((expression) => <BotIcon key={expression.id} avatar={{ ...base, expression: expression.id }} size={40} label={expression.label} />)}</>);
   await waitFor(() => expect(expressions.container.querySelectorAll("svg.bloub-avatar-svg")).toHaveLength(AVATAR_EXPRESSIONS.length));
   for (const expression of AVATAR_EXPRESSIONS) {
     expect(expressions.getByRole("img", { name: expression.label }).getAttribute("data-expression")).toBe(expression.id);
@@ -152,23 +152,23 @@ it("renders Plush behind bb's insertBefore crash-isolation wrapper", async () =>
 
 it("exposes OpenBot's working, mood, motion, and reduced-motion states", () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const { container, rerender } = render(<BotIcon variant="flat" avatar={{ ...base, motion: "playful" }} working label="Working bot" />);
+  const { container, rerender } = render(<BotIcon avatar={{ ...base, motion: "playful" }} mood="working" label="Working bot" />);
   const avatar = () => container.querySelector(".bot-avatar")!;
   expect(avatar().getAttribute("data-state")).toBe("working");
   expect(avatar().getAttribute("data-mood")).toBe("working");
   expect(avatar().hasAttribute("data-breathe")).toBe(true);
-  rerender(<BotIcon variant="flat" avatar={{ ...base, expression: "somnolent" }} label="Sleepy-faced bot" />);
+  rerender(<BotIcon avatar={{ ...base, expression: "somnolent" }} label="Sleepy-faced bot" />);
   expect(avatar().getAttribute("data-state")).toBe("idle");
   expect(avatar().getAttribute("data-mood")).toBe("idle");
   expect(avatar().getAttribute("data-expression")).toBe("somnolent");
   expect(avatar().hasAttribute("data-breathe")).toBe(false);
-  rerender(<BotIcon variant="flat" avatar={base} mood="asleep" label="Hidden bot" />);
+  rerender(<BotIcon avatar={base} mood="asleep" label="Hidden bot" />);
   expect(avatar().getAttribute("data-state")).toBe("asleep");
   expect(avatar().getAttribute("data-mood")).toBe("asleep");
-  rerender(<BotIcon variant="flat" avatar={base} mood="waiting" label="Waiting bot" />);
+  rerender(<BotIcon avatar={base} mood="waiting" label="Waiting bot" />);
   expect(avatar().getAttribute("data-state")).toBe("idle");
   expect(avatar().getAttribute("data-mood")).toBe("waiting");
-  rerender(<BotIcon variant="flat" avatar={{ ...base, motion: "still" }} label="Still bot" />);
+  rerender(<BotIcon avatar={{ ...base, motion: "still" }} label="Still bot" />);
   expect(avatar().getAttribute("data-motion")).toBe("still");
 });
 
@@ -282,7 +282,7 @@ it("freezes the pose and suppresses the hover morph under reduced motion", async
   expect(avatarValues(props)).toMatchObject({ expression: "curieux", state: "idle", frozenAt: POSES.idle, paused: true });
 });
 
-it("uses 80 fps for playful motion and pointer following without remounting", async () => {
+it("uses 80 fps for playful motion without remounting", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { container, rerender } = render(<BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} label="Motion bot" />);
   await waitFor(() => expect(container.querySelector("svg.bloub-avatar-svg")).toBeTruthy());
@@ -294,9 +294,6 @@ it("uses 80 fps for playful motion and pointer following without remounting", as
   rerender(<BotIcon avatar={{ ...base, expression: "curieux", motion: "playful" }} label="Motion bot" />);
   await waitFor(() => expect(avatarValues(props).fps).toBe(80));
   expect(avatarValues(props).paused).toBe(false);
-  rerender(<BotIcon avatar={{ ...base, expression: "curieux", motion: "calm" }} followPointer label="Motion bot" />);
-  await waitFor(() => expect(avatarValues(props).fps).toBe(80));
-  expect(avatarValues(props)).toMatchObject({ follow: true, paused: false });
   expect(avatarProbe.plush.length).toBe(mounts);
   expect(container.querySelector("svg.bloub-avatar-svg")).toBe(svg);
 });
@@ -319,7 +316,6 @@ it("updates shape, color, and resting expression through the same Solid host", a
 it("offers compact category choosers instead of a 16-row expression list", () => {
   const { getByRole, queryByRole, getByLabelText } = mountPanel({ ...base, motion: "playful" });
   expect(getByRole("group", { name: "Appearance category" })).toBeTruthy();
-  expect(getByRole("button", { name: "Randomize appearance" })).toBeTruthy();
   const expressions = getByRole("group", { name: "Expression" });
   expect(expressions.querySelectorAll("button")).toHaveLength(16);
   for (const avatar of Array.from(expressions.querySelectorAll(".bot-avatar"))) expect(avatar.getAttribute("data-motion")).toBe("still");
@@ -339,17 +335,6 @@ it("offers compact category choosers instead of a 16-row expression list", () =>
   expect(getByLabelText("Custom color")).toBeTruthy();
   fireEvent.click(getByRole("button", { name: "Motion" }));
   for (const motion of AVATAR_MOTIONS) expect(getByRole("button", { name: motion.label })).toBeTruthy();
-});
-
-it("randomizes a full appearance without touching category chrome", () => {
-  const { getByRole, onChange } = mountPanel();
-  fireEvent.click(getByRole("button", { name: "Randomize appearance" }));
-  expect(onChange).toHaveBeenCalledTimes(1);
-  const next = onChange.mock.calls[0]![0] as BotAvatar;
-  expect(AVATAR_COLORS).toContain(next.color);
-  expect(AVATAR_SHAPES.map((shape) => shape.id)).toContain(next.shape);
-  expect(AVATAR_EXPRESSIONS.map((expression) => expression.id)).toContain(next.expression);
-  expect(next.motion).toBe("calm");
 });
 
 it("does not reroll an existing bot when opening edit or switching tabs", async () => {

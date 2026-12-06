@@ -200,7 +200,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               <Popover.Root>
                 <Popover.Trigger asChild><button type="button" disabled={pending} className="obf-avatar-trigger" aria-label="Customize avatar" title="Customize appearance"><BotIcon avatar={avatar} size={44} label="Bot preview" /></button></Popover.Trigger>
                 <Popover.Portal><Popover.Content {...portalScope} aria-label="Bot appearance" align="start" sideOffset={6} className="obf-menu z-50 max-h-[60vh] w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md">
-                  <fieldset disabled={pending}><AvatarAppearance avatar={avatar} onChange={setAvatar} showRandomize={false} /></fieldset>
+                  <fieldset disabled={pending}><AvatarAppearance avatar={avatar} onChange={setAvatar} /></fieldset>
                 </Popover.Content></Popover.Portal>
               </Popover.Root>
               <Tooltip><TooltipTrigger asChild><Button type="button" size="icon" variant="ghost" className="obf-avatar-random" disabled={pending} aria-label="Randomize appearance" onClick={() => setAvatar(randomAvatar())}>

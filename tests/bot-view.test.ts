@@ -22,7 +22,6 @@ describe("bot view", () => {
     });
     expect(view.rows[0]!.primary?.id).toBe("t1");
     expect(view.rows[0]!.roots.map((t) => t.id)).toEqual(["t1"]);
-    expect(view.rows[0]!.total).toBe(1);
     expect(view.rows[1]!.primary).toBeNull();
     expect(view.rows[1]!.roots).toEqual([]);
     expect(view.chats.map((t) => t.id)).toEqual(["loose"]);
@@ -55,7 +54,6 @@ describe("bot view", () => {
     // Its work shows on the bot; its unread state does not.
     expect(row.status).toBe("working");
     expect(row.unread).toBe(0);
-    expect(row.rowCount).toBe(3);
     expect(botSubtitle(row, [])).toBe("1 running in background");
   });
 
@@ -80,7 +78,6 @@ describe("bot view", () => {
     expect(row.children.get("root")?.map((t) => t.id)).toEqual(["shown"]);
     expect(row.primary?.id).toBe("root");
     expect(row.subagentIds).toEqual(new Set(["hidden", "shown"]));
-    expect(row.rowCount).toBe(3);
   });
 
   it("opening a hidden subagent selects its bot and reveals the conversation it runs under", () => {
@@ -137,7 +134,6 @@ describe("bot view", () => {
     }).rows[0]!;
     expect(row.primary?.id).toBe("final");
     expect(row.roots.map(({ id }) => id)).toEqual(["final"]);
-    expect(row.total).toBe(1);
   });
 
   it("keeps a completed conversation as the bot's one conversation, shown again while in view", () => {
@@ -167,7 +163,6 @@ describe("bot view", () => {
     expect(row.roots.map((t) => t.id)).toEqual(["newest"]);
     expect(row.children.get("newest")?.map((t) => t.id)).toEqual(["child"]);
     expect(row.children.get("child")?.map((t) => t.id)).toEqual(["grandchild"]);
-    expect(row.rowCount).toBe(3);
     expect(row.unread).toBe(2);
   });
 

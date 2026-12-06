@@ -7,7 +7,7 @@ import {
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { BotsList } from "./components/ob/sidebar";
 import { registerSidebarToggle } from "./components/sidebar-toggle";
-import { NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
+import { botChoices, NO_BOT_THREAD_CHOICE, openThreadInfoPanel, ThreadBotInfoRow, ThreadBotPromptSection, useThreadBotActionData } from "./components/thread-bot-picker";
 import { PluginMessageLabelLine } from "./components/plugin-message-label";
 import { HarnessSwitchMarker } from "./components/harness-switch-marker";
 import { HarnessSwitchOverlay, useHarnessSwitchActionData } from "./components/harness-switch";
@@ -16,14 +16,14 @@ import { ProviderRailPill } from "./components/provider-rail-pill";
 import { SwitchDivider } from "./components/switch-divider";
 import { CheckBackLine } from "./components/check-back-line";
 import { switchBlockCopy } from "./lib/harness-copy";
-import { useCompactViewport } from "./hooks/use-compact";
+import { COMPACT_QUERY, useMediaQuery } from "./hooks/use-media-query";
 import { BotQuestionsBannerDetails, BotQuestionsBannerSummary, BotQuestionsSection, useBotQuestionsVisible } from "./components/bot-questions";
 import { TeamPanel } from "./components/team-panel";
 
 /** BB's Home sidebar: bots with their threads inline, and every other thread in the same list. */
 function HomeSidebar({ activeThreadId, activeProjectId, isCompactViewport, onNavigate }: PluginThreadListProps) {
   // BB also flags coarse pointers. Phone row metrics are for phone widths only, so a wide touch screen keeps the desktop rows.
-  const narrow = useCompactViewport();
+  const narrow = useMediaQuery(COMPACT_QUERY);
   return <BotsList activeThreadId={activeThreadId} activeProjectId={activeProjectId} compact={isCompactViewport && narrow} onNavigate={onNavigate} />;
 }
 
@@ -38,8 +38,7 @@ export default definePluginApp((app) => {
       const value = data.entries[thread.id];
       if (!value) return null;
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
-      const visible = value.bots.filter((bot) => !bot.hidden || bot.id === value.botId);
-      const hidden = value.bots.filter((bot) => bot.hidden && bot.id !== value.botId);
+      const { visible, hidden } = botChoices(value);
       return {
         label: "Bot", detail: current ? current.name : value.detached ? "No bot (detached)" : "No bot", icon: "Bot", disabled: data.pending.has(thread.id),
         choices: {
