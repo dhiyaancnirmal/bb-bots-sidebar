@@ -37,6 +37,7 @@
   "dependencies": {
     "@norbert_bodziony/bloub": "0.7.0",
     "@solidjs/web": "2.0.3",
+    "@yogesharc/thinking-orbs": "^0.1.2",
     "solid-js": "2.0.3",
     "zod": "^4.3.6"
   },

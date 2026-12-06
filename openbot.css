@@ -157,16 +157,8 @@
 .agent-row-agent-status-waiting svg { width: 12px; height: 12px; stroke-width: 2.75; }
 .agent-row-agent-status-error { --sidebar-felt-under: linear-gradient(to bottom, var(--ob-felt-raspberry-top), var(--ob-felt-raspberry-bottom)); inset-inline-end: calc(-1px - var(--sidebar-felt-ring-border)); bottom: calc(1px - var(--sidebar-felt-ring-border)); width: calc(var(--sidebar-felt-box) + 2 * var(--sidebar-felt-ring-border)); color: var(--ob-felt-cream); }
 .agent-row-agent-status-error svg { width: 11px; height: 11px; stroke-width: 3; }
-.agent-row-agent-status-working { width: 30px; height: 16px; min-width: 30px; border-width: 2px; border-radius: var(--ob-radius-pill); background: var(--ob-bg-surface) padding-box; box-shadow: none; inset-inline-end: -5px; bottom: -3px; }
-.agent-row-thinking-dots { display: inline-flex; align-items: center; gap: 2px; }
-.agent-row-thinking-dots i { width: 3px; height: 3px; border-radius: var(--ob-radius-pill); background: currentColor; }
-.agent-row-agent-status-working .agent-row-thinking-dots { align-items: flex-end; gap: 1px; height: 7px; }
-.agent-row-agent-status-working .agent-row-thinking-dots i {
-  width: 7px; height: 7px; transform-origin: 50% 100%;
-  background: radial-gradient(circle at 34% 28%, #f3e8ff 0 18%, #b99be6 42%, #7651a7 100%);
-}
-.agent-row-agent-status-working .agent-row-thinking-dots i:nth-child(2) { background: radial-gradient(circle at 34% 28%, #e9fff5 0 18%, #8fe4bb 42%, #329965 100%); }
-.agent-row-agent-status-working .agent-row-thinking-dots i:nth-child(3) { background: radial-gradient(circle at 34% 28%, #fff0f6 0 18%, #f3a2c4 42%, #a94376 100%); }
+.ob-working-orb { display: block; flex: 0 0 auto; color: currentColor; }
+.agent-row-agent-status-working { width: 22px; height: 16px; min-width: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--ob-text-secondary); border-width: 2px; border-radius: var(--ob-radius-pill); background: var(--ob-bg-surface) padding-box; box-shadow: none; inset-inline-end: -5px; bottom: -3px; }
 .agent-row-copy { container-type: inline-size; min-width: 0; flex: 1; opacity: 1; transform: translateX(0); transition: opacity var(--ob-duration-fast) ease, transform var(--ob-duration-slow) var(--ob-drawer); }
 .agent-row-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
 /* What yields when the name, its count markers or its time share a line: the name keeps four
@@ -311,22 +303,8 @@
   .ob-thread-item { transition: opacity var(--ob-duration-slow) var(--ob-ease-out), transform var(--ob-duration-slow) var(--ob-ease-out); }
   .ob-threads[data-open] .ob-thread-item { transition-delay: calc(var(--sidebar-thread-index, 0) * 20ms); }
   .agent-row-agent-status:is(.agent-row-agent-status-unread, .agent-row-agent-status-error, .agent-row-agent-status-waiting) { animation: ob-felt-in var(--ob-duration-slow) cubic-bezier(0.2, 0, 0, 1) both; }
-  .agent-row-thinking-dots i { animation: ob-typing-dot-pulse 900ms ease-in-out infinite; }
-  .agent-row-thinking-dots i:nth-child(2) { animation-delay: var(--ob-duration-fast); }
-  .agent-row-thinking-dots i:nth-child(3) { animation-delay: var(--ob-duration-overlay); }
-  .agent-row-agent-status-working .agent-row-thinking-dots i { animation: ob-agent-row-ball-hop 960ms cubic-bezier(0.5, 0, 0.5, 1) infinite; }
-  .agent-row-agent-status-working .agent-row-thinking-dots i:nth-child(2) { animation-delay: 130ms; }
-  .agent-row-agent-status-working .agent-row-thinking-dots i:nth-child(3) { animation-delay: 260ms; }
 }
 @keyframes ob-felt-in { from { opacity: 0; scale: 0.7; } }
-@keyframes ob-typing-dot-pulse { 0%, 60%, 100% { opacity: 0.34; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-1px); } }
-@keyframes ob-agent-row-ball-hop {
-  0%, 62%, 100% { translate: 0 0; scale: 1 1; }
-  8% { scale: 1.1 0.9; }
-  26% { translate: 0 -1.75px; scale: 0.94 1.06; }
-  44% { translate: 0 0; scale: 1.08 0.92; }
-  54% { scale: 0.98 1.02; }
-}
 @media (prefers-reduced-motion: reduce) {
   .ob *, .ob *::before, .ob *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   .ob-bb-menu { animation: none; }
