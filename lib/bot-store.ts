@@ -57,6 +57,14 @@ export function createBotStore(bb: BbPluginApi) {
     // #30: the Provider Rail's per-bot preferences. Kept out of bots.data on purpose: main's strict bot
     // decoder skips a row with keys it does not know, so a code-only rollback must find bots.data unchanged.
     "CREATE TABLE IF NOT EXISTS bot_switchable_prefs (bot_id TEXT PRIMARY KEY, favorite_models TEXT NOT NULL DEFAULT '[]', prefer_switchable INTEGER NOT NULL DEFAULT 0)",
+    // Quiet Main (docs/quiet-main-posture.md). Additive tables with no foreign keys: a code-only rollback
+    // ignores them and can still delete any bot.
+    // #31: bot_raise action "decide", a product decision card waiting on Dhiyaan (red on the bot's row).
+    "CREATE TABLE IF NOT EXISTS bot_decisions (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, task_key TEXT, lane TEXT, thread_id TEXT NOT NULL, question TEXT NOT NULL, options TEXT NOT NULL, recommendation TEXT, context TEXT, raised_at INTEGER NOT NULL, seen_at INTEGER, cleared_at INTEGER)",
+    // #32: routine bb bots message relays to Main, held for one digest instead of a wake each.
+    "CREATE TABLE IF NOT EXISTS bot_digest_items (id TEXT PRIMARY KEY, to_bot_id TEXT NOT NULL, thread_id TEXT NOT NULL, from_bot_id TEXT, sender_thread_id TEXT NOT NULL, text TEXT NOT NULL, dedup_key TEXT NOT NULL, repeats INTEGER NOT NULL DEFAULT 1, queued_at INTEGER NOT NULL, last_at INTEGER NOT NULL, flushed_at INTEGER)",
+    // #33: what the worker board already told a lead (a Blocked worker's blocker) or Main (a stalled lead), by key.
+    "CREATE TABLE IF NOT EXISTS board_alert_acks (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, alerted_at INTEGER NOT NULL)",
   ]);
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();

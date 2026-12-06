@@ -8,6 +8,8 @@ import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
 import { formatBoard } from "./worker-board";
+import { DIGEST_WINDOW_MS, PASS_MARKER_EXAMPLES } from "./main-digest";
+import type { MainDigest } from "./main-digest-server";
 import type { BotMemory } from "./memory/bot-memory";
 import type { SweepRow } from "./worker-board-server";
 import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
@@ -20,12 +22,16 @@ bb bots subagents [--json] [--unbind <thread-id>]
 bb bots segments [--json]
 bb bots board [--bot <bot-id>] [--json]
 bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [--undo <entry-id>] [--json]
+bb bots digest [--flush] [--json]
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy,
 behind any message Dhiyaan typed there. A thread ID instead of a bot sends to that thread: a worker,
 a subagent or any other agent.
 --thread targets a conversation belonging to that bot (for replies).
 --urgent <reason> sends straight into the recipient's running turn, for a bot or any thread. Reasons: ${Object.entries(URGENT_REASONS).map(([reason, meaning]) => `${reason} (${meaning})`).join("; ")}.
+Quiet Main: a routine message from an agent to the Chief of Staff is held for one digest, delivered within
+${DIGEST_WINDOW_MS / 60000} minutes, when Dhiyaan writes there, or with the next message that goes straight through.
+--urgent, or a message starting with ${PASS_MARKER_EXAMPLES.join(", ")}, goes now. digest lists what is held; --flush sends it.
 Sender identity comes from the invoking BB thread; there is no --from override.
 Quote names/messages containing spaces. Use -- before positional values beginning with --.
 List output contains public bot metadata, never private state.
@@ -41,11 +47,11 @@ const excerpt = (value: string, length = 140) => {
   return clean.length > length ? `${clean.slice(0, length - 1)}…` : clean;
 };
 
-type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board" | "memory"; botId?: string; json: boolean; limit: number; offset: number; threadId?: string; urgent?: UrgentReason; category?: string; unbind?: string; log?: boolean; undo?: string; file?: string; positional: string[] };
+type Options = { command: "list" | "message" | "directory" | "subagents" | "segments" | "board" | "memory" | "digest"; flush?: boolean; botId?: string; json: boolean; limit: number; offset: number; threadId?: string; urgent?: UrgentReason; category?: string; unbind?: string; log?: boolean; undo?: string; file?: string; positional: string[] };
 function parse(argv: string[]): Options | null {
   if (!argv.length || argv[0] === "--help" || argv[0] === "help") return null;
   const command = argv[0];
-  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board" && command !== "memory") throw new Error(`Unknown command: ${command}\n${USAGE}`);
+  if (command !== "list" && command !== "message" && command !== "directory" && command !== "subagents" && command !== "segments" && command !== "board" && command !== "memory" && command !== "digest") throw new Error(`Unknown command: ${command}\n${USAGE}`);
   const options: Options = { command, json: false, limit: command === "directory" ? BOT_DIRECTORY_DEFAULT_LIMIT : command === "memory" ? 30 : 50, offset: 0, positional: [] };
   const seen = new Set<string>();
   for (let i = 1; i < argv.length; i++) {
@@ -57,6 +63,7 @@ function parse(argv: string[]): Options | null {
     seen.add(arg);
     if (arg === "--json") { options.json = true; continue; }
     if (command === "memory" && arg === "--log") { options.log = true; continue; }
+    if (command === "digest" && arg === "--flush") { options.flush = true; continue; }
     if (!((command === "list" && ["--limit", "--offset"].includes(arg)) || (command === "memory" && ["--undo", "--file", "--limit"].includes(arg)) || (command === "message" && ["--thread", "--urgent"].includes(arg)) || (command === "directory" && ["--category", "--limit"].includes(arg)) || (command === "subagents" && arg === "--unbind") || (command === "board" && arg === "--bot"))) throw new Error(`Unknown option: ${arg}`);
     const value = argv[++i];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
@@ -75,7 +82,7 @@ function parse(argv: string[]): Options | null {
       if (arg === "--limit") options.limit = number; else options.offset = number;
     }
   }
-  if ((command === "list" || command === "subagents" || command === "segments" || command === "board") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
+  if ((command === "list" || command === "subagents" || command === "segments" || command === "board" || command === "digest") && options.positional.length) throw new Error(`Unexpected ${command} arguments\n${USAGE}`);
   if (command === "message" && options.positional.length !== 2) throw new Error(`Supply one bot and one quoted message\n${USAGE}`);
   if (command === "memory" && options.positional.length !== 1) throw new Error(`Supply one bot ID or exact name\n${USAGE}`);
   if (command === "memory" && [options.log, options.undo, options.file].filter(Boolean).length > 1) throw new Error("Use one of --file, --log or --undo at a time.");
@@ -134,7 +141,7 @@ export interface MemoryCliAccess {
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
 }
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, digest?: MainDigest) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -145,6 +152,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       { name: "board", summary: "List every worker on an open BB Task with its stage, PR, thread and last commit, as the 30-minute sweep sees it now. Read-only", usage: "bb bots board [--bot <bot-id>] [--json]" },
       { name: "segments", summary: "List each bot's conversation as segments, oldest first, with the divider between them. Read-only", usage: "bb bots segments [--json]" },
       { name: "memory", summary: "Show one bot's memory files and the journal of their changes, or undo one change", usage: "bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [--undo <entry-id>] [--json]" },
+      { name: "digest", summary: "List the routine messages held for the Chief of Staff's next digest; --flush sends them now", usage: "bb bots digest [--flush] [--json]" },
     ],
     async run(argv, ctx) {
       try {
@@ -211,6 +219,23 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             `Topics: ${overview.topics.map((file) => file.path).join(", ") || "none"}`,
             `Log days: ${overview.logs.map((file) => file.name.slice(0, -3)).reverse().join(", ") || "none"}`,
           ].join("\n") };
+        }
+        if (options.command === "digest") {
+          if (!digest) throw new Error("The digest is unavailable.");
+          if (options.flush) {
+            const botIds = [...new Set(digest.pending().map((item) => item.toBotId))];
+            let sent = 0;
+            for (const botId of botIds) sent += (await digest.flush(botId)).sent;
+            return { exitCode: 0, stdout: options.json ? JSON.stringify({ flushed: sent }) : sent ? `Sent ${sent} held message${sent === 1 ? "" : "s"} as one digest, queued behind any running turn.` : "Nothing is held." };
+          }
+          const items = digest.pending();
+          const name = (botId: string | null) => botId ? store.get(botId)?.name ?? "a deleted bot" : null;
+          const value = { items: items.map((item) => ({ id: item.id, to: item.toBotId, from: item.fromBotId, sender: item.senderThreadId, repeats: item.repeats, queuedAt: new Date(item.queuedAt).toISOString(), text: item.text })) };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : items.length ? [
+            "HELD SINCE (UTC)\tTO\tFROM\tREPEATS\tMESSAGE",
+            ...items.map((item) => [new Date(item.queuedAt).toISOString().slice(0, 16).replace("T", " "), printable(name(item.toBotId)!), printable(name(item.fromBotId) ?? item.senderThreadId), String(item.repeats), excerpt(item.text)].join("\t")),
+            `${items.length} held. Send now: bb bots digest --flush`,
+          ].join("\n") : "Nothing is held." };
         }
         if (options.command === "board") {
           if (options.botId && !store.get(options.botId)) throw new Error("Bot not found. Use bb bots list for IDs.");
@@ -304,10 +329,20 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         const running = ["active", "pending", "starting"].includes(thread.status);
         const sender = await resolveSender(ctx);
         ctx.signal?.throwIfAborted();
+        // Quiet Main: a routine relay to Main waits for its digest instead of waking it now.
+        const held = bot && digest ? digest.hold({ toBotId: bot.id, threadId, fromBotId: sender?.bot?.id ?? null, senderThreadId: sender?.threadId ?? null, text: message, urgent: Boolean(options.urgent) }) : null;
+        if (held?.held) {
+          onSent({ fromBotId: sender?.bot?.id ?? null, fromThreadId: sender?.threadId ?? null, toBotId: bot!.id, message });
+          const receipt = { botId: bot!.id, threadId, delivery: "held" as const, outcome: "held" as const, digestItemId: held.id, repeats: held.repeats, waiting: held.waiting };
+          return { exitCode: 0, stdout: options.json ? JSON.stringify(receipt) : `Held for ${printable(bot!.name)}'s digest (${held.waiting} routine message${held.waiting === 1 ? "" : "s"} waiting${held.repeats > 1 ? `; this one ${held.repeats}×` : ""}). It is delivered within ${DIGEST_WINDOW_MS / 60000} minutes, when Dhiyaan writes there, or with the next message that goes straight through. To send now: --urgent <reason>, or start the message with ${PASS_MARKER_EXAMPLES.slice(0, 4).join(", ")}.` };
+        }
         // With no agent thread behind the call, the stand-in thread is the sender so BB draws an
         // agent's row, not the user's bubble. The framing still says no sender was identified.
         const senderThreadId = sender?.threadId ?? await standInSender({ projectId: thread.projectId, environmentId: thread.environmentId });
         ctx.signal?.throwIfAborted();
+        // A message that goes now carries Main's held relays with it (one wake); an urgent steer stays alone.
+        // Claimed here, right before the send, so nothing between can strand them.
+        const ride = bot && digest && !options.urgent ? digest.rideAlong(bot.id) : null;
         const request = {
           threadId, mode: sendMode(options.urgent ?? null), senderThreadId,
           input: (() => {
@@ -315,10 +350,18 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             return [
               { type: "text" as const, text: parts.visible, mentions: [] },
               { type: "text" as const, text: parts.agentOnly, mentions: [], visibility: "agent-only" as const },
+              ...(ride?.parts ?? []),
             ];
           })(),
         };
-        const result = await sendFromThread(bb, request);
+        let result: Awaited<ReturnType<typeof sendFromThread>>;
+        try { result = await sendFromThread(bb, request); }
+        catch (error) { ride?.failed(); throw error; }
+        ride?.done();
+        // Urgent steers into the running turn alone; what was held follows it, queued.
+        if (options.urgent && bot && digest && bot.id === digest.mainBotId() && digest.pending(bot.id).length) {
+          void digest.flush(bot.id).catch((error) => bb.log.warn(`Main digest: ${error instanceof Error ? error.message : String(error)}`));
+        }
         if (bot) onSent({ fromBotId: sender?.bot?.id ?? null, fromThreadId: sender?.threadId ?? null, toBotId: bot.id, message });
         // What happened to it: steered into the running turn, started a turn, or queued behind N rows.
         let queuedBehind: number | null = null;

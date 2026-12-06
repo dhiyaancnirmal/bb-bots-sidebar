@@ -92,7 +92,7 @@ export function stuckRefusal(input: { isReviewer: boolean; reviewerName: string 
   return `Not marked stuck: ask ${input.reviewerName ?? REVIEW_BOT_NAME} about ${input.taskKey} first, naming the task key in the message: bb bots message ${input.reviewerId} "${input.taskKey}: <what you tried and what you need>". Mark it stuck only if that does not solve it.`;
 }
 
-export interface BotRaiseCounts { done: number; stuck: number; doneAt: number; stuckAt: number }
+export interface BotRaiseCounts { done: number; stuck: number; doneAt: number; stuckAt: number; decide?: number; decideAt?: number }
 
 /** Per bot: unreviewed greens and open reds that he has not marked seen. */
 export function raiseCounts(raises: readonly Raise[]): Map<string, BotRaiseCounts> {
@@ -143,4 +143,55 @@ export function reviewItem(raise: Raise, botName: (botId: string) => string) {
     id: raise.id, taskKey: raise.taskKey, bot: botName(raise.botId), botId: raise.botId, summary: raise.summary, proof: raise.proof,
     outOfScope: raise.outOfScope, raisedAt: new Date(raise.raisedAt).toISOString(), conversation: raise.threadId,
   };
+}
+
+/**
+ * A product decision a bot hands Dhiyaan (`bot_raise` action "decide", stored in bot_decisions): a plain-English
+ * question, 2–4 options and the bot's recommendation. Red on the bot's row until his reply in its conversation
+ * (or Mark seen) clears it.
+ */
+export interface Decision {
+  id: string;
+  botId: string;
+  /** The task it is about, or null for a lane-level call. One of taskKey and lane is set. */
+  taskKey: string | null;
+  lane: string | null;
+  threadId: string;
+  question: string;
+  options: string[];
+  recommendation: string | null;
+  context: string | null;
+  raisedAt: number;
+  seenAt: number | null;
+  clearedAt: number | null;
+}
+
+/** Decisions still waiting on Dhiyaan, per bot: the count and the newest. */
+export function decisionCounts(decisions: readonly Pick<Decision, "botId" | "raisedAt" | "seenAt" | "clearedAt">[]): Map<string, { decide: number; decideAt: number }> {
+  const counts = new Map<string, { decide: number; decideAt: number }>();
+  for (const decision of decisions) {
+    if (decision.seenAt !== null || decision.clearedAt !== null) continue;
+    const entry = counts.get(decision.botId) ?? { decide: 0, decideAt: 0 };
+    entry.decide++;
+    entry.decideAt = Math.max(entry.decideAt, decision.raisedAt);
+    counts.set(decision.botId, entry);
+  }
+  return counts;
+}
+
+/** The subject a decision is deduplicated on: its task, else its lane (case-insensitive). */
+export function decisionSubject(input: { taskKey: string | null; lane: string | null }): string {
+  return input.taskKey ? `task:${input.taskKey}` : `lane:${(input.lane ?? "").trim().toLowerCase()}`;
+}
+
+/** The card a bot ends its turn with, so Dhiyaan reads the decision where the red badge opens. */
+export function formatDecisionCard(decision: Pick<Decision, "question" | "options" | "recommendation" | "context" | "taskKey" | "lane">): string {
+  const subject = decision.taskKey ?? (decision.lane ? `${printable(decision.lane)} lane` : null);
+  return [
+    `**Decision needed${subject ? ` · ${subject}` : ""}:** ${printable(decision.question)}`,
+    ...(decision.context ? ["", printable(decision.context)] : []),
+    "",
+    ...decision.options.map((option, index) => `${index + 1}. ${printable(option)}`),
+    ...(decision.recommendation ? ["", `**Recommended:** ${printable(decision.recommendation)}`] : []),
+  ].join("\n");
 }

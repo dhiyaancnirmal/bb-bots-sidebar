@@ -196,18 +196,34 @@ describe("worker board sweep", () => {
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w3 (thread in error)."]);
   });
 
-  it("wakes the lead again when a worker returns to Blocked, and keeps a worker with a working subagent", async () => {
+  it("tells the lead about a blocker once across Blocked ↔ Working nudge flaps, again after new progress, and keeps a worker with a working subagent", async () => {
     const { host, tasks, sent, archived, sweep, setPr } = await setup();
     host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
     await sweep();
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR).\nUnparented: w2 CONF-38 Media Viewer baseline."]);
     sent.length = 0;
     const w2 = host.threads.get("w2")!;
-    host.threads.set("w2", { ...w2, updatedAt: Date.now() });
+    // The lead nudges w2 (Working), it stalls again with nothing new: "stalled 4h", "5h"… are the same blocker.
+    for (const hours of [3, 4, 5]) {
+      host.threads.set("w2", { ...w2, status: "active" });
+      await sweep();
+      host.threads.set("w2", { ...w2, updatedAt: Date.now() - hours * HOUR, latestAttentionAt: Date.now() - hours * HOUR });
+      await sweep();
+    }
+    // (w1 meanwhile climbs to Ready and tells its own lead.)
+    const toW2Lead = () => sent.filter((message) => message.threadId === "thr_lead0001").map((message) => message.text);
+    expect(toW2Lead()).toEqual([]);
+    expect((await host.harness.behavior.runCli(["board", "--json"])).stdout).toContain("stalled 5h, no PR");
+    // A new commit is progress: the next stall is a new blocker and the lead hears about it.
+    host.pluginRpcHandlers.set("bb--git/status", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "available", workspace: {
+      workingTree: { hasUncommittedChanges: false },
+      mergeBase: { hasCommittedUnmergedChanges: true, squashMergeCheckComplete: true, commits: [{ authoredAt: new Date(Date.now() - 3 * HOUR).toISOString() }] },
+    } }])));
+    host.threads.set("w2", { ...w2, status: "active" });
     await sweep();
     host.threads.set("w2", w2);
     await sweep();
-    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    expect(toW2Lead()).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
     // A worker whose subagent still works is not archived with it.
     sent.length = 0;
     host.threads.set("sub", makeThreadResponse({ id: "sub", projectId: "project", parentThreadId: "w1", status: "active" }));

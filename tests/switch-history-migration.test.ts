@@ -57,10 +57,11 @@ describe("migrations #28–30 on the 27-migration baseline", () => {
     for (const row of rowsBefore.bot_state!) expect(migrated.bot_state).toContainEqual(row);
     await plugin(host.bb);
 
-    expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 30 });
+    // #31–33 (quiet Main) follow; tests/quiet-main-migration.test.ts covers them.
+    expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 33 });
     const schemaAfter = db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all() as { name: string; sql: string }[];
     for (const before of schemaBefore) expect(schemaAfter).toContainEqual(before);
-    expect(schemaAfter.filter((row) => !schemaBefore.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(["bot_switchable_prefs", "switch_history", "switch_history_by_thread"]);
+    expect(schemaAfter.filter((row) => !schemaBefore.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(["board_alert_acks", "bot_decisions", "bot_digest_items", "bot_switchable_prefs", "switch_history", "switch_history_by_thread"]);
     expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'switch_history_by_thread'").pluck().get()).toContain("ON switch_history(thread_id, at)");
     // Starting the plugin adds its bookkeeping keys and refreshes bot rows as it always has; everything else is untouched.
     const rowsAfter = snapshot(db);
