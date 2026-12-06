@@ -438,6 +438,26 @@ describe("Sol review regressions", () => {
     expect((await digestCli()).items).toEqual([]);
   });
 
+  it("P1-2 (pass 2): a side chat reassigned to another bot before flush drops Main's held relays instead of delivering them there", async () => {
+    const { host, chief, eng, design, sent, receipt, digestCli, db } = await setup();
+    host.threads.set("thr_side", makeThreadResponse({ id: "thr_side", projectId: "project", status: "idle", createdAt: Date.now() - HOUR }));
+    host.store.setState("segments_since", Date.now() - 5 * HOUR);
+    host.store.bind("thr_side", chief.id);
+    await receipt(eng.id, chief.id, "Main-only side note", "--thread", "thr_side");
+    await host.harness.behavior.callRpc("conversation_set_bot", { threadId: "thr_side", botId: design.id });
+    const warn = vi.spyOn(host.bb.log, "warn");
+    expect(await digestCli("--flush")).toEqual({ flushed: 1 });
+    expect(sent).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("dropped 1 relays"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no longer belongs"));
+    expect((await digestCli()).items).toEqual([]);
+    expect(db.prepare("SELECT outcome FROM bot_digest_items").all()).toEqual([{ outcome: `dropped: conversation reassigned to ${design.id}` }]);
+    // Already settled: a second flush sends and logs nothing more.
+    expect(await digestCli("--flush")).toEqual({ flushed: 0 });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it("P1-2: deleting a bot removes its decisions, the relays held for it and its board acks, and unnames the relays it sent", async () => {
     const { host, chief, eng, design, receipt, raise, db } = await setup();
     await receipt(eng.id, chief.id, "GRAIL-1 update");
