@@ -2,7 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePortalScopeProps } from "../lib/portal-scope";
-import type { BotAvatar, BotMetadata, BotSection, HarnessSelection, ProjectOwner } from "../contract";
+import type { BotAvatar, BotMetadata, BotSection, HarnessSelection, PauseState, ProjectOwner } from "../contract";
+import { RoutinesPanel } from "./routines-panel";
+import { botPauseActions, EMPTY_PAUSE, pauseReason, type PauseAction } from "../lib/pause-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -28,13 +30,15 @@ type ProjectRole = "none" | "member" | "owner";
 function canonicalSettingsText(text: string) {
   try { return JSON.stringify(JSON.parse(text)); } catch { return `invalid:${text}`; }
 }
-export type EditorTab = "setup" | "skills" | "context" | "projects";
+export type EditorTab = "setup" | "skills" | "context" | "projects" | "routines";
 export type EditorTarget =
   | { kind: "create" }
   | { kind: "edit"; metadata: BotMetadata; projectOwners: ProjectOwner[]; tab?: EditorTab };
 
-export function BotEditor({ target, hosts, sections, projects, bots, projectOwners, onClose, onCreate, onUpdate, onCreateSection, onCreateProject, onBrowseProjects }: ProjectCreationActions & {
+export function BotEditor({ target, hosts, sections, projects, bots, projectOwners, pause = EMPTY_PAUSE, onPause, onClose, onCreate, onUpdate, onCreateSection, onCreateProject, onBrowseProjects }: ProjectCreationActions & {
   target: EditorTarget; hosts: HostOption[]; sections: BotSection[]; projects: ProjectOption[]; bots: BotMetadata[]; projectOwners: ProjectOwner[]; onClose: () => void;
+  /** Wave 3 pause holds; the header's Pause / Resume control writes them at once, outside Save. */
+  pause?: PauseState; onPause?: (action: PauseAction) => Promise<void>;
   onCreateSection: (name: string) => Promise<BotSection>;
   onCreate: (value: BotEditFields & { hostId: string }) => Promise<void>;
   onUpdate: (value: BotEditFields) => Promise<void>;
@@ -84,7 +88,17 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const tabsId = useId();
   const sectionLabelId = useId();
   const contextDocumentLabelId = useId();
-  const tabs = [{ id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }] as const;
+  const tabs = [{ id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }, ...(editing ? [{ id: "routines", label: "Routines" }] as const : [])] as const;
+  const savedSectionId = editing ? target.metadata.sectionId : null;
+  const pausedBy = botId ? pauseReason(pause, botId, savedSectionId) : null;
+  const routinesPaused = pausedBy ? "bot" as const : botId && pause.holds.some((hold) => hold.kind === "routines" && hold.targetId === botId) ? "routines" as const : null;
+  const pauseAction = botId ? botPauseActions(pause, botId, savedSectionId)[0]! : null;
+  const [pausePending, setPausePending] = useState(false);
+  async function runPause(action: PauseAction) {
+    if (!onPause || action.disabled || pausePending) return;
+    setPausePending(true); setError(null);
+    try { await onPause(action); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { setPausePending(false); }
+  }
   const changedSkills = JSON.stringify(skillIds) !== JSON.stringify(initialSkillIds);
   const changedFallback = JSON.stringify(fallback) !== JSON.stringify(initialFallback);
   const initialDraft = useRef({ name, role, hostId, sectionId, avatar, soul, memory, settingsText, launchPreset, fallback, skillIds, linkedProjectIds, ownedProjectIds, mode }).current;
@@ -170,8 +184,15 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     <DialogContent placement="end" className="bot-editor-dialog obf-editor flex max-h-[calc(100dvh-48px)] flex-col gap-0 overflow-hidden p-0">
       <form className="obf-editor-form" onSubmit={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); } }}>
         <DialogHeader className="obf-editor-header">
-          <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
-          <DialogDescription>An identity, private state, and optional linked projects.</DialogDescription>
+          <div className="obf-editor-title-row">
+            <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
+            {pauseAction && onPause ? <div className="obf-editor-pause">
+              {pausedBy ? <span className="obf-paused-badge">Paused</span> : null}
+              {pauseAction.disabled ? <span className="obf-hint">{pauseAction.label}</span>
+                : <Button type="button" size="sm" variant="outline" disabled={pausePending} onClick={() => void runPause(pauseAction)}>{pauseAction.paused ? "Pause bot" : "Resume bot"}</Button>}
+            </div> : null}
+          </div>
+          <DialogDescription>{pausedBy ? "Paused: it refuses messages and its routines wait until you resume it." : "An identity, private state, and optional linked projects."}</DialogDescription>
         </DialogHeader>
         <div className="obf-editor-scroll">
           <div className="obf-editor-identity obf-editor-identity-compact">
@@ -238,6 +259,8 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               {stateFile === "MEMORY.md" && memory.length > MEMORY_MAX_CHARS ? <p role="status" className="obf-error">Memory exceeds {MEMORY_MAX_CHARS.toLocaleString("en-US")} characters. Shorten it before saving a memory change. Existing text is kept.</p> : null}
               <p className="obf-hint">Private to this bot. Saved together with the bot; don’t store credentials here.</p>
             </div> : null}
+            {tab === "routines" && editing ? <div className="obf-tab-motion" data-motion=""><RoutinesPanel bot={target.metadata} hostId={hostId} projects={projects} routinesPaused={routinesPaused}
+              onResumeRoutines={() => void runPause({ key: "routines", label: "Resume routines", scope: "routines", targetId: target.metadata.id, paused: false })} /></div> : null}
             <div hidden={tab !== "projects"} className="obf-tab-motion" data-motion=""><BotProjectsPanel projects={projects} owners={owners} botNames={botNames} botId={botId} botName={name} hostId={hostId} hosts={hosts} linkedProjectIds={linkedProjectIds} ownedProjectIds={ownedProjectIds} onRoleChange={setProjectRole} onBusyChange={setProjectPending} onDraftChange={setProjectDraft} onCreateProject={onCreateProject} onBrowseProjects={onBrowseProjects} /></div>
           </div>
         </div>

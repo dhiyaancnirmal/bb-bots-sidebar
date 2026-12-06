@@ -225,7 +225,7 @@ it("has no New conversation in the bot context menu: a bot has one conversation"
   const { slot } = await mount();
   fireEvent.contextMenu(slot.getByText("Orion"));
   await slot.findByRole("menuitem", { name: "Edit bot…" });
-  expect(slot.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit bot…", "Add / manage projects…", "Delete bot…"]);
+  expect(slot.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit bot…", "Add / manage projects…", "Pause bot", "Pause routines", "More", "Delete bot…"]);
 });
 
 it("opens the first-message composer immediately after creating a bot", async () => {

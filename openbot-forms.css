@@ -861,3 +861,57 @@
   .obf-editor-panel[data-motion] { animation: none !important; }
   .obf-button:active:not(:disabled), .obf-close:active, .obf-avatar-trigger:active { transform: none; }
 }
+
+/* Wave 3: Routines tab, routine dialog and the editor's pause control. Text uses --obf-text-muted
+   (≥ 4.5:1 on both themes' surfaces); state never relies on colour alone. */
+.obf-editor-title-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
+.obf-editor-pause { display: flex; flex: none; align-items: center; gap: 8px; }
+.obf-paused-badge, .obf-routine-state {
+  border-radius: 999px; padding: 0 7px; background: var(--obf-hover); color: var(--obf-text-muted);
+  font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap;
+}
+.obf-routines { display: grid; gap: 12px; }
+.obf-routines-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.obf-routines-intro { min-width: 0; }
+.obf-routines-title { margin: 0; color: var(--obf-text-primary); font-size: 14px; font-weight: 500; line-height: 20px; }
+.obf-routines-intro .obf-hint { margin-top: 2px; }
+.obf-banner { margin: 0; border-radius: 10px; padding: 8px 12px; background: var(--obf-hover); color: var(--obf-text-secondary); font-size: 13px; line-height: 18px; }
+.obf-banner-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.obf-routines-empty { border: 1px dashed var(--obf-border); border-radius: 12px; padding: 20px 16px; text-align: center; }
+.obf-routines-empty-title { margin: 0 0 4px; color: var(--obf-text-primary); font-size: 14px; font-weight: 500; }
+.obf-routine-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--obf-border); border-radius: 12px; }
+.obf-routine { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px 14px; }
+.obf-routine + .obf-routine { border-top: 1px solid var(--obf-border); }
+.obf-routine-main { min-width: 0; }
+.obf-routine-heading { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.obf-routine-name { min-width: 0; overflow: hidden; color: var(--obf-text-primary); font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.obf-routine[data-off] .obf-routine-name { color: var(--obf-text-secondary); }
+.obf-routine-meta, .obf-routine-next, .obf-routine-last, .obf-routine-preview { margin: 2px 0 0; color: var(--obf-text-muted); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.obf-routine-tz { overflow-wrap: anywhere; }
+.obf-routine-next-label { color: var(--obf-text-secondary); font-weight: 500; }
+.obf-routine-last[data-status="failed"] { color: var(--obf-danger-text, light-dark(#c0141d, #ff8f98)); }
+.obf-routine-quiet { display: inline-flex; align-self: start; align-items: center; gap: 6px; color: var(--obf-text-secondary); font-size: 13px; line-height: 18px; }
+.obf-routine-actions { display: flex; grid-column: 1 / -1; flex-wrap: wrap; gap: 2px; margin: 2px -8px 0; }
+.obf-routine-actions .obf-button { height: 28px; padding: 0 8px; color: var(--obf-text-secondary); font-size: 13px; }
+.obf-danger-text.obf-button { color: var(--obf-danger-text, light-dark(#c0141d, #ff8f98)); }
+.obf-routine-history { display: grid; grid-column: 1 / -1; gap: 4px; margin: 4px 0 0; border-radius: 8px; padding: 8px 10px; background: var(--obf-hover); list-style: none; font-size: 13px; line-height: 18px; }
+.obf-routine-history li { display: grid; grid-template-columns: 96px auto minmax(0, 1fr); gap: 10px; color: var(--obf-text-muted); font-variant-numeric: tabular-nums; }
+.obf-routine-history-status { color: var(--obf-text-secondary); font-weight: 500; }
+.obf-routine-history li[data-status="failed"] .obf-routine-history-status { color: var(--obf-danger-text, light-dark(#c0141d, #ff8f98)); }
+.obf-routine-history-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obf-routine-dialog { max-width: 560px; }
+.obf-routine-form fieldset { display: grid; gap: 14px; margin: 0; border: 0; padding: 0; min-width: 0; }
+.obf-routine-form .obf-field + .obf-field, .obf-routine-form .obf-two-column .obf-field { margin-top: 0; }
+.obf-routine-form textarea { min-height: 112px; resize: vertical; }
+.obf-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.obf-weekdays { display: flex; flex-wrap: wrap; gap: 4px; }
+.obf-weekday {
+  min-width: 44px; height: 30px; border: 1px solid var(--obf-border); border-radius: 8px; padding: 0 8px; background: transparent;
+  color: var(--obf-text-secondary); font: inherit; font-size: 13px; cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.obf-weekday:hover { background: var(--obf-hover); }
+.obf-weekday[aria-checked="true"] { border-color: var(--obf-text-primary); background: var(--obf-text-primary); color: var(--obf-bg-control, var(--background)); }
+.obf-weekday:focus-visible { outline: 2px solid var(--obf-accent); outline-offset: 1px; }
+.obf-link-button { justify-self: start; margin-top: 4px; border: 0; padding: 0; background: none; color: var(--obf-accent-text, light-dark(#0064c8, #42a0ff)); font: inherit; font-size: 13px; cursor: pointer; }
+.obf-link-button:hover { text-decoration: underline; }
+@media (max-width: 480px) { .obf-routine-history li { grid-template-columns: auto minmax(0, 1fr); } .obf-routine-history-summary { grid-column: 1 / -1; } }

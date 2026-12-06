@@ -9,7 +9,7 @@ import {
   useSettings,
 } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type { BotMetadata } from "../../contract";
+import type { BotMetadata, PauseState } from "../../contract";
 import { useBotData } from "../../hooks/use-bot-data";
 import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
@@ -17,6 +17,7 @@ import { useLastMessages } from "../../hooks/use-last-messages";
 import { botSubtitle, buildGroupedView, countsLabel, hasCounts, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
+import { allPaused, botPauseActions, everyBotAction, pauseReason, sectionPauseAction, sectionPaused, type PauseAction } from "../../lib/pause-view";
 import { ConversationDialog, type ConversationTarget } from "../conversation-dialog";
 import { AssignConversationDialog } from "../assign-conversation-dialog";
 import { DeleteBotDialog } from "../delete-bot-dialog";
@@ -63,9 +64,15 @@ function CardThreadRow({ thread, current, onOpen, items }: { thread: PluginSideb
   </li>;
 }
 
-function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility, onMarkSeen }: {
+/** Pause items for a context menu: one group per call, disabled entries explain a hold set elsewhere. */
+function PauseMenuItems({ actions, onPause }: { actions: readonly PauseAction[]; onPause: (action: PauseAction) => void }) {
+  return <>{actions.map((action) => <ContextMenu.Item key={action.key} className="ob-menu-item" disabled={action.disabled} onSelect={() => onPause(action)}>{action.label}</ContextMenu.Item>)}</>;
+}
+
+function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId, compact, flipKey, visibleSubagents, pause, onPause, onToggle, onOpenBot, onOpenThread, onEdit, onDelete, onComplete, onSubagentVisibility, onMarkSeen }: {
   row: BotViewRow; subtitle: string; showCompleted: boolean; open: boolean; selected: boolean; activeThreadId: string | null; compact: boolean; flipKey: string;
   visibleSubagents: ReadonlySet<string>;
+  pause: PauseState; onPause: (action: PauseAction) => void;
   onToggle: () => void; onOpenBot: (bot: BotMetadata) => void; onOpenThread: (thread: PluginSidebarThread) => void; onEdit: (bot: BotMetadata, tab?: "setup" | "context" | "projects") => void; onDelete: (bot: BotMetadata) => void;
   onComplete: (thread: PluginSidebarThread, completed: boolean) => void;
   onSubagentVisibility: (thread: PluginSidebarThread, visible: boolean) => void;
@@ -104,6 +111,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
   }, [onComplete, row.completed, row.subagentIds, subagentItems]);
   const statusText = statusLabel(row.status, row.unread);
   const stateText = row.status === "waiting" && subtitle === "Waiting for input" ? "" : statusText;
+  const paused = pauseReason(pause, bot.id, bot.sectionId) !== null;
   // The bot row is its one conversation; the list below holds what runs under it, then the bot's
   // other threads (an owned-project default or a BB handoff, which are never segments).
   // View → Show → Completed also lists the completed ones.
@@ -140,16 +148,16 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
         <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
         <button type="button" className={`agent-row${selected ? " agent-row-active" : ""}`} aria-pressed={selected}
-          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}`}
+          aria-label={`${bot.name}${bot.role ? `, ${bot.role}` : ""}${subtitle ? `. ${subtitle}` : ""}${stateText ? `${/[.!?…]$/.test(subtitle) ? "" : "."} ${stateText}` : ""}${counted ? `. ${countsLabel(row.counts)}` : ""}${paused ? ". Paused" : ""}`}
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
-            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} />
+            <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} paused={paused} />
             <StatusBadge status={row.status} unread={row.unread} />
           </span>
           <span className="agent-row-copy">
             <span className="agent-row-heading">
               <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto" title={bot.name}>{bot.name}</strong></span></span>
-              {counted ? <CountMarkers counts={row.counts} /> : row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
+              {paused ? <span className="agent-row-paused" aria-hidden="true">Paused</span> : counted ? <CountMarkers counts={row.counts} /> : row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
             </span>
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
           </span>
@@ -159,6 +167,15 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           {([["Edit bot…", () => onEdit(bot)], ["Add / manage projects…", () => onEdit(bot, "projects")]] as const).map(([label, run]) =>
             <ContextMenu.Item key={label} className="ob-menu-item" onSelect={run}>{label}</ContextMenu.Item>)}
           {markSeenItems(row, onMarkSeen).map((entry) => <ContextMenu.Item key={entry.label} className="ob-menu-item" onSelect={entry.run}>{entry.label}</ContextMenu.Item>)}
+          <ContextMenu.Separator className="ob-menu-separator" />
+          <PauseMenuItems actions={botPauseActions(pause, bot.id, bot.sectionId)} onPause={onPause} />
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className="ob-menu-item ob-menu-sub-trigger">More<ChevronDown className="ob-menu-sub-chevron" /></ContextMenu.SubTrigger>
+            <ContextMenu.Portal><ContextMenu.SubContent {...portalScope} className="ob-menu" sideOffset={4} aria-label="More actions">
+              <PauseMenuItems actions={[everyBotAction(pause)]} onPause={onPause} />
+            </ContextMenu.SubContent></ContextMenu.Portal>
+          </ContextMenu.Sub>
+          <ContextMenu.Separator className="ob-menu-separator" />
           <ContextMenu.Item className="ob-menu-item ob-menu-item-danger" onSelect={() => onDelete(bot)}>Delete bot…</ContextMenu.Item>
         </ContextMenu.Content></ContextMenu.Portal>
         </ContextMenu.Root>
@@ -358,6 +375,11 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     setActionError(null);
     data.rpc.call("raises_mark_seen", { botId: bot.id }).then(() => data.refresh(), reportError);
   }, [data, reportError]);
+  const setPause = useCallback((action: PauseAction) => {
+    if (action.disabled) return;
+    setActionError(null);
+    data.rpc.call("pause_set", { scope: action.scope, targetId: action.targetId, paused: action.paused }).then(() => data.refresh(), reportError);
+  }, [data, reportError]);
   const toggle = (id: string) => setOpenBots((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const openThread = (thread: PluginSidebarThread) => {
     navigate.toThread(thread.id);
@@ -415,7 +437,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     const id = scope === null ? row.bot.id : `${scope}:${row.bot.id}`;
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} showCompleted={prefs.showCompleted} compact={compact}
       open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
-      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
+      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} pause={data.pause} onPause={setPause} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
       onOpenThread={openThread} onEdit={(bot, tab) => void editor.edit(bot, tab)} onDelete={setDeleting} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} onMarkSeen={markSeen} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
@@ -502,10 +524,17 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       </section> : null}
       {agentMode ? <>
         <div className="ob-section-head">
+          <ContextMenu.Root><ContextMenu.Trigger asChild>
           <button type="button" className="ob-section-toggle" aria-expanded={!botsCollapsed} onClick={() => toggleSection("bots")}>
-            <span className="ob-section-name">Bots</span><SectionCount count={view.rows.length} collapsed={botsCollapsed} noun="bots" />
+            <span className="ob-section-name">Bots</span>
+            {allPaused(data.pause) ? <span className="ob-section-paused">Paused</span> : null}
+            <SectionCount count={view.rows.length} collapsed={botsCollapsed} noun="bots" />
             <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={botsCollapsed ? "" : undefined} /></span>
           </button>
+          </ContextMenu.Trigger>
+          <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label="Bots actions">
+            <PauseMenuItems actions={[everyBotAction(data.pause)]} onPause={setPause} />
+          </ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
           {newBot}
         </div>
         {sectionForm}
@@ -516,10 +545,19 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
             const sectionCollapsed = collapsed.has(key);
             return <section key={section.id} className="ob-bot-section" aria-label={section.name}>
               <div className="ob-section-head">
+                <ContextMenu.Root><ContextMenu.Trigger asChild>
                 <button type="button" className="ob-section-toggle" aria-expanded={!sectionCollapsed} onClick={() => toggleSection(key)}>
-                  <span className="ob-section-name">{section.name}</span><SectionCount count={sectionRows.length} collapsed={sectionCollapsed} noun="bots" />
+                  <span className="ob-section-name">{section.name}</span>
+                  {sectionPaused(data.pause, section.id) ? <span className="ob-section-paused">Paused</span> : null}
+                  <SectionCount count={sectionRows.length} collapsed={sectionCollapsed} noun="bots" />
                   <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={sectionCollapsed ? "" : undefined} /></span>
                 </button>
+                </ContextMenu.Trigger>
+                <ContextMenu.Portal><ContextMenu.Content {...portalScope} className="ob-menu" aria-label={`${section.name} actions`}>
+                  <PauseMenuItems actions={[sectionPauseAction(data.pause, section.id)]} onPause={setPause} />
+                  <ContextMenu.Separator className="ob-menu-separator" />
+                  <PauseMenuItems actions={[everyBotAction(data.pause)]} onPause={setPause} />
+                </ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>
               </div>
               <div className="ob-collapse" data-collapsed={sectionCollapsed ? "" : undefined} inert={sectionCollapsed}><div>
                 {sectionRows.length ? <ul>{sectionRows.map((row) => renderBotRow(row, null))}</ul> : <p className="ob-note">No bots in this section yet.</p>}

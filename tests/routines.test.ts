@@ -77,3 +77,35 @@ describe("cadence presets", () => {
     expect(routineStatusLine({ status: "reported", at: NOW - 30_000, manual: true }, NOW, clock)).toBe("Test run just now");
   });
 });
+
+describe("routine form", async () => {
+  const { emptyForm, formFromView, nextRuns, triggerOf } = await import("../lib/routine-form");
+  const execution = { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "accept-edits" } as const;
+  it("turns presets into BB triggers and back", () => {
+    const form = { ...emptyForm(execution, NOW), preset: "monthly" as const, monthDay: "last" as const, time: "18:00", timezone: "UTC" };
+    const { trigger, lastDay } = triggerOf(form, NOW);
+    expect(trigger).toEqual({ triggerType: "schedule", cron: "0 18 28-31 * *", timezone: "UTC" });
+    expect(lastDay).toBe(true);
+    const back = formFromView({ automationId: "a", name: "x", prompt: "y", enabled: true, pausedByHold: false, quietEnabled: true, trigger, lastDay, target: "fresh", projectId: "personal", targetThreadId: null, execution, nextRunAt: null, lastRun: null, lastError: null, problem: null }, null, NOW);
+    expect(back).toMatchObject({ preset: "monthly", monthDay: "last", time: "18:00", timezone: "UTC" });
+    expect(() => triggerOf({ ...form, preset: "custom", cron: "61 * * * *" }, NOW)).toThrow(/does not parse/);
+    expect(() => triggerOf({ ...form, preset: "daily", timezone: "Mars/Olympus" }, NOW)).toThrow(/timezone/);
+    expect(() => triggerOf({ ...form, preset: "once", onceAt: "2020-01-01T09:00" }, NOW)).toThrow(/a minute from now/);
+  });
+  it("lists the next runs in the routine's timezone, keeping only real last days", () => {
+    expect(nextRuns({ triggerType: "schedule", cron: "0 9 * * 1-5", timezone: "UTC" }, false, NOW, 3)).toEqual([Date.UTC(2026, 11, 7, 9), Date.UTC(2026, 11, 8, 9), Date.UTC(2026, 11, 9, 9)]);
+    expect(nextRuns({ triggerType: "schedule", cron: "0 9 * * *", timezone: "America/New_York" }, false, NOW, 1)).toEqual([Date.UTC(2026, 11, 6, 14)]);
+    expect(nextRuns({ triggerType: "schedule", cron: "0 18 28-31 * *", timezone: "UTC" }, true, NOW, 3)).toEqual([Date.UTC(2026, 11, 31, 18), Date.UTC(2027, 0, 31, 18), Date.UTC(2027, 1, 28, 18)]);
+  });
+});
+
+describe("pause menu", async () => {
+  const { botPauseActions, everyBotAction, pauseReason } = await import("../lib/pause-view");
+  const state = (holds: { kind: "bot" | "routines" | "section" | "all"; targetId: string }[]) => ({ holds: holds.map((hold) => ({ ...hold, pausedAt: 1 })), pausedBotIds: [], routinesPausedBotIds: [] });
+  it("names the hold that pauses a bot and only offers Resume for its own", () => {
+    expect(pauseReason(state([{ kind: "all", targetId: "*" }, { kind: "bot", targetId: "b" }]), "b", "s")).toBe("bot");
+    expect(botPauseActions(state([{ kind: "section", targetId: "s" }]), "b", "s").map((action) => [action.label, Boolean(action.disabled)])).toEqual([["Paused with its section", true]]);
+    expect(botPauseActions(state([{ kind: "routines", targetId: "b" }]), "b", null).map((action) => action.label)).toEqual(["Pause bot", "Resume routines"]);
+    expect(everyBotAction(state([{ kind: "all", targetId: "*" }]))).toMatchObject({ label: "Resume every bot", paused: false });
+  });
+});
