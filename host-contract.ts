@@ -20,6 +20,9 @@ export const prepareSkillHomeOutputSchema = z.object({
   root: z.string(),
   home: z.string(),
   linkedSkills: z.array(z.string()),
+  platform: z.string(),
+  codexHome: z.string().min(1),
+  claude: z.object({ configDir: z.string().min(1), secureStorageDir: z.string() }).strict().nullable(),
 }).strict();
 
 export const adoptSessionsInputSchema = z.object({
