@@ -1357,7 +1357,9 @@ export default async function plugin(bb: BbPluginApi) {
         if (thread === "gone" || (thread && thread.deletedAt !== null)) return [];
         return [{ ...item, botName: item.botId ? store.get(item.botId)?.name ?? null : null, title: thread ? thread.title || thread.titleFallback || null : null, available: thread !== null && thread !== undefined }];
       });
-      return { items, hidden: board.hidden };
+      // Rows of a deleted thread leave after the cap was applied; a group left empty has nothing more to show.
+      const hidden = Object.fromEntries(Object.entries(board.hidden).filter(([status]) => items.some((item) => item.status === status)));
+      return { items, hidden };
     },
     team_files_list: async ({ path }) => teamFiles.list(path),
     team_files_read: async ({ path }) => teamFiles.read(path),

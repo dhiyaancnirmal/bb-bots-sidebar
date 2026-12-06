@@ -1,5 +1,7 @@
 /* Memory panel (components/bot-memory-panel.tsx). Uses the dialog tokens from openbot-forms.css (.obf-dialog). */
-.bmp-dialog { width: min(880px, calc(100vw - 24px)) !important; max-width: min(880px, calc(100vw - 24px)) !important; }
+/* .obf-editor.obf-dialog (openbot-forms.css) pins the sheet to 360px with higher specificity, so match it. */
+.obf-editor.obf-dialog.bmp-dialog { width: min(740px, calc(100vw - 48px)) !important; max-width: min(740px, calc(100vw - 48px)) !important; }
+@media (max-width: 680px) { .bmp-split { grid-template-columns: minmax(0, 1fr); } .bmp-journal-head { flex-wrap: wrap; } }
 .bmp { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
 .bmp .obf-editor-tabbar { padding: 0 24px; }
 .bmp-tabs { width: max-content; }

@@ -24,6 +24,11 @@ function ago(at: number) {
   const hours = Math.round(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
+/** "just now" or "5m ago": the bare ago() reads "now ago" in a sentence. */
+function changedAgo(at: number) {
+  const short = ago(at);
+  return short === "now" ? "just now" : `${short} ago`;
+}
 function size(bytes: number) {
   return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -91,7 +96,7 @@ function WorkBoard() {
             <time className="tp-time" dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()}>{ago(item.at)}</time>
           </TeamRow>
         </li>)}</ul> : <p className="tp-note tp-quiet">{status.empty}</p>}
-        {hidden[status.id] ? <p className="tp-note tp-quiet">…and {hidden[status.id]} more</p> : null}
+        {rows.length && hidden[status.id] ? <p className="tp-note tp-quiet">…and {hidden[status.id]} more</p> : null}
       </section>;
     })}
   </div>;
@@ -200,7 +205,7 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
         {file.binary ? <p className="tp-note">This file is binary or larger than 256 KB, so it is not shown here.</p>
           : <textarea aria-label={`${file.path} text`} className="tp-textarea" value={draft} disabled={pending} spellCheck={false} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => event.stopPropagation()} />}
         <div className="tp-file-foot">
-          <p className="tp-note tp-quiet">{size(file.bytes)} · changed {ago(file.modifiedAt)} ago</p>
+          <p className="tp-note tp-quiet">{size(file.bytes)} · changed {changedAgo(file.modifiedAt)}</p>
           <div className="tp-files-actions">
             <Button type="button" size="sm" variant="ghost" className="tp-danger" disabled={pending || dirty} onClick={() => void remove({ path: file.path, kind: "file" }, file.hash)}>Delete</Button>
             {!file.binary ? <>
