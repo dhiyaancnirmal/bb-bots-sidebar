@@ -103,9 +103,9 @@ What the branch did instead:
     - A failed project lookup was cached for the plugin's lifetime, which kept a merged PR "unknown". The cache now lasts one board read or sweep, as on main.
   - Round 2 found nothing at P0 or P1.
 
-## Needs Dhiyaan's call
+## Decided
 
-- The branch removes client keys `bots:chats-collapsed` and `bots:chats-height` from `tests/fixtures/public-names.json`. Only `components/resizable-chats.tsx` read them, and main imports that component nowhere (see the [text inventory](text-inventory.md), row 31). The guard test asks for Dhiyaan's sign-off.
+- Client keys `bots:chats-collapsed` and `bots:chats-height` are retired from `tests/fixtures/public-names.json`. Dhiyaan approved this on 2026-12-06. Only `components/resizable-chats.tsx` read them, and main imports that component nowhere (see the [text inventory](text-inventory.md), row 31).
 
 ## Pre-existing bugs found, not fixed here
 
