@@ -5,11 +5,15 @@ import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 import { renderSlot } from "./sidebar-host";
 import { bot, thread } from "./fixtures";
 import { selectOption } from "./select-helper";
-import { threadActionTarget } from "../lib/thread-action-target";
 import type { ThreadBot } from "../contract";
+import type { PluginSidebarThread, PluginThreadActionTarget } from "@get-bb/plugin-sdk/app";
 
 const app = await loadPluginApp(() => import("../app"));
 afterEach(cleanup);
+
+const actionTarget = ({ environment, ...rest }: PluginSidebarThread): PluginThreadActionTarget => ({
+  ...rest, environment: environment?.id ? { id: environment.id, path: environment.path, status: "ready", hostLifecycle: "active" } : null,
+});
 
 const nova = { id: "nova", name: "Nova", role: "Research", avatar: bot.avatar, hidden: false };
 const atlas = { id: bot.id, name: bot.name, role: bot.role, avatar: bot.avatar, hidden: false };
@@ -37,7 +41,7 @@ it("moves a thread through the replacement menu action's bot choices", async () 
   const registration = app.threadActions.find((entry) => entry.id === "thread-bot")!;
   const initial: ThreadBot = { botId: bot.id, explicit: true, detached: false, bots: [atlas, nova] };
   const data = { entries: { thread: initial }, pending: new Set<string>(), choose: vi.fn(async () => {}) };
-  const action = registration.item({ thread: threadActionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, experimental_panel: {} as never });
+  const action = registration.item({ thread: actionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, panel: {} as never, composer: null, threadRequests: {} as never });
   expect(action?.label).toBe("Bot");
   expect(action?.detail).toBe(bot.name);
   expect(action?.choices?.items.map((item) => [item.id, item.selected])).toEqual([["__no_bot__", false], [bot.id, true], ["nova", false]]);
@@ -52,7 +56,7 @@ it("shows the current bot in the replacement header action and opens Info to cha
   const initial: ThreadBot = { botId: bot.id, explicit: false, detached: false, bots: [atlas, nova] };
   const data = { entries: { thread: initial }, pending: new Set<string>(), choose: vi.fn(async () => {}) };
   const panel = { getTabs: () => ({ tabs: [{ key: "info-tab", detail: { kind: "info" } }] }), selectTab: vi.fn(() => true) };
-  const action = registration.item({ thread: threadActionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, experimental_panel: panel as never });
+  const action = registration.item({ thread: actionTarget(thread("thread", 1)), data, sdk: {} as never, navigate: {} as never, panel: panel as never, composer: null, threadRequests: {} as never });
   expect(action?.label).toBe(`Bot: ${bot.name}`);
   expect(action?.detail).toBe("Open Info to change");
   expect(action?.choices).toBeUndefined();

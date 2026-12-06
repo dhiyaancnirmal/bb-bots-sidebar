@@ -19,7 +19,7 @@ function hiddenSkillEntry(entry: { id: string; name: string; filePath: string })
 export async function botSkillCatalog(skills: BbPluginApi["sdk"]["skills"], projectId: string) {
   const { skills: entries } = await skills.list({ projectId, environmentId: null });
   return entries.filter((entry) => userScopes.has(entry.scope) && !hiddenSkillEntry(entry))
-    .map(({ id, name, description, provider }) => ({ id, name, description, provider }))
+    .map(({ id, name, description, providers }) => ({ id, name, description, provider: providers.length ? providers.join(", ") : null }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 

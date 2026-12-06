@@ -9,7 +9,7 @@ function provider(host: Awaited<ReturnType<typeof backend>>) {
   const value = host.harness.inspection.registrations.mentionProviders.find(provider => provider.id === "bots");
   if (!value) throw new Error("Missing Bots mention provider"); return value;
 }
-const context = (query: string) => ({ trigger: "@" as const, query, projectId: null, threadId: null });
+const context = (query: string) => ({ trigger: "@" as const, query, projectId: null, threadId: null, experimental_signal: new AbortController().signal });
 
 it("registers bots under the native @ trigger and Bots group", async () => {
   const host = await setup(); const p = provider(host);

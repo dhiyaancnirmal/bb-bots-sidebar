@@ -19,7 +19,7 @@ type Update = z.infer<typeof rpcContract.bot_update.input>;
 async function mount({ update, prepareFailures = 0, expectFailure = false, editorData = false }: { update?: (input: Update) => BotMetadata | Promise<BotMetadata>; prepareFailures?: number; expectFailure?: boolean; editorData?: boolean } = {}) {
   let current: BotMetadata = { ...bot, id: "remote-bot", name: "Remote bot", hostId: "remote", stateReady: false, soul: "Stale cached identity" };
   const onNavigate = vi.fn();
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: "main", activeProjectId: "project", isCompactViewport: false, onNavigate, searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: "main", activeProjectId: "project", isCompactViewport: false, onNavigate, experimental_scrollElement: document.body }, {
     sidebarThreads: { projects: [{ id: "project", name: "Unrelated checkout", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: [thread("main", 100)] },
     rpc: {
       bots_list: () => ({ bots: [{ ...current }], hosts: editorData ? [{ id: "remote", name: "Remote machine", connected: true }, { id: "other-host", name: "Other machine", connected: true }] : [], sections: editorData ? [{ id: "section-extra", name: "Extra section", order: 0 }] : [], projects: editorData ? [{ id: "project", name: "Linked project" }, { id: "extra-project", name: "Extra project" }] : [], warnings: [], personalProjectId, threadBindings: [{ botId: current.id, threadId: "main" }] }),

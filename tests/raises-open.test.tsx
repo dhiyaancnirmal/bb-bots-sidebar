@@ -21,7 +21,7 @@ beforeEach(() => {
 async function mount(options: { activeThreadId?: string | null; counts?: RaiseCount[] } = {}) {
   let counts = options.counts ?? [];
   const opened: string[] = [];
-  const props = { activeThreadId: options.activeThreadId ?? null, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" };
+  const props = { activeThreadId: options.activeThreadId ?? null, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body };
   const slot = renderSlot(app.threadLists[0]!, props, {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: [thread("o1", 100, { title: "Design review" })] },
     rpc: {

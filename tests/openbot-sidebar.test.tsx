@@ -37,7 +37,7 @@ async function mount(options: {
   let created: BotMetadata | null = null;
   const baseBots = options.bots ?? [orion, lyra];
   const currentBots = () => [...baseBots, ...(created ? [created] : [])];
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: options.activeThreadId ?? null, activeProjectId: "project", isCompactViewport: options.compact ?? false, onNavigate, searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: options.activeThreadId ?? null, activeProjectId: "project", isCompactViewport: options.compact ?? false, onNavigate, experimental_scrollElement: document.body }, {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: options.threads ?? rows },
     rpc: {
       bots_list: () => rpcContract.bots_list.output.parse({ bots: currentBots(), hosts: [{ id: "host", name: "Local", connected: true }], sections: options.sections ?? [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: options.bindings ?? bindings, warnings: [], personalProjectId, projectOwners: options.projectOwners ?? [], visibleSubagentIds: options.visibleSubagentIds ?? [] }),
@@ -57,7 +57,7 @@ async function mount(options: {
 }
 
 async function mountWithCompletions(completions: { threadId: string; completedAt: number }[], calls: unknown[], activeThreadId: string | null = null) {
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body }, {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: rows },
     rpc: {
       bots_list: () => rpcContract.bots_list.output.parse({ bots: [orion, lyra], hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: bindings, warnings: [], personalProjectId, projectOwners: [], completions }),
@@ -329,7 +329,7 @@ it("uses OpenBot's phone row metrics only on a phone-width screen", async () => 
 it("explains an empty bot list", async () => {
   const { slot } = await (async () => {
     const onNavigate = vi.fn();
-    const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: null, isCompactViewport: false, onNavigate, searchQuery: "" }, {
+    const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: null, isCompactViewport: false, onNavigate, experimental_scrollElement: document.body }, {
       sidebarThreads: { projects: [], threads: [thread("loose", 1, { title: "Loose chat" })] },
       rpc: { bots_list: () => rpcContract.bots_list.output.parse({ bots: [], hosts: [], sections: [], projects: [], threadBindings: [], warnings: [], personalProjectId }) },
     });

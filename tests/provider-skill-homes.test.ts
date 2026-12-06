@@ -18,7 +18,7 @@ function catalogSkill(id: string, name: string) {
     filePath: `/home/user/.agents/skills/${name}/SKILL.md`,
     manageable: false,
     pluginId: null,
-    provider: null,
+    providers: [],
     registrySkillId: null,
     scope: "bb-user" as const,
   };

@@ -135,7 +135,7 @@ function fixture({ personal = false, count = 1, fail = false, concurrent = false
     system: { uiPreferences: { list: async () => ({ preferences: {} }) } },
   };
   const mount = () => renderSlot(app.threadLists[0]!, {
-    activeThreadId: null, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "",
+    activeThreadId: null, activeProjectId: "project", isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body,
   }, {
     sdk: sdk as never,
     rpc: { bots_list: () => rpcContract.bots_list.output.parse({

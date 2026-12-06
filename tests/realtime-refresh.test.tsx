@@ -10,7 +10,7 @@ it("refreshes after reconnect and ignores an older response arriving last", asyn
   const result = (name: string) => ({ bots: [{ ...bot, name }], hosts: [], sections: [], projects: [], threadBindings: [], warnings: [], personalProjectId });
   let calls = 0;
   let resolveOld!: (value: ReturnType<typeof result>) => void;
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: null, isCompactViewport: false, onNavigate() {}, searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: null, isCompactViewport: false, onNavigate() {}, experimental_scrollElement: document.body }, {
     sidebarThreads: { projects: [], threads: [] }, realtimeConnectionState: "connected",
     rpc: { bots_list: () => ++calls === 1 ? result("Initial") : calls === 2 ? new Promise(resolve => { resolveOld = resolve; }) : result("Latest") },
   });

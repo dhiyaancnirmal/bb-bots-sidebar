@@ -8,7 +8,7 @@ import { PluginMessageLabelLine } from "../components/plugin-message-label";
 const app = await loadPluginApp(() => import("../app"));
 afterEach(cleanup);
 
-const user = (id: string, initiator: "user" | "agent" = "user") => ({ id, threadId: "thr_lead", role: "user" as const, initiator, createdAt: 1, turnId: null });
+const user = (id: string, initiator: "user" | "agent" = "user") => ({ id, threadId: "thr_lead", role: "user" as const, initiator, messageSeq: 1, createdAt: 1, turnId: null });
 const rpc = { plugin_message_labels: ({ keys }: { keys: string[] }) => Object.fromEntries(keys.map((key) => [key, key.endsWith(":3") ? { kind: "worker-board", label: "Worker board · automatic" } : null])) } as never;
 
 it("is registered above messages", () => {

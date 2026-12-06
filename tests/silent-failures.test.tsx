@@ -14,7 +14,7 @@ afterEach(async () => { cleanup(); await new Promise((resolve) => setTimeout(res
 const mira: BotMetadata = { ...bot, id: "mira", name: "Mira", role: "Researcher", mainThreadId: null, linkedProjectIds: ["project"] };
 
 async function mount(bots: BotMetadata[] = [mira], extraRpc: Record<string, unknown> = {}) {
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "project", isCompactViewport: false, onNavigate: () => {}, searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "project", isCompactViewport: false, onNavigate: () => {}, experimental_scrollElement: document.body }, {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: [thread("m1", 100, { title: "Notes" })] },
     rpc: {
       bots_list: () => rpcContract.bots_list.output.parse({ bots, hosts: [{ id: "host", name: "Local", connected: true }], sections: [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: [{ botId: "mira", threadId: "m1" }], warnings: [], personalProjectId, projectOwners: [] }),

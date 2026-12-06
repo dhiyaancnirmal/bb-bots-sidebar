@@ -39,7 +39,7 @@ async function mount(options: {
 } = {}) {
   if (options.groupBy) localStorage.setItem("bots:view-prefs", JSON.stringify({ groupBy: options.groupBy }));
   const hosts = options.hosts ?? [{ ...macbook, connected: options.connected ?? true }];
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: options.activeProjectId ?? null, isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: options.activeProjectId ?? null, isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body }, {
     settings: { newChatMachine: options.setting ?? macbook.name },
     sidebarThreads: { projects: [project], threads: options.threads ?? [thread("loose", 1, { title: "Loose chat" })] },
     rpc: { bots_list: () => rpcContract.bots_list.output.parse({ bots: [], hosts, sections: [], projects: [{ id: project.id, name: project.name }], threadBindings: [], warnings: [], personalProjectId }) },

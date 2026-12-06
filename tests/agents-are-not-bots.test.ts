@@ -22,7 +22,7 @@ async function chief() {
   hosts.push(host);
   // After one-conversation-per-bot: only the bot's first thread and its harness switches are its conversation.
   host.store.setState("segments_since", 1);
-  host.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [{ id: "skill-chief", name: "chief", description: null, filePath: "/home/user/.agents/skills/chief/SKILL.md", manageable: false, pluginId: null, provider: null, registrySkillId: null, scope: "bb-user" as const }] }));
+  host.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [{ id: "skill-chief", name: "chief", description: null, filePath: "/home/user/.agents/skills/chief/SKILL.md", manageable: false, pluginId: null, providers: [], registrySkillId: null, scope: "bb-user" as const }] }));
   const bot = await host.harness.behavior.callRpc("bot_create", { name: "Chief", role: "Chief of Staff", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: ["project"], soul: SOUL, skillIds: ["skill-chief"] }) as BotMetadata;
   await host.harness.behavior.callRpc("state_apply", { botId: bot.id, change: { target: "project", action: "own", projectId: "project" } });
   const { threadId: conversation } = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request() }) as { threadId: string };

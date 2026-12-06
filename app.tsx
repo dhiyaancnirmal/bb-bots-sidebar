@@ -53,7 +53,7 @@ export default definePluginApp((app) => {
   app.slots.experimental_threadAction({
     id: "thread-bot-header", title: "Bot", icon: "Bot", group: experimental_THREAD_ACTION_GROUPS.organize, placement: "header",
     useData: ({ threadIds }) => useThreadBotActionData(threadIds),
-    item({ thread, data, experimental_panel }) {
+    item({ thread, data, panel }) {
       const value = data.entries[thread.id];
       if (!value) return { label: "Bot", detail: "Loading…", icon: "Bot", disabled: true, run: () => {} };
       const current = value.bots.find((bot) => bot.id === value.botId) ?? null;
@@ -62,7 +62,7 @@ export default definePluginApp((app) => {
         detail: "Open Info to change",
         icon: "Bot",
         disabled: data.pending.has(thread.id),
-        run: () => { openThreadInfoPanel(experimental_panel); },
+        run: () => { openThreadInfoPanel(panel); },
       };
     },
   });

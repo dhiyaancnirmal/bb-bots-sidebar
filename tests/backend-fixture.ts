@@ -41,6 +41,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const put = (hostId: string, path: string, content: string) => files.set(key(hostId, path), content);
   const get = (hostId: string, path: string) => files.get(key(hostId, path));
   let sequence = 0;
+  const createdEvents: Promise<void>[] = [];
   let failSpawn = false;
   let host = createFakePluginHost({ ...fakeOptions, pluginId: "bots-sidebar", agentSkillIds: ["bots-sidebar"], sdk: {
     projects: {
@@ -71,7 +72,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       },
     },
     threads: {
-      list: async ({ projectId, parentThreadId, threadIds, archived = false, includeHidden = false, offset = 0, limit = 100 } = {}) => [...threads.values()].filter((t) =>
+      list: async ({ projectId, parentThreadId, threadIds, archived = false, includeHidden = false, offset = 0, limit = 100 }) => [...threads.values()].filter((t) =>
         (!projectId || t.projectId === projectId)
         && (!parentThreadId || t.parentThreadId === parentThreadId)
         && (!threadIds || threadIds.includes(t.id))
@@ -131,8 +132,8 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
         });
         if (args.sendAt) queuedMessages.set(value.id, [{ id: `queued-${value.id}`, sendAt: args.sendAt }]);
         threads.set(value.id, value);
-        const created = await host.harness.behavior.emitThreadEvent("thread.created", { thread: value });
-        if (created.errors.length) throw created.errors[0];
+        // BB holds a thread's events until the call that created it returns, as the fake host's gate does.
+        createdEvents.push(host.harness.behavior.emitThreadEvent("thread.created", { thread: value }).then(({ errors }) => { if (errors.length) throw errors[0]; }));
         if (!args.sendAt) {
           const blocks = "input" in args ? args.input! : [];
           spawnInputs.push({ threadId: value.id, input: [...blocks], permissionMode: args.permissionMode, providerId: args.providerId, model: args.model, reasoningLevel: args.reasoningLevel, serviceTier: args.serviceTier });
@@ -144,7 +145,17 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
       },
     },
   } });
+  // Late thread.created deliveries finish before the host closes its database.
+  const settleBeforeDispose = () => {
+    const dispose = host.harness.lifecycle.dispose.bind(host.harness.lifecycle);
+    host.harness.lifecycle.dispose = async () => {
+      const failed = (await Promise.allSettled(createdEvents.splice(0))).find((result) => result.status === "rejected");
+      await dispose();
+      if (failed) throw failed.reason;
+    };
+  };
   await plugin(host.bb);
+  settleBeforeDispose();
   let store = createBotStore(host.bb);
   // Bindings a test makes stand for history from before one-conversation-per-bot: the cutover is in the
   // future unless a test sets segments_since itself (the post-cutover tests do).
@@ -166,7 +177,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
         project: projectOverride ?? { id: thread.projectId, kind: thread.projectId === PERSONAL_ID ? "personal" : "standard" },
       }));
     },
-    async reload() { host = await host.harness.lifecycle.reload(plugin); store = createBotStore(host.bb); },
+    async reload() { await Promise.allSettled(createdEvents.splice(0)); host = await host.harness.lifecycle.reload(plugin); settleBeforeDispose(); store = createBotStore(host.bb); },
     async create(name = "Atlas", linkedProjectIds = ["project"]) {
       return await host.harness.behavior.callRpc("bot_create", { name, role: "Research", hostId: "host-home", avatar, sectionId: null, linkedProjectIds, soul: `You are ${name}.` }) as BotMetadata;
     },

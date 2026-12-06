@@ -31,7 +31,7 @@ async function mount(options: { threads?: PluginSidebarThread[]; bindings?: type
   let current = options.bindings ?? bindings;
   let raiseCounts = options.raiseCounts ?? [];
   const markedSeen: string[] = [];
-  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "store", isCompactViewport: false, onNavigate: vi.fn(), searchQuery: "" }, {
+  const slot = renderSlot(app.threadLists[0]!, { activeThreadId: null, activeProjectId: "store", isCompactViewport: false, onNavigate: vi.fn(), experimental_scrollElement: document.body }, {
     sidebarThreads: { projects, threads: options.threads ?? rows() },
     sdk: { system: { uiPreferences: { list: async () => ({ preferences: { "sidebar.hiddenGroups": { revision: 1, value: options.hidden ?? [] } } }) } } } as never,
     rpc: {
