@@ -145,6 +145,13 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
         settle(items, now, `dropped: ${recipient ? "conversation archived or deleted" : "conversation missing"}`);
         return items.length;
       }
+      const owner = await deps.resolveOwner(to).catch((error: unknown) => { if (isNotFound(error)) return null; throw error; });
+      if (owner !== toBotId) {
+        // The conversation moved to another bot or was unbound: never deliver Main's backlog to it.
+        bb.log.warn(`Main digest: dropped ${items.length} relays to ${botName(toBotId) ?? toBotId}: conversation ${to} no longer belongs to it${owner ? ` (now ${botName(owner) ?? owner})` : ""}.`);
+        settle(items, now, owner ? `dropped: conversation reassigned to ${owner}` : "dropped: conversation no longer belongs to bot");
+        return items.length;
+      }
       // From a sender that still exists, live first, so BB draws "Message from <that agent>"; else the stand-in.
       const candidates = await Promise.all([...new Set(items.map((item) => item.senderThreadId))].filter((id) => id !== to)
         .map((id) => bb.sdk.threads.get({ threadId: id }).catch(() => null)));

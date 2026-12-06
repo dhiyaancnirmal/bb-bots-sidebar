@@ -268,6 +268,34 @@ describe("Blocked: a new blocker or a new lead is news (Sol P1-4)", () => {
     await sweep();
     expect(sent.filter((message) => message.threadId === "thr_lead0002")).toHaveLength(1);
   });
+
+  it("alerts when a pre-upgrade Blocked row with no board_alert_acks transitions from stalled to thread in error, while keeping the same stall quiet", async () => {
+    const { host, sent, sweep } = await setup();
+    const db = host.bb.storage.database();
+    const beforeUpgrade = Date.now() - HOUR;
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    // Pre-upgrade state: already notified as Blocked (stalled) on main, before board_alert_acks existed.
+    db.prepare("INSERT INTO worker_stages(task_id, thread_id, task_key, stage, ticks, reason, pr_number, lead_thread_id, notified_stage, notified_ticks, changed_at, swept_at, closed_at) VALUES ('task-38', 'w2', 'CONF-38', 'blocked', 0, 'stalled 2h, no PR', NULL, 'thr_lead0001', 'blocked', 0, ?, ?, NULL)").run(beforeUpgrade, beforeUpgrade);
+    db.prepare("INSERT INTO worker_untracked_reported(thread_id, reported_at) VALUES ('w2', ?)").run(beforeUpgrade);
+    const toLead = () => sent.filter((message) => message.threadId === "thr_lead0001").map((message) => message.text);
+    // Transition directly from stalled → thread in error before any post-upgrade sweep has seeded board_alert_acks.
+    host.threads.set("w2", { ...host.threads.get("w2")!, status: "error" });
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "system/error", seq: 10, data: { message: "rate limited" } }]);
+    await sweep();
+    expect(toLead()).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (thread in error)."]);
+    expect(db.prepare("SELECT fingerprint FROM board_alert_acks WHERE key = 'blocked:thr_lead0001:task-38:w2'").get()).toEqual({
+      fingerprint: expect.stringContaining('"blocker":"thread in error"'),
+    });
+    // The recorded ack suppresses repeats of the same error.
+    await sweep();
+    expect(toLead()).toHaveLength(1);
+    // And a pre-upgrade stalled row that is still only stalled stays suppressed without re-alerting on upgrade.
+    db.prepare("DELETE FROM board_alert_acks").run();
+    db.prepare("UPDATE worker_stages SET reason = 'stalled 2h, no PR', notified_stage = 'blocked', swept_at = ? WHERE task_id = 'task-38' AND thread_id = 'w2'").run(beforeUpgrade);
+    host.threads.set("w2", { ...host.threads.get("w2")!, status: "idle" });
+    await sweep();
+    expect(toLead()).toHaveLength(1);
+  });
 });
 
 describe("lead message sender", () => {

@@ -459,12 +459,15 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       if (row.stage !== "blocked" || !row.leadThreadId) continue;
       row.blockerDetail = await blockerDetail(row.threadId, row.reason);
       const ack = blockerAck(row);
-      const told = blockerAlreadyTold(ack, row);
+      const prior = previous.get(`${row.taskId}:${row.threadId}`) ?? null;
+      // An existing Blocked row from before board_alert_acks (#33) only carries its stored lead, reason and PR.
+      const legacyAck: BlockerAck | null = !ack && row.notifiedStage === "blocked" && prior?.stage === "blocked" && prior.leadThreadId === row.leadThreadId
+        ? { blocker: blockerKind(prior.reason), prNumber: prior.prNumber, commitAt: null, detail: null, at: prior.sweptAt }
+        : null;
+      const told = blockerAlreadyTold(ack ?? legacyAck, row);
       if (row.notifiedStage === "blocked") {
-        // Still Blocked: tell this lead when the blocker changed, or when the worker was handed over from a lead
-        // that heard about it (this lead never did).
-        const handedOver = !ack && db.prepare("SELECT 1 FROM board_alert_acks WHERE key LIKE ? LIMIT 1").get(`blocked:%:${row.taskId}:${row.threadId}`) !== undefined;
-        if ((ack && !told) || handedOver) row.notifiedStage = null;
+        // Still Blocked: tell this lead when the blocker changed or the worker was handed over to a lead that never heard.
+        if (!told) row.notifiedStage = null;
         continue;
       }
       if (!told) continue;
@@ -538,9 +541,13 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
             const changed = !before || before.stage !== row.stage || before.ticks !== row.ticks;
             upsert.run({
               taskId: row.taskId, threadId: row.threadId, taskKey: row.taskKey, stage: row.stage, ticks: row.ticks, reason: row.reason,
-              prNumber: row.prNumber, leadThreadId: row.leadThreadId, notifiedStage: nextNotifiedStage(row.blockerTold ? "blocked" : before?.notifiedStage ?? null, row.stage), notifiedTicks: before?.notifiedTicks ?? 0,
+              prNumber: row.prNumber, leadThreadId: row.leadThreadId, notifiedStage: nextNotifiedStage(row.notifiedStage, row.stage), notifiedTicks: before?.notifiedTicks ?? 0,
               changedAt: changed ? now : before.changedAt, sweptAt: now, closedAt: row.stage === "done" || row.stage === "cancelled" ? before?.closedAt ?? now : null,
             });
+            // Backfill board_alert_acks once for a pre-upgrade Blocked row whose same blocker stayed suppressed.
+            if (row.stage === "blocked" && row.notifiedStage === "blocked" && row.leadThreadId && !readAck.get(blockedKey(row))) {
+              writeAck.run(blockedKey(row), JSON.stringify({ blocker: blockerKind(row.reason), prNumber: row.prNumber, commitAt: row.lastCommitAt, detail: row.blockerDetail ?? null }), before?.sweptAt ?? now);
+            }
             if (resolvesBlocker(row.stage)) dropBlocked.run(`blocked:%:${row.taskId}:${row.threadId}`);
           }
         })();
