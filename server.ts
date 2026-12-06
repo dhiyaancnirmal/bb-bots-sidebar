@@ -1296,8 +1296,11 @@ export default async function plugin(bb: BbPluginApi) {
       if (bot.sectionId === sectionId) return present(bot);
       // Last in the section it joins: the order is global, so after every other bot.
       const order = Math.max(-1, ...store.list().map((entry) => entry.order)) + 1;
+      const pausedBefore = new Set(routines.pauseState().pausedBotIds);
       const next = store.save({ ...bot, sectionId, order, updatedAt: nextTimestamp(bot.updatedAt) });
       publish();
+      // Moving the bot into a paused section pauses it; out of one, resumes it (Wave 3).
+      await routines.afterSectionChange([botId], pausedBefore).catch((error) => bb.log.warn(`Pause after a section move failed: ${error instanceof Error ? error.message : String(error)}`));
       return present(next);
     })),
     /**
