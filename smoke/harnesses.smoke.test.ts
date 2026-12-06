@@ -182,6 +182,8 @@ describe("real harness replies under the plugin-computed environment", () => {
   // in the normal setup again: the transcript is one file in the real store throughout.
   it("Claude Code resumes a session across the normal setup and the bot's view, both ways", async () => {
     const leg = "claude-code-resume";
+    // A scratch HOME has no Library, so on macOS it has no login Keychain and would prompt.
+    if (process.platform === "darwin") return skipOrFail(leg, "a scratch HOME on macOS has no login Keychain");
     const { thread, resolve } = await scope();
     const home = path.join(work, "resume-home");
     mkdirSync(path.join(home, ".claude"), { recursive: true });
