@@ -138,7 +138,7 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     for (const [key, stream] of streams) if (stream.threadId === threadId) streams.delete(key);
   }
 
-  /** What the thread runs now, plus its switches, for the divider and the header pill. */
+  /** What the thread runs now, plus its switches, for the divider and the Info tab's harness row. */
   function publish(threadId: string, st: ThreadState) {
     emitDeltas(threadId, [{
       kind: "extension.state", extensionKind: switchesExtensionKind(deps.pluginId),

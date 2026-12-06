@@ -51,8 +51,8 @@ export function useThreadBot(threadId: string) {
   return { value, pending, choose };
 }
 
-function NoBotGlyph({ size }: { size: number }) {
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="shrink-0 opacity-60"><rect x="4" y="6" width="12" height="10" rx="3" strokeDasharray="2.2 2" /><path d="M10 6V3.5" /></svg>;
+export function NoBotGlyph({ size, className }: { size: number; className?: string }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className={cn("shrink-0 opacity-60", className)}><rect x="4" y="6" width="12" height="10" rx="3" strokeDasharray="2.2 2" /><path d="M10 6V3.5" /></svg>;
 }
 
 function ThreadBotSelect({ threadId, variant, compact = false }: { threadId: string; variant: "header" | "info"; compact?: boolean }) {
@@ -219,7 +219,7 @@ export function ThreadBotPromptSection({ threadId }: ExperimentalThreadInfoProps
       <div className="flex flex-col">
         {value.sections.map((section) => <PromptBlock key={section.id} title={section.title} text={section.text} />)}
         {value.agentOf ? <p className="text-xs text-muted-foreground">Agent of {value.agentOf}. It can read {value.agentOf}’s skills, and gets none of its instructions or memory.</p> : null}
-        <p className="mt-1 text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")}{value.skills.length ? ` · Skill: ${value.skills.join(", ")}` : ""}</p>
+        <p className="mt-1 min-w-0 break-words text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")}{value.skills.length ? ` · Skill: ${value.skills.join(", ")}` : ""}</p>
       </div>
     </InfoSection>
   );

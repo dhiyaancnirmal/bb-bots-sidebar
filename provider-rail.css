@@ -1,6 +1,6 @@
-/* Provider Rail, header pill and inline switch divider (GrokBots v2 Wave 1).
+/* Provider Rail and inline switch divider (GrokBots v2 Wave 1).
    Tokens follow openbot.css: light-dark() pairs, so both themes come from one rule. */
-.bpr-root, .bpr-pill-row, .bpr-divider {
+.bpr-root, .bpr-divider {
   --bpr-surface: light-dark(#ffffff, #1c1c1c);
   --bpr-raised: light-dark(#f6f6f7, #242424);
   --bpr-hover: light-dark(rgba(20, 20, 20, 0.05), rgba(255, 255, 255, 0.06));
@@ -54,7 +54,7 @@
 .bpr-rail-button:active { transform: scale(0.96); }
 .bpr-rail-button[aria-pressed="true"] { background: var(--bpr-surface); color: var(--bpr-text); box-shadow: 0 0 0 1px var(--bpr-border), 0 1px 2px rgba(0, 0, 0, 0.06); }
 .bpr-rail-button[data-unavailable] .bpr-glyph { opacity: 0.4; }
-.bpr-rail-button:focus-visible, .bpr-row:focus-visible, .bpr-effort:focus-visible, .bpr-pin:focus-visible, .bpr-pill:focus-visible, .bpr-link:focus-visible {
+.bpr-rail-button:focus-visible, .bpr-row:focus-visible, .bpr-effort:focus-visible, .bpr-pin:focus-visible, .bpr-link:focus-visible {
   outline: 2px solid var(--bpr-accent);
   outline-offset: 1px;
 }
@@ -203,50 +203,6 @@
 }
 .bpr-link:hover { text-decoration: underline; text-underline-offset: 2px; }
 
-/* ---- Header pill ---- */
-.bpr-pill-row {
-  display: flex;
-  width: 100%;
-  box-sizing: border-box;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 2px 12px 4px;
-}
-.bpr-pill {
-  display: inline-flex;
-  max-width: min(100%, 420px);
-  height: 24px;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--bpr-border);
-  border-radius: 999px;
-  background: var(--bpr-surface);
-  padding: 0 10px 0 8px;
-  color: var(--bpr-muted);
-  font: inherit;
-  font-size: 12px;
-  line-height: 16px;
-  cursor: pointer;
-  transition: background-color 140ms var(--bpr-ease), color 140ms var(--bpr-ease), transform 140ms var(--bpr-ease);
-}
-.bpr-pill .bpr-glyph { width: 14px; height: 14px; }
-.bpr-pill-next { color: var(--bpr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 18ch; }
-.bpr-pill:hover { background: var(--bpr-hover); color: var(--bpr-text); }
-.bpr-pill:active { transform: scale(0.97); }
-.bpr-pill-label { min-width: 0; overflow: hidden; color: var(--bpr-text); text-overflow: ellipsis; white-space: nowrap; }
-.bpr-pill-effort { flex: none; color: var(--bpr-dim); }
-.bpr-pill-badge {
-  flex: none;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bpr-accent) 12%, transparent);
-  padding: 0 6px;
-  color: var(--bpr-accent);
-  font-size: 10.5px;
-  line-height: 16px;
-}
-.bpr-failed { display: inline-flex; min-width: 0; align-items: center; gap: 8px; color: var(--bpr-muted); font-size: 12px; }
-
 /* ---- Inline switch divider (OpenBot: centred, muted, max 680px, 13/18) ---- */
 .bpr-divider {
   display: flex;
@@ -275,12 +231,11 @@
   .bpr-rail { padding: 10px 5px; }
   .bpr-efforts .bpr-effort { padding: 0 5px; }
   .bpr-footer { flex-direction: column; align-items: flex-start; }
-  .bpr-pill-effort, .bpr-pill-badge { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .bpr-divider { animation: none; }
-  .bpr-rail-button, .bpr-pill, .bpr-effort, .bpr-pin, .bpr-search { transition: none; }
-  .bpr-rail-button:active, .bpr-pill:active { transform: none; }
+  .bpr-rail-button, .bpr-effort, .bpr-pin, .bpr-search { transition: none; }
+  .bpr-rail-button:active { transform: none; }
   .bpr-spinner { animation-duration: 1.6s; }
 }

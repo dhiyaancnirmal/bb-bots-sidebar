@@ -269,7 +269,7 @@ function ProviderRailLoader({ threadId, harness, onClose }: { threadId: string; 
     onSwitched={(result) => { onClose(); void refresh(); if (result.threadId !== threadId) navigate.toThread(result.threadId); }} />;
 }
 
-/** App-level recipient for ⌘⇧H, the thread menu's Switch harness action and the header pill. */
+/** App-level recipient for ⌘⇧H, the thread menu's Switch harness action and the Info tab's ⇄ button. */
 export function ProviderRailOverlay() {
   const [request, setRequest] = useState<ProviderRailRequest | null>(null);
   useEffect(() => {
