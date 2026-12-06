@@ -19,6 +19,19 @@ export function validateMemory(content: string) {
   return content;
 }
 /**
+ * A conversation's own note, memory/threads/<thread id>.md: loaded only into that conversation, after MEMORY.md. Small
+ * on purpose: it shares BB's 32,768-character instruction cap with the largest SOUL.md and MEMORY.md
+ * (tests/bot-instructions.test.ts). Longer notes about one matter belong in a topic.
+ */
+export const THREAD_NOTE_MAX_LINES = 40;
+export const THREAD_NOTE_MAX_CHARS = 1_400;
+export const THREAD_NOTE_LIMIT_ERROR = `This conversation's note would be over what loads (${THREAD_NOTE_MAX_LINES} lines, ${THREAD_NOTE_MAX_CHARS.toLocaleString("en-US")} characters). Keep it to the few facts this conversation needs; put longer notes in a topic.`;
+export function validateThreadNote(content: string) {
+  const lines = content ? content.replace(/\n$/, "").split("\n").length : 0;
+  if (content.length > THREAD_NOTE_MAX_CHARS || lines > THREAD_NOTE_MAX_LINES) throw new Error(THREAD_NOTE_LIMIT_ERROR);
+  return content;
+}
+/**
  * SOUL.md (a bot's instructions) cap. The prompt budget in bot-instructions.ts holds the largest SOUL.md beside the
  * largest MEMORY.md.
  */

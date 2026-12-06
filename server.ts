@@ -43,6 +43,12 @@ import { createAutomationsBridge } from "./lib/automations-bridge";
 import { createRoutines, pausedMessage } from "./lib/routines-server";
 import { CHECK_BACK_GUIDANCE, checkBackInputSchema, ROUTINE_GUIDANCE } from "./lib/routines";
 import { z as zod } from "zod";
+import { createMemoryPanel } from "./lib/memory/panel";
+import { redactSecretsInText } from "./lib/memory/redact";
+import { logPath } from "./lib/memory/bot-memory";
+import { recentWorkBrief } from "./lib/recent-work";
+import { teamBoard } from "./lib/team-board";
+import { createTeamFiles, TeamFilesError } from "./lib/team-files";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -755,8 +761,31 @@ export default async function plugin(bb: BbPluginApi) {
   // One source for the agent configuration and the Info tab's prompt preview.
   // Every bot marks its tasks done or stuck; only the reviewer (the Chief of Staff) gets the review queue.
   const isReviewer = (bot: BotMetadata) => reviewerBot(store.list())?.id === bot.id;
-  const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : []), ...ROUTINE_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot)) });
+  /**
+   * The recent-work brief (lib/recent-work.ts) from rows already on this server: the bot's raises, the workers its
+   * conversations lead, and its last work-log lines from its other conversations. Synchronous, for configure.
+   */
+  function recentWork(bot: BotMetadata, threadId: string, memory: ReturnType<typeof state.memory.forPrompt>) {
+    try {
+      const workers = workerBoard.stored().filter((row) => row.leadThreadId !== null && store.owner(row.leadThreadId) === bot.id);
+      const recentDays = memory.logDays.slice(0, 2);
+      const logLines: { day: string; line: string }[] = [];
+      for (const day of [...recentDays].reverse()) {
+        let text = "";
+        try { text = state.memory.read(bot.id, logPath(day)).text; } catch { continue; }
+        for (const line of text.split("\n")) if (line.startsWith("- ") && !line.includes(`from thread ${threadId} ·`)) logLines.push({ day, line });
+      }
+      return recentWorkBrief({ raises: raises.all().filter((raise) => raise.botId === bot.id), workers, logLines, today: memory.today });
+    } catch (error) {
+      bb.log.warn(`Could not build the recent-work brief for ${bot.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return "";
+    }
+  }
+  const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"], threadId: string) => {
+    const memory = state.memory.forPrompt(bot);
+    const extras = { threadNote: state.memory.threadNote(bot.id, threadId), recentWork: recentWork(bot, threadId, memory) };
+    return { tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : []), ...ROUTINE_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), memory, extras) };
+  };
   // A routine's own run thread: the bot's identity and memory, read tools and routine_no_update. No check_back, no
   // state writes and no raises: a scheduled run reports, and the person decides what to keep.
   const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
@@ -767,7 +796,7 @@ export default async function plugin(bb: BbPluginApi) {
     const role = knownRole(ctx.thread.id);
     const bot = role ? store.get(role.botId) : null;
     if (!role || !bot) return { tools: [], skills: [] };
-    return role.kind === "conversation" ? botAgentConfiguration(bot, ctx.project) : role.kind === "routine" ? routineAgentConfiguration(bot, ctx.project) : AGENT_CONFIGURATION;
+    return role.kind === "conversation" ? botAgentConfiguration(bot, ctx.project, ctx.thread.id) : role.kind === "routine" ? routineAgentConfiguration(bot, ctx.project) : AGENT_CONFIGURATION;
   });
   // A session configured before BOT-52 may still hold the state tools; only the conversation may use them.
   async function stateBot(threadId: string) {
@@ -889,6 +918,26 @@ export default async function plugin(bb: BbPluginApi) {
   // Schedules of deleted bots that BB could not delete at the time, and holds or conversation targets that drifted.
   bb.background.schedule("routines-sweep", "*/10 * * * *", () => routines.sweep());
   void routines.cleanupOrphans().catch((error) => bb.log.warn(`Routine cleanup at start failed: ${error instanceof Error ? error.message : String(error)}`));
+  // A deleted conversation's own note goes with it, whichever bot wrote it (lib/memory/bot-memory.ts pruneThread).
+  bb.events.on("thread.deleted", async ({ thread }) => {
+    await Promise.all(store.list().map((bot) => serial(bot.id, async () => { state.memory.pruneThread(bot.id, thread.id); })));
+  });
+  const memoryPanel = createMemoryPanel({ memory: state.memory, folder: state.directory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish });
+  const teamFiles = createTeamFiles(store.databasePath);
+  const TEAM_CHANGED = "team-files-changed";
+  /** A team-files operation; a stale hash returns the file as it is now (or null when it is gone) instead of failing. */
+  function teamSave(path: string, write: () => z.infer<typeof rpcContract.team_files_read.output>) {
+    try {
+      const file = write();
+      bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() });
+      return { status: "saved" as const, file };
+    } catch (error) {
+      if (!(error instanceof TeamFilesError) || error.code !== "conflict") throw error;
+      let file: z.infer<typeof rpcContract.team_files_read.output> | null = null;
+      try { file = teamFiles.read(path); } catch { /* gone */ }
+      return { status: "conflict" as const, file };
+    }
+  }
   registerHarnessFailover(bb, {
     store, serial,
     resolveOwner: (threadId) => resolveOwner(threadId, false),
@@ -964,6 +1013,7 @@ export default async function plugin(bb: BbPluginApi) {
       const bots = store.list();
       const legacyHomes = new Set(bots.map((bot) => bot.legacyHomeProjectId));
       return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings(), ...routines.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), pause: routines.pauseState(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
+      return { bots: bots.map(present), projectOwners: store.projectOwners().map(({ projectId, botId }) => ({ projectId, botId })), warnings: [...warnings, ...state.warnings()], personalProjectId: personalId, threadBindings: store.bindings(), raiseCounts: raises.counts(), agentLeads: agentLeads(), pinnedBotIds: store.pins(), detachedThreadIds: store.detachedIds(), visibleSubagentIds: store.visibleSubagentIds(), harnessLinks: store.harnessLinks(), segmentsSince: store.segmentsSince(), lateBoundThreadIds: store.lateBoundIds(), completions: completion.completions(), sections: store.sections(), hosts: hosts.map((host) => ({ id: host.id, name: host.name, connected: host.status === "connected" })), projects: projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name })) };
     },
     bot_create: ({ name, role, hostId, avatar, sectionId, linkedProjectIds, ownedProjectIds, soul, memory, settings, launchPreset, fallback, skillIds, favoriteModels, preferSwitchableProvider }) => serial("registry", async () => {
       await importLegacy(); await validateLinks(linkedProjectIds); if (ownedProjectIds) await validateLinks(ownedProjectIds); validateSection(sectionId);
@@ -1137,7 +1187,7 @@ export default async function plugin(bb: BbPluginApi) {
       const thread = await bb.sdk.threads.get({ threadId });
       const project = (await bb.sdk.projects.list({ includePersonal: true })).find((entry) => entry.id === thread.projectId);
       if (!project) throw new Error("This conversation's project is unavailable.");
-      const config = botAgentConfiguration(bot, project);
+      const config = botAgentConfiguration(bot, project, threadId);
       return { botId: bot.id, tools: config.tools, skills: config.skills, sections: [
         { id: "bot" as const, title: "Bot context", text: config.instructions },
         { id: "tools" as const, title: "Tool guidance", text: isReviewer(bot) ? `${BOT_GUIDANCE}\n\n${REVIEW_GUIDANCE}` : BOT_GUIDANCE },

@@ -16,10 +16,12 @@ import { redactSecretsInText } from "./redact";
 export const MEMORY_INDEX = "MEMORY.md";
 export const ARCHIVE_TOPIC = "archive.md";
 export const MEMORY_LOG_DIR = "log";
+/** Conversation-scoped notes: memory/threads/<thread id>.md, loaded only into that conversation. */
+export const MEMORY_THREAD_DIR = "threads";
 /** A bot's folder: the plugin's private state/<bot id>/ directory, holding bot.json, SOUL.md and the memory files. */
 export interface MemoryFolder { botId: string; dir: string }
 
-export type MemoryDocKind = "index" | "topic" | "log";
+export type MemoryDocKind = "index" | "topic" | "log" | "thread";
 export interface MemoryDocRef { path: string; kind: MemoryDocKind; name: string }
 export type MemoryStoreErrorCode = "path" | "conflict" | "too-large" | "forbidden" | "not-ready";
 
@@ -38,6 +40,9 @@ const BOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 // The one gate for topic names: no slashes (no traversal), no leading dot (no dotfiles or "..").
 const TOPIC_NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,199}\.md$/u;
 const LOG_FILE_NAME = /^\d{4}-\d{2}-\d{2}\.md$/;
+// BB thread ids: no dots or slashes, so a thread note's name can never traverse.
+const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const THREAD_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.md$/;
 
 export function isMemoryTopicName(name: string): boolean {
   return TOPIC_NAME.test(name) && !/ \.md$/.test(name);
@@ -45,18 +50,27 @@ export function isMemoryTopicName(name: string): boolean {
 export function isMemoryLogName(name: string): boolean {
   return LOG_FILE_NAME.test(name);
 }
-
-function pathError(path: unknown): MemoryStoreError {
-  return new MemoryStoreError("path", `not a memory file: ${JSON.stringify(path)}. Use MEMORY.md, memory/<topic>.md or memory/log/<YYYY-MM-DD>.md`);
+export function isMemoryThreadId(threadId: string): boolean {
+  return THREAD_ID.test(threadId);
+}
+/** The note of one conversation. Throws for anything that is not a plain thread id. */
+export function threadNotePath(threadId: string): string {
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId)) throw new MemoryStoreError("path", `not a thread id: ${JSON.stringify(threadId)}`);
+  return `memory/${MEMORY_THREAD_DIR}/${threadId}.md`;
 }
 
-/** An allowlist of three shapes, not a sanitiser: anything else would be an arbitrary file read. */
+function pathError(path: unknown): MemoryStoreError {
+  return new MemoryStoreError("path", `not a memory file: ${JSON.stringify(path)}. Use MEMORY.md, memory/<topic>.md, memory/log/<YYYY-MM-DD>.md or memory/threads/<thread id>.md`);
+}
+
+/** An allowlist of four shapes, not a sanitiser: anything else would be an arbitrary file read. */
 export function parseMemoryPath(path: string): MemoryDocRef {
   if (typeof path !== "string" || !path) throw pathError(path);
   if (path === MEMORY_INDEX) return { path, kind: "index", name: MEMORY_INDEX };
   const parts = path.split("/");
   if (parts.length === 2 && parts[0] === "memory" && isMemoryTopicName(parts[1]!)) return { path, kind: "topic", name: parts[1]! };
   if (parts.length === 3 && parts[0] === "memory" && parts[1] === MEMORY_LOG_DIR && isMemoryLogName(parts[2]!)) return { path, kind: "log", name: parts[2]! };
+  if (parts.length === 3 && parts[0] === "memory" && parts[1] === MEMORY_THREAD_DIR && THREAD_FILE_NAME.test(parts[2]!)) return { path, kind: "thread", name: parts[2]! };
   throw pathError(path);
 }
 
@@ -67,6 +81,7 @@ function assertFolder(folder: MemoryFolder): void {
 function relativeSegments(ref: MemoryDocRef): string[] {
   if (ref.kind === "index") return [MEMORY_INDEX];
   if (ref.kind === "topic") return ["memory", ref.name];
+  if (ref.kind === "thread") return ["memory", MEMORY_THREAD_DIR, ref.name];
   return ["memory", MEMORY_LOG_DIR, ref.name];
 }
 
@@ -125,6 +140,11 @@ export function ensureMemoryFolder(folder: MemoryFolder): void {
     try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     if (!lstatSync(dir).isDirectory()) throw new MemoryStoreError("path", "memory folder is a link, not a folder");
   }
+}
+
+function ensureSubfolder(dir: string): void {
+  try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  if (!lstatSync(dir).isDirectory()) throw new MemoryStoreError("path", "memory folder is a link, not a folder");
 }
 
 export function hashMemoryText(text: string): string {
@@ -207,10 +227,17 @@ export function listMemoryLogs(folder: MemoryFolder): MemoryFileInfo[] {
   return insideFolder(folder, dir) ? listMarkdown(dir, `memory/${MEMORY_LOG_DIR}`, isMemoryLogName) : [];
 }
 
-export interface MemoryOverview { botId: string; index: MemoryCapacity; topics: MemoryFileInfo[]; logs: MemoryFileInfo[] }
+/** Conversation notes, by thread id. */
+export function listMemoryThreadNotes(folder: MemoryFolder): MemoryFileInfo[] {
+  assertFolder(folder);
+  const dir = join(folder.dir, "memory", MEMORY_THREAD_DIR);
+  return insideFolder(folder, dir) ? listMarkdown(dir, `memory/${MEMORY_THREAD_DIR}`, (name) => THREAD_FILE_NAME.test(name)) : [];
+}
+
+export interface MemoryOverview { botId: string; index: MemoryCapacity; topics: MemoryFileInfo[]; logs: MemoryFileInfo[]; threads: MemoryFileInfo[] }
 
 export function memoryOverview(folder: MemoryFolder): MemoryOverview {
-  return { botId: folder.botId, index: memoryCapacity(readMemoryDoc(folder, MEMORY_INDEX).text), topics: listMemoryTopics(folder), logs: listMemoryLogs(folder) };
+  return { botId: folder.botId, index: memoryCapacity(readMemoryDoc(folder, MEMORY_INDEX).text), topics: listMemoryTopics(folder), logs: listMemoryLogs(folder), threads: listMemoryThreadNotes(folder) };
 }
 
 export interface MemoryDoc { path: string; text: string; hash: string; exists: boolean }
@@ -230,8 +257,10 @@ export interface MemoryWriteResult { path: string; before: string | null; after:
 
 /** Atomic, 0600 and redacted; `expectedHash` refuses a save over a write the caller has not seen. */
 export function writeMemoryDoc(folder: MemoryFolder, path: string, text: string, opts: { expectedHash?: string } = {}): MemoryWriteResult {
-  parseMemoryPath(path);
+  const ref = parseMemoryPath(path);
   ensureMemoryFolder(folder);
+  // memory/threads/ only exists once a conversation has a note.
+  if (ref.kind === "thread") ensureSubfolder(join(folder.dir, "memory", MEMORY_THREAD_DIR));
   const absolute = resolveMemoryPath(folder, path);
   const after = redactSecretsInText(text);
   if (Buffer.byteLength(after, "utf8") > MEMORY_FILE_MAX_BYTES) {

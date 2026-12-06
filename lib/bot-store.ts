@@ -146,6 +146,11 @@ export function createBotStore(bb: BbPluginApi) {
   if (state<number>(segmentsSinceKey) === null) setState(segmentsSinceKey, Date.now());
   const projectDefaultsSinceKey = "project_defaults_since";
   if (state<number>(projectDefaultsSinceKey) === null) setState(projectDefaultsSinceKey, Date.now());
+  // Pinned bots (Wave 5): an ordered list in bot_state, never in bots.data, so a code-only rollback reads every row.
+  const pins = (): string[] => {
+    const value = state<unknown>(PINS_KEY);
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  };
   const owner = (threadId: string): string | null => (db.prepare("SELECT bot_id FROM bot_threads WHERE thread_id = ?").get(threadId) as { bot_id: string } | undefined)?.bot_id ?? null;
   const bind = (threadId: string, botId: string) => {
     if (!get(botId)) throw new Error("Bot no longer exists");
@@ -192,6 +197,17 @@ export function createBotStore(bb: BbPluginApi) {
   }
   return {
     get, list, save, state, setState, owner, bind, detached, projectOwner,
+    /** Pinned bot ids, first pinned first; ids of deleted bots are dropped. */
+    pins: () => { const known = new Set(list().map((bot) => bot.id)); return pins().filter((id) => known.has(id)); },
+    setPinned(botId: string, pinned: boolean) {
+      return db.transaction(() => {
+        if (!get(botId)) throw new Error("Bot no longer exists");
+        const current = pins();
+        const next = pinned ? (current.includes(botId) ? current : [...current, botId]) : current.filter((id) => id !== botId);
+        if (next.length !== current.length) setState(PINS_KEY, next);
+        return next.length !== current.length;
+      }).immediate();
+    },
     setDetached(threadId: string, detachedNow: boolean) {
       if (detachedNow) db.prepare("INSERT INTO thread_detached(thread_id,detached_at) VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET detached_at=excluded.detached_at").run(threadId, Date.now());
       else db.prepare("DELETE FROM thread_detached WHERE thread_id = ?").run(threadId);
@@ -268,6 +284,8 @@ export function createBotStore(bb: BbPluginApi) {
         db.prepare("UPDATE bot_digest_items SET from_bot_id = NULL WHERE from_bot_id = ?").run(id);
         const ack = db.prepare("DELETE FROM board_alert_acks WHERE key = ? OR key LIKE ?");
         for (const threadId of threadIds) ack.run(`stall:${threadId}`, `blocked:${threadId}:%`);
+        const pinned = pins();
+        if (pinned.includes(id)) setState(PINS_KEY, pinned.filter((botId) => botId !== id));
         db.prepare("DELETE FROM bots WHERE id = ?").run(id);
         return { threadIds };
       }).immediate();
@@ -377,6 +395,7 @@ export function createBotStore(bb: BbPluginApi) {
       list: (botId: string, limit: number) => (db.prepare(`${journalSelect} WHERE bot_id = ? ORDER BY rowid DESC LIMIT ?`).all(botId, Math.max(1, Math.min(limit, MEMORY_JOURNAL_MAX_ROWS))) as JournalRow[]).map(journalEntry),
       get: (botId: string, id: string) => { const row = db.prepare(`${journalSelect} WHERE bot_id = ? AND id = ?`).get(botId, id) as JournalRow | undefined; return row ? journalEntry(row) : null; },
       last: (botId: string, path: string) => { const row = db.prepare(`${journalSelect} WHERE bot_id = ? AND path = ? ORDER BY rowid DESC LIMIT 1`).get(botId, path) as JournalRow | undefined; return row ? journalEntry(row) : null; },
+      purge: (botId: string, path: string) => { db.prepare("DELETE FROM memory_journal WHERE bot_id = ? AND path = ?").run(botId, path); },
     },
     legacySource(id: string): LegacyBotStateSource | null {
       const stored = state<LegacyBotStateSource>(`legacy-state:${id}`);
@@ -433,6 +452,7 @@ export function createBotStore(bb: BbPluginApi) {
     },
   };
 }
+const PINS_KEY = "bot_pins";
 export const SWITCH_HISTORY_MAX_PER_THREAD = 200;
 export type SwitchReason = "manual" | "usage-limit" | "provider-error" | "model-removed" | "picker";
 export interface SwitchHistoryEntry { id: string; threadId: string; botId: string | null; at: number; clientRequestId: string | null; fromHarness: string; fromModel: string; toHarness: string; toModel: string; reason: SwitchReason; noteChars: number }

@@ -4,6 +4,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { MEMORY_ENTRY_MAX_CHARS } from "../memory-limit";
 import { logPath, readSlice, SEARCH_MAX_HITS, topicPath, type BotMemory } from "./bot-memory";
+import { threadNotePath } from "./store";
 
 export const MEMORY_TOOL_NAMES = ["memory_update", "memory_read", "memory_log", "memory_search"] as const;
 
@@ -18,11 +19,13 @@ export const memoryUpdateInput = z.object({
   topic: optional(z.string().min(1).max(200)).describe("Write memory/<topic>.md instead of MEMORY.md, for example \"clients\". Append creates the topic."),
   title: optional(z.string().min(1).max(160)).describe("A new topic's title; only used when append creates it."),
   description: optional(z.string().min(1).max(160)).describe("A new topic's one-line description; only used when append creates it."),
+  thread: optional(z.boolean()).describe("true writes this conversation's own note instead, memory/threads/<this thread>.md: a few facts that matter only here (one client or matter), loaded only into this conversation and deleted with it."),
 }).strict();
 
 export const memoryReadInput = z.object({
   topic: optional(z.string().min(1).max(200)).describe("Read memory/<topic>.md, for example \"clients\" or \"archive\"."),
   day: optional(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).describe("Read that day's work log, YYYY-MM-DD."),
+  thread: optional(z.boolean()).describe("true reads this conversation's own note, memory/threads/<this thread>.md."),
   offset: optional(z.number().int().nonnegative()).describe("Character offset for a long file: the nextOffset of the previous read."),
 }).strict();
 
@@ -69,6 +72,7 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
         ...(input.topic !== undefined ? { topic: input.topic } : {}),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.thread ? { thread: true } : {}),
       }, who(ctx.threadId, "memory_update"));
       deps.publish();
       return JSON.stringify({
@@ -85,11 +89,11 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
     presentation: { label: { pending: "Reading memory", completed: "Read memory" } },
     parameters: memoryReadInput,
     execute: async (input, ctx) => forThread(ctx.threadId, (botId) => {
-      if (input.topic !== undefined && input.day !== undefined) throw new Error("Give topic or day, not both.");
-      const path = input.topic !== undefined ? topicPath(input.topic) : input.day !== undefined ? logPath(input.day) : "MEMORY.md";
+      if ([input.topic !== undefined, input.day !== undefined, Boolean(input.thread)].filter(Boolean).length > 1) throw new Error("Give one of topic, day or thread.");
+      const path = input.topic !== undefined ? topicPath(input.topic) : input.day !== undefined ? logPath(input.day) : input.thread ? threadNotePath(ctx.threadId) : "MEMORY.md";
       const doc = deps.memory.read(botId, path);
       const slice = readSlice(doc.text, input.offset ?? 0);
-      const listing = input.topic === undefined && input.day === undefined ? (() => {
+      const listing = input.topic === undefined && input.day === undefined && !input.thread ? (() => {
         const overview = deps.memory.overview(botId);
         return { topics: overview.topics.map((file) => file.path), logDays: overview.logs.map((file) => file.name.slice(0, -3)).reverse().slice(0, 30) };
       })() : {};

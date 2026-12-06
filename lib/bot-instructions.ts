@@ -1,6 +1,7 @@
 import type { BotMetadata } from "../contract";
 import { projectContextInstructions, type BotProjectContext } from "./project-context";
-import { MEMORY_MAX_CHARS, MEMORY_MAX_LINES } from "./memory-limit";
+import { MEMORY_MAX_CHARS, MEMORY_MAX_LINES, THREAD_NOTE_MAX_CHARS } from "./memory-limit";
+import { RECENT_WORK_MAX_CHARS } from "./recent-work";
 import type { PromptMemory } from "./memory/bot-memory";
 import { TOPIC_INDEX_MAX_CHARS } from "./memory/topics";
 
@@ -51,16 +52,27 @@ function memorySection(memory: PromptMemory): string {
   return parts.join("");
 }
 
+const THREAD_NOTE_HEADING = "\n\n## This conversation's note (memory/threads/<this thread>.md; loads only here)\n";
+
+/** What only some sessions get: the conversation's own note, and the recent-work brief (lib/recent-work.ts). */
+export interface SessionExtras {
+  threadNote?: string;
+  recentWork?: string;
+}
+
 /**
- * The bot's session-start block: identity, project relationship, SOUL.md, then its memory. Fixed caps keep the
- * largest of each within DYNAMIC_MAX_CHARS (tests/bot-instructions.test.ts), so nothing is cut silently; the final
- * excerpt is only a guard.
+ * The bot's session-start block: identity, project relationship, SOUL.md, then its memory, then this conversation's
+ * note and the recent-work brief. The parts that change most often come last, so an unchanged prefix stays in the
+ * provider's prompt cache. Fixed caps keep the largest of each within DYNAMIC_MAX_CHARS
+ * (tests/bot-instructions.test.ts), so nothing is cut silently; the final excerpt is only a guard.
  */
-export function botInstructions(bot: BotMetadata, project: BotProjectContext | undefined, memory: PromptMemory) {
+export function botInstructions(bot: BotMetadata, project: BotProjectContext | undefined, memory: PromptMemory, extras: SessionExtras = {}) {
   const scopedSkills = bot.skillIds?.length ? SCOPED_SKILLS : "";
   const identity = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}`;
   const projectHeading = "\n\n## Project relationship\n";
   const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + PROJECT_BLOCK_MAX) : "";
   const soul = `\n\n## Identity (SOUL.md)\n${bot.soul}`;
-  return excerpt(`${identity}${projectBlock}${scopedSkills}${soul}${memorySection(memory)}`, DYNAMIC_MAX_CHARS);
+  const note = extras.threadNote?.trim() ? `${THREAD_NOTE_HEADING}${extras.threadNote.slice(0, THREAD_NOTE_MAX_CHARS)}` : "";
+  const brief = extras.recentWork ? `\n\n${extras.recentWork.slice(0, RECENT_WORK_MAX_CHARS)}` : "";
+  return excerpt(`${identity}${projectBlock}${scopedSkills}${soul}${memorySection(memory)}${note}${brief}`, DYNAMIC_MAX_CHARS);
 }
