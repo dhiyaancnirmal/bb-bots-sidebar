@@ -10,9 +10,10 @@
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi, MessageDispatchHookContext, PluginThreadSettledEvent } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
-import { permissionModeSchema, type BotMetadata, type CheckBackView, type PauseScope, type PauseState, type RoutineExecution, type RoutineView, type rpcContract } from "../contract";
+import type { BotMetadata, CheckBackView, PauseScope, PauseState, RoutineExecution, RoutineView, rpcContract } from "../contract";
 import type { BotStore } from "./bot-store";
 import { errorText, keyedSerial } from "./kernel";
+import { permissionModeSchema } from "./new-thread-request";
 import type { CheckBackRow, RoutineRow, RoutineRunRow } from "./routine-store";
 import { AUTOMATION_DUE_MARKER, AUTOMATIONS_PLUGIN_ID, AutomationsUnavailableError, createAutomationsBridge, environmentSchema, type AgentExecution, type Automation, type AutomationEnvironment } from "./automations-bridge";
 import { CHECK_BACK_MAX_PER_BOT, CHECK_BACK_MAX_PER_THREAD, checkBackInputSchema, checkBackPrompt, isQuietRun, resolveCheckBackTime, stripQuietFooter, withQuietFooter } from "./routines";

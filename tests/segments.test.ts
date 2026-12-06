@@ -74,12 +74,11 @@ describe("conversation segments", () => {
     expect(conversationSegments(threads, of, "bot", { since }).map((thread) => thread.id)).toEqual(["first", "handoff"]);
   });
 
-  it("folds a native handoff whose segment source is archived out of a live-only list", () => {
+  it("does not fold a native handoff whose source is missing from a live-only list", () => {
     const own = new Map(["first", "handoff"].map((id) => [id, "bot"]));
     const of = (id: string) => own.get(id);
     const live = [seg("old", 90), seg("handoff", 120, { titleFallback: "Continue from @thread:first" })];
     expect(conversationSegments(live, of, "bot", { since: 100 }).map((thread) => thread.id)).toEqual(["old"]);
-    expect(conversationSegments(live, of, "bot", { since: 100, archivedSegmentIds: ["first"] }).map((thread) => thread.id)).toEqual(["old", "handoff"]);
   });
 
 

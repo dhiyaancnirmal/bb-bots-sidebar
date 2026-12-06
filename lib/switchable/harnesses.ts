@@ -2,13 +2,20 @@
 // BB's eyes, while its bridge drives Claude Code, Codex, Antigravity or Devin underneath
 // over ACP. The harness is chosen by the model: the picker lists `<harness>::<model>`.
 // Shared by server.ts (registration), host.ts (bridge) and the app (rail, divider).
+import { z } from "zod";
+import type { SwitchBlock } from "../../contract";
 
 export const SWITCHABLE_PROVIDER_ID = "bots-switchable";
 /** Composite model ids are `<harness>::<native model id>`. */
-export const MODEL_SEPARATOR = "::";
+const MODEL_SEPARATOR = "::";
 
 export const HARNESSES = ["claude", "codex", "antigravity", "devin"] as const;
-export type Harness = (typeof HARNESSES)[number];
+export const harnessSchema = z.enum(HARNESSES);
+export type Harness = z.infer<typeof harnessSchema>;
+export const parseHarness = (value: unknown): Harness | null => harnessSchema.safeParse(value).data ?? null;
+/** One value per harness, in rail order. */
+export const byHarness = <T>(value: (harness: Harness) => T): Record<Harness, T> =>
+  ({ claude: value("claude"), codex: value("codex"), antigravity: value("antigravity"), devin: value("devin") });
 
 export type AcpLaunch = {
   displayName: string;
@@ -25,83 +32,82 @@ export type HarnessSpec = {
   acpLaunchSpec: AcpLaunch;
   acpDialect: string;
   /**
-   * The unified-pool launcher for this harness. It keeps the pool's machine token out of the
-   * agent's environment, so the bridge launches it instead of the bare CLI whenever pooled
-   * routing reaches this child. Claude Code and Codex read their pooled env directly.
+   * The unified-pool launcher for this harness, and the env var only present when unified-pool
+   * routes it. The launcher keeps the pool's machine token out of the agent's environment, so the
+   * bridge launches it instead of the bare CLI whenever pooled routing reaches this child. Claude
+   * Code and Codex read their pooled env directly.
    */
-  pooledCommand?: string;
-  /** An env var only present when unified-pool routes this harness. */
-  pooledMarker?: string;
+  pooled?: { command: string; marker: string };
 };
+
+const launch = (displayName: string, command: string, args: string[] = []): AcpLaunch => ({ displayName, command, args, env: {} });
 
 /** Launch facts for each harness. Commands resolve on the host's PATH; settings can override them. */
 export const HARNESS_SPECS: Readonly<Record<Harness, HarnessSpec>> = {
-  claude: {
-    label: "Claude Code",
-    nativeProviderId: "claude-code",
-    acpLaunchSpec: { displayName: "Claude Code", command: "claude-agent-acp", args: [], env: {} },
-    acpDialect: "acp",
-  },
-  codex: {
-    label: "Codex",
-    nativeProviderId: "codex",
-    acpLaunchSpec: { displayName: "Codex", command: "codex-acp", args: [], env: {} },
-    acpDialect: "acp",
-  },
+  claude: { label: "Claude Code", nativeProviderId: "claude-code", acpLaunchSpec: launch("Claude Code", "claude-agent-acp"), acpDialect: "acp" },
+  codex: { label: "Codex", nativeProviderId: "codex", acpLaunchSpec: launch("Codex", "codex-acp"), acpDialect: "acp" },
   antigravity: {
     label: "Antigravity",
     nativeProviderId: "acp-antigravity",
     // BB's own acp-antigravity launch: `agy acp` with the antigravity dialect.
-    acpLaunchSpec: {
-      displayName: "Antigravity", command: "agy", args: ["acp"], env: {},
-      permissionCli: { full: ["--dangerously-skip-permissions"], insertAfterArgs: 1 },
-    },
+    acpLaunchSpec: { ...launch("Antigravity", "agy", ["acp"]), permissionCli: { full: ["--dangerously-skip-permissions"], insertAfterArgs: 1 } },
     acpDialect: "antigravity",
-    pooledCommand: "agy-pool",
-    pooledMarker: "BB_UNIFIED_POOL_ANTIGRAVITY_URL",
+    pooled: { command: "agy-pool", marker: "BB_UNIFIED_POOL_ANTIGRAVITY_URL" },
   },
   devin: {
     label: "Devin",
     nativeProviderId: "acp-devin",
-    acpLaunchSpec: { displayName: "Devin", command: "devin", args: ["acp", "--process-model", "in-process"], env: {} },
+    acpLaunchSpec: launch("Devin", "devin", ["acp", "--process-model", "in-process"]),
     acpDialect: "acp",
-    pooledCommand: "devin-pool",
-    pooledMarker: "BB_UNIFIED_POOL_DEVIN_URL",
+    pooled: { command: "devin-pool", marker: "BB_UNIFIED_POOL_DEVIN_URL" },
   },
 };
 
-export function isHarness(value: unknown): value is Harness {
-  return typeof value === "string" && (HARNESSES as readonly string[]).includes(value);
-}
-
-export function splitModel(model: string | undefined | null): { harness: Harness; native: string } | null {
-  if (!model) return null;
+export function splitModel(model: unknown): { harness: Harness; native: string } | null {
+  if (typeof model !== "string") return null;
   const at = model.indexOf(MODEL_SEPARATOR);
-  if (at <= 0) return null;
-  const harness = model.slice(0, at);
+  const harness = parseHarness(model.slice(0, at));
   const native = model.slice(at + MODEL_SEPARATOR.length);
-  if (!isHarness(harness) || !native) return null;
-  return { harness, native };
+  return at > 0 && harness !== null && native !== "" ? { harness, native } : null;
 }
 
-export function joinModel(harness: Harness, native: string): string {
-  return `${harness}${MODEL_SEPARATOR}${native}`;
-}
+export const joinModel = (harness: Harness, native: string) => `${harness}${MODEL_SEPARATOR}${native}`;
 
 /** The harness a stock provider id runs, if it is one of the four. */
-export function harnessForProvider(providerId: string): Harness | null {
-  for (const harness of HARNESSES) if (HARNESS_SPECS[harness].nativeProviderId === providerId) return harness;
-  return null;
-}
+export const harnessForProvider = (providerId: string): Harness | null =>
+  HARNESSES.find((harness) => HARNESS_SPECS[harness].nativeProviderId === providerId) ?? null;
 
 /** The harness an execution runs on, whether native (`codex`) or switchable (`codex::gpt-6.2-sol`). */
 export function harnessOf(execution: { providerId: string; model: string | null | undefined }): Harness | null {
-  if (execution.providerId === SWITCHABLE_PROVIDER_ID) return splitModel(execution.model)?.harness ?? null;
-  return harnessForProvider(execution.providerId);
+  return execution.providerId === SWITCHABLE_PROVIDER_ID ? splitModel(execution.model)?.harness ?? null : harnessForProvider(execution.providerId);
 }
 
 /** "Codex · GPT-6.2 Sol" from a picker display name or a bare native id. */
 export function harnessModelLabel(harness: Harness, nativeName: string): string {
-  const name = harness === "codex" && /^\d/.test(nativeName) ? `GPT-${nativeName}` : nativeName;
-  return `${HARNESS_SPECS[harness].label} · ${name}`;
+  return `${HARNESS_SPECS[harness].label} · ${harness === "codex" && /^\d/.test(nativeName) ? `GPT-${nativeName}` : nativeName}`;
+}
+
+/** A catalog name without the `<Harness> · ` the switchable catalog puts in front. */
+export function withoutHarnessPrefix(name: string, harness: Harness): string {
+  const prefix = `${HARNESS_SPECS[harness].label} · `;
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
+/** The harness a provider id stands for, as people say it: "Claude Code", "Codex". */
+export function harnessName(providerId: string): string {
+  const harness = harnessForProvider(providerId);
+  if (harness !== null) return HARNESS_SPECS[harness].label;
+  if (providerId === "devin-cli") return "Devin";
+  const words = providerId.replace(/^acp-/, "").split(/[-_]+/).filter((word) => word !== "");
+  return words.length === 0 ? providerId : words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+/** The real reason a harness switch is unavailable. */
+export function switchBlockCopy(block: SwitchBlock | null | undefined): string {
+  switch (block) {
+    case "continued": return "Already continued in another harness. Open the newer thread to switch again.";
+    case "archived": return "Unavailable for an archived conversation.";
+    case "no-workspace": return "Unavailable until the conversation has a workspace.";
+    case "running": case null: case undefined: return "Unavailable while this conversation is running.";
+  }
 }

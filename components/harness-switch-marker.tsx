@@ -13,9 +13,10 @@ export function HarnessSwitchMarker({ threadId }: ExperimentalThreadHeaderRowPro
   const navigate = useBbNavigate();
   const { context } = useHarnessContext(threadId);
   const segments = useConversationSegments(threadId);
-  const newest = segments?.newestThreadId && segments.newestThreadId !== threadId ? segments.newestThreadId : null;
+  const newestId = segments?.newestThreadId ?? null;
+  const newest = newestId !== null && newestId !== "" && newestId !== threadId ? newestId : null;
   const continued = newest ?? context?.next?.threadId ?? null;
-  if (!continued) return null;
+  if (continued === null || continued === "") return null;
   return <div className="ob-switch-marker-row">
     <div className="ob-switch-marker" data-reason="manual">
       <span className="ob-switch-marker-side" />

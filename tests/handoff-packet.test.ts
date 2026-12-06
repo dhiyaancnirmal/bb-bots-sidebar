@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { adaptTimeline, buildHandoffPrompt, excerpt, HANDOFF_CHARACTERS, redactSecrets, renderHandoffPacket, stripHandoff, type HandoffMessage } from "../lib/handoff-packet";
+import { adaptTimeline, excerpt, HANDOFF_CHARACTERS, redactSecrets, renderHandoffPacket, stripHandoff, type HandoffMessage } from "../lib/handoff-packet";
 import { fakeKey } from "./fake-keys";
 
+/** The first message older builds sent a switched thread: BB's handoff line, the packet, then the user's words. */
+const olderPrompt = (packet: string, userMessage = "") =>
+  `Continue from @thread:thr_source\n\n${packet}${userMessage ? `\n\n--- current message ---\n${userMessage}` : ""}`;
 const message = (patch: Partial<HandoffMessage>): HandoffMessage => ({
   threadId: "thr_source", ref: "1", createdAt: "2026-01-01T00:00:00.000Z", author: "user", text: "hello", ...patch,
 });
@@ -82,9 +85,9 @@ describe("handoff packet", () => {
 
   it("strips nested handoff packets and preserves only the user's current message", () => {
     const first = renderHandoffPacket([message({ text: "original user message" })], { sourceThreadId: "thr_source" })!;
-    const prompt = buildHandoffPrompt(first, "thr_source", "current user words");
+    const prompt = olderPrompt(first, "current user words");
     expect(stripHandoff(prompt)).toBe("current user words");
-    expect(stripHandoff(buildHandoffPrompt(first, "thr_source"))).toBe("");
+    expect(stripHandoff(olderPrompt(first))).toBe("");
     // A switch now sends the packet alone, agent-only: the next switch must not nest it either.
     expect(stripHandoff(first)).toBe("");
     const rows = [{ id: "row", kind: "conversation", role: "user" as const, text: prompt, createdAt: 1, messageSeq: 7 }];

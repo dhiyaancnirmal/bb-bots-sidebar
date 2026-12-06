@@ -9,32 +9,45 @@
 // Everything here is plain logic over injected I/O so the state machine is unit-tested
 // without a real agent: `inner` is the stock bridge, `emit` writes one line to the runtime,
 // and the stock bridge's own output reaches `onOutputLine` through the stdout tap.
-import { createHash } from "node:crypto";
-import { childLaunch, takeSwitchEnv } from "./env";
-import { TURN_MAX_CHARS, handoffNote, pushTurn, type Turn } from "./handoff-note";
-import { HARNESSES, HARNESS_SPECS, harnessModelLabel, joinModel, isHarness, splitModel, type AcpLaunch, type Harness } from "./harnesses";
-import { SWITCHES_MAX, switchesExtensionKind, type SwitchRecord } from "./records";
-import { outlinePreview } from "./divider";
+import { z } from "zod";
+import { errorText, keyedSerial, safeJson, sha256 } from "../kernel";
+import { childLaunch, isSwitchEnvName } from "./env";
+import { TURN_MAX_CHARS, handoffNote, pushTurn, turnSchema, type Turn } from "./handoff-note";
+import { HARNESSES, HARNESS_SPECS, harnessModelLabel, harnessSchema, joinModel, splitModel, type AcpLaunch, type Harness } from "./harnesses";
+import { SWITCHES_MAX, outlinePreview, switchRecordSchema, switchesExtensionKind, type SwitchRecord } from "./records";
 
-type Json = any;
+type Obj = Record<string, unknown>;
+const objSchema = z.record(z.string(), z.unknown());
+/** A JSON object, or null for anything else. Every JSON-RPC message is read through this. */
+const obj = (value: unknown): Obj | null => objSchema.safeParse(value).data ?? null;
+const listSchema = z.array(z.unknown()).catch([]);
+const list = (value: unknown): unknown[] => listSchema.parse(value);
+const str = (value: unknown) => typeof value === "string" ? value : undefined;
+const without = (value: Obj, ...keys: string[]): Obj => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 
-export type ThreadState = {
-  harness: Harness;
-  model: string;
-  providerThreadId?: string;
-  construction?: Json;
-  transcript: Turn[];
-  switches: SwitchRecord[];
+/** One thread's bridge state, as stored in switchable/threads/<thread>.json. */
+const threadStateSchema = z.looseObject({
+  harness: harnessSchema,
+  model: z.string().catch(""),
+  providerThreadId: z.string().optional().catch(undefined),
+  construction: objSchema.optional().catch(undefined),
+  transcript: z.array(turnSchema).catch([]),
+  switches: z.array(switchRecordSchema).catch([]),
   /** A harness change that happened while the session was released (resume path). */
-  pendingSwitch?: { from: Harness; fromModel: string };
-  updatedAt: number;
-};
+  pendingSwitch: z.object({ from: harnessSchema, fromModel: z.string() }).optional().catch(undefined),
+  updatedAt: z.number().catch(0),
+});
+export type ThreadState = z.infer<typeof threadStateSchema>;
+const modelNamesSchema = z.record(z.string(), z.string()).catch({});
+const envVarsSchema = z.record(z.string(), z.string()).optional().catch(undefined);
+const launchOverrideSchema = z.looseObject({ command: z.string().refine((command) => command.trim() !== ""), args: z.array(z.string()), env: z.record(z.string(), z.string()).optional() });
+const healthSchema = z.object({ health: z.object({ status: z.string() }) });
 
 export type BridgePersistence = {
   /** One thread's state, or null. Read fresh on every session and turn: another workspace's bridge may have written it. */
-  loadThread(threadId: string): ThreadState | null;
+  loadThread(threadId: string): unknown;
   saveThread(threadId: string, state: ThreadState): void;
-  loadModelNames(): Record<string, string>;
+  loadModelNames(): unknown;
   saveModelNames(names: Record<string, string>): void;
 };
 
@@ -42,8 +55,8 @@ export type SwitchableBridgeDeps = {
   inner: { handleLine(line: string): unknown };
   emit(line: string): void;
   persistence: BridgePersistence;
-  log?(message: string): void;
-  now?(): number;
+  log?: (message: string) => void;
+  now?: () => number;
   /** The plugin id BB started the bridge for; extension kinds are namespaced by it. */
   pluginId: string;
   /** BB_SWITCH_* the bridge process inherited; already removed from process.env. */
@@ -52,25 +65,19 @@ export type SwitchableBridgeDeps = {
   processRoutingEnv?: Record<string, string>;
 };
 
+/** A request from BB, read once: `params` is `{}` when the message carries none. */
+type Request = { id: unknown; method: string; params: Obj; message: Obj };
+/** The stock bridge's answer to one of this bridge's own requests. */
+type Reply = { error: Obj | null; result: unknown; data: Obj };
+const toReply = (message: Obj): Reply => ({ error: obj(message.error), result: message.result, data: obj(message.result) ?? {} });
+
 const INNER_ID_PREFIX = "bots-switch:";
 /** Threads cached in memory; disk keeps its own bound (persistence.ts). */
-export const MAX_THREADS = 500;
+const MAX_THREADS = 500;
 /** In-flight assistant text kept per stream, and streams kept at once, before the oldest goes. */
 export const STREAM_MAX_CHARS = TURN_MAX_CHARS + 512;
 export const MAX_STREAMS = 256;
-
-/** The harness launch the request names, falling back to the built-in spec. */
-function configuredLaunch(providerOptions: Json, harness: Harness): { launch: AcpLaunch; dialect: string } {
-  const override = providerOptions?.harnesses?.[harness];
-  const spec = HARNESS_SPECS[harness];
-  const launch = override?.acpLaunchSpec;
-  const valid = launch && typeof launch.command === "string" && launch.command.trim() && Array.isArray(launch.args)
-    && launch.args.every((arg: unknown) => typeof arg === "string");
-  return {
-    launch: valid ? { ...spec.acpLaunchSpec, ...launch, env: { ...(launch.env ?? {}) } } : spec.acpLaunchSpec,
-    dialect: typeof override?.acpDialect === "string" && override.acpDialect ? override.acpDialect : spec.acpDialect,
-  };
-}
+const NO_SESSION = "the harness returned no session";
 
 const HEALTH_WORDS: Record<string, string> = {
   not_installed: "not installed",
@@ -80,47 +87,62 @@ const HEALTH_WORDS: Record<string, string> = {
   unknown: "status unknown",
 };
 
+/** The harness launch the request names, falling back to the built-in spec. */
+function configuredLaunch(harnesses: unknown, harness: Harness): { launch: AcpLaunch; dialect: string } {
+  const override = obj(obj(harnesses)?.[harness]);
+  const spec = HARNESS_SPECS[harness];
+  const launch = launchOverrideSchema.safeParse(override?.acpLaunchSpec).data;
+  const dialect = str(override?.acpDialect) ?? "";
+  return {
+    launch: launch ? { ...spec.acpLaunchSpec, ...launch, env: { ...launch.env } } : spec.acpLaunchSpec,
+    dialect: dialect === "" ? spec.acpDialect : dialect,
+  };
+}
+
 /** The text the user can see in a turn's input: agent-only blocks (bot context, other plugins' notes) never cross vendors. */
-export function visibleText(input: Json[] | undefined): string {
-  return (input ?? [])
-    .filter((block) => block?.type === "text" && typeof block.text === "string" && block.visibility !== "agent-only")
-    .map((block) => block.text)
-    .join("\n");
+function visibleText(input: readonly unknown[]): string {
+  return input.flatMap((raw) => {
+    const block = obj(raw);
+    const text = str(block?.text);
+    return block?.type === "text" && text !== undefined && block.visibility !== "agent-only" ? [text] : [];
+  }).join("\n");
 }
 
 /** The divider's key for a user message: a digest of BB's outline preview, never the text. */
-export function messageKey(text: string): string {
-  return createHash("sha256").update(outlinePreview(text)).digest("hex").slice(0, 16);
+export const messageKey = (text: string) => sha256(outlinePreview(text)).slice(0, 16);
+
+/** Drops the oldest entries (insertion order) until `map` holds at most `max`. */
+function evict<V>(map: Map<string, V>, max: number) {
+  for (const key of map.keys()) {
+    if (map.size <= max) return;
+    map.delete(key);
+  }
 }
 
 export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
   const now = deps.now ?? Date.now;
-  const log = deps.log ?? (() => {});
+  const log = deps.log ?? (() => undefined);
   const processSwitchEnv = deps.processSwitchEnv ?? {};
   const processRoutingEnv = deps.processRoutingEnv ?? {};
   const threads = new Map<string, ThreadState>();
-  const modelNames = new Map<string, string>(Object.entries(safe(() => deps.persistence.loadModelNames(), {})));
-  const pending = new Map<string, (msg: Json) => void>();
+  const modelNames = new Map(Object.entries(modelNamesSchema.parse(safeRead(() => deps.persistence.loadModelNames()))));
+  const pending = new Map<string, (reply: Reply) => void>();
   /** BB turn/start ids whose switch record waits for the target to accept the turn. */
   const pendingRecords = new Map<string, { threadId: string; record: SwitchRecord; from: { harness: Harness; model: string } }>();
   /** BB turn/start ids, so a refused turn's half-streamed text is dropped. */
   const turnRequests = new Map<string, string>();
   const streams = new Map<string, { threadId: string; text: string }>();
-  const chains = new Map<string, Promise<void>>();
+  const serial = keyedSerial();
   let nextId = 1;
 
-  function safe<T>(read: () => T, fallback: T): T {
-    try { return read() ?? fallback; } catch (error) { log(`state read failed: ${String(error)}`); return fallback; }
+  function safeRead(read: () => unknown): unknown {
+    try { return read(); } catch (error) { log(`state read failed: ${String(error)}`); return null; }
   }
 
   /** The thread's state from disk (fresh), else this process's copy. */
   function loadThread(threadId: string): ThreadState | undefined {
-    const stored = safe<ThreadState | null>(() => deps.persistence.loadThread(threadId), null);
-    if (stored && typeof stored === "object" && isHarness(stored.harness)) {
-      stored.transcript = Array.isArray(stored.transcript) ? stored.transcript : [];
-      stored.switches = Array.isArray(stored.switches) ? stored.switches : [];
-      threads.set(threadId, stored);
-    }
+    const stored = threadStateSchema.safeParse(safeRead(() => deps.persistence.loadThread(threadId)));
+    if (stored.success) threads.set(threadId, stored.data);
     return threads.get(threadId);
   }
 
@@ -130,13 +152,17 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     // Refresh recency, then drop the least recently used from memory only.
     threads.delete(threadId);
     threads.set(threadId, st);
-    while (threads.size > MAX_THREADS) threads.delete(threads.keys().next().value!);
+    evict(threads, MAX_THREADS);
     try { deps.persistence.saveThread(threadId, st); } catch (error) { log(`state save failed: ${String(error)}`); }
   }
 
   function clearStreams(threadId: string) {
     for (const [key, stream] of streams) if (stream.threadId === threadId) streams.delete(key);
   }
+
+  const send = (message: Obj) => { deps.emit(JSON.stringify(message)); };
+  const emitDeltas = (threadId: string, deltas: Obj[]) => { send({ jsonrpc: "2.0", method: "thread/delta", params: { threadId, deltas } }); };
+  const fail = (id: unknown) => (error: unknown) => { send({ jsonrpc: "2.0", id, error: { code: -32000, message: errorText(error) } }); };
 
   /** What the thread runs now, plus its switches, for the divider and the header pill. */
   function publish(threadId: string, st: ThreadState) {
@@ -146,43 +172,50 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     }]);
   }
 
-  const send = (message: Json) => deps.emit(JSON.stringify(message));
-  const emitDeltas = (threadId: string, deltas: Json[]) => send({ jsonrpc: "2.0", method: "thread/delta", params: { threadId, deltas } });
-
   function modelLabel(model: string): string {
     const name = modelNames.get(model);
-    if (name) return name;
+    if (name !== undefined && name !== "") return name;
     const split = splitModel(model);
     return split ? harnessModelLabel(split.harness, split.native) : model;
   }
 
-  /** Strips every BB_SWITCH_* var from a forwarded message's top-level envVars. */
-  function cleanEnvVars(params: Json): Json {
-    if (!params?.envVars || typeof params.envVars !== "object") return params;
-    const envVars = { ...params.envVars };
-    takeSwitchEnv(envVars);
-    return { ...params, envVars };
+  /**
+   * `carrier` (a request's params or execution options) pointed at one harness: its launch from
+   * providerOptions.harnesses, and its envVars fenced to that harness. The stock bridge never
+   * sees the other harnesses' launches or env.
+   */
+  function forHarness(carrier: Obj, harness: Harness): Obj {
+    const providerOptions = obj(carrier.providerOptions) ?? {};
+    const { launch, dialect } = configuredLaunch(providerOptions.harnesses, harness);
+    const child = childLaunch(harness, launch, envVarsSchema.parse(carrier.envVars), processSwitchEnv, processRoutingEnv);
+    return {
+      ...without(carrier, "envVars"),
+      providerOptions: { ...without(providerOptions, "harnesses"), acpLaunchSpec: child.acpLaunchSpec, acpDialect: dialect },
+      ...(child.envVars === undefined ? {} : { envVars: child.envVars }),
+    };
   }
 
   /** The execution options the stock bridge sees: the native model id plus that harness's isolated launch. */
-  function nativeOptions(options: Json, harness: Harness): Json {
-    const { harnesses: _h, ...rest } = options?.providerOptions ?? {};
-    const { launch, dialect } = configuredLaunch(options?.providerOptions, harness);
-    const child = childLaunch(harness, launch, options?.envVars, processSwitchEnv, processRoutingEnv);
-    const split = splitModel(options?.model);
-    const native = split && split.harness === harness ? split.native : "default";
-    const out: Json = { ...options, model: native, providerOptions: { ...rest, acpLaunchSpec: child.acpLaunchSpec, acpDialect: dialect } };
-    if (child.envVars === undefined) delete out.envVars; else out.envVars = child.envVars;
-    return out;
+  function nativeOptions(options: Obj, harness: Harness): Obj {
+    const split = splitModel(options.model);
+    return { ...forHarness(options, harness), model: split?.harness === harness ? split.native : "default" };
   }
 
-  function innerRequest(method: string, params: Json): Promise<Json> {
+  /** Strips every BB_SWITCH_* var from a forwarded message's top-level envVars. */
+  function withoutSwitchEnv(message: Obj): Obj {
+    const params = obj(message.params);
+    const envVars = obj(params?.envVars);
+    if (!params || !envVars) return message;
+    return { ...message, params: { ...params, envVars: without(envVars, ...Object.keys(envVars).filter(isSwitchEnvName)) } };
+  }
+
+  function innerRequest(method: string, params: Obj): Promise<Reply> {
     const id = `${INNER_ID_PREFIX}${nextId++}`;
     return new Promise((resolve) => {
       pending.set(id, resolve);
-      Promise.resolve(deps.inner.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }))).catch((error) => {
+      Promise.resolve(deps.inner.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }))).catch((error: unknown) => {
         pending.delete(id);
-        resolve({ error: { code: -32000, message: String(error?.message ?? error) } });
+        resolve({ error: { code: -32000, message: errorText(error) }, result: undefined, data: {} });
       });
     });
   }
@@ -192,28 +225,32 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     st.updatedAt = now();
   }
 
-  function observeDeltas(params: Json) {
-    const threadId: string = params?.threadId;
+  function observeDeltas(params: Obj) {
+    const threadId = str(params.threadId) ?? "";
     const st = threads.get(threadId);
-    if (!st || !Array.isArray(params?.deltas)) return;
+    if (!st || !Array.isArray(params.deltas)) return;
     let changed = false;
-    for (const delta of params.deltas) {
-      const key = `${threadId}\u0000${JSON.stringify(delta?.key)}`;
-      if (delta?.kind === "item.textDelta" && delta.channel === "agentMessage") {
+    for (const raw of list(params.deltas)) {
+      const delta = obj(raw) ?? {};
+      const key = `${threadId}\u0000${JSON.stringify(delta.key)}`;
+      const item = obj(delta.item);
+      const itemText = str(item?.text) ?? "";
+      const agentMessage = delta.channel === "agentMessage";
+      if (delta.kind === "item.textDelta" && agentMessage) {
         // Only the start of a long answer reaches the note, so keep only that much.
         const stream = streams.get(key) ?? { threadId, text: "" };
-        if (stream.text.length < STREAM_MAX_CHARS) stream.text = (stream.text + String(delta.text ?? "")).slice(0, STREAM_MAX_CHARS);
+        if (stream.text.length < STREAM_MAX_CHARS) stream.text = (stream.text + (str(delta.text) ?? "")).slice(0, STREAM_MAX_CHARS);
         streams.set(key, stream);
-        while (streams.size > MAX_STREAMS) streams.delete(streams.keys().next().value!);
-      } else if (delta?.kind === "item.textClose" && delta.channel === "agentMessage") {
-        const text = (typeof delta.text === "string" ? delta.text : streams.get(key)?.text) ?? "";
+        evict(streams, MAX_STREAMS);
+      } else if (delta.kind === "item.textClose" && agentMessage) {
+        const text = str(delta.text) ?? streams.get(key)?.text ?? "";
         streams.delete(key);
-        if (text.trim()) { record(st, { role: "assistant", text, by: modelLabel(st.model) }); changed = true; }
-      } else if (delta?.kind === "item.close" && delta.item?.type === "agentMessage" && typeof delta.item.text === "string" && delta.item.text.trim()) {
+        if (text.trim() !== "") { record(st, { role: "assistant", text, by: modelLabel(st.model) }); changed = true; }
+      } else if (delta.kind === "item.close" && item?.type === "agentMessage" && itemText.trim() !== "") {
         streams.delete(key);
-        record(st, { role: "assistant", text: delta.item.text, by: modelLabel(st.model) });
+        record(st, { role: "assistant", text: itemText, by: modelLabel(st.model) });
         changed = true;
-      } else if (delta?.kind === "turn.boundary") {
+      } else if (delta.kind === "turn.boundary") {
         // The turn ended (completed, failed or interrupted): nothing still streaming will close.
         clearStreams(threadId);
       }
@@ -221,122 +258,121 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     if (changed) save(threadId);
   }
 
+  const sessionOptions = (delta: unknown) => {
+    const value = obj(delta);
+    return value?.kind === "extension.state" && value.extensionKind === "bb/session-options";
+  };
+
   /**
    * Every line the stock bridge writes passes through here; returns the lines to forward.
    * Internal responses are swallowed, everything else is forwarded (possibly rewritten).
    */
   function onOutputLine(line: string): string[] {
-    let msg: Json;
-    try { msg = JSON.parse(line); } catch { return [line]; }
-    if (!msg || typeof msg !== "object") return [line];
-    const isResponse = msg.id !== undefined && !("method" in msg);
-    if (isResponse && typeof msg.id === "string" && msg.id.startsWith(INNER_ID_PREFIX)) {
-      const resolve = pending.get(msg.id);
-      pending.delete(msg.id);
-      resolve?.(msg);
-      return [];
-    }
-    if (isResponse && turnRequests.has(String(msg.id))) {
-      const threadId = turnRequests.get(String(msg.id))!;
-      turnRequests.delete(String(msg.id));
-      if (msg.error) clearStreams(threadId);
-    }
-    if (isResponse && pendingRecords.has(String(msg.id))) settleSwitch(String(msg.id), !msg.error);
-    if (msg.method === "thread/delta") {
-      observeDeltas(msg.params);
-      // BB's picker disables every model that lacks the thread's current session options, so
-      // one harness's options (Devin's "Speed") would lock the thread to it. Publish none.
-      let changed = false;
-      for (const delta of msg.params?.deltas ?? []) {
-        if (delta?.kind === "extension.state" && delta.extensionKind === "bb/session-options") {
-          delta.payload = { options: [] };
-          changed = true;
-        }
+    const message = obj(safeJson(line));
+    if (!message) return [line];
+    const id = message.id;
+    if (id !== undefined && !("method" in message)) {
+      if (typeof id === "string" && id.startsWith(INNER_ID_PREFIX)) {
+        pending.get(id)?.(toReply(message));
+        pending.delete(id);
+        return [];
       }
-      if (changed) return [JSON.stringify(msg)];
+      const key = String(message.id);
+      const failed = Boolean(message.error);
+      const turnThread = turnRequests.get(key);
+      turnRequests.delete(key);
+      if (turnThread !== undefined && failed) clearStreams(turnThread);
+      settleSwitch(key, !failed);
     }
-    return [line];
+    if (message.method !== "thread/delta") return [line];
+    const params = obj(message.params) ?? {};
+    observeDeltas(params);
+    // BB's picker disables every model that lacks the thread's current session options, so
+    // one harness's options (Devin's "Speed") would lock the thread to it. Publish none.
+    const deltas = list(params.deltas);
+    if (!deltas.some(sessionOptions)) return [line];
+    const rewritten = deltas.map((delta) => sessionOptions(delta) ? { ...obj(delta), payload: { options: [] } } : delta);
+    return [JSON.stringify({ ...message, params: { ...params, deltas: rewritten } })];
   }
 
   /** Sends one sessionless request to every harness, each with only its own environment. */
-  function perHarness(method: string, msg: Json) {
-    const { harnesses: _h, ...rest } = msg.params?.providerOptions ?? {};
-    return Promise.all(HARNESSES.map(async (harness) => {
-      const { launch, dialect } = configuredLaunch(msg.params?.providerOptions, harness);
-      const child = childLaunch(harness, launch, msg.params?.envVars, processSwitchEnv, processRoutingEnv);
-      const params = { ...msg.params, providerOptions: { ...rest, acpLaunchSpec: child.acpLaunchSpec, acpDialect: dialect } };
-      if (child.envVars === undefined) delete params.envVars; else params.envVars = child.envVars;
-      return { harness, reply: await innerRequest(method, params) };
-    }));
+  function perHarness(method: string, params: Obj) {
+    return Promise.all(HARNESSES.map(async (harness) => ({ harness, reply: await innerRequest(method, forHarness(params, harness)) })));
   }
 
   /** Ready when any harness is ready; the message names which ones are not. */
-  async function handleHealth(msg: Json) {
-    const results = await perHarness("provider/health", msg);
+  async function handleHealth({ id, params }: Request) {
     const ready: string[] = [];
     const missing: string[] = [];
     const statuses: string[] = [];
-    for (const { harness, reply } of results) {
+    for (const { harness, reply } of await perHarness("provider/health", params)) {
       const label = HARNESS_SPECS[harness].label;
-      const status: string = reply.result?.health?.status ?? "unknown";
+      const status = healthSchema.safeParse(reply.result).data?.health.status ?? "unknown";
       statuses.push(status);
-      log(`provider/health ${harness}: ${reply.error ? `error ${reply.error.message}` : status}`);
+      log(`provider/health ${harness}: ${reply.error ? `error ${String(reply.error.message)}` : status}`);
       if (status === "ready") ready.push(label);
       else missing.push(`${label} (${HEALTH_WORDS[status] ?? "unavailable"})`);
     }
-    const status = ready.length ? "ready"
+    const status = ready.length > 0 ? "ready"
       : statuses.includes("unauthenticated") ? "unauthenticated"
-      : statuses.every((s) => s === "not_installed") ? "not_installed"
+      : statuses.every((value) => value === "not_installed") ? "not_installed"
       : "unknown";
-    const statusMessage = ready.length
-      ? `Ready: ${ready.join(", ")}.${missing.length ? ` Unavailable: ${missing.join(", ")}.` : ""}`
+    const statusMessage = ready.length > 0
+      ? `Ready: ${ready.join(", ")}.${missing.length > 0 ? ` Unavailable: ${missing.join(", ")}.` : ""}`
       : `No harness is ready. ${missing.join(", ")}.`;
     send({
       jsonrpc: "2.0",
-      id: msg.id,
+      id,
       result: {
         supported: true,
         health: {
-          status,
-          statusMessage,
-          accountEmail: null,
-          planLabel: null,
-          installedVersion: null,
-          minimumSupportedVersion: null,
-          canInstall: false,
-          canUpdate: false,
-          loginCommand: null,
+          status, statusMessage, accountEmail: null, planLabel: null, installedVersion: null,
+          minimumSupportedVersion: null, canInstall: false, canUpdate: false, loginCommand: null,
         },
       },
     });
   }
 
-  async function handleModelList(msg: Json) {
-    const models: Json[] = [];
+  async function handleModelList({ id, params }: Request) {
+    const models: (Obj & { id: string; isDefault: boolean })[] = [];
     const errors: string[] = [];
-    const results = await perHarness("model/list", msg);
-    for (const { harness, reply } of results) {
-      const list: Json[] = Array.isArray(reply.result?.models) ? reply.result.models : [];
-      if (reply.error) errors.push(`${HARNESS_SPECS[harness].label}: ${reply.error.message}`);
-      log(`model/list ${harness}: ${reply.error ? `error ${reply.error.message}` : `${list.length} models`}`);
-      for (const model of list) {
-        if (typeof model?.id !== "string") continue;
-        const id = joinModel(harness, model.id);
-        const displayName = harnessModelLabel(harness, typeof model.displayName === "string" && model.displayName ? model.displayName : model.id);
-        modelNames.set(id, displayName);
-        const { sessionOptions: _so, ...plain } = model;
-        models.push({ ...plain, id, model: id, displayName, isDefault: false });
+    for (const { harness, reply } of await perHarness("model/list", params)) {
+      const listed = list(reply.data.models);
+      if (reply.error) errors.push(`${HARNESS_SPECS[harness].label}: ${String(reply.error.message)}`);
+      log(`model/list ${harness}: ${reply.error ? `error ${String(reply.error.message)}` : `${listed.length} models`}`);
+      for (const raw of listed) {
+        const model = obj(raw);
+        const nativeId = str(model?.id);
+        if (!model || nativeId === undefined) continue;
+        const modelId = joinModel(harness, nativeId);
+        const name = str(model.displayName) ?? "";
+        const displayName = harnessModelLabel(harness, name === "" ? nativeId : name);
+        modelNames.set(modelId, displayName);
+        models.push({ ...without(model, "sessionOptions"), id: modelId, model: modelId, displayName, isDefault: false });
       }
     }
     // model/list and sessions can run in different bridge processes; share names through dataDir.
     try { deps.persistence.saveModelNames(Object.fromEntries(modelNames)); } catch (error) { log(`model names save failed: ${String(error)}`); }
-    if (!models.length && errors.length) {
-      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: `No harness listed models. ${errors.join("; ")}` } });
+    if (models.length === 0 && errors.length > 0) {
+      send({ jsonrpc: "2.0", id, error: { code: -32000, message: `No harness listed models. ${errors.join("; ")}` } });
       return;
     }
-    const def = models.find((m) => m.id.startsWith("claude::")) ?? models[0];
-    if (def) def.isDefault = true;
-    send({ jsonrpc: "2.0", id: msg.id, result: { models, selectedOnlyModels: [] } });
+    const preferred = models.find((model) => model.id.startsWith("claude::")) ?? models.at(0);
+    if (preferred) preferred.isDefault = true;
+    send({ jsonrpc: "2.0", id, result: { models, selectedOnlyModels: [] } });
+  }
+
+  /**
+   * A switch whose target failed to start. The kit stops whatever session the thread had before
+   * starting another, so put it back: the thread stays on the harness it was on, and nothing
+   * about the thread changed.
+   */
+  async function failSwitch(id: unknown, threadId: string, st: ThreadState, target: Harness, reason: string, options: Obj, error: Obj) {
+    log(`switch ${threadId} ${st.harness} -> ${target} failed: ${reason}`);
+    await rollback(threadId, st, options);
+    save(threadId);
+    publish(threadId, st);
+    send({ jsonrpc: "2.0", id, error: { ...error, message: `Switching to ${HARNESS_SPECS[target].label} failed: ${reason}. The conversation stays on ${HARNESS_SPECS[st.harness].label}.` } });
   }
 
   /**
@@ -344,70 +380,55 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
    * that fails to start leaves the thread's (harness, session) pair exactly as it was, and the
    * per-thread queue holds every later request until then.
    */
-  async function handleSessionStart(msg: Json) {
-    const params = msg.params;
-    const threadId: string = params.threadId;
-    const requested = splitModel(params.options?.model)?.harness ?? "claude";
+  async function handleSessionStart({ id, method, params }: Request) {
+    const threadId = str(params.threadId) ?? "";
+    const options = obj(params.options) ?? {};
+    const requested = splitModel(options.model)?.harness ?? "claude";
     const existing = loadThread(threadId);
-    const construction = {
-      cwd: params.cwd,
-      dynamicTools: params.dynamicTools,
-      disallowedTools: params.disallowedTools,
-      instructionMode: params.instructionMode,
-    };
-    let method = msg.method;
-    let out: Json = { ...params, options: nativeOptions(params.options, requested) };
-    const crossing = msg.method === "thread/resume" && existing !== undefined && existing.harness !== requested;
-    if (crossing) {
-      // The model moved to another harness while the session was released: a resume would hand
-      // Codex a Claude session id. Start fresh and carry a note on the next turn.
-      method = "thread/start";
-      const { providerThreadId: _p, providerThreadPrompted: _pp, ...rest } = out;
-      out = rest;
-    }
-    log(`${msg.method} ${threadId} harness=${requested}${crossing ? " (as thread/start)" : ""}`);
-    const reply = await innerRequest(method, out);
-    const session = reply.result?.providerThreadId;
-    if (reply.error || (method !== "thread/fork" && typeof session !== "string")) {
-      const reason = reply.error?.message ?? "the harness returned no session";
-      if (crossing) {
-        log(`switch ${threadId} ${existing.harness} -> ${requested} failed: ${reason}`);
-        // The kit stops whatever session the thread had before starting another: put it back.
-        await rollback(threadId, existing, params.options);
-        save(threadId);
-        publish(threadId, existing);
-        send({ jsonrpc: "2.0", id: msg.id, error: { ...(reply.error ?? { code: -32000 }), message: `Switching to ${HARNESS_SPECS[requested].label} failed: ${reason}. The conversation stays on ${HARNESS_SPECS[existing.harness].label}.` } });
-      } else send({ jsonrpc: "2.0", id: msg.id, error: reply.error ?? { code: -32000, message: reason } });
+    // The model moved to another harness while the session was released: a resume would hand
+    // Codex a Claude session id. Start fresh and carry a note on the next turn.
+    const crossed = method === "thread/resume" && existing !== undefined && existing.harness !== requested ? existing : null;
+    const out = { ...params, options: nativeOptions(options, requested) };
+    log(`${method} ${threadId} harness=${requested}${crossed ? " (as thread/start)" : ""}`);
+    const reply = crossed
+      ? await innerRequest("thread/start", without(out, "providerThreadId", "providerThreadPrompted"))
+      : await innerRequest(method, out);
+    const session = str(reply.data.providerThreadId);
+    if (reply.error || (method !== "thread/fork" && session === undefined)) {
+      const reason = str(reply.error?.message) ?? NO_SESSION;
+      if (crossed) await failSwitch(id, threadId, crossed, requested, reason, options, reply.error ?? { code: -32000 });
+      else send({ jsonrpc: "2.0", id, error: reply.error ?? { code: -32000, message: reason } });
       return;
     }
     const st: ThreadState = existing ?? { harness: requested, model: "", transcript: [], switches: [], updatedAt: now() };
-    if (crossing && !st.pendingSwitch) st.pendingSwitch = { from: existing.harness, fromModel: existing.model };
-    st.construction = construction;
+    if (crossed && !st.pendingSwitch) st.pendingSwitch = { from: crossed.harness, fromModel: crossed.model };
+    st.construction = { cwd: params.cwd, dynamicTools: params.dynamicTools, disallowedTools: params.disallowedTools, instructionMode: params.instructionMode };
     st.harness = requested;
-    st.model = params.options?.model ?? st.model;
-    if (typeof session === "string") st.providerThreadId = session;
+    st.model = str(options.model) ?? st.model;
+    if (session !== undefined) st.providerThreadId = session;
     st.updatedAt = now();
     threads.set(threadId, st);
-    const text = Array.isArray(params.input) ? visibleText(params.input) : "";
-    if (text) record(st, { role: "user", text });
+    const text = visibleText(list(params.input));
+    if (text !== "") record(st, { role: "user", text });
     save(threadId);
-    send({ jsonrpc: "2.0", id: msg.id, result: reply.result });
+    send({ jsonrpc: "2.0", id, result: reply.result });
     publish(threadId, st);
   }
 
   /** Puts the previous harness's session back after a failed switch. */
-  async function rollback(threadId: string, st: ThreadState, options: Json) {
+  async function rollback(threadId: string, st: ThreadState, options: Obj) {
     if (!st.construction) return;
-    const previousOptions = { ...options, model: st.model };
-    const reply = st.providerThreadId
-      ? await innerRequest("thread/resume", { threadId, ...st.construction, providerThreadId: st.providerThreadId, options: nativeOptions(previousOptions, st.harness) })
-      : await innerRequest("thread/start", { threadId, ...st.construction, options: nativeOptions(previousOptions, st.harness) });
+    const restore = { threadId, ...st.construction, options: nativeOptions({ ...options, model: st.model }, st.harness) };
+    const session = st.providerThreadId ?? "";
+    const reply = session === ""
+      ? await innerRequest("thread/start", restore)
+      : await innerRequest("thread/resume", { ...restore, providerThreadId: session });
     if (reply.error) {
-      log(`rollback of ${threadId} to ${st.harness} failed: ${reply.error.message}`);
+      log(`rollback of ${threadId} to ${st.harness} failed: ${String(reply.error.message)}`);
       return;
     }
-    const restored = reply.result?.providerThreadId;
-    if (typeof restored === "string" && restored !== st.providerThreadId) {
+    const restored = str(reply.data.providerThreadId);
+    if (restored !== undefined && restored !== st.providerThreadId) {
       st.providerThreadId = restored;
       emitDeltas(threadId, [{ kind: "thread.identity", providerThreadId: restored }]);
     }
@@ -422,65 +443,59 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
     if (accepted) {
       st.switches.push(entry.record);
       if (st.switches.length > SWITCHES_MAX) st.switches.splice(0, st.switches.length - SWITCHES_MAX);
-    } else if (!st.pendingSwitch) {
+    } else {
       // The new session never took a turn, so it never read the note: carry it on the next one.
-      st.pendingSwitch = { from: entry.from.harness, fromModel: entry.from.model };
+      st.pendingSwitch ??= { from: entry.from.harness, fromModel: entry.from.model };
     }
     st.updatedAt = now();
     save(entry.threadId);
     publish(entry.threadId, st);
   }
 
-  async function handleTurn(msg: Json) {
-    const params = msg.params;
-    const threadId: string = params.threadId;
+  async function handleTurn({ id, method, params, message }: Request) {
+    const threadId = str(params.threadId) ?? "";
+    const options = obj(params.options) ?? {};
     const st = loadThread(threadId);
-    const target = splitModel(params.options?.model)?.harness;
-    if (!st || !target) {
-      await deps.inner.handleLine(JSON.stringify({ ...msg, params: cleanEnvVars(params) }));
+    const target = splitModel(options.model)?.harness;
+    if (!st || target === undefined) {
+      await deps.inner.handleLine(JSON.stringify(withoutSwitchEnv(message)));
       return;
     }
     let from: { harness: Harness; model: string } | null = null;
     let providerThreadId = st.providerThreadId ?? params.providerThreadId;
-    if (msg.method === "turn/start" && target !== st.harness) {
+    if (method === "turn/start" && target !== st.harness) {
       const started = now();
-      const reply = await innerRequest("thread/start", { threadId, ...st.construction, options: nativeOptions(params.options, target) });
-      if (reply.error || typeof reply.result?.providerThreadId !== "string") {
-        const reason = reply.error?.message ?? "the harness returned no session";
-        log(`switch ${threadId} ${st.harness} -> ${target} failed: ${reason}`);
-        // The kit stopped the previous session before trying the new one: bring it back so
-        // the thread stays on the harness it was on. Nothing about the thread changed.
-        await rollback(threadId, st, params.options);
-        save(threadId);
-        publish(threadId, st);
-        send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: `Switching to ${HARNESS_SPECS[target].label} failed: ${reason}. The conversation stays on ${HARNESS_SPECS[st.harness].label}.` } });
+      const reply = await innerRequest("thread/start", { threadId, ...st.construction, options: nativeOptions(options, target) });
+      const session = str(reply.data.providerThreadId);
+      if (reply.error || session === undefined) {
+        await failSwitch(id, threadId, st, target, str(reply.error?.message) ?? NO_SESSION, options, { code: -32000 });
         return;
       }
-      providerThreadId = reply.result.providerThreadId;
+      providerThreadId = session;
       log(`switch ${threadId} ${st.harness} -> ${target} new session in ${now() - started} ms`);
       from = { harness: st.harness, model: st.model };
       st.harness = target;
-      st.providerThreadId = providerThreadId;
+      st.providerThreadId = session;
       emitDeltas(threadId, [
-        { kind: "thread.identity", providerThreadId },
+        { kind: "thread.identity", providerThreadId: session },
         { kind: "extension.state", extensionKind: "bb/session-options", payload: { options: [] } },
       ]);
-    } else if (msg.method === "turn/start" && st.pendingSwitch) {
+    } else if (method === "turn/start" && st.pendingSwitch) {
       from = { harness: st.pendingSwitch.from, model: st.pendingSwitch.fromModel };
       delete st.pendingSwitch;
     }
-    const text = visibleText(params.input);
-    let input: Json[] = params.input;
+    const text = visibleText(list(params.input));
+    let input = params.input;
     if (from) {
-      const toModel = String(params.options.model);
+      const toModel = String(options.model);
       const note = handoffNote(st.transcript, modelLabel(from.model), HARNESS_SPECS[target].label);
-      input = [{ type: "text", text: note, mentions: [] }, ...(params.input ?? [])];
-      pendingRecords.set(String(msg.id), {
+      input = [{ type: "text", text: note, mentions: [] }, ...list(params.input)];
+      pendingRecords.set(String(id), {
         threadId, from,
         record: {
           at: now(),
-          clientRequestId: String(params.clientRequestId ?? ""),
-          ...(text ? { messageKey: messageKey(text) } : {}),
+          clientRequestId: str(params.clientRequestId) ?? "",
+          ...(text === "" ? {} : { messageKey: messageKey(text) }),
           fromHarness: from.harness,
           fromModel: from.model,
           fromLabel: modelLabel(from.model),
@@ -492,78 +507,68 @@ export function createSwitchableBridge(deps: SwitchableBridgeDeps) {
         },
       });
     }
-    st.model = params.options?.model ?? st.model;
-    if (text) record(st, { role: "user", text });
+    st.model = str(options.model) ?? st.model;
+    if (text !== "") record(st, { role: "user", text });
     st.updatedAt = now();
     save(threadId);
-    if (msg.method === "turn/start") turnRequests.set(String(msg.id), threadId);
+    if (method === "turn/start") turnRequests.set(String(id), threadId);
     publish(threadId, st);
     await deps.inner.handleLine(JSON.stringify({
-      ...msg,
-      params: { ...params, providerThreadId, input, options: nativeOptions(params.options, target) },
+      ...message,
+      params: { ...params, providerThreadId, input, options: nativeOptions(options, target) },
     }));
   }
 
   /** Sessionless maintenance and anything else carrying options: point it at the thread's harness. */
-  function withHarnessOptions(msg: Json): Json {
-    const threadId = msg.params?.threadId;
-    const known = threadId ? (threads.get(threadId) ?? loadThread(threadId))?.harness : undefined;
-    const harness: Harness = known && isHarness(known) ? known : "claude";
-    const params = cleanEnvVars(msg.params);
-    if (params?.options) return { ...msg, params: { ...params, options: nativeOptions(params.options, harness) } };
-    if (params?.providerOptions) {
-      const { launch, dialect } = configuredLaunch(params.providerOptions, harness);
-      const child = childLaunch(harness, launch, params.envVars, processSwitchEnv, processRoutingEnv);
-      const { harnesses: _h, ...rest } = params.providerOptions;
-      const out = { ...params, providerOptions: { ...rest, acpLaunchSpec: child.acpLaunchSpec, acpDialect: dialect } };
-      if (child.envVars === undefined) delete out.envVars; else out.envVars = child.envVars;
-      return { ...msg, params: out };
-    }
-    return params === msg.params ? msg : { ...msg, params };
+  function withHarnessOptions(message: Obj): Obj {
+    const clean = withoutSwitchEnv(message);
+    const params = obj(clean.params);
+    if (!params) return clean;
+    const threadId = str(params.threadId) ?? "";
+    const harness = (threadId === "" ? undefined : threads.get(threadId) ?? loadThread(threadId))?.harness ?? "claude";
+    const options = obj(params.options);
+    if (options) return { ...clean, params: { ...params, options: nativeOptions(options, harness) } };
+    return obj(params.providerOptions) ? { ...clean, params: forHarness(params, harness) } : clean;
   }
 
-  function enqueue(threadId: string, work: () => Promise<void>, id: Json) {
-    const previous = chains.get(threadId) ?? Promise.resolve();
-    const next = previous.then(work).catch((error) => {
-      log(`handler error: ${String(error?.stack ?? error)}`);
-      if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32000, message: String(error?.message ?? error) } });
+  function enqueue(request: Request, handle: (request: Request) => Promise<void>) {
+    return serial(String(request.params.threadId), () => handle(request)).catch((error: unknown) => {
+      log(`handler error: ${error instanceof Error ? error.stack ?? String(error) : String(error)}`);
+      fail(request.id)(error);
     });
-    chains.set(threadId, next);
-    void next.finally(() => { if (chains.get(threadId) === next) chains.delete(threadId); });
-    return next;
   }
 
   function handleLine(line: string): unknown {
-    let msg: Json;
-    try { msg = JSON.parse(line); } catch { return deps.inner.handleLine(line); }
-    if (typeof msg?.method !== "string" || msg.id === undefined) return deps.inner.handleLine(line);
-    switch (msg.method) {
+    const message = obj(safeJson(line));
+    const method = message?.method;
+    if (!message || typeof method !== "string" || message.id === undefined) return deps.inner.handleLine(line);
+    const request: Request = { id: message.id, method, params: obj(message.params) ?? {}, message };
+    const threadId = request.params.threadId;
+    switch (method) {
       case "model/list":
-        return void handleModelList(msg).catch((error) => {
-          send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: String(error?.message ?? error) } });
-        });
+        void handleModelList(request).catch(fail(request.id));
+        return undefined;
       case "provider/health":
-        return void handleHealth(msg).catch((error) => {
-          send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: String(error?.message ?? error) } });
-        });
+        void handleHealth(request).catch(fail(request.id));
+        return undefined;
       case "thread/start":
       case "thread/resume":
       case "thread/fork":
-        return enqueue(String(msg.params?.threadId), () => handleSessionStart(msg), msg.id);
+        return enqueue(request, handleSessionStart);
       case "turn/start":
       case "turn/steer":
-        return enqueue(String(msg.params?.threadId), () => handleTurn(msg), msg.id);
+        return enqueue(request, handleTurn);
       case "thread/stop":
-        clearStreams(String(msg.params?.threadId));
+        clearStreams(String(threadId));
         return deps.inner.handleLine(line);
       case "initialize":
       case "skills/configure":
         return deps.inner.handleLine(line);
       default:
-        if (/interrupt|cancel/.test(msg.method) && typeof msg.params?.threadId === "string") clearStreams(msg.params.threadId);
-        return deps.inner.handleLine(JSON.stringify(withHarnessOptions(msg)));
+        if (/interrupt|cancel/.test(method) && typeof threadId === "string") clearStreams(threadId);
+        return deps.inner.handleLine(JSON.stringify(withHarnessOptions(message)));
     }
   }
 
-  return { handleLine, onOutputLine, threads, modelLabel, nativeOptions, streams };
+  return { handleLine, onOutputLine, streams };
 }

@@ -6,7 +6,7 @@
 // change fails loudly here, never as a half-read row.
 import type { BbPluginApi, JsonValue } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { permissionModeSchema } from "../contract";
+import { permissionModeSchema } from "./new-thread-request";
 import { errorCode, errorText } from "./kernel";
 
 export const AUTOMATIONS_PLUGIN_ID = "automations";
