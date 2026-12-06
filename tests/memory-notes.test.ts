@@ -5,20 +5,20 @@
 import { describe, expect, it } from "vitest";
 
 import { MEMORY_ENTRY_MAX_CHARS, MEMORY_ENTRY_MAX_LINES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES } from "../lib/memory-limit";
-import { factIdentity, isExpired, isMemoryDate, lineFactIdentity, notebookIdentities, parseMemoryEntries, withoutExpired } from "../lib/memory/entries";
-import { appendLine, loadedMemory, memoryDate, memoryEntry, memoryLogLine, planIndexUpdate, type MemoryUpdate, type MemoryUpdateOptions } from "../lib/memory/notes";
+import { isExpired, isMemoryDate, parseMemoryEntries, withoutExpired } from "../lib/memory/entries";
+import { appendLine, loadedMemory, memoryDate, memoryEntry, memoryLogLine, planIndexUpdate, type MemoryUpdateInput, type MemoryUpdateOptions } from "../lib/memory/notes";
 import { memoryLineCount } from "../lib/memory/store";
-import { mergeTopicText, parseTopicHeader, renderTopicIndex, TOPIC_INDEX_MAX_TOPICS } from "../lib/memory/topics";
+import { newTopicText, parseTopicHeader, renderTopicIndex, TOPIC_INDEX_MAX_TOPICS } from "../lib/memory/topics";
 
 /** MEMORY.md and memory/archive.md in memory, updated the way bot-memory.ts writes them. */
 function notebook(memory = "") {
   const state = { memory, archive: "" };
   return {
     state,
-    update(update: MemoryUpdate, opts: MemoryUpdateOptions = {}) {
+    update(update: MemoryUpdateInput, opts: MemoryUpdateOptions = {}) {
       const plan = planIndexUpdate(state.memory, state.archive, update, opts);
       if (plan.ok) {
-        if (plan.archiveNext !== undefined) state.archive = plan.archiveNext;
+        if (plan.archiveNext !== null) state.archive = plan.archiveNext;
         state.memory = plan.next;
       }
       return plan;
@@ -71,21 +71,6 @@ describe("memory entry grammar", () => {
     expect(isMemoryDate("next week")).toBe(false);
     expect(isMemoryDate(20260930)).toBe(false);
   });
-
-  it.each([
-    ["Balance is -10", "Balance is 10"], ["Uses C++", "Uses C"], ["Rate is 1.5", "Rate is 15"],
-    ["Key name is API_KEY", "Key name is api_key"], ["Budget is $100", "Budget is 100"],
-  ])("keeps %s and %s as different facts", (a, b) => {
-    expect(factIdentity(a)).not.toBe(factIdentity(b));
-  });
-
-  it("reads a notebook's live facts, ignoring struck ones and entry prefixes", () => {
-    expect(factIdentity("-  Prefers   short replies.")).toBe(factIdentity("Prefers short replies"));
-    const ids = notebookIdentities("- 2026-09-10 · from chat \"A\" · Likes tea · until 2026-10-01\n- 2026-09-10 · ~~Lives in Pune~~ · superseded 2026-09-11\n");
-    expect(ids.has("Likes tea")).toBe(true);
-    expect(ids.has("Lives in Pune")).toBe(false);
-    expect(lineFactIdentity("- 2026-09-10 · Balance is -10")).toBe("Balance is -10");
-  });
 });
 
 describe("topic headers and the index", () => {
@@ -104,7 +89,7 @@ describe("topic headers and the index", () => {
   });
 
   it("writes a new topic with its header above the first lines", () => {
-    const text = mergeTopicText(null, { title: "Clients", description: "Who we bill", aliases: [], lines: ["- 2026-09-10 · Acme pays on time"] });
+    const text = newTopicText("Clients", "Who we bill", "- 2026-09-10 · Acme pays on time");
     expect(parseTopicHeader(text)).toMatchObject({ title: "Clients", description: "Who we bill" });
     expect(text).toContain("- 2026-09-10 · Acme pays on time");
   });

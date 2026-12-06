@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { experimental_Diff as Diff, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata, MemoryJournalView, MemoryOverview, MemoryPanelDoc, MemorySave, rpcContract } from "../contract";
 import { unifiedDiff } from "../lib/memory/diff";
+import { memoryLineCount } from "../lib/memory-limit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -15,12 +16,11 @@ import "../memory-panel.css";
 export const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const ARCHIVE = "memory/archive.md";
 const TOPIC_NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,196}$/u;
-const lineCount = (text: string) => text ? text.replace(/\n$/, "").split("\n").length : 0;
 
 export type GaugeTone = "calm" | "near" | "over";
 /** How full a file with a load budget is: the larger of its line and character share. Amber from 80%. */
 export function memoryGauge(text: string, maxLines: number, maxChars: number) {
-  const lines = lineCount(text);
+  const lines = memoryLineCount(text);
   const chars = text.length;
   const share = Math.max(lines / maxLines, chars / maxChars);
   const tone: GaugeTone = share > 1 ? "over" : share >= 0.8 ? "near" : "calm";
@@ -32,8 +32,7 @@ function when(at: number) {
   if (seconds < 60) return "just now";
   const units: [Intl.RelativeTimeFormatUnit, number][] = [["minute", 60], ["hour", 3600], ["day", 86400]];
   const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  for (let index = units.length - 1; index >= 0; index--) {
-    const [unit, size] = units[index]!;
+  for (const [unit, size] of [...units].reverse()) {
     if (seconds >= size) return format.format(-Math.floor(seconds / size), unit);
   }
   return format.format(-Math.floor(seconds / 60), "minute");
@@ -66,7 +65,7 @@ export function BotMemoryDialog({ bot, onClose, onOpenThread }: { bot: BotMetada
 
 type Remote = { doc: MemoryPanelDoc; reason: "saving" | "live" };
 
-export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: string; onDirtyChange?: (dirty: boolean) => void; onOpenThread?: (threadId: string) => void }) {
+export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: string; onDirtyChange?: (dirty: boolean) => void; onOpenThread?: ((threadId: string) => void) | undefined }) {
   const rpc = useRpc<typeof rpcContract>();
   const sdk = useSdk();
   const tabsId = useId();
@@ -107,12 +106,12 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
 
   const loadOverview = useCallback(() => {
     const mine = ++overviewSeq.current;
-    return rpc.call("memory_overview", { botId }).then((next) => { if (mine === overviewSeq.current) setOverview(next); }, (cause) => { if (mine === overviewSeq.current) setError(errorText(cause)); });
+    return rpc.call("memory_overview", { botId }).then((next) => { if (mine === overviewSeq.current) setOverview(next); }, (cause: unknown) => { if (mine === overviewSeq.current) setError(errorText(cause)); });
   }, [rpc, botId]);
   const loadJournal = useCallback(() => {
     const mine = ++journalSeq.current;
     return rpc.call("memory_journal_list", { botId, ...(journalScope === "file" ? { path: live.current.path } : {}), limit: 100 })
-      .then((next) => { if (mine === journalSeq.current) setJournal(next); }, (cause) => { if (mine === journalSeq.current) setError(errorText(cause)); });
+      .then((next) => { if (mine === journalSeq.current) setJournal(next); }, (cause: unknown) => { if (mine === journalSeq.current) setError(errorText(cause)); });
   }, [rpc, botId, journalScope]);
   const open = useCallback(async (next: string) => {
     wantPath.current = next;
@@ -149,7 +148,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
   const threadIds = useMemo(() => overview?.threads.map((note) => note.threadId) ?? [], [overview]);
   useEffect(() => {
     let cancelled = false;
-    void Promise.all(threadIds.map((threadId) => sdk.threads.get({ threadId }).then((thread) => [threadId, thread.title || thread.titleFallback || "Untitled conversation"] as const, () => [threadId, "Deleted conversation"] as const)))
+    void Promise.all(threadIds.map((threadId) => sdk.threads.get({ threadId }).then((thread) => [threadId, [thread.title, thread.titleFallback].find((title) => (title ?? "") !== "") ?? "Untitled conversation"] as const, () => [threadId, "Deleted conversation"] as const)))
       .then((entries) => { if (!cancelled) setThreadTitles(new Map(entries)); });
     return () => { cancelled = true; };
   }, [sdk, threadIds]);
@@ -181,7 +180,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
   /** Load the bot's version; the draft stays below, read-only, to copy from. */
   const loadTheirs = () => { if (!remote) return; setKeptDraft(draft); setDoc(remote.doc); setDraft(remote.doc.text); setRemote(null); setComparing(false); };
   const remove = () => run(async () => {
-    if (!doc?.exists || !window.confirm(`Delete ${fileLabel(path)}? You can undo this from the journal.`)) return;
+    if (doc?.exists !== true || !window.confirm(`Delete ${fileLabel(path)}? You can undo this from the journal.`)) return;
     const landing = begin(path);
     const result = await rpc.call("memory_file_delete", { botId, path, expectedHash: doc.hash });
     if (settle(result, landing) && wantPath.current === path) { await loadOverview(); await open("MEMORY.md"); }
@@ -190,7 +189,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     const name = topicDraft?.trim().replace(/\.md$/i, "") ?? "";
     if (!TOPIC_NAME.test(name)) throw new Error("Use letters, numbers, spaces, dots, dashes or underscores, with no slashes.");
     const next = `memory/${name}.md`;
-    if (overview?.topics.some((topic) => topic.path === next)) { setTopicDraft(null); await open(next); return; }
+    if (overview?.topics.some((topic) => topic.path === next) === true) { setTopicDraft(null); await open(next); return; }
     const result = await rpc.call("memory_file_write", { botId, path: next, text: `---\ntitle: ${name}\n---\n`, expectedHash: EMPTY_HASH });
     if (result.status === "conflict") throw new Error(`${name} already exists.`);
     setTopicDraft(null); await loadOverview(); await open(next);
@@ -212,7 +211,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     if (entry.path === wantPath.current && !live.current.dirty) await open(entry.path);
   });
 
-  const budget = doc?.maxLines && doc.maxChars ? memoryGauge(draft, doc.maxLines, doc.maxChars) : null;
+  const budget = doc && (doc.maxLines ?? 0) > 0 && (doc.maxChars ?? 0) > 0 ? memoryGauge(draft, doc.maxLines ?? 0, doc.maxChars ?? 0) : null;
   const overBudget = budget?.tone === "over";
   const topics = overview?.topics.filter((topic) => topic.path !== ARCHIVE) ?? [];
   const archive = overview?.topics.find((topic) => topic.path === ARCHIVE) ?? null;
@@ -220,7 +219,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
   const fileList = <nav className="bmp-files" aria-label="Memory files">
     <p className="bmp-group">Everywhere</p>
     <FileButton current={path} path="MEMORY.md" label="MEMORY.md" detail={overview ? `${overview.index.lines} lines` : undefined} onChoose={choose} />
-    {overview?.threads.length ? <>
+    {overview && overview.threads.length > 0 ? <>
       <p className="bmp-group">Conversation notes</p>
       {overview.threads.map((note) => <FileButton key={note.path} current={path} path={note.path} label={threadTitles.get(note.threadId) ?? "Conversation"} detail="Loads only there" onChoose={choose} />)}
     </> : null}
@@ -231,18 +230,18 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
         onChange={(event) => setTopicDraft(event.target.value)}
         onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") { event.preventDefault(); void createTopic(); } if (event.key === "Escape") { event.preventDefault(); setTopicDraft(null); } }} />
     </div> : null}
-    {topics.length ? topics.map((topic) => <FileButton key={topic.path} current={path} path={topic.path} label={topic.title ?? topic.name.slice(0, -3)} detail={topic.description ?? undefined} pills={topic.aliases} onChoose={choose} />)
+    {topics.length > 0 ? topics.map((topic) => <FileButton key={topic.path} current={path} path={topic.path} label={topic.title ?? topic.name.slice(0, -3)} detail={topic.description ?? undefined} pills={topic.aliases} onChoose={choose} />)
       : topicDraft === null ? <p className="bmp-empty">No topics yet.</p> : null}
     <p className="bmp-group">Archive</p>
     {archive ? <FileButton current={path} path={ARCHIVE} label="archive.md" detail="Older MEMORY.md entries" onChoose={choose} /> : <p className="bmp-empty">Nothing archived yet.</p>}
     <p className="bmp-group">Daily logs</p>
-    {overview?.logs.length ? overview.logs.slice(0, 30).map((log) => <FileButton key={log.path} current={path} path={log.path} label={log.name.slice(0, -3)} onChoose={choose} />) : <p className="bmp-empty">No work logs yet.</p>}
+    {overview && overview.logs.length > 0 ? overview.logs.slice(0, 30).map((log) => <FileButton key={log.path} current={path} path={log.path} label={log.name.slice(0, -3)} onChoose={choose} />) : <p className="bmp-empty">No work logs yet.</p>}
   </nav>;
 
   const editor = doc ? <section className="bmp-editor" aria-label={fileLabel(path)}>
     <div className="bmp-editor-head">
       <h3 className="bmp-title">{fileLabel(path)}{doc.kind === "thread" && onOpenThread ? <button type="button" className="bmp-link" onClick={() => onOpenThread(path.slice("memory/threads/".length, -3))}>Open conversation</button> : null}</h3>
-      {budget && doc.maxLines && doc.maxChars ? <BudgetGauge budget={budget} maxLines={doc.maxLines} maxChars={doc.maxChars} scope={doc.kind === "thread" ? "this conversation" : "each session"} /> : null}
+      {budget ? <BudgetGauge budget={budget} maxLines={doc.maxLines ?? 0} maxChars={doc.maxChars ?? 0} scope={doc.kind === "thread" ? "this conversation" : "each session"} /> : null}
     </div>
     {remote ? <div className="bmp-conflict" role="alert">
       <p className="bmp-conflict-text"><strong>{remote.reason === "saving" ? "Not saved." : ""}</strong> {remote.reason === "saving" ? "The bot changed this file while you were editing." : "The bot changed this file while you were editing. Your draft is untouched."}</p>
@@ -251,7 +250,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
         <Button type="button" size="sm" variant="ghost" onClick={loadTheirs} disabled={pending}>Load the bot’s version</Button>
         <Button type="button" size="sm" onClick={() => void overwrite()} disabled={pending || overBudget}>Overwrite with mine</Button>
       </div>
-      {comparing ? <div className="bmp-diff"><Diff patch={unifiedDiff(remote.doc.text, draft, path).text || "No differences."} path={path} /></div> : null}
+      {comparing ? <div className="bmp-diff"><Diff patch={unifiedDiff(remote.doc.text, draft, path).text.replace(/^$/, "No differences.")} path={path} /></div> : null}
     </div> : null}
     <textarea aria-label={`${fileLabel(path)} text`} className="obf-context-textarea bmp-textarea" value={draft} readOnly={!doc.editable} disabled={pending} spellCheck={false}
       onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { event.stopPropagation(); if ((event.metaKey || event.ctrlKey) && event.key === "s") { event.preventDefault(); if (dirty && !remote && !overBudget) void save(); } }} onKeyUp={(event) => event.stopPropagation()}
@@ -274,7 +273,7 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
       <p className="obf-hint">Every change to this bot’s memory, newest first. Undo puts a file back as it was before one change; restore puts it back to one version.</p>
       <label className="bmp-scope"><input type="checkbox" checked={journalScope === "file"} onChange={(event) => setJournalScope(event.target.checked ? "file" : "all")} /> Only {fileLabel(path)}</label>
     </div>
-    {!journal ? <p className="bmp-empty">Loading…</p> : !journal.entries.length ? <p className="bmp-empty">No changes yet.</p> : <ol className="bmp-entries">
+    {!journal ? <p className="bmp-empty">Loading…</p> : journal.entries.length === 0 ? <p className="bmp-empty">No changes yet.</p> : <ol className="bmp-entries">
       {journal.entries.map((entry) => {
         const undoReason = !entry.canRevert ? entry.revertUnavailableReason ?? "This change cannot be undone." : !entry.current ? "A newer change to this file comes first: undo that one, or restore this version." : null;
         return <li key={entry.id} className="bmp-entry">
@@ -291,8 +290,8 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
               {entry.restorable && !entry.current ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => void restore(entry)}>Restore</Button> : null}
             </div>
           </div>
-          {undoReason && expanded === entry.id ? <p className="bmp-entry-why">{undoReason}</p> : null}
-          {expanded === entry.id ? <div className="bmp-diff">{entry.diff ? <Diff patch={entry.diff} path={entry.path} /> : <p className="bmp-empty">No text changed.</p>}</div> : null}
+          {undoReason !== null && expanded === entry.id ? <p className="bmp-entry-why">{undoReason}</p> : null}
+          {expanded === entry.id ? <div className="bmp-diff">{entry.diff === "" ? <p className="bmp-empty">No text changed.</p> : <Diff patch={entry.diff} path={entry.path} />}</div> : null}
         </li>;
       })}
     </ol>}
@@ -306,17 +305,17 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
       </div>
     </div>
     <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="bmp-body">
-      {error ? <p role="alert" className="obf-error bmp-error">{error}</p> : null}
+      {error !== null && error !== "" ? <p role="alert" className="obf-error bmp-error">{error}</p> : null}
       {tab === "files" ? <div className="bmp-split">{fileList}{editor}</div> : journalView}
     </div>
   </div>;
 }
 
-function FileButton({ current, path, label, detail, pills, onChoose }: { current: string; path: string; label: string; detail?: string; pills?: string[]; onChoose: (path: string) => void }) {
+function FileButton({ current, path, label, detail, pills, onChoose }: { current: string; path: string; label: string; detail?: string | undefined; pills?: string[]; onChoose: (path: string) => void }) {
   return <button type="button" className="bmp-file" aria-current={current === path ? "true" : undefined} onClick={() => onChoose(path)}>
     <span className="bmp-file-label" dir="auto">{label}</span>
-    {detail ? <span className="bmp-file-detail" dir="auto">{detail}</span> : null}
-    {pills?.length ? <span className="bmp-pills">{pills.slice(0, 4).map((pill) => <span key={pill} className="bmp-pill">{pill}</span>)}</span> : null}
+    {detail !== undefined && detail !== "" ? <span className="bmp-file-detail" dir="auto">{detail}</span> : null}
+    {pills && pills.length > 0 ? <span className="bmp-pills">{pills.slice(0, 4).map((pill) => <span key={pill} className="bmp-pill">{pill}</span>)}</span> : null}
   </button>;
 }
 
@@ -330,7 +329,7 @@ function BudgetGauge({ budget, maxLines, maxChars, scope }: { budget: ReturnType
     <p className="bmp-gauge-text">
       <span className="bmp-gauge-numbers">{budget.lines}/{maxLines} lines · {budget.chars.toLocaleString("en-US")}/{maxChars.toLocaleString("en-US")} characters</span>
       <span>{over
-        ? `Over what loads by ${[budget.overLines ? `${budget.overLines} ${budget.overLines === 1 ? "line" : "lines"}` : "", budget.overChars ? `${budget.overChars.toLocaleString("en-US")} characters` : ""].filter(Boolean).join(" and ")}. Shorten it to save.`
+        ? `Over what loads by ${[budget.overLines > 0 ? `${budget.overLines} ${budget.overLines === 1 ? "line" : "lines"}` : "", budget.overChars > 0 ? `${budget.overChars.toLocaleString("en-US")} characters` : ""].filter((part) => part !== "").join(" and ")}. Shorten it to save.`
         : `Only the first ${maxLines} lines load into ${scope}.`}</span>
     </p>
   </div>;

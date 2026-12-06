@@ -191,8 +191,8 @@ describe("before a bot's migration", () => {
     expect(memory.index(row).text).toBe("- Row fact\n");
     expect(() => memory.read(row.id, MEMORY_INDEX)).toThrow(/has not moved to its files/);
     expect(() => memory.update(row.id, { action: "append", text: "x" }, { actor: "bot", via: "memory_update" })).toThrow(/has not moved to its files/);
-    expect(memory.migrate(row)).toEqual({ changed: true, skipped: false, redacted: false });
-    expect(memory.migrate(row)).toEqual({ changed: false, skipped: true, redacted: false });
+    expect(memory.migrate(row)).toBe(true);
+    expect(memory.migrate(row)).toBe(false);
     expect(readMemoryDoc(folder, MEMORY_INDEX).text).toBe("- Row fact\n");
     expect(memory.forPrompt({ ...row, memory: "stale row" }).memory?.text).toBe("- Row fact\n");
   });

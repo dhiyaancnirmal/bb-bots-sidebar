@@ -8,14 +8,17 @@
 // Kept outside the bot's folder on purpose: an audit trail the audited bot can rewrite is not an audit trail.
 import { randomBytes } from "node:crypto";
 
+import { errorText, sha256 } from "../kernel";
+import { unifiedDiff } from "./diff";
 import { redactSecretsInText } from "./redact";
-import { MEMORY_INDEX, MemoryStoreError, deleteMemoryDoc, hashMemoryText, readMemoryDoc, writeMemoryDoc, type MemoryDoc, type MemoryFolder } from "./store";
+import { MEMORY_INDEX, MemoryStoreError, deleteMemoryDoc, readMemoryDoc, writeMemoryDoc, type MemoryDoc, type MemoryFolder } from "./store";
+
+export { DIFF_CAP, unifiedDiff } from "./diff";
 
 /** bot: a bot's tool call. person: the editor, a raw-state RPC or the CLI. import: the move from the bot row. */
 export type MemoryActor = "bot" | "person" | "import";
-export type MemoryChangeKind = "created" | "edited" | "deleted";
 
-export interface MemoryJournalEntry {
+export type MemoryJournalEntry = {
   id: string;
   at: number;
   botId: string;
@@ -24,7 +27,7 @@ export interface MemoryJournalEntry {
   /** How: the tool or route that wrote, "disk" for a change made outside the plugin, "undo" for an undo. */
   via: string;
   threadId?: string;
-  kind: MemoryChangeKind;
+  kind: "created" | "edited" | "deleted";
   beforeHash: string | null;
   afterHash: string | null;
   before: string | null;
@@ -34,10 +37,10 @@ export interface MemoryJournalEntry {
   removed: number;
   canRevert: boolean;
   revertUnavailableReason?: string;
-}
+};
 
 /** Where rows are kept: the plugin database (lib/bot-store.ts). */
-export interface MemoryJournalRows {
+export type MemoryJournalRows = {
   insert(entry: MemoryJournalEntry): void;
   /** Newest first. */
   list(botId: string, limit: number): MemoryJournalEntry[];
@@ -45,120 +48,96 @@ export interface MemoryJournalRows {
   /** The newest row for one file. */
   last(botId: string, path: string): MemoryJournalEntry | null;
   /** Drops every row of one file: a deleted conversation's note leaves nothing behind. */
-  purge?(botId: string, path: string): void;
-}
+  purge(botId: string, path: string): void;
+};
 
-export { DIFF_CAP, unifiedDiff, type UnifiedDiff } from "./diff";
-import { unifiedDiff } from "./diff";
 export const TEXT_CAP = 256 * 1024;
 
-export interface MemoryChangeInput {
+/** Who changed memory, and how. */
+export type MemoryWho = { actor: MemoryActor; via: string; threadId?: string };
+type MemoryChangeInput = MemoryWho & {
   path: string;
-  actor: MemoryActor;
-  via: string;
-  threadId?: string;
   before: string | null;
   after: string | null;
   /** The migration's row: undoing it would empty the bot's only copy of its memory. */
   irreversible?: string;
-}
+};
 
 /** A text kept for undo or for the record: whole and redacted, or not at all when it is too large. */
-function kept(text: string | null): { text: string | null; exact: boolean; tooLarge: boolean } {
-  if (text === null) return { text: null, exact: true, tooLarge: false };
-  if (Buffer.byteLength(text, "utf8") > TEXT_CAP) return { text: null, exact: false, tooLarge: true };
-  const redacted = redactSecretsInText(text);
-  return { text: redacted, exact: redacted === text, tooLarge: false };
-}
+const kept = (text: string | null) => text === null || Buffer.byteLength(text, "utf8") > TEXT_CAP ? null : redactSecretsInText(text);
 
 export function memoryChangeEntry(botId: string, change: MemoryChangeInput, now = Date.now()): MemoryJournalEntry | null {
   const { before, after } = change;
   if (before === after) return null;
-  const kind: MemoryChangeKind = before === null ? "created" : after === null ? "deleted" : "edited";
   // Redact before diffing: a diff's +/- prefixes would hide a secret whose key sits on the line above.
   const diff = unifiedDiff(redactSecretsInText(before ?? ""), redactSecretsInText(after ?? ""), change.path);
   const keptBefore = kept(before);
-  const keptAfter = kept(after);
-  let canRevert = true;
-  let revertUnavailableReason: string | undefined;
-  if (change.irreversible) {
-    canRevert = false;
-    revertUnavailableReason = change.irreversible;
-  } else if (keptBefore.tooLarge) {
-    canRevert = false;
-    revertUnavailableReason = "The earlier version was too large to keep, so this change cannot be undone.";
-  } else if (!keptBefore.exact) {
-    canRevert = false;
-    revertUnavailableReason = "The earlier version contained sensitive text that was hidden, so it cannot be restored exactly.";
-  }
-  const entry: MemoryJournalEntry = {
+  const reason = change.irreversible
+    ?? (before !== null && keptBefore === null ? "The earlier version was too large to keep, so this change cannot be undone."
+      : keptBefore !== before ? "The earlier version contained sensitive text that was hidden, so it cannot be restored exactly." : undefined);
+  return {
     id: `mem_${randomBytes(6).toString("hex")}`,
     at: now,
     botId,
     path: change.path,
     actor: change.actor,
     via: change.via,
-    kind,
-    beforeHash: before === null ? null : hashMemoryText(before),
-    afterHash: after === null ? null : hashMemoryText(after),
-    before: keptBefore.text,
-    after: keptAfter.text,
+    ...(change.threadId === undefined || change.threadId === "" ? {} : { threadId: change.threadId }),
+    kind: before === null ? "created" : after === null ? "deleted" : "edited",
+    beforeHash: before === null ? null : sha256(before),
+    afterHash: after === null ? null : sha256(after),
+    before: keptBefore,
+    after: kept(after),
     diff: redactSecretsInText(diff.text),
     added: diff.added,
     removed: diff.removed,
-    canRevert,
+    canRevert: reason === undefined,
+    ...(reason === undefined || reason === "" ? {} : { revertUnavailableReason: reason }),
   };
-  if (change.threadId) entry.threadId = change.threadId;
-  if (revertUnavailableReason) entry.revertUnavailableReason = revertUnavailableReason;
-  return entry;
 }
 
-export interface JournaledWriteOptions { actor: MemoryActor; via: string; threadId?: string; expectedHash?: string; irreversible?: string }
+export type JournaledWriteOptions = MemoryWho & { expectedHash?: string; irreversible?: string };
+export type RevertResult = { ok: true; entry: MemoryJournalEntry | null; doc: MemoryDoc } | { ok: false; error: string };
 
-export function createMemoryJournal(rows: MemoryJournalRows, log: (line: string) => void = () => {}) {
+export function createMemoryJournal(rows: MemoryJournalRows, log: (line: string) => void = () => undefined) {
   function record(folder: MemoryFolder, change: MemoryChangeInput): MemoryJournalEntry | null {
     const entry = memoryChangeEntry(folder.botId, change);
     if (!entry) return null;
     // A journal write must never fail the change it records.
-    try { rows.insert(entry); } catch (error) { log(`memory journal: could not record a change for ${folder.botId}: ${error instanceof Error ? error.message : String(error)}`); }
+    try { rows.insert(entry); } catch (error) { log(`memory journal: could not record a change for ${folder.botId}: ${errorText(error)}`); }
     return entry;
   }
 
   /** A file that differs from what the journal last saw was changed outside the plugin (an editor on the server, a
    * bot's own file tools there): record it as the person's, so the next row's undo restores the right text. */
-  function reconcile(folder: MemoryFolder, path: string, current: MemoryDoc): void {
+  function reconcile(folder: MemoryFolder, path: string): void {
+    const current = readMemoryDoc(folder, path);
     let last: MemoryJournalEntry | null;
     try { last = rows.last(folder.botId, path); } catch { return; }
-    if (!last) return;
     const currentHash = current.exists ? current.hash : null;
-    if (last.afterHash === currentHash) return;
-    const before = last.after !== null && hashMemoryText(last.after) === last.afterHash ? last.after : null;
-    if (before === null && last.afterHash !== null) {
-      // The text the journal last saw is not kept: record the outside change without an undo.
-      record(folder, { path, actor: "person", via: "disk", before: "", after: current.exists ? current.text : null, irreversible: "The version before this outside change was not kept, so it cannot be restored." });
-      return;
-    }
-    record(folder, { path, actor: "person", via: "disk", before, after: current.exists ? current.text : null });
+    if (!last || last.afterHash === currentHash) return;
+    const after = current.exists ? current.text : null;
+    if (last.after !== null && sha256(last.after) === last.afterHash) record(folder, { path, actor: "person", via: "disk", before: last.after, after });
+    // The text the journal last saw is not kept: record the outside change without an undo.
+    else if (last.afterHash !== null) record(folder, { path, actor: "person", via: "disk", before: "", after, irreversible: "The version before this outside change was not kept, so it cannot be restored." });
+    else record(folder, { path, actor: "person", via: "disk", before: null, after });
   }
 
-  function write(folder: MemoryFolder, path: string, text: string, opts: JournaledWriteOptions): { doc: MemoryDoc; entry: MemoryJournalEntry | null } {
-    reconcile(folder, path, readMemoryDoc(folder, path));
-    const result = writeMemoryDoc(folder, path, text, opts.expectedHash === undefined ? {} : { expectedHash: opts.expectedHash });
-    const entry = record(folder, { path, actor: opts.actor, via: opts.via, ...(opts.threadId ? { threadId: opts.threadId } : {}), before: result.before, after: result.after, ...(opts.irreversible ? { irreversible: opts.irreversible } : {}) });
+  function write(folder: MemoryFolder, path: string, text: string, { expectedHash, ...who }: JournaledWriteOptions): { doc: MemoryDoc; entry: MemoryJournalEntry | null } {
+    reconcile(folder, path);
+    const result = writeMemoryDoc(folder, path, text, expectedHash);
+    const entry = record(folder, { ...who, path, before: result.before, after: result.after });
     return { doc: { path, text: result.after, hash: result.hash, exists: true }, entry };
   }
 
-  function remove(folder: MemoryFolder, path: string, opts: Omit<JournaledWriteOptions, "expectedHash">): MemoryJournalEntry | null {
-    reconcile(folder, path, readMemoryDoc(folder, path));
-    const result = deleteMemoryDoc(folder, path);
-    return record(folder, { path, actor: opts.actor, via: opts.via, ...(opts.threadId ? { threadId: opts.threadId } : {}), before: result.before, after: null });
+  function remove(folder: MemoryFolder, path: string, who: MemoryWho): MemoryJournalEntry | null {
+    reconcile(folder, path);
+    return record(folder, { ...who, path, before: deleteMemoryDoc(folder, path).before, after: null });
   }
-
-  type RevertResult = { ok: true; entry: MemoryJournalEntry | null; doc: MemoryDoc } | { ok: false; error: string };
 
   /** Puts one file back to that row's earlier text. Only the newest change to a file can be undone, so an undo never
    * silently throws away a later write; undo the newer rows first. The undo is itself a row, so it can be undone. */
-  function revert(folder: MemoryFolder, entryId: string, opts: { actor?: MemoryActor; threadId?: string } = {}): RevertResult {
+  function revert(folder: MemoryFolder, entryId: string, who: { actor?: MemoryActor; threadId?: string } = {}): RevertResult {
     const entry = rows.get(folder.botId, entryId);
     if (!entry) return { ok: false, error: "no such memory change for this bot" };
     if (!entry.canRevert) return { ok: false, error: entry.revertUnavailableReason ?? "this change cannot be undone" };
@@ -166,18 +145,13 @@ export function createMemoryJournal(rows: MemoryJournalRows, log: (line: string)
     if ((current.exists ? current.hash : null) !== entry.afterHash) {
       return { ok: false, error: `${entry.path} changed after this row. Undo its newer changes first (bb bots memory <bot> --log lists them, newest first).` };
     }
-    const actor = opts.actor ?? "person";
-    const threadId = opts.threadId ? { threadId: opts.threadId } : {};
+    const undo: MemoryWho = { actor: who.actor ?? "person", via: "undo", ...(who.threadId === undefined || who.threadId === "" ? {} : { threadId: who.threadId }) };
     try {
-      if (entry.kind === "created") {
-        if (entry.path === MEMORY_INDEX) {
-          const written = write(folder, entry.path, "", { actor, via: "undo", ...threadId });
-          return { ok: true, entry: written.entry, doc: written.doc };
-        }
-        const removed = remove(folder, entry.path, { actor, via: "undo", ...threadId });
-        return { ok: true, entry: removed, doc: { path: entry.path, text: "", hash: hashMemoryText(""), exists: false } };
+      if (entry.kind === "created" && entry.path !== MEMORY_INDEX) {
+        return { ok: true, entry: remove(folder, entry.path, undo), doc: { path: entry.path, text: "", hash: sha256(""), exists: false } };
       }
-      const written = write(folder, entry.path, entry.before ?? "", { actor, via: "undo", ...threadId });
+      // A created MEMORY.md is emptied, never deleted.
+      const written = write(folder, entry.path, entry.kind === "created" ? "" : entry.before ?? "", undo);
       return { ok: true, entry: written.entry, doc: written.doc };
     } catch (error) {
       if (error instanceof MemoryStoreError) return { ok: false, error: error.message };

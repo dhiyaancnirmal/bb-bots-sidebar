@@ -9,9 +9,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES } from "../lib/memory-limit";
 import {
-  MEMORY_INDEX, MemoryStoreError, deleteMemoryDoc, hashMemoryText, memoryCapacity, memoryOverview, parseMemoryPath,
+  MEMORY_INDEX, MemoryStoreError, deleteMemoryDoc, memoryCapacity, memoryOverview, parseMemoryPath,
   readMemoryDoc, resolveMemoryPath, writeMemoryDoc, type MemoryFolder,
 } from "../lib/memory/store";
+import { sha256 } from "../lib/kernel";
 import { fakeKey } from "./fake-keys";
 
 const roots: string[] = [];
@@ -152,7 +153,7 @@ describe("memoryCapacity", () => {
   it("counts an empty file as zero lines and nothing loaded", () => {
     const cap = memoryCapacity("");
     expect(cap).toMatchObject({ lines: 0, chars: 0, loadedLines: 0, loadedChars: 0, truncated: false });
-    expect(cap.hash).toBe(hashMemoryText(""));
+    expect(cap.hash).toBe(sha256(""));
   });
 
   it("reports the budget and the cut the loader makes", () => {
@@ -196,14 +197,14 @@ describe("memoryOverview", () => {
 describe("documents", () => {
   it("reads a missing file as empty with the hash of empty", () => {
     const f = folder();
-    expect(readMemoryDoc(f, "memory/never.md")).toEqual({ path: "memory/never.md", text: "", hash: hashMemoryText(""), exists: false });
+    expect(readMemoryDoc(f, "memory/never.md")).toEqual({ path: "memory/never.md", text: "", hash: sha256(""), exists: false });
   });
 
   it("round-trips a topic, creating it on first write, and reports before/after", () => {
     const f = folder();
     const first = writeMemoryDoc(f, "memory/clients.md", "# Clients\n\nAcme pays on time.\n");
     expect(first.before).toBeNull();
-    expect(first.hash).toBe(hashMemoryText(first.after));
+    expect(first.hash).toBe(sha256(first.after));
     const second = writeMemoryDoc(f, "memory/clients.md", "# Clients\n");
     expect(second.before).toBe("# Clients\n\nAcme pays on time.\n");
     expect(readMemoryDoc(f, "memory/clients.md").text).toBe("# Clients\n");
@@ -226,7 +227,7 @@ describe("documents", () => {
     const onDisk = readFileSync(join(f.dir, "MEMORY.md"), "utf8");
     expect(onDisk).not.toContain("AAAABBBB");
     expect(onDisk).toContain("«redacted");
-    expect(result.hash).toBe(hashMemoryText(onDisk));
+    expect(result.hash).toBe(sha256(onDisk));
   });
 
   it("refuses a save over a write the caller has not seen, and accepts the current hash", () => {
@@ -234,17 +235,17 @@ describe("documents", () => {
     const opened = writeMemoryDoc(f, MEMORY_INDEX, "- one\n");
     writeFileSync(join(f.dir, "MEMORY.md"), "- one\n- two (bot)\n");
     let caught: MemoryStoreError | null = null;
-    try { writeMemoryDoc(f, MEMORY_INDEX, "- one\n- person edit\n", { expectedHash: opened.hash }); } catch (error) { if (error instanceof MemoryStoreError) caught = error; }
+    try { writeMemoryDoc(f, MEMORY_INDEX, "- one\n- person edit\n", opened.hash); } catch (error) { if (error instanceof MemoryStoreError) caught = error; }
     expect(caught?.code).toBe("conflict");
-    expect(caught?.currentHash).toBe(hashMemoryText("- one\n- two (bot)\n"));
+    expect(caught?.currentHash).toBe(sha256("- one\n- two (bot)\n"));
     expect(readFileSync(join(f.dir, "MEMORY.md"), "utf8")).toBe("- one\n- two (bot)\n");
-    expect(writeMemoryDoc(f, MEMORY_INDEX, "- merged\n", { expectedHash: caught!.currentHash }).after).toBe("- merged\n");
+    expect(writeMemoryDoc(f, MEMORY_INDEX, "- merged\n", caught!.currentHash).after).toBe("- merged\n");
   });
 
   it("accepts the hash of empty as the expectation for a new file", () => {
     const f = folder();
-    expect(() => writeMemoryDoc(f, "memory/new.md", "x", { expectedHash: hashMemoryText("") })).not.toThrow();
-    expect(() => writeMemoryDoc(f, "memory/new2.md", "x", { expectedHash: "stale" })).toThrow(/changed/);
+    expect(() => writeMemoryDoc(f, "memory/new.md", "x", sha256(""))).not.toThrow();
+    expect(() => writeMemoryDoc(f, "memory/new2.md", "x", "stale")).toThrow(/changed/);
   });
 
   it("refuses an oversized write and leaves the file alone", () => {

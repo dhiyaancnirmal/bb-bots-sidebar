@@ -46,19 +46,16 @@ function memorySection(memory: PromptMemory): string {
     if (memory.memory.truncated) parts.push(`\n[MEMORY.md is ${memory.memory.lines} lines and ${memory.memory.chars} characters; only the first ${MEMORY_MAX_LINES} lines or ${MEMORY_MAX_CHARS} characters load. Condense it or move notes into topics.]`);
   }
   const index = memory.topicIndex.slice(0, TOPIC_INDEX_MAX_CHARS + 40);
-  parts.push(index ? `\n\n## Memory topics (not loaded; read with memory_read topic=<name>)\n${index}` : "\n\n## Memory topics\nNone yet.");
+  parts.push(index !== "" ? `\n\n## Memory topics (not loaded; read with memory_read topic=<name>)\n${index}` : "\n\n## Memory topics\nNone yet.");
   const days = memory.logDays.slice(0, RECENT_LOGS_MAX);
-  parts.push(days.length ? `\n\n## Recent work log days (read with memory_read day=<date>)\n${days.join(", ")}` : "\n\n## Work log\nNo log days yet.");
+  parts.push(days.length > 0 ? `\n\n## Recent work log days (read with memory_read day=<date>)\n${days.join(", ")}` : "\n\n## Work log\nNo log days yet.");
   return parts.join("");
 }
 
 const THREAD_NOTE_HEADING = "\n\n## This conversation's note (memory/threads/<this thread>.md; loads only here)\n";
 
 /** What only some sessions get: the conversation's own note, and the recent-work brief (lib/recent-work.ts). */
-export interface SessionExtras {
-  threadNote?: string;
-  recentWork?: string;
-}
+export type SessionExtras = { threadNote?: string; recentWork?: string };
 
 /**
  * The bot's session-start block: identity, project relationship, SOUL.md, then its memory, then this conversation's
@@ -67,14 +64,15 @@ export interface SessionExtras {
  * (tests/bot-instructions.test.ts), so nothing is cut silently; the final excerpt is only a guard.
  */
 export function botInstructions(bot: BotMetadata, project: BotProjectContext | undefined, memory: PromptMemory, extras: SessionExtras = {}) {
-  const scopedSkills = bot.skillIds?.length ? SCOPED_SKILLS : "";
+  const scopedSkills = (bot.skillIds?.length ?? 0) > 0 ? SCOPED_SKILLS : "";
   const identity = `# Bot: ${bot.name.slice(0, 120)}\nBot ID: ${bot.id.slice(0, 128)}\nRole: ${bot.role.slice(0, 80)}`;
   const projectHeading = "\n\n## Project relationship\n";
-  const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + PROJECT_BLOCK_MAX) : "";
+  const projectBlock = project === undefined ? "" : excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + PROJECT_BLOCK_MAX);
   const soul = `\n\n## Identity (SOUL.md)\n${bot.soul}`;
-  const note = extras.threadNote?.trim() ? `${THREAD_NOTE_HEADING}${extras.threadNote.slice(0, THREAD_NOTE_MAX_CHARS)}` : "";
+  const threadNote = extras.threadNote ?? "";
+  const note = threadNote.trim() === "" ? "" : `${THREAD_NOTE_HEADING}${threadNote.slice(0, THREAD_NOTE_MAX_CHARS)}`;
   const body = `${identity}${projectBlock}${scopedSkills}${soul}${memorySection(memory)}${note}`;
   // The brief goes last and only whole entries of it: what does not fit is dropped, never cut mid-line.
-  const fitted = extras.recentWork ? fitRecentWorkBrief(extras.recentWork, Math.min(RECENT_WORK_MAX_CHARS, DYNAMIC_MAX_CHARS - body.length - 2)) : "";
-  return excerpt(`${body}${fitted ? `\n\n${fitted}` : ""}`, DYNAMIC_MAX_CHARS);
+  const fitted = extras.recentWork === undefined || extras.recentWork === "" ? "" : fitRecentWorkBrief(extras.recentWork, Math.min(RECENT_WORK_MAX_CHARS, DYNAMIC_MAX_CHARS - body.length - 2));
+  return excerpt(`${body}${fitted === "" ? "" : `\n\n${fitted}`}`, DYNAMIC_MAX_CHARS);
 }
