@@ -518,7 +518,7 @@ const assignedRow = z.object({ projectId: z.string(), assignedAt: z.number() });
 const skillHomeRow = z.object({ threadId: z.string(), botId: z.string(), hostId: z.string(), providerId: z.string(), homePath: z.string(), createdAt: z.number() });
 const branchSchema = z.object({ botId: z.string(), sourceThreadId: z.string(), at: z.number() });
 const legacySourceSchema = z.object({ hostId: z.string(), path: z.string(), homeProjectId: z.string().nullable() });
-const legacySnapshotSchema = z.looseObject({ projectIds: z.array(z.string()), done: z.array(z.string()), capturedAt: z.number() });
+export const legacySnapshotSchema = z.looseObject({ projectIds: z.array(z.string()), done: z.array(z.string()), capturedAt: z.number() });
 const HARNESS_LINK_COLUMNS = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
 const harnessLinkRow = z.object({
   threadId: z.string(), sourceThreadId: z.string(), fromProviderId: z.string(), providerId: z.string(),

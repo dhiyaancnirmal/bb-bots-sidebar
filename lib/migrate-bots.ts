@@ -3,12 +3,11 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { avatarSchema, type BotSection } from "../contract";
 import { sha256 } from "./kernel";
 import { paletteColorForSeed } from "./appearance";
-import { EMPTY_HASHES, type BotStore } from "./bot-store";
+import { EMPTY_HASHES, legacySnapshotSchema, type BotStore } from "./bot-store";
 const legacyFile = (root: string, name: string) => `${root.replace(/\/+$/, "")}/${name}`;
 
 const LEGACY_KEY = "project-bots-v1";
 const LEGACY_SECTIONS = "project-bot-sections-v1";
-type Snapshot = { projectIds: string[]; done: string[]; capturedAt: number };
 /** A v1 bot record: its bot.json on the project's machine, or the old KV copy. */
 const legacyRecordSchema = z.object({
   soul: z.string(), avatar: z.unknown(), role: z.string(), mainThreadId: z.string().nullable(), awaitingMain: z.unknown(),
@@ -28,7 +27,7 @@ export function createLegacyImporter(bb: BbPluginApi, store: BotStore) {
   async function run() {
     const projects = await bb.sdk.projects.list();
     if (store.state("sections") === null) store.saveSections((await bb.storage.kv.get<BotSection[]>(LEGACY_SECTIONS)) ?? []);
-    let snapshot = store.state<Snapshot>("legacy-snapshot");
+    let snapshot = store.parsedState("legacy-snapshot", legacySnapshotSchema);
     if (!snapshot) {
       snapshot = { projectIds: projects.filter((project) => project.kind === "standard").map((project) => project.id), done: [], capturedAt: Date.now() };
       store.setState("legacy-snapshot", snapshot);
