@@ -24,10 +24,15 @@ export function strongestStatus(statuses: Iterable<ThreadStatus>): ThreadStatus 
   return best;
 }
 
-/** What a bot's row counts (BOT-48): finished tasks, open questions, and stuck tasks or a failed conversation. */
-export interface BotCounts { done: number; questions: number; stuck: number }
+/**
+ * What a bot's row counts (BOT-48): finished tasks, open questions, stuck tasks or a failed conversation,
+ * and product decisions waiting on Dhiyaan (`bot_raise` decide; red, like stuck).
+ */
+export interface BotCounts { done: number; questions: number; stuck: number; decide?: number }
 export const NO_COUNTS: BotCounts = { done: 0, questions: 0, stuck: 0 };
-export const hasCounts = (counts: BotCounts) => counts.done + counts.questions + counts.stuck > 0;
+export const hasCounts = (counts: BotCounts) => counts.done + counts.questions + counts.stuck + (counts.decide ?? 0) > 0;
+/** Red on the row: a stuck task, a failed conversation or a decision waiting on Dhiyaan. */
+export const hasRed = (counts: BotCounts) => counts.stuck + (counts.decide ?? 0) > 0;
 
 /** Reads the three counts as words, for accessible names: "2 done, 1 question, 1 stuck". */
 export function countsLabel(counts: BotCounts): string {
@@ -35,6 +40,7 @@ export function countsLabel(counts: BotCounts): string {
     counts.done ? `${counts.done} done` : null,
     counts.questions ? `${counts.questions} ${counts.questions === 1 ? "question" : "questions"}` : null,
     counts.stuck ? `${counts.stuck} stuck` : null,
+    counts.decide ? `${counts.decide} ${counts.decide === 1 ? "decision" : "decisions"} needed` : null,
   ].filter(Boolean).join(", ");
 }
 
@@ -332,10 +338,10 @@ export function buildBotView(input: {
     const failed = all.some((thread) => threadStatus(thread) === "error");
     return {
       bot,
-      counts: { done: raised?.done ?? 0, questions: asking.length, stuck: (raised?.stuck ?? 0) + (failed ? 1 : 0) },
+      counts: { done: raised?.done ?? 0, questions: asking.length, stuck: (raised?.stuck ?? 0) + (failed ? 1 : 0), ...(raised?.decide ? { decide: raised.decide } : {}) },
       asking,
-      raisedAt: Math.max(raised?.done ? raised.doneAt : 0, raised?.stuck ? raised.stuckAt : 0),
-      markable: Boolean(raised && raised.done + raised.stuck > 0),
+      raisedAt: Math.max(raised?.done ? raised.doneAt : 0, raised?.stuck ? raised.stuckAt : 0, raised?.decide ? raised.decideAt ?? 0 : 0),
+      markable: Boolean(raised && raised.done + raised.stuck + (raised.decide ?? 0) > 0),
       primary,
       roots: tree.roots,
       children: tree.children,
@@ -566,7 +572,7 @@ function flatThreads(view: BotView): FlatItem[] {
 const statusWaitingRank = (item: FlatItem) => item.status === "waiting" ? 0 : 1;
 /** Red first, then orange, then green: a stuck task or failure, a question, a finished task. */
 const needsYouRank = (item: NeedsItem) => item.type === "bot"
-  ? (item.row.counts.stuck ? 0 : item.row.counts.questions ? 1 : 2)
+  ? (hasRed(item.row.counts) ? 0 : item.row.counts.questions ? 1 : 2)
   : item.status === "error" ? 0 : 1;
 const byActivity = (a: { activity: number; key: string }, b: { activity: number; key: string }) => b.activity - a.activity || a.key.localeCompare(b.key);
 

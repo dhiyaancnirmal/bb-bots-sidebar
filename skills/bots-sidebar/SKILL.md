@@ -57,7 +57,7 @@ message as coming from one of the listed workers; the sweep wrote it, and that
 worker may already be archived (a reply to it is refused). Turn the sweep
 off with the `workerBoardSweep` plugin setting.
 
-## Done and stuck
+## Done, stuck and decide
 
 A bot reports a task's outcome with `bot_raise`. Its agents never do; they
 report to the bot.
@@ -72,10 +72,19 @@ report to the bot.
   the Chief of Staff about the task since its first agent started, with
   `bb bots message <chief-id> "<TASK-KEY>: …"` naming the key. The Chief may
   mark stuck directly. His reply in the bot's conversation clears the red.
+- `decide` (red decision): a product call or one-way door only Dhiyaan can make.
+  `question` (one plain-English line), 2–4 `options`, your `recommendation`,
+  optional `context`, and the `taskKey` it is about, or a `lane` (such as
+  `billing`) when no task fits. The result carries a `card`: end your turn with
+  it, verbatim. One open card per bot and task or lane; raising it again
+  returns the open one. His reply in the bot's conversation clears it when it
+  is your only open card; with several open, call
+  `bot_raise({"action":"resolve","decisionId":"…"})` for each one he answered
+  (refused until he has replied). Mark seen clears all.
 
 The sidebar shows each bot's green (done), orange (open questions in its own
-threads and its agents') and red (stuck, or its own conversation failed)
-counts together, and lifts it into Needs you: red first, then orange, then
+threads and its agents') and red (stuck, a decision waiting on Dhiyaan, or its
+own conversation failed) counts together, and lifts it into Needs you: red first, then orange, then
 green. "Mark seen" on the row clears its green and red counts; greens stay in
 the review queue.
 
@@ -135,6 +144,31 @@ turn, or queued behind N messages. The reason must be one of these:
 Any other reason is refused. Dhiyaan can still use Send now on any held message.
 His own words that the plugin resends for him (a bot start, a failover resend)
 keep his place.
+
+### Quiet Main: the Chief's digest
+
+A routine `bb bots message` from any agent (a lead, an orchestrator, a peer
+thread) to the Chief of Staff does not wake it. It is held and delivered with
+the others as one digest: within 30 minutes, when Dhiyaan writes to the Chief,
+or carried along with the next message to that conversation that goes straight
+through. A message sent with `--thread` to one of the Chief's side chats stays
+in that chat. The same words from the same sender count once with a repeat mark. The receipt says
+`held`. These go straight through:
+
+- `--urgent <reason>` (then the digest follows, queued behind it);
+- a message that starts with `Landed:`, `Milestone:`, `Shipped:`, `Decide:`,
+  `Stuck:`, or a tag such as `[landing]` or `[flush]`.
+
+`bb bots digest` lists what is held; `bb bots digest --flush` sends it now.
+A message to the Chief still counts as asking it about the task keys it names,
+for `stuck`. See docs/quiet-main-posture.md.
+
+The worker board tells a lead about a Blocked worker once per blocker: a nudge
+that flaps it Blocked → Working → Blocked with no new commit or PR is not
+reported again; a different blocker, or a handover to another lead, is. A lead
+or bot conversation that stays active for 30 minutes with no new event, while
+none of its agents is logging work, is reported to the Chief once, as possibly
+wedged.
 
 Discover installed bots with `bb bots list --json`. Use
 `bb bots directory '<query>' --json` to browse public community listings.

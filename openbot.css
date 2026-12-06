@@ -524,6 +524,8 @@
 }
 .ob-count[data-kind="question"] { --ob-count-tone: var(--warning, var(--ob-warning)); }
 .ob-count[data-kind="stuck"] { --ob-count-tone: var(--destructive, var(--ob-danger)); }
+/* A decision waiting on Dhiyaan: red like stuck, with a stronger fill so it reads as his call, not a failure. */
+.ob-count[data-kind="decision"] { --ob-count-tone: var(--destructive, var(--ob-danger)); background: color-mix(in srgb, var(--ob-count-tone) 28%, transparent); color: var(--ob-text-primary, inherit); font-weight: 600; }
 .ob-count-dot { width: 6px; height: 6px; flex: none; border-radius: var(--ob-radius-pill); background: var(--ob-count-tone); }
 .ob-thread-completed .ob-chat-row { opacity: 0.7; }
 @media (prefers-reduced-motion: no-preference) {

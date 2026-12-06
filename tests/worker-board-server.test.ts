@@ -196,18 +196,35 @@ describe("worker board sweep", () => {
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w3 (thread in error)."]);
   });
 
-  it("wakes the lead again when a worker returns to Blocked, and keeps a worker with a working subagent", async () => {
+  it("tells the lead about a blocker once across Blocked ↔ Working nudge flaps, again after new progress, and keeps a worker with a working subagent", async () => {
     const { host, tasks, sent, archived, sweep, setPr } = await setup();
     host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
     await sweep();
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR).\nUnparented: w2 CONF-38 Media Viewer baseline."]);
     sent.length = 0;
     const w2 = host.threads.get("w2")!;
-    host.threads.set("w2", { ...w2, updatedAt: Date.now() });
+    // The lead nudges w2 (Working), it stalls again with nothing new: "stalled 4h", "5h"… are the same blocker.
+    for (const hours of [3, 4, 5]) {
+      host.threads.set("w2", { ...w2, status: "active" });
+      await sweep();
+      host.threads.set("w2", { ...w2, updatedAt: Date.now() - hours * HOUR, latestAttentionAt: Date.now() - hours * HOUR });
+      await sweep();
+    }
+    // (w1 meanwhile climbs to Ready and tells its own lead.)
+    const toW2Lead = () => sent.filter((message) => message.threadId === "thr_lead0001").map((message) => message.text);
+    expect(toW2Lead()).toEqual([]);
+    expect((await host.harness.behavior.runCli(["board", "--json"])).stdout).toContain("stalled 5h, no PR");
+    // A new commit is progress: the next stall is a new blocker and the lead hears about it.
+    const committedAt = new Date(Date.now() - 3 * HOUR).toISOString();
+    host.pluginRpcHandlers.set("bb--git/status", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "available", workspace: {
+      workingTree: { hasUncommittedChanges: false },
+      mergeBase: { hasCommittedUnmergedChanges: true, squashMergeCheckComplete: true, commits: [{ authoredAt: committedAt }] },
+    } }])));
+    host.threads.set("w2", { ...w2, status: "active" });
     await sweep();
     host.threads.set("w2", w2);
     await sweep();
-    expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    expect(toW2Lead()).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
     // A worker whose subagent still works is not archived with it.
     sent.length = 0;
     host.threads.set("sub", makeThreadResponse({ id: "sub", projectId: "project", parentThreadId: "w1", status: "active" }));
@@ -216,6 +233,68 @@ describe("worker board sweep", () => {
     expect(archived).toEqual([]);
     expect(tasks[0]!.status).toBe("done");
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nDone: GRAIL-712 #1192 (#1192 merged; worker kept open: it has working or tracked subagents)."]);
+  });
+});
+
+describe("Blocked: a new blocker or a new lead is news (Sol P1-4)", () => {
+  it("tells the lead when a still-Blocked worker's stall becomes a thread error, and again for a different error, but not the same one", async () => {
+    const { host, sent, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    const toLead = () => sent.filter((message) => message.threadId === "thr_lead0001").map((message) => message.text);
+    await sweep();
+    expect(toLead()).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR).\nUnparented: w2 CONF-38 Media Viewer baseline."]);
+    const w2 = host.threads.get("w2")!;
+    host.threads.set("w2", { ...w2, status: "error" });
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "system/error", seq: 10, data: { message: "rate limited" } }]);
+    await sweep();
+    expect(toLead().at(-1)).toBe("**Worker board**\n\nBlocked: CONF-38 w2 (thread in error).");
+    await sweep();
+    expect(toLead()).toHaveLength(2);
+    // Another error (a newer system/error event) is a new blocker.
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "system/error", seq: 11, data: { message: "auth expired" } }]);
+    await sweep();
+    expect(toLead()).toHaveLength(3);
+  });
+
+  it("tells the new lead about a worker handed over while it stays Blocked", async () => {
+    const { host, sent, sweep } = await setup();
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    await sweep();
+    expect(sent.filter((message) => message.threadId === "thr_lead0001")).toHaveLength(1);
+    host.threads.set("thr_lead0002", makeThreadResponse({ id: "thr_lead0002", projectId: PERSONAL_ID }));
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "client/turn/requested", seq: 3, data: { requestId: "r3", input: [{ type: "text", text: "Report to thr_lead0002 from now on.", mentions: [] }] } }]);
+    await sweep();
+    expect(sent.filter((message) => message.threadId === "thr_lead0002").map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (stalled 3h, no PR)."]);
+    await sweep();
+    expect(sent.filter((message) => message.threadId === "thr_lead0002")).toHaveLength(1);
+  });
+
+  it("alerts when a pre-upgrade Blocked row with no board_alert_acks transitions from stalled to thread in error, while keeping the same stall quiet", async () => {
+    const { host, sent, sweep } = await setup();
+    const db = host.bb.storage.database();
+    const beforeUpgrade = Date.now() - HOUR;
+    host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));
+    // Pre-upgrade state: already notified as Blocked (stalled) on main, before board_alert_acks existed.
+    db.prepare("INSERT INTO worker_stages(task_id, thread_id, task_key, stage, ticks, reason, pr_number, lead_thread_id, notified_stage, notified_ticks, changed_at, swept_at, closed_at) VALUES ('task-38', 'w2', 'CONF-38', 'blocked', 0, 'stalled 2h, no PR', NULL, 'thr_lead0001', 'blocked', 0, ?, ?, NULL)").run(beforeUpgrade, beforeUpgrade);
+    db.prepare("INSERT INTO worker_untracked_reported(thread_id, reported_at) VALUES ('w2', ?)").run(beforeUpgrade);
+    const toLead = () => sent.filter((message) => message.threadId === "thr_lead0001").map((message) => message.text);
+    // Transition directly from stalled → thread in error before any post-upgrade sweep has seeded board_alert_acks.
+    host.threads.set("w2", { ...host.threads.get("w2")!, status: "error" });
+    host.turnEvents.set("w2", [...host.turnEvents.get("w2")!, { type: "system/error", seq: 10, data: { message: "rate limited" } }]);
+    await sweep();
+    expect(toLead()).toEqual(["**Worker board**\n\nBlocked: CONF-38 w2 (thread in error)."]);
+    expect(db.prepare("SELECT fingerprint FROM board_alert_acks WHERE key = 'blocked:thr_lead0001:task-38:w2'").get()).toEqual({
+      fingerprint: expect.stringContaining('"blocker":"thread in error"'),
+    });
+    // The recorded ack suppresses repeats of the same error.
+    await sweep();
+    expect(toLead()).toHaveLength(1);
+    // And a pre-upgrade stalled row that is still only stalled stays suppressed without re-alerting on upgrade.
+    db.prepare("DELETE FROM board_alert_acks").run();
+    db.prepare("UPDATE worker_stages SET reason = 'stalled 2h, no PR', notified_stage = 'blocked', swept_at = ? WHERE task_id = 'task-38' AND thread_id = 'w2'").run(beforeUpgrade);
+    host.threads.set("w2", { ...host.threads.get("w2")!, status: "idle" });
+    await sweep();
+    expect(toLead()).toHaveLength(1);
   });
 });
 

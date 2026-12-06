@@ -1,11 +1,12 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import type { BotMetadata } from "../../contract";
-import { countsLabel, sidebarTime, type BotViewRow, type NeedsBotItem } from "../../lib/bot-view";
+import { countsLabel, hasRed, sidebarTime, type BotViewRow, type NeedsBotItem } from "../../lib/bot-view";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { BotIcon } from "../bot-icon";
 import type { RowItem } from "./flat-row";
 
-const KINDS = [["stuck", "stuck"], ["questions", "question"], ["done", "done"]] as const;
+const KINDS = [["decide", "decision"], ["stuck", "stuck"], ["questions", "question"], ["done", "done"]] as const;
+const TITLES: Record<(typeof KINDS)[number][1], [string, string]> = { decision: ["decision needed", "decisions needed"], stuck: ["stuck", "stuck"], question: ["question", "questions"], done: ["done", "done"] };
 
 /**
  * A bot's non-zero counts, each a small marker with its number: red (stuck), orange
@@ -13,16 +14,16 @@ const KINDS = [["stuck", "stuck"], ["questions", "question"], ["done", "done"]] 
  * tooltip names it, so the colour is never the only cue.
  */
 export function CountMarkers({ counts }: { counts: BotViewRow["counts"] }) {
-  const shown = KINDS.filter(([key]) => counts[key] > 0);
+  const shown = KINDS.flatMap(([key, kind]) => { const count = counts[key] ?? 0; return count > 0 ? [{ key, kind, count }] : []; });
   if (!shown.length) return null;
   return <span className="ob-counts" aria-hidden="true">
-    {shown.map(([key, kind]) => <span key={key} className="ob-count" data-kind={kind} title={`${counts[key]} ${kind === "question" && counts[key] !== 1 ? "questions" : kind}`}><i className="ob-count-dot" />{counts[key] > 99 ? "99+" : counts[key]}</span>)}
+    {shown.map(({ key, kind, count }) => <span key={key} className="ob-count" data-kind={kind} title={`${count} ${TITLES[kind][count === 1 ? 0 : 1]}`}><i className="ob-count-dot" />{count > 99 ? "99+" : count}</span>)}
   </span>;
 }
 
 /** Where a bot in the strip opens: its conversation for red, else its newest question, else its conversation. */
 export function stripTarget(row: BotViewRow) {
-  if (!row.counts.stuck && row.asking.length) return row.asking[0]!;
+  if (!hasRed(row.counts) && row.asking.length) return row.asking[0]!;
   return row.primary;
 }
 
@@ -40,7 +41,7 @@ export function NeedsBotRow({ item, flipKey, current, onOpen, onMarkSeen }: {
   const label = countsLabel(row.counts);
   const menu = markSeenItems(row, onMarkSeen);
   const button = <button type="button" className="ob-chat-row ob-flat-row ob-needs-bot" aria-current={current ? "page" : undefined} aria-label={`${row.bot.name}. ${label}`} onClick={() => onOpen(row)}>
-    <span className="ob-flat-lead"><BotIcon avatar={row.bot.avatar} size={22} mood={row.counts.stuck ? "failed" : row.counts.questions ? "waiting" : "idle"} idleVariant={0} selected={false} /></span>
+    <span className="ob-flat-lead"><BotIcon avatar={row.bot.avatar} size={22} mood={hasRed(row.counts) ? "failed" : row.counts.questions ? "waiting" : "idle"} idleVariant={0} selected={false} /></span>
     <span className="ob-thread-title" dir="auto" title={row.bot.name}>{row.bot.name}</span>
     <span className="ob-needs-bot-end"><CountMarkers counts={row.counts} /><span className="ob-thread-time">{sidebarTime(item.activity)}</span></span>
   </button>;

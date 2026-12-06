@@ -31,7 +31,7 @@ function seeded() {
 
 it("the baseline is main's 30 statements, and #31–34 append after them", () => {
   expect(baseline).toHaveLength(30);
-  expect(shipped).toHaveLength(34);
+  expect(shipped).toHaveLength(37); // #35–37 are quiet Main's (tests/migration-upgrade.test.ts)
 });
 
 it("adds the four Wave 3 tables and their indexes, changes no existing row or statement, and runs twice safely", () => {
@@ -42,10 +42,10 @@ it("adds the four Wave 3 tables and their indexes, changes no existing row or st
   const rowsBefore = rows();
   const store = createBotStore(host.bb);
   createBotStore(host.bb);
-  expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 34 });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM _bb_migrations").get()).toEqual({ n: 37 });
   const after = schema();
   for (const entry of before) expect(after).toContainEqual(entry);
-  expect(after.filter((row) => !before.some((old) => old.name === row.name)).map((row) => row.name).sort()).toEqual(NEW_SCHEMA);
+  expect(after.filter((row) => !before.some((old) => old.name === row.name)).map((row) => row.name).filter((name) => !["bot_decisions", "bot_digest_items", "board_alert_acks"].includes(name)).sort()).toEqual(NEW_SCHEMA);
   expect(rows()).toEqual(rowsBefore);
   // Pause and routine state never lands in bots.data, so an older build reads the row unchanged.
   store.routines.holds.add("bot", bot.id);
