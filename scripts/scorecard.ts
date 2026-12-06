@@ -1,4 +1,5 @@
-// Before/after scorecard for the shipped plugin source. Run: node scripts/scorecard.ts [--root <checkout>] [--json]
+// Before/after scorecard for the shipped plugin source.
+// Run: node scripts/scorecard.ts [--root <checkout>] [--full] [--json | --compare <before.json>]
 // Scope: tracked .ts/.tsx outside tests/, smoke/, spikes/, library/, docs/, scripts/ and *.config.ts.
 // SLOC counts lines holding a code token; "formatted" SLOC reprints each file with Prettier first,
 // so a denser line style cannot lower it.
@@ -148,9 +149,62 @@ for (const file of files) {
   }
 }
 const cyclomaticSum = total.functions + total.decisions;
-const report = { root, files: files.length, total, cyclomaticSum, cssLines: cssLines(), bundle: bundle() };
 
-if (args.includes("--json")) {
+// Tool counts (--full): lint errors and warnings, and knip's dead files/exports in both modes.
+function capture(command: string, argv: string[]): string {
+  try {
+    return execFileSync(command, argv, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 });
+  } catch (error) {
+    return (error as { stdout?: string }).stdout ?? "";
+  }
+}
+function lintCounts() {
+  const results = JSON.parse(capture("npx", ["eslint", ".", "-f", "json"]) || "[]") as { messages: { severity: number }[] }[];
+  const messages = results.flatMap((result) => result.messages);
+  return { errors: messages.filter((m) => m.severity === 2).length, warnings: messages.filter((m) => m.severity === 1).length };
+}
+function knipCounts(production: boolean) {
+  const out = capture("npx", ["knip", "--no-progress", "--reporter", "json", ...(production ? ["--production"] : [])]);
+  const issues = (JSON.parse(out || "{\"issues\":[]}") as { issues: Record<string, unknown>[] }).issues;
+  const counts: Record<string, number> = {};
+  for (const issue of issues) {
+    for (const [kind, value] of Object.entries(issue)) {
+      const n = Array.isArray(value) ? value.length : value && typeof value === "object" ? Object.keys(value).length : 0;
+      if (n > 0) counts[kind] = (counts[kind] ?? 0) + n;
+    }
+  }
+  return counts;
+}
+const tools = args.includes("--full") ? { lint: lintCounts(), knip: knipCounts(false), knipProduction: knipCounts(true) } : undefined;
+const report = { root, files: files.length, total, cyclomaticSum, cssLines: cssLines(), bundle: bundle(), tools };
+
+const compareFlag = args.indexOf("--compare");
+if (compareFlag !== -1) {
+  // Markdown before/after table against a saved --json report.
+  const before = JSON.parse(readFileSync(args[compareFlag + 1] ?? "", "utf8")) as typeof report;
+  const row = (label: string, a: number, b: number) => {
+    const ratio = b === 0 ? (a === 0 ? "=" : "→ 0") : `${(a / b).toFixed(2)}×`;
+    console.log(`| ${label} | ${a} | ${b} | ${ratio} |`);
+  };
+  console.log("| Metric | Before | After | Before ÷ After |\n|---|---|---|---|");
+  row("Source files", before.files, report.files);
+  for (const key of ["lines", "sloc", "formattedSloc", "tokens", "functions", "decisions", "maxCyclomatic", "any", "asCasts", "nonNull", "tsDirectives", "lintDisables", "optionalFields"] as const) {
+    row(key, before.total[key], total[key]);
+  }
+  row("cyclomaticSum", before.cyclomaticSum, cyclomaticSum);
+  row("CSS non-blank lines", before.cssLines, report.cssLines);
+  for (const name of Object.keys(report.bundle)) {
+    const a = before.bundle[name];
+    const b = report.bundle[name];
+    if (a && b) { row(`${name} bytes`, a.bytes, b.bytes); row(`${name} gzip`, a.gzip, b.gzip); }
+  }
+  if (before.tools && tools) {
+    row("lint errors", before.tools.lint.errors, tools.lint.errors);
+    row("lint warnings", before.tools.lint.warnings, tools.lint.warnings);
+    for (const kind of new Set([...Object.keys(before.tools.knip), ...Object.keys(tools.knip)])) row(`knip ${kind}`, before.tools.knip[kind] ?? 0, tools.knip[kind] ?? 0);
+    for (const kind of new Set([...Object.keys(before.tools.knipProduction), ...Object.keys(tools.knipProduction)])) row(`knip --production ${kind}`, before.tools.knipProduction[kind] ?? 0, tools.knipProduction[kind] ?? 0);
+  }
+} else if (args.includes("--json")) {
   console.log(JSON.stringify({ ...report, perFile }, null, 2));
 } else {
   console.log(`files ${report.files}`);
@@ -158,4 +212,5 @@ if (args.includes("--json")) {
   console.log(`functions ${total.functions}  decision points ${total.decisions}  cyclomatic sum ${cyclomaticSum}  max cyclomatic ${total.maxCyclomatic}`);
   console.log(`any ${total.any}  as-casts ${total.asCasts}  non-null ${total.nonNull}  ts-directives ${total.tsDirectives}  lint-disables ${total.lintDisables}  optional/nullable fields ${total.optionalFields}`);
   for (const [name, size] of Object.entries(report.bundle)) console.log(`bundle ${name} ${size.bytes} B (gzip ${size.gzip} B)`);
+  if (tools) console.log(JSON.stringify(tools));
 }
