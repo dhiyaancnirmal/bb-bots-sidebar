@@ -253,8 +253,8 @@ export function createWorkerBoard(bb: BbPluginApi, deps: {
     return live(botId === null ? null : await deps.botConversation(botId).catch(() => null), thread.id);
   }
 
-  const repos = new Map<string, Promise<string | null>>();
-  async function prRead(thread: SdkThread, task: Task, value: PullRequestRead | undefined): Promise<{ read: PullRequestRead; lastCommitAt: number | null }> {
+  /** `repos` lives for one board read or sweep, so a failed project lookup is asked again next time. */
+  async function prRead(thread: SdkThread, task: Task, value: PullRequestRead | undefined, repos: Map<string, Promise<string | null>>): Promise<{ read: PullRequestRead; lastCommitAt: number | null }> {
     if (value?.kind === "available") return { read: value, lastCommitAt: null };
     // A worker pushing to an existing PR's branch is invisible to the environment lookup: read a PR
     // named in its title from GitHub, and hold the stage when that fails instead of reading "no PR".
@@ -316,6 +316,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: {
     const [prs, git] = await Promise.all([keyed(PR_PLUGIN_ID, "pullRequests", environments, pullRequestRead), keyed(GIT_PLUGIN_ID, "status", environments, gitWorkspace)]);
     const rows: SweepRow[] = [];
     const reopenedWorkers: ReopenedWorker[] = [];
+    const repos = new Map<string, Promise<string | null>>();
     const reopenEvents = new Map(db.all(z.object({ threadId: z.string(), reopenedAt: z.number(), reportedAt: z.number().nullable() }),
       "SELECT thread_id AS threadId, reopened_at AS reopenedAt, reported_at AS reportedAt FROM worker_reopened").map((row) => [row.threadId, row]));
     for (const { task, threadId } of attached) {
@@ -326,7 +327,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: {
       if (prior !== null && prior.closedAt !== null && prior.notifiedStage === prior.stage) continue;
       const busy = sdkThreadBusy(thread);
       const idle = !busy && thread.status === "idle";
-      const { read: pr, lastCommitAt: prCommitAt } = await prRead(thread, task, thread.environmentId === null ? undefined : prs.get(thread.environmentId));
+      const { read: pr, lastCommitAt: prCommitAt } = await prRead(thread, task, thread.environmentId === null ? undefined : prs.get(thread.environmentId), repos);
       const output = idle ? (await bb.sdk.threads.output({ threadId }).catch(() => ({ output: null }))).output : null;
       let decision = decideStage(prior, {
         taskStatus: task.status,

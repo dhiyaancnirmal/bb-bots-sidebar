@@ -313,7 +313,11 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   // Only a bot with no conversation yet starts one; after that the bot has its one conversation.
   const newConversation = async (bot: BotMetadata) => {
     setActionError(null);
-    try { setOverlay({ kind: "conversation", target: await start.prepare(bot) }); } catch (cause) { reportError(cause); }
+    try {
+      const target = await start.prepare(bot);
+      // Preparing only reads, so a dialog opened meanwhile (and its unsaved input) wins over the late composer.
+      setOverlay((current) => current ?? { kind: "conversation", target });
+    } catch (cause) { reportError(cause); }
   };
   const editor = useBotEditor(data, { onError: reportError, onCreated: (created) => { void newConversation(created); } });
 

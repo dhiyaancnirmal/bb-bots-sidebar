@@ -196,6 +196,20 @@ describe("worker board sweep", () => {
     expect(sent.map((message) => message.text)).toEqual(["**Worker board**\n\nBlocked: CONF-38 w3 (thread in error)."]);
   });
 
+  it("asks for a title-named PR's project again on the next read after the lookup fails", async () => {
+    const { host, board } = await setup();
+    const w1 = host.threads.get("w1")!;
+    host.threads.set("w1", { ...w1, title: "#1188 Drawer fix" });
+    host.pluginRpcHandlers.set("bb--github-pr-status/pullRequests", (input) => Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, { outcome: "absent" }])));
+    vi.mocked(readGithubPullRequest).mockImplementation(async (repo, number) => repo === "o/r" && number === 1188
+      ? { facts: { number, url: null, state: "merged", checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", review: "none" }, mergedAt: Date.now(), lastCommitAt: null }
+      : null);
+    host.projects.splice(0, host.projects.length);
+    expect((await board()).rows[0]).toMatchObject({ task: "GRAIL-712", stage: "working" });
+    host.projects.push({ ...project(), gitRemoteUrl: "git@github.com:o/r.git" });
+    expect((await board()).rows[0]).toMatchObject({ task: "GRAIL-712", stage: "done", pr: 1188 });
+  });
+
   it("tells the lead about a blocker once across Blocked ↔ Working nudge flaps, again after new progress, and keeps a worker with a working subagent", async () => {
     const { host, tasks, sent, archived, sweep, setPr } = await setup();
     host.threads.set("thr_lead0001", makeThreadResponse({ id: "thr_lead0001", projectId: PERSONAL_ID }));

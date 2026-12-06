@@ -41,7 +41,6 @@ async function mount(options: {
     sidebarThreads: { projects: [{ id: "project", name: "Synthetic", isPersonal: false, href: "/projects/project", settingsHref: "/projects/project/settings" }], threads: options.threads ?? rows },
     rpc: {
       bots_list: () => rpcContract.bots_list.output.parse({ bots: currentBots(), hosts: [{ id: "host", name: "Local", connected: true }], sections: options.sections ?? [], projects: [{ id: "project", name: "Synthetic" }], threadBindings: options.bindings ?? bindings, warnings: [], personalProjectId, projectOwners: options.projectOwners ?? [], visibleSubagentIds: options.visibleSubagentIds ?? [] }),
-      ...options.rpc,
       bot_prepare: (raw: unknown) => currentBots().find((entry) => entry.id === rpcContract.bot_prepare.input.parse(raw).botId) ?? orion,
       bot_create: (raw: unknown) => {
         const input = rpcContract.bot_create.input.parse(raw);
@@ -50,6 +49,7 @@ async function mount(options: {
       },
       section_create: (raw: unknown) => ({ id: "created-section", name: rpcContract.section_create.input.parse(raw).name, order: 0 }),
       conversation_create: () => ({ threadId: "created" }),
+      ...options.rpc,
     },
   });
   await waitFor(() => expect(slot.queryByText("Loading…")).toBeNull());
@@ -71,6 +71,21 @@ async function mountWithCompletions(completions: { threadId: string; completedAt
 it("registers only BB's Home thread list, and the Team panel as its only nav panel", () => {
   expect(app.threadLists.map((registration) => registration.id)).toEqual(["bot-projects"]);
   expect(app.navPanels.map((panel) => [panel.id, panel.path])).toEqual([["team", "team"]]);
+});
+
+it("keeps a project draft open when a slow bot launch finishes behind it", async () => {
+  const empty: BotMetadata = { ...lyra, id: "empty", name: "Empty", role: "Researcher" };
+  let release = () => {};
+  const { slot } = await mount({ bots: [empty], rpc: { bot_prepare: () => new Promise((resolve) => { release = () => resolve(empty); }) } });
+  fireEvent.click(slot.getByRole("button", { name: /^Empty, Researcher/ }));
+  await waitFor(() => expect(slot.inspection.rpcCalls.some((call) => call.method === "bot_prepare")).toBe(true));
+  fireEvent.click(within(slot.container.querySelector(".ob-view-row") as HTMLElement).getByRole("button", { name: "New project" }));
+  const name = within(await slot.findByRole("dialog", { name: "Create project" })).getByRole("textbox", { name: /name/i });
+  fireEvent.change(name, { target: { value: "Draft project" } });
+  release();
+  await waitFor(() => expect(slot.inspection.rpcCalls.filter((call) => call.method === "bots_list").length).toBeGreaterThan(1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect((within(slot.getByRole("dialog", { name: "Create project" })).getByRole("textbox", { name: /name/i }) as HTMLInputElement).value).toBe("Draft project");
 });
 
 it("has no New bot or New thread row above the lists, and the Bots header plus opens Create bot with no menu in between", async () => {
