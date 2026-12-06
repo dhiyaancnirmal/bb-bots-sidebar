@@ -204,3 +204,54 @@ export function formatDecisionCard(decision: Pick<Decision, "question" | "option
     ...(decision.recommendation ? ["", `**Recommended:** ${printable(decision.recommendation)}`] : []),
   ].join("\n");
 }
+
+/**
+ * The option a bot's free-text recommendation names: one it starts with ("Stripe Checkout: ships this
+ * week"), "Option 2", or the longest option it mentions. -1 when it names none, so nothing is tagged.
+ */
+export function recommendedOption(options: readonly string[], recommendation: string | null): number {
+  const text = recommendation?.trim().toLowerCase() ?? "";
+  if (!text) return -1;
+  const starts = options.findIndex((option) => text.startsWith(option.trim().toLowerCase()));
+  if (starts >= 0) return starts;
+  const numbered = /^(?:option\s*)?#?(\d)\b/.exec(text);
+  if (numbered && Number(numbered[1]) >= 1 && Number(numbered[1]) <= options.length) return Number(numbered[1]) - 1;
+  let best = -1;
+  options.forEach((option, index) => {
+    const needle = option.trim().toLowerCase();
+    const mentioned = needle && new RegExp(`(^|[^\\p{L}\\p{N}])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(text);
+    if (mentioned && (best < 0 || needle.length > options[best]!.trim().length)) best = index;
+  });
+  return best;
+}
+
+/** First line of the agent-only part on a batch of answers from the Questions panel. */
+export const DECISION_ANSWERS_MARKER = "[decision answers]";
+
+/** One answer from the Questions panel: a picked option, his own words, or both. */
+export interface DecisionAnswer { decisionId: string; selectedOption?: string | null; customText?: string | null }
+
+/**
+ * The one message the Questions panel sends for him: each question he answered with his answer, in his
+ * voice, and an agent-only note saying which cards the plugin already resolved.
+ */
+export function formatDecisionAnswers(
+  answered: readonly { decision: Pick<Decision, "id" | "question" | "taskKey" | "lane">; answer: DecisionAnswer }[],
+  stillOpen: readonly Pick<Decision, "id" | "taskKey" | "lane">[],
+): { visible: string; agentOnly: string } {
+  const subject = (decision: Pick<Decision, "taskKey" | "lane">) => decision.taskKey ?? (decision.lane ? `${printable(decision.lane)} lane` : null);
+  const blocks = answered.map(({ decision, answer }, index) => {
+    const option = answer.selectedOption?.trim() ? printable(answer.selectedOption) : null;
+    const note = answer.customText?.trim() ? answer.customText.trim().split(/\r?\n/).map(printable).filter(Boolean).join("\n   ") : null;
+    const reply = option && note ? `${option}. ${note}` : option ?? note ?? "";
+    const head = subject(decision);
+    return `${answered.length > 1 ? `${index + 1}. ` : ""}**${head ? `${head} · ` : ""}${printable(decision.question)}**\n${answered.length > 1 ? "   " : ""}${reply}`;
+  });
+  const visible = [answered.length > 1 ? "Answers to your open questions:" : "Answer to your open question:", "", blocks.join("\n\n")].join("\n");
+  const label = (decision: Pick<Decision, "id" | "taskKey" | "lane">) => `${decision.id}${subject(decision) ? ` (${subject(decision)})` : ""}`;
+  const agentOnly = [
+    `${DECISION_ANSWERS_MARKER} The Bots plugin already resolved ${answered.map(({ decision }) => label(decision)).join(", ")}. Act on these answers; do not call bot_raise resolve for them.`,
+    ...(stillOpen.length ? [`Still open and unanswered: ${stillOpen.map(label).join(", ")}. Keep waiting on those.`] : []),
+  ].join(" ");
+  return { visible, agentOnly };
+}

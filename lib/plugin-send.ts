@@ -1,11 +1,12 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { USER_WORDS_MARKER } from "./message-lanes";
 
 // BB draws a plugin send without a sender thread as the user's own right-aligned bubble, the
 // same as a message Dhiyaan types; with one it draws its own "Message from <thread>" row
 // (docs/spikes/BOT-39.md, BOT-50.md). So every message this plugin sends goes through
 // sendFromThread, and the sender is required. tests/plugin-sends.test.ts fails on any other
 // send call. The plugin's sends of his own words are thread spawns (bot starts, harness
-// switches, failover retries), never sends.
+// switches, failover retries) and sendUserWords below (answers from the Questions panel).
 
 type SendArgs = Parameters<BbPluginApi["sdk"]["threads"]["send"]>[0];
 export type PluginSendArgs = Omit<SendArgs, "senderThreadId"> & { senderThreadId: string };
@@ -13,6 +14,17 @@ export type PluginSendArgs = Omit<SendArgs, "senderThreadId"> & { senderThreadId
 export function sendFromThread(bb: BbPluginApi, request: PluginSendArgs) {
   if (!request.senderThreadId) throw new Error("A plugin message needs a sender thread.");
   if (request.senderThreadId === request.threadId) throw new Error("A plugin message cannot name its recipient as its sender.");
+  return bb.sdk.threads.send(request);
+}
+
+/**
+ * His own words, sent for him into a thread with no sender, so BB draws his bubble. The input must
+ * carry userWordsPart() (lib/message-lanes.ts), which keeps it in his lane (BOT-49). Only the
+ * Questions panel uses this: what it sends is what he picked and typed there.
+ */
+export function sendUserWords(bb: BbPluginApi, request: Omit<SendArgs, "senderThreadId">) {
+  const marked = request.input.some((part) => part.type === "text" && part.visibility === "agent-only" && part.text.startsWith(USER_WORDS_MARKER));
+  if (!marked) throw new Error("A send of the user's own words must carry userWordsPart().");
   return bb.sdk.threads.send(request);
 }
 
