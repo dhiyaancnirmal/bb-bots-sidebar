@@ -460,7 +460,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       row.blockerDetail = await blockerDetail(row.threadId, row.reason);
       const ack = blockerAck(row);
       const prior = previous.get(`${row.taskId}:${row.threadId}`) ?? null;
-      // An existing Blocked row from before board_alert_acks (#33) only carries its stored lead, reason and PR.
+      // An existing Blocked row from before board_alert_acks (#37) only carries its stored lead, reason and PR.
       const legacyAck: BlockerAck | null = !ack && row.notifiedStage === "blocked" && prior?.stage === "blocked" && prior.leadThreadId === row.leadThreadId
         ? { blocker: blockerKind(prior.reason), prNumber: prior.prNumber, commitAt: null, detail: null, at: prior.sweptAt }
         : null;
