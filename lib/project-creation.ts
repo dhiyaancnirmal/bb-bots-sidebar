@@ -53,9 +53,10 @@ export function normalizeHostPath(path: string, kind: PathKind, options: { allow
   if (kind === "win32" && !WINDOWS_DRIVE_ABSOLUTE.test(path) && !WINDOWS_UNC.test(path.replaceAll("/", "\\"))) throw new Error("Use a full drive or network path for this Windows machine.");
   if (!impl.isAbsolute(path)) throw new Error("Project path must be an absolute path.");
   const normalized = impl.normalize(path);
-  const stripped = isFilesystemRoot(normalized, kind) ? normalized : normalized.replace(/[\\/]+$/u, "") || normalized;
+  const trimmed = normalized.replace(/[\\/]+$/u, "");
+  const stripped = isFilesystemRoot(normalized, kind) || trimmed === "" ? normalized : trimmed;
   if (stripped.length > PATH_MAX) throw new Error("Project path is too long.");
-  if (!options.allowRoot && isFilesystemRoot(stripped, kind)) throw new Error("Project path must point to a project directory, not the filesystem root.");
+  if (options.allowRoot !== true && isFilesystemRoot(stripped, kind)) throw new Error("Project path must point to a project directory, not the filesystem root.");
   return stripped;
 }
 
@@ -76,19 +77,19 @@ export async function resolveHostPath(bb: BbPluginApi, hostId: string, path: str
   const { home, kind } = await hostHome(bb, hostId);
   if (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
     const rest = trimmed === "~" ? "" : trimmed.slice(2);
-    const joined = rest ? api(kind).join(home, rest) : home;
+    const joined = rest === "" ? home : api(kind).join(home, rest);
     return normalizeHostPath(joined, kind, options);
   }
   return normalizeHostPath(trimmed, kind, options);
 }
 
 function localPathSources(project: ListedProject) {
-  return ("sources" in project ? project.sources : []) ?? [];
+  return "sources" in project ? project.sources : [];
 }
 
 function sourceMatches(project: ListedProject, hostId: string, path: string, kind: PathKind) {
   return localPathSources(project).some((source) => {
-    if (source.type !== "local_path" || source.hostId !== hostId) return false;
+    if (source.hostId !== hostId) return false;
     try { return normalizeHostPath(source.path, kind, { allowRoot: true }) === path; } catch { return source.path === path; }
   });
 }
@@ -119,7 +120,7 @@ async function requireDirectory(bb: BbPluginApi, hostId: string, path: string) {
   try {
     return (await bb.sdk.hosts.directory({ hostId, path })).directory;
   } catch (error) {
-    if (isNotDirectoryError(error)) throw new Error("Project path must be a directory.");
+    if (isNotDirectoryError(error)) throw new Error("Project path must be a directory.", { cause: error });
     throw error;
   }
 }
@@ -142,8 +143,8 @@ function claimableLostCreate(record: ProjectCreateRecord, project: ListedProject
 export async function browseProjectDirectory(bb: BbPluginApi, input: { hostId: string; path?: string }) {
   await requireConnectedHost(bb, input.hostId, "browse folders");
   const trimmed = input.path?.trim();
-  const path = trimmed ? await resolveHostPath(bb, input.hostId, trimmed, { allowRoot: true }) : undefined;
-  const listing = await bb.sdk.hosts.directory({ hostId: input.hostId, ...(path ? { path } : {}) });
+  const path = trimmed === undefined || trimmed === "" ? undefined : await resolveHostPath(bb, input.hostId, trimmed, { allowRoot: true });
+  const listing = await bb.sdk.hosts.directory({ hostId: input.hostId, ...(path === undefined || path === "" ? {} : { path }) });
   const directories = listing.entries
     .filter((entry) => entry.kind === "directory")
     .map(({ name, path: entryPath }) => ({ name, path: entryPath }))
@@ -161,7 +162,7 @@ export async function createWorkProject(bb: BbPluginApi, store: BotStore, input:
   const stored = store.state<ProjectCreateRecord>(key);
   if (stored && !samePayload(stored, input)) throw new Error("This create request already used different project details. Use a new requestId.");
 
-  if (stored?.projectId) {
+  if (stored !== null && stored.projectId !== null && stored.projectId !== "") {
     const projects = await bb.sdk.projects.list({ includePersonal: true });
     const found = projects.find((project) => project.id === stored.projectId);
     if (!found) throw new Error("This project is no longer available. Use a new requestId.");

@@ -26,7 +26,7 @@ const MIGRATION_ROW = "This row moved the bot's memory out of the database into 
 export type BotMemoryDeps = {
   folder: (botId: string) => string;
   rows: MemoryJournalRows;
-  state: <T>(key: string) => T | null;
+  state: (key: string) => unknown;
   setState: (key: string, value: unknown) => void;
   log?: (line: string) => void;
 };
@@ -70,7 +70,7 @@ export type MemoryUpdateResult = { path: string; entry: string | null; moved: st
 export function createBotMemory(deps: BotMemoryDeps) {
   const journal = createMemoryJournal(deps.rows, deps.log);
   const folder = (botId: string): MemoryFolder => ({ botId, dir: deps.folder(botId) });
-  const migrated = (botId: string) => deps.state<unknown>(memoryMarkerKey(botId)) !== null;
+  const migrated = (botId: string) => deps.state(memoryMarkerKey(botId)) !== null;
   /** The bot's folder, once its memory has moved into files. */
   function ready(botId: string): MemoryFolder {
     if (!migrated(botId)) throw new MemoryStoreError("not-ready", "This bot's memory has not moved to its files yet. Try again in a moment.");

@@ -78,7 +78,7 @@ function assertExport(path: string) {
 function atomicExport(directory: string, file: string, content: string) {
   const destination = join(directory, file);
   const existing = assertExport(destination);
-  if (existing && existing.size === Buffer.byteLength(content) && (existing.mode & 0o777) === 0o600) {
+  if (existing?.size === Buffer.byteLength(content) && (existing.mode & 0o777) === 0o600) {
     const current = openSync(destination, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const info = fstatSync(current);
@@ -92,13 +92,17 @@ function atomicExport(directory: string, file: string, content: string) {
     try { fchmodSync(fd, 0o600); writeFileSync(fd, content, "utf8"); } finally { closeSync(fd); }
     renameSync(temporary, join(directory, file));
   } finally {
-    try { unlinkSync(temporary); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
+    removeLeftover(temporary);
   }
+}
+function removeLeftover(path: string) {
+  try { unlinkSync(path); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; }
 }
 /** An ownership marker naming this bot, at the given version (2: a legacy source; 3: the private folder). */
 const ownedBy = (text: string, version: number, id: string) => z.object({ version: z.literal(version), id: z.literal(id) }).safeParse(safeJson(text)).success;
 
-const stateWarningsSchema = z.object({ source: z.string(), export: z.string(), memory: z.string() }).partial();
+/** Each kind ("source", "export", "memory") with its current warning. */
+const stateWarningsSchema = z.record(z.string(), z.string());
 type StateWarnings = z.infer<typeof stateWarningsSchema>;
 export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish: () => void) {
   const preparing = new Map<string, Promise<BotMetadata>>();
@@ -113,13 +117,12 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     folder: directory, rows: store.memoryJournal, state: store.state, setState: store.setState,
     log: (line) => { try { bb.log.warn(line); } catch { /* logging never fails a write */ } },
   });
-  function warning(botId: string, kind: keyof StateWarnings, message?: string) {
+  function warning(botId: string, kind: "source" | "export" | "memory", message?: string) {
     // Warning persistence/logging is itself best-effort, never a failed state write.
     const key = `private-state-warning:${botId}`;
     let previous = localWarnings.get(botId);
     try { previous ??= storedWarnings(botId) ?? {}; } catch { /* Retain the in-memory warning if storage is unavailable. */ }
-    const { [kind]: _old, ...rest } = previous ?? {};
-    const next: StateWarnings = message === undefined ? rest : { ...rest, [kind]: message };
+    const next: StateWarnings = message === undefined ? Object.fromEntries(Object.entries(previous ?? {}).filter(([key]) => key !== kind)) : { ...previous, [kind]: message };
     localWarnings.set(botId, next);
     try { store.setState(key, next); } catch { /* The canonical write has already committed. */ }
     if (message !== undefined && previous?.[kind] !== message) {
@@ -129,7 +132,9 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
   function warnings(): string[] {
     return store.list().flatMap((bot) => Object.values(localWarnings.get(bot.id) ?? storedWarnings(bot.id) ?? {}));
   }
-  async function mirror(input: BotMetadata) {
+  /** Async for its callers; every step is synchronous, so nothing yields between the ownership checks and renames. */
+  const mirror = (input: BotMetadata) => { mirrorNow(input); return Promise.resolve(); };
+  function mirrorNow(input: BotMetadata) {
     try {
       // A caller's stale snapshot must never replace newer committed exports.
       const bot = store.require(input.id);
@@ -153,7 +158,12 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
       for (const file of exportedStateFiles) assertExport(join(path, file));
       privateMode(root);
       privateMode(path);
-      const { soul: _soul, agents: _agents, memory: _memory, settings: _settings, stateHashes: _hashes, ...metadata } = bot;
+      const metadata: Partial<BotMetadata> = { ...bot };
+      delete metadata.soul;
+      delete metadata.agents;
+      delete metadata.memory;
+      delete metadata.settings;
+      delete metadata.stateHashes;
       atomicExport(path, "bot.json", `${JSON.stringify({ version: 3, ...metadata }, null, 2)}\n`);
       for (const file of exportedStateFiles) atomicExport(path, file, stateContent(bot, file));
       warning(bot.id, "export");
@@ -192,29 +202,28 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
         if (source) imported = await importSource(initial, source);
       } catch { /* the fallback below */ }
     }
-    let changed = false;
-    let usedFallback = false;
+    const outcome = { changed: false, usedFallback: false };
     const bot = store.mutate(botId, (current) => {
       let next = current;
       if (!current.stateReady) {
         for (const state of imported ?? []) next = applyState(next, state.file, state.content, true);
-        usedFallback = !initial.stateReady && imported === null;
+        outcome.usedFallback = !initial.stateReady && imported === null;
         next = { ...next, stateReady: true };
       }
       next = withHashes(next);
-      changed = !current.stateReady || exportedStateFiles.some((file) => current.stateHashes[file] !== next.stateHashes[file]);
-      return changed ? { ...next, updatedAt: nextTimestamp(current.updatedAt) } : current;
+      outcome.changed = !current.stateReady || exportedStateFiles.some((file) => current.stateHashes[file] !== next.stateHashes[file]);
+      return outcome.changed ? { ...next, updatedAt: nextTimestamp(current.updatedAt) } : current;
     });
-    if (usedFallback) warning(botId, "source", `Bot ${botId}: legacy state was missing, offline, corrupt, or not owned by this bot. Kept this bot's cached SQLite state; legacy import will not be retried.`);
+    if (outcome.usedFallback) warning(botId, "source", `Bot ${botId}: legacy state was missing, offline, corrupt, or not owned by this bot. Kept this bot's cached SQLite state; legacy import will not be retried.`);
     await mirror(bot);
     // After the mirror: the folder and its ownership marker exist before any memory file does.
     try {
-      if (memory.migrate(store.require(botId))) changed = true;
+      if (memory.migrate(store.require(botId))) outcome.changed = true;
       warning(botId, "memory");
     } catch {
       warning(botId, "memory", `Bot ${botId}: memory could not be moved into its files yet. Sessions keep loading the database copy; the move is retried.`);
     }
-    if (changed) publish();
+    if (outcome.changed) publish();
     return store.require(botId);
   }
   function prepare(botId: string) {

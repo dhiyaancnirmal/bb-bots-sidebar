@@ -10,7 +10,9 @@ import { dirname, join, sep } from "node:path";
 import { z } from "zod";
 
 import { errorCode, safeJson, sha256 } from "../kernel";
-import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES } from "../memory-limit";
+import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, memoryLineCount } from "../memory-limit";
+
+export { memoryLineCount } from "../memory-limit";
 import { writeFileAtomic } from "./atomic";
 import { redactSecretsInText } from "./redact";
 
@@ -157,7 +159,6 @@ export function ensureMemoryFolder(folder: MemoryFolder): void {
   ensureDir(join(folder.dir, "memory", "log"));
 }
 
-export const memoryLineCount = (text: string): number => text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
 
 export const memoryOverBudget = (text: string): boolean => memoryLineCount(text) > MEMORY_MAX_LINES || text.length > MEMORY_MAX_CHARS;
 

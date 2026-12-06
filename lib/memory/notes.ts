@@ -49,7 +49,9 @@ export function memoryEntry(text: string, opts: MemoryUpdateOptions = {}): strin
 
 function parseEntry(line: string): { prefix: string; body: string } | null {
   const m = DATED_ENTRY.exec(line);
-  return m ? { prefix: m[1] ?? "", body: m[2] ?? "" } : null;
+  if (!m) return null;
+  const [, prefix = "", body = ""] = m;
+  return { prefix, body };
 }
 
 function lineSpan(text: string, index: number, length: number): { start: number; end: number } {
@@ -110,7 +112,7 @@ export function editMemoryText(current: string, input: MemoryUpdateInput, opts: 
     case "remove": {
       const left = parsed && parseEntry(line.slice(0, index - span.start) + line.slice(index - span.start + oldText.length));
       // Only a date and a source would be left: that entry is gone, not a blank note.
-      if (left && left.body.replace(ENTRY_MARKS, "").replace(/~~/g, "").trim() === "") return { ok: true, next: dropLine(current, span), entry: null };
+      if (left?.body.replace(ENTRY_MARKS, "").replace(/~~/g, "").trim() === "") return { ok: true, next: dropLine(current, span), entry: null };
       const next = current.slice(0, index) + current.slice(index + oldText.length);
       const rest = lineSpan(next, index, 0);
       // Only the bullet would be left: that note is gone, not an empty "- " line.
@@ -148,7 +150,8 @@ function makeRoom(text: string, today: string, keep: string | null): { text: str
   const group = (e: MemoryEntryLine) => (e.struck ? 0 : isExpired(e, today) ? 1 : 2);
   const order = parseMemoryEntries(text)
     .filter((e) => e.raw !== kept && (group(e) < 2 || !alwaysCore(e.body)))
-    .sort((a, b) => group(a) - group(b) || a.date.localeCompare(b.date) || a.line - b.line);
+    // Stable sorts, last key first: by group, then date, then position.
+    .sort((a, b) => a.line - b.line).sort((a, b) => a.date.localeCompare(b.date)).sort((a, b) => group(a) - group(b));
   const size = (e: MemoryEntryLine) => all.slice(e.line, e.end).join("\n").length + 1;
   let lines = memoryLineCount(text);
   let chars = text.length;

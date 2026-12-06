@@ -40,11 +40,11 @@ export function parseMemoryEntries(text: string): MemoryEntryLine[] {
       if (togglesFence(text)) open = !open;
       if (!open) end = next + 1;
     }
-    const rest = m[3] ?? "";
+    const [, prefix = "", date = "", rest = ""] = m;
     const struck = rest.startsWith("~~");
     const until = UNTIL_MARK.exec(rest)?.[1] ?? null;
     const body = rest.replace(TRAILING_MARKS, "").replace(/^~~/, "").replace(/~~$/, "").trim();
-    out.push({ line, end, raw, prefix: m[1] ?? "", body, date: m[2] ?? "", until, struck });
+    out.push({ line, end, raw, prefix, body, date, until, struck });
     line = end;
   }
   return out;

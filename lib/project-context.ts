@@ -22,13 +22,13 @@ export function botProjectContext(bot: BotMetadata, project: Project, store: Bot
   };
 }
 
-const label = (value: string, limit: number) => JSON.stringify(value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").slice(0, limit));
+const label = (value: string, limit: number) => JSON.stringify(value.replace(/\p{Cc}/gu, " ").slice(0, limit));
 export function projectContextInstructions(project: BotProjectContext): string {
   if (project.role === "personal") return "No work project: this is a personal conversation. Your linked projects do not make this chat part of them.";
   if (project.role === "legacy-home") return "This conversation is in a legacy bot-home project, retained for history. It is not an owned work project; your state is private in BB.";
   const location = `Current project: ${label(project.name, 60)} (ID: ${label(project.id, 80)}).`;
   if (project.role === "owner") return `${location}\nYou are the owner of this project (and a member).`;
   const membership = project.role === "member" ? "You joined this project as a member." : "You have not joined this project. This conversation's bot identity does not imply membership.";
-  const ownership = project.ownerBotId ? `The project owner is bot ${label(project.ownerName!, 60)} (ID: ${label(project.ownerBotId, 80)}).` : "This project currently has no bot owner.";
+  const ownership = project.ownerBotId !== null && project.ownerBotId !== "" && project.ownerName !== null ? `The project owner is bot ${label(project.ownerName, 60)} (ID: ${label(project.ownerBotId, 80)}).` : "This project currently has no bot owner.";
   return `${location}\n${membership} ${ownership}`;
 }

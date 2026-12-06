@@ -55,12 +55,12 @@ export function registerMemoryTools(bb: BbPluginApi, deps: MemoryToolDeps) {
   async function forThread<T>(threadId: string, run: (botId: string) => T, signal?: AbortSignal, read = false): Promise<T> {
     const botId = await (read ? deps.resolveReader : deps.resolveBot)(threadId);
     if (!deps.memory.migrated(botId)) await deps.prepare(botId);
-    return deps.serial(botId, async () => {
+    return deps.serial(botId, () => new Promise<T>((resolve) => {
       // A write queued behind another may outlive its call: a cancelled call or a deleted thread changes nothing.
       if (signal?.aborted === true) throw new Error("This tool call was cancelled before memory changed.");
       if (deps.threadDeleted(threadId)) throw new Error("This conversation was deleted; memory was not changed.");
-      return run(botId);
-    });
+      resolve(run(botId));
+    }));
   }
   const who = (threadId: string, via: string) => ({ actor: "bot" as const, via, threadId, source: `thread ${threadId}` });
 

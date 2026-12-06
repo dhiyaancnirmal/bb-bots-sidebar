@@ -36,8 +36,8 @@ export function parseTopicHeader(text: string): TopicHeader {
   for (let i = 0; i < lines.length; i += 1) {
     const field = /^(title|description|aliases|tags)\s*:\s*(.*)$/.exec(lines[i] ?? "");
     if (!field) continue;
-    const key = field[1] ?? "";
-    const value = (field[2] ?? "").trim();
+    const [, key = "", raw = ""] = field;
+    const value = raw.trim();
     if (key === "title" || key === "description") {
       const parsed = unquote(value).slice(0, 160);
       if (parsed === "") fields.delete(key);
@@ -71,7 +71,7 @@ export function readTopicHead(path: string): string {
 
 export function renderTopicIndex(topics: readonly { name: string; header: TopicHeader }[]): string {
   if (topics.length === 0) return "";
-  const ordered = [...topics].sort((a, b) => Number(a.name === "archive.md") - Number(b.name === "archive.md") || a.name.localeCompare(b.name));
+  const ordered = [...topics].sort((a, b) => a.name.localeCompare(b.name)).sort((a, b) => Number(a.name === "archive.md") - Number(b.name === "archive.md"));
   const lines: string[] = [];
   let length = 0;
   let omitted = 0;

@@ -15,9 +15,9 @@ export function memoryFacts(content: string): string[] {
 }
 
 export function mutateSettings(content: string, change: SettingsChange): string {
-  const current = JSON.parse(content);
-  if (!current || Array.isArray(current) || typeof current !== "object") throw new Error("settings.json must contain a JSON object");
-  const entries = Object.entries(current);
+  const current: unknown = JSON.parse(content);
+  if (typeof current !== "object" || current === null || Array.isArray(current)) throw new Error("settings.json must contain a JSON object");
+  const entries: [string, unknown][] = Object.entries(current);
   const next = change.action === "set"
     ? Object.fromEntries([...entries, ...Object.entries(change.values)])
     : Object.fromEntries(entries.filter(([key]) => !change.keys.includes(key)));

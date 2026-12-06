@@ -3,13 +3,15 @@
 // the hash the person read; a mismatch comes back as a conflict carrying the current text, never as a lost write.
 import { join } from "node:path";
 
-import type { MemoryPanelDoc, MemorySave } from "../../contract";
+import { memoryJournalEntrySchema, type MemoryPanelDoc, type MemorySave } from "../../contract";
 import { MEMORY_MAX_CHARS, MEMORY_MAX_LINES, THREAD_NOTE_MAX_CHARS, THREAD_NOTE_MAX_LINES } from "../memory-limit";
 import type { BotMemory } from "./bot-memory";
 import { MemoryStoreError, parseMemoryPath, readMemoryDoc, type MemoryDoc } from "./store";
 import { parseTopicHeader, readTopicHead } from "./topics";
 
 const PERSON = { actor: "person" as const, via: "editor" };
+/** A journal row as the panel shows it: no kept texts. */
+const journalRow = memoryJournalEntrySchema.omit({ current: true, restorable: true }).strip();
 
 export type MemoryPanelDeps = {
   memory: BotMemory;
@@ -39,7 +41,7 @@ export function createMemoryPanel({ memory, prepare, serial, publish, threadAliv
     if (!memory.migrated(botId)) await prepare(botId);
     const threadId = notePath === null ? null : noteThread(notePath);
     if (threadId !== null && !(await threadAlive(threadId))) throw new Error(DELETED_NOTE);
-    return serial(botId, async () => run());
+    return serial(botId, () => new Promise<T>((resolve) => { resolve(run()); }));
   }
   function stillWritable(path: string) {
     const threadId = noteThread(path);
@@ -89,11 +91,11 @@ export function createMemoryPanel({ memory, prepare, serial, publish, threadAliv
           try { const doc = readMemoryDoc(folder(botId), entry.path); live.set(entry.path, doc.exists ? doc.hash : null); } catch { live.set(entry.path, null); }
         }
         return {
-          entries: entries.map(({ before: _before, after, beforeHash: _beforeHash, botId: _botId, ...rest }) => ({
-            ...rest,
+          entries: entries.map((entry) => ({
+            ...journalRow.parse(entry),
             // Undo needs the file to still be what this row left; restore needs the row's text kept exactly.
-            current: rest.afterHash === (live.get(rest.path) ?? null),
-            restorable: after !== null && rest.afterHash !== null && rest.kind !== "deleted" && parseMemoryPath(rest.path).kind !== "log",
+            current: entry.afterHash === (live.get(entry.path) ?? null),
+            restorable: entry.after !== null && entry.afterHash !== null && entry.kind !== "deleted" && parseMemoryPath(entry.path).kind !== "log",
           })),
           liveHashes: Object.fromEntries(live),
         };
