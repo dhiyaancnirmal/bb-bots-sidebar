@@ -32,6 +32,8 @@ import { reviewerBot } from "./lib/raises";
 import { createMainDigest } from "./lib/main-digest-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { registerProviderEnv } from "./lib/provider-env";
+import { createWorkerQuestionGuard } from "./lib/worker-questions-server";
+import { parseDirectAskBots } from "./lib/worker-questions";
 import { createSpawnGuard } from "./lib/spawn-guard";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
@@ -100,6 +102,7 @@ export default async function plugin(bb: BbPluginApi) {
   const pluginSettings = bb.settings.define({
     newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
     workerDelegation: { type: "string", label: "Worker delegation", description: "JSON object mapping each dispatch-only bot ID to its orchestrator bot ID. Use {} to allow every bot to launch workers directly.", default: "{}" },
+    workerQuestionsDirect: { type: "string", label: "Worker questions", description: "JSON array of bot IDs whose workers may still open question dialogs to you. A worker under any other bot is answered for you: its question goes to its parent thread. Use [] to route every bot's workers.", default: "[]" },
     ...switchableSettings(),
   });
   // Model discovery and health use the declaration's launches, so they follow the command settings
@@ -119,9 +122,17 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
   readDelegation(initialSettings.workerDelegation);
+  let directAskBots = new Set<string>();
+  function readDirectAsk(raw: unknown) {
+    try { directAskBots = parseDirectAskBots(raw); } catch (error) {
+      bb.log.warn(`Worker questions: ${error instanceof Error ? error.message : String(error)} Keeping the last valid setting.`);
+    }
+  }
+  readDirectAsk(initialSettings.workerQuestionsDirect);
   let switchableProvider = registerSwitchableProvider(bb, initialSettings);
   pluginSettings.onChange((next, prev) => {
     if (next.workerDelegation !== prev.workerDelegation) readDelegation(next.workerDelegation);
+    if (next.workerQuestionsDirect !== prev.workerQuestionsDirect) readDirectAsk(next.workerQuestionsDirect);
     if (commandSettings(next) === commandSettings(prev)) return;
     switchableProvider.dispose();
     switchableProvider = registerSwitchableProvider(bb, next);
@@ -386,6 +397,7 @@ export default async function plugin(bb: BbPluginApi) {
     delegateForThread: async (threadId) => delegateForBot((await roleOf(threadId))?.botId),
   });
   registerProviderEnv(bb, [skillHomes, spawnGuard]);
+  createWorkerQuestionGuard({ bb, roleOf, asksDirectly: (botId) => directAskBots.has(botId) });
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
     const projects = await bb.sdk.projects.list();
