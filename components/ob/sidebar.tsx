@@ -169,7 +169,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           </span>
           <span className="agent-row-copy">
             <span className="agent-row-heading">
-              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto" title={bot.name}>{bot.name}</strong></span></span>
+              <span className="agent-row-title"><span className="agent-row-name"><strong dir="auto" title={bot.name}>{bot.name}</strong></span>{bot.role ? <span className="agent-role-badge" title={bot.role}><span dir="auto">{bot.role}</span></span> : null}</span>
               {paused ? <span className="agent-row-paused" aria-hidden="true">Paused</span> : counted ? <CountMarkers counts={row.counts} /> : row.lastActivityAt ? <span className="agent-row-time">{sidebarTime(row.lastActivityAt)}</span> : null}
             </span>
             <span className="agent-row-preview" dir="auto" title={subtitle || undefined}>{subtitle}</span>
@@ -313,9 +313,9 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const lastMessages = useLastMessages(idlePrimaries);
   const start = useStartConversation(data, primaryOf);
   // Only a bot with no conversation yet starts one; after that the bot has its one conversation.
-  const newConversation = async (bot: BotMetadata) => {
+  const newConversation = async (bot: BotMetadata, preferredProjectId?: string | null) => {
     setActionError(null);
-    try { setConversation(await start.prepare(bot)); } catch (cause) { reportError(cause); }
+    try { setConversation(await start.prepare(bot, { preferredProjectId })); } catch (cause) { reportError(cause); }
   };
   const editor = useBotEditor(data, { onError: reportError, onCreated: (created) => { void newConversation(created); } });
 
@@ -388,9 +388,10 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     navigate.toThread(thread.id);
     onNavigate();
   };
-  const openRow = (row: BotViewRow) => {
+  // In a project group, a bot's first chat starts in that project.
+  const openRow = (row: BotViewRow, preferredProjectId?: string | null) => {
     if (row.primary) { openThread(row.primary); return; }
-    void newConversation(row.bot);
+    void newConversation(row.bot, preferredProjectId);
   };
   const toggleSection = (key: string) => setCollapsed((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const createSection = async () => {
@@ -468,18 +469,18 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       experimental_copyToClipboard({ text }).then((copied) => { if (!copied) experimental_showErrorToast({ error: null, fallbackMessage: "Could not copy to the clipboard." }); }, reportError);
     },
   };
-  const renderBotRow = (row: BotViewRow, scope: string | null) => {
+  const renderBotRow = (row: BotViewRow, scope: string | null, projectId: string | null = null) => {
     const lastMessage = row.primary ? lastMessages.get(row.primary.id) : null;
     const subtitle = scope === null ? botSubtitle(row, ownedProjectNames(row.bot, data.projects, data.projectOwners), lastMessage) : scopedBotSubtitle(row, lastMessage);
     const id = scope === null ? row.bot.id : `${scope}:${row.bot.id}`;
     const menu = botMenuItems({ row, sections: data.sections, pinned: pinnedIds.includes(row.bot.id), pause: data.pause, actions: botActions });
     return <BotItem key={id} flipKey={`bot:${id}`} row={row} subtitle={subtitle} showCompleted={prefs.showCompleted} compact={compact}
       open={openBots.has(id)} selected={scope === null ? activeOwner === row.bot.id : [...row.all, ...row.background].some((thread) => thread.id === activeThreadId)}
-      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} pause={data.pause} menu={menu} onToggle={() => toggle(id)} onOpenBot={() => openRow(row)}
+      activeThreadId={activeThreadId} visibleSubagents={visibleSubagentIds} pause={data.pause} menu={menu} onToggle={() => toggle(id)} onOpenBot={() => openRow(row, projectId)}
       onOpenThread={openThread} onComplete={completeConversation} onSubagentVisibility={setSubagentVisibility} onMenuOpenChange={setMenuOpen} />;
   };
   const renderItem = (item: GroupItem, group: ViewGroup) => {
-    if (item.type === "bot") return renderBotRow(item.row, group.key);
+    if (item.type === "bot") return renderBotRow(item.row, group.key, group.kind === "project" ? group.id : null);
     if (item.type === "chat") return <ThreadTreeRow key={item.key} flipKey={item.key} thread={item.thread} childrenByParent={group.view!.chatChildrenByParent} activeThreadId={activeThreadId} depth={0} childOpen={chatChildOpen} onToggleChildren={toggleChatChildren} onOpen={openThread} itemsFor={chatItems} />;
     return <FlatThreadRow key={item.key} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />;
   };

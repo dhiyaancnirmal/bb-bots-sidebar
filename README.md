@@ -11,8 +11,10 @@ avatar, operating instructions, memory, and linked projects. Its state stays
 private in BB and follows its conversations through embedded instructions and
 bot-scoped tools.
 
-New conversations default to a project the bot owns, or to a personal workspace
-when it owns none. Explicit project/worktree starts can choose any available work
+New conversations default to the project group the bot was clicked in, then a
+project the bot owns, then one it is a member of, or to a personal workspace when
+it has none. The composer starts on a machine with a checkout of that project:
+the bot's own machine if it has one, else the project's default machine. Explicit project/worktree starts can choose any available work
 project and join the selected bot to it. Creating a bot never creates a
 backing BB project or writes `SOUL.md` into a repository.
 
@@ -24,8 +26,8 @@ Permissions follow the project unless you enable **Custom permissions**. The
 pickers use the selected machine's live capabilities; BB reconciles unsupported
 selections when opening the composer.
 
-Choose **Fresh worktree** to make the bot's + start a new worktree when it owns
-a project. Without an owned project, + still opens a personal conversation.
+Choose **Fresh worktree** to make the bot's + start a new worktree when it starts
+in a project. Without a work project, + still opens a personal conversation.
 Explicit project/worktree actions keep their requested environment, and forks
 keep their existing behavior. A **Starter prompt** prefills an empty new-chat
 draft; it never sends automatically or replaces an existing draft.
@@ -189,7 +191,7 @@ in bot state.
   moves to the top of its group; the order holds while the pointer is over the list.
 - The **Bots** header's **+** creates a bot and the **Chats** header's **+** starts a chat.
 - Each bot has one conversation. Clicking the bot opens its newest segment. The
-  subtitle says what the bot is doing, else its last message; rows show no role chip.
+  subtitle says what the bot is doing, else its last message; a role chip follows the name.
 - The chevron lists the threads that joined the bot later (a new thread in a project
   it owns, a handoff of a side thread) and its background threads. A thread the bot
   spawns is a background thread, shown on the row as "1 running in background", until

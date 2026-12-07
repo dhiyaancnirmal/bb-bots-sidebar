@@ -260,3 +260,11 @@ it("supports owner claims in creation and excludes legacy homes from ownership",
   host.projects.push(project("legacy-home")); host.store.save({ ...host.store.require(bot.id), legacyHomeProjectId: "legacy-home" });
   await expect(role(host, bot.id, "own", "legacy-home")).rejects.toThrow(/legacy bot home/);
 });
+
+it("lists each project's checkout machines, its default source first, so a new chat opens where the project lives", async () => {
+  const shared = project("shared", "host-b");
+  shared.sources = [{ ...shared.sources[0]!, id: "source-a", hostId: "host-a", isDefault: false }, { ...shared.sources[0]!, isDefault: true }, { ...shared.sources[0]!, id: "source-b2", isDefault: false }];
+  const host = await backend([project(), shared]); hosts.push(host);
+  const list = await host.harness.behavior.callRpc("bots_list", null) as { projects: unknown[] };
+  expect(list.projects).toEqual([{ id: "project", name: "Project project", hostIds: ["host-project"] }, { id: "shared", name: "Project shared", hostIds: ["host-b", "host-a"] }]);
+});

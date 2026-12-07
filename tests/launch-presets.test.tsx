@@ -100,12 +100,14 @@ it("makes permission overrides explicit and passes the selected mode to new conv
   fireEvent.click(within(dialog).getByRole("button", { name: "Save bot" }));
   await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
   await newConversation(slot);
-  await slot.findByRole("dialog", { name: "New conversation" });
+  await slot.findByRole("dialog", { name: /^New conversation/ });
   expect(props().defaultPermissionMode).toBe("auto");
 });
 
 it.each([false, true])("seeds fresh conversations without overriding ownership or later user choices (owned=%s)", async owned => {
   const { slot, change } = await mount(preset, owned, false);
+  // Not owned: a bot with no work project at all, so the chat falls back to Personal.
+  if (!owned) change({ linkedProjectIds: [] });
   await newConversation(slot);
   await slot.findByRole("dialog", { name: owned ? "New conversation in worktree" : "New conversation" });
   expect(props()).toMatchObject({ defaultProviderId: "test-harness", defaultModel: "review-model", defaultReasoningLevel: "deep", defaultServiceTier: "priority", initialPrompt: preset.initialPrompt, defaultProjectId: owned ? "project" : personalProjectId });

@@ -96,6 +96,8 @@ export const switchHistorySchema = z.object({
 export type SwitchHistory = z.infer<typeof switchHistorySchema>;
 const hostSchema = z.object({ id, name: z.string(), connected: z.boolean() }).strict();
 const projectSchema = z.object({ id, name: z.string() }).strict();
+// hostIds: the machines with a checkout of the project, its default source first. Seeds where a new chat runs.
+const projectListEntrySchema = projectSchema.extend({ hostIds: z.array(id).optional() }).strict();
 const hostPathSchema = z.string().trim().min(1).max(4096).refine((value) => !value.includes("\0"), "Path must not contain NUL");
 export const projectCreateInputSchema = z.object({
   requestId: z.uuid(), name: z.string().trim().min(1).max(120), hostId: id, path: hostPathSchema,
@@ -357,7 +359,7 @@ export const rpcContract = defineRpcContract({
   },
   conversation_set_bot: { input: z.object({ threadId: id, botId: id.nullable() }).strict(), output: z.object({ ok: z.literal(true), threadIds: z.array(id) }).strict() },
   workflow_runs: { input: z.null(), output: z.object({ runs: z.array(workflowRunSchema) }).strict() },
-  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectSchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional(), pause: pauseStateSchema.optional(), pinnedBotIds: z.array(id).optional() }).strict() },
+  bots_list: { input: z.null(), output: z.object({ bots: z.array(metadataSchema), hosts: z.array(hostSchema), sections: z.array(sectionSchema), projects: z.array(projectListEntrySchema), threadBindings: z.array(z.object({ threadId: id, botId: id }).strict()), warnings: z.array(z.string()), personalProjectId: id, projectOwners: z.array(projectOwnerSchema).optional(), completions: z.array(z.object({ threadId: id, completedAt: z.number() }).strict()).optional(), detachedThreadIds: z.array(id).optional(), visibleSubagentIds: z.array(id).optional(), harnessLinks: z.array(harnessLinkSchema).optional(), segmentsSince: z.number().optional(), lateBoundThreadIds: z.array(id).optional(), raiseCounts: z.array(raiseCountSchema).optional(), agentLeads: z.array(z.object({ threadId: id, botId: id }).strict()).optional(), pause: pauseStateSchema.optional(), pinnedBotIds: z.array(id).optional() }).strict() },
   /** The Questions panel: open decisions of the bot whose conversation this thread is; empty for any other thread. */
   bot_decisions_list: { input: z.object({ threadId: id }).strict(), output: z.object({ botId: id.nullable(), decisions: z.array(openDecisionSchema) }).strict() },
   /** His answers to some or all of them, sent as one message in his words; only those answered clear. */

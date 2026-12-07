@@ -7,6 +7,8 @@ import {
   conversationLaunchProjectId,
   projectLaunchEnvironment,
   ownedConversationProjectId,
+  conversationSeedProjectId,
+  projectLaunchHostId,
 } from "../lib/worktree-launch";
 
 const workProjects = [{ id: "project" }, { id: "second" }, { id: "unrelated" }];
@@ -37,6 +39,35 @@ describe("owned-project defaults", () => {
 
   it("uses available ownership if the membership snapshot is incomplete", () => {
     expect(ownedConversationProjectId({ ...context, bot: { ...bot, linkedProjectIds: [] }, owners, personalProjectId: null })).toBe("project");
+  });
+});
+
+describe("new-chat project seed", () => {
+  const context = { projects: [...workProjects, { id: personalProjectId }, { id: "legacy" }], personalProjectId, owners: [] as { botId: string; projectId: string }[] };
+  const member = { ...bot, linkedProjectIds: ["second", "project"], legacyHomeProjectId: "legacy" };
+
+  it("starts in the clicked project group, then an owned project, then a linked one, else none", () => {
+    const owners = [{ botId: bot.id, projectId: "project" }];
+    expect(conversationSeedProjectId({ ...context, bot: member, owners, preferredProjectId: "unrelated" })).toBe("unrelated");
+    expect(conversationSeedProjectId({ ...context, bot: member, owners })).toBe("project");
+    expect(conversationSeedProjectId({ ...context, bot: member })).toBe("second");
+    expect(conversationSeedProjectId({ ...context, bot: member, main: thread("main", 1, { projectId: "project" }) })).toBe("project");
+    expect(conversationSeedProjectId({ ...context, bot: { ...bot, linkedProjectIds: [] } })).toBeNull();
+  });
+
+  it("never seeds a personal, legacy-home or unavailable project, even from a clicked group", () => {
+    for (const preferredProjectId of [personalProjectId, "legacy", "missing"]) {
+      expect(conversationSeedProjectId({ ...context, bot: member, preferredProjectId })).toBe("second");
+    }
+    expect(conversationSeedProjectId({ ...context, bot: { ...bot, linkedProjectIds: ["missing", personalProjectId, "legacy"], legacyHomeProjectId: "legacy" } })).toBeNull();
+  });
+
+  it("opens on the bot's machine only when the project has a checkout there", () => {
+    expect(projectLaunchHostId({ hostIds: ["laptop", "server"] }, "server")).toBe("server");
+    expect(projectLaunchHostId({ hostIds: ["laptop"] }, "server")).toBe("laptop");
+    expect(projectLaunchHostId({ hostIds: [] }, "server")).toBe("server");
+    expect(projectLaunchHostId({}, "server")).toBe("server");
+    expect(projectLaunchHostId(undefined, "server")).toBe("server");
   });
 });
 
