@@ -215,7 +215,7 @@ it("moves an agent pinned to its bot's view before back to the normal setup", as
   const [parentEnv] = await resolve("acp-devin", parentId);
   const child = makeThreadResponse({ id: "pinned-child", projectId: "project", parentThreadId: parentId, createdAt: Date.now() });
   host.threads.set(child.id, child);
-  host.store.pinSkillHome({ threadId: child.id, botId: bot.id, hostId: "host-home", providerId: "acp-devin", homePath: parentEnv!.value });
+  host.store.pinSkillHome({ threadId: child.id, botId: bot.id, hostId: "host-home", providerId: "acp-devin", homePath: String(parentEnv!.value) });
   expect(await resolve("acp-devin", child.id)).toEqual([]);
 });
 
