@@ -1,0 +1,3 @@
+[rules]
+packs = []
+warn = ["ui-no-host-imports"]
