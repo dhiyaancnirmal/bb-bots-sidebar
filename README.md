@@ -229,6 +229,26 @@ The shell guard refuses direct launches from the dispatch-only bot. BB also
 rejects worker turns parented below that bot. The orchestrator can still launch
 workers and receive their reports. Set the value to `{}` to clear the configuration.
 
+## Worker questions go to the parent
+
+A worker below a bot does not open question dialogs to you, whatever harness
+it runs on. When BB shows such a question, the plugin answers it at once. The
+answer tells the worker to send its options and recommendation to its parent
+thread with `bb thread tell <parent> --mode queue` and carry on. The question
+itself goes to the parent thread as a queued message. BB refuses a typed
+answer to a question that only takes a listed option (some ACP harnesses ask
+those). The plugin then stops the worker's turn, which withdraws the question,
+and sends the same instruction as the worker's next message.
+
+A worker keeps its dialogs once you have typed into it yourself after its
+brief. So do top-level threads and a bot's own conversation. To let a bot's
+workers ask you directly, add the bot's ID to **Worker questions**, a JSON
+array such as `["bot_abc123"]`. The default `[]` routes every bot's workers.
+
+BB has no hook that runs before a question is shown. The dialog exists for a
+moment before the plugin answers it. A question raised while the plugin is
+reloading stays with you.
+
 ## Plugin identity
 
 The runtime ID is **`bots-sidebar`**, derived from package **`bb-plugin-bots-sidebar`**.
