@@ -144,7 +144,7 @@ it("keeps a new handoff of a legacy project-default chat empty when it was the b
   expect((await host.turn(handoff.id)).tools.map(({ name }) => name)).toEqual([]);
 });
 
-it("uses the assignee's Devin skills folder when moving a helper between bots", async () => {
+it("keeps a helper on the host's full skill set when it moves between bots", async () => {
   const host = await setup();
   const from = await createBot(host, "Harbor");
   const to = await createBot(host, "Jetty");
@@ -155,12 +155,8 @@ it("uses the assignee's Devin skills folder when moving a helper between bots", 
     parentThreadId: main, createdAt: Date.now() + 10,
   });
   await emitCreated(host, helper);
-  expect(await devin(host, helper.id)).toEqual([
-    expect.objectContaining({ name: "HOME", value: `/skills/${from.id}/home` }),
-  ]);
+  expect(await devin(host, helper.id)).toEqual([]);
   await host.harness.behavior.callRpc("conversation_set_bot", { threadId: helper.id, botId: to.id });
   expect((await host.turn(helper.id)).tools.map(({ name }) => name)).toEqual(["bot_read_skill"]);
-  expect(await devin(host, helper.id)).toEqual([
-    expect.objectContaining({ name: "HOME", value: `/skills/${to.id}/home` }),
-  ]);
+  expect(await devin(host, helper.id)).toEqual([]);
 });

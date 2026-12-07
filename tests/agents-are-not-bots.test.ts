@@ -32,7 +32,7 @@ async function chief() {
 const nothing = (config: { instructions: string | null; tools: unknown[]; skills: unknown[] }) => {
   expect(config.tools).toEqual([]); expect(config.skills).toEqual([]); expect(config.instructions ?? "").toBe("");
 };
-// An agent below the bot keeps its skills and nothing else: no instructions, SOUL, memory or state tools.
+// An agent below the bot keeps bot_read_skill and nothing else: no instructions, SOUL, memory or state tools.
 const skillsOnly = (config: { instructions: string | null; tools: { name: string }[]; skills: unknown[] }) => {
   expect(config.tools.map((tool) => tool.name)).toEqual(["bot_read_skill"]); expect(config.skills).toEqual([]);
   expect(config.instructions ?? "").not.toContain("CHIEF-SOUL-MARK"); expect(config.instructions ?? "").toBe("");
@@ -49,7 +49,7 @@ it("case 1: the bot's own conversation gets the bot: instructions, state tools, 
   expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: conversation })).toMatchObject({ botId: bot.id, sections: [expect.objectContaining({ text: expect.stringContaining("CHIEF-SOUL-MARK") }), expect.anything()] });
 });
 
-it("case 2: an agent below the bot keeps its skills (bot_read_skill, the Devin skill home) and nothing else", async () => {
+it("case 2: an agent below the bot keeps bot_read_skill and nothing else, and its harness sees every host skill", async () => {
   const { host, bot, conversation } = await chief();
   const child = makeThreadResponse({ id: "worker", projectId: "project", parentThreadId: conversation, createdAt: Date.now() + 1 });
   const grandchild = makeThreadResponse({ id: "worker-helper", projectId: "project", parentThreadId: "worker", createdAt: Date.now() + 1 });
@@ -66,7 +66,9 @@ it("case 2: an agent below the bot keeps its skills (bot_read_skill, the Devin s
   for (const thread of [child, grandchild, fork, picked]) {
     skillsOnly(await host.turn(thread.id));
     expect(await host.harness.behavior.callRpc("thread_bot_prompt", { threadId: thread.id })).toEqual({ botId: bot.id, agentOf: bot.name, tools: ["bot_read_skill"], skills: [], sections: [] });
-    expect(await devin(host, thread.id)).toEqual([expect.objectContaining({ name: "HOME", value: `/skill-homes/${bot.id}/home` })]);
+    // No skill view: a worker needs the skills its task names, not the bot's own selection.
+    expect(await devin(host, thread.id)).toEqual([]);
+    expect(host.store.skillHomePin(thread.id)).toBeNull();
     expect(JSON.parse(String(await host.harness.behavior.callAgentTool("bot_read_skill", {}, { threadId: thread.id, projectId: "project" })))).toBeTruthy();
     // A session configured before BOT-52 may still hold the state tools; they refuse an agent.
     await expect(host.harness.behavior.callAgentTool("bot_read_state", { target: "memory" }, { threadId: thread.id, projectId: "project" })).rejects.toThrow(/own conversation/);
