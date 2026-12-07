@@ -67,6 +67,25 @@ it("builds a shadow HOME that isolates skill roots without linking credential fi
   expect(existsSync(path.join(result.home, "credentials.json"))).toBe(false);
 });
 
+it("removes a legacy Agent Reach link and preserves bot-local state on refresh", async () => {
+  const w = world();
+  const hostConfig = path.join(w.realHome, ".agent-reach", "config.yaml");
+  w.write(hostConfig, "host config");
+  const botConfigDir = path.join(w.baseDir, "bot_test", "home", ".agent-reach");
+  mkdirSync(path.dirname(botConfigDir), { recursive: true });
+  symlinkSync(path.dirname(hostConfig), botConfigDir);
+
+  await prepare(w.baseDir, w.realHome, []);
+  expect(lstatSync(botConfigDir, { throwIfNoEntry: false })).toBeUndefined();
+  expect(readFileSync(hostConfig, "utf8")).toBe("host config");
+
+  const botConfig = path.join(botConfigDir, "config.yaml");
+  w.write(botConfig, "bot config");
+  await prepare(w.baseDir, w.realHome, []);
+  expect(lstatSync(botConfigDir).isDirectory()).toBe(true);
+  expect(readFileSync(botConfig, "utf8")).toBe("bot config");
+});
+
 it("hides Antigravity's global skills and links its real store, creating it first on a fresh host", async () => {
   const w = world();
   w.skill(".agents", "alpha");
