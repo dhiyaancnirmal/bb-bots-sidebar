@@ -4,7 +4,7 @@ import type { BotMetadata, BotSection, HarnessLink, PauseState, ProjectOwner, Ra
 import { EMPTY_PAUSE } from "../lib/pause-view";
 
 export type HostOption = { id: string; name: string; connected: boolean };
-export type ProjectOption = { id: string; name: string };
+export type ProjectOption = { id: string; name: string; hostIds?: string[] };
 
 /** One read of the plugin's bot list, kept fresh by realtime events and reconnects. */
 export function useBotData() {

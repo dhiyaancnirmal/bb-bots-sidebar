@@ -3,7 +3,7 @@ import type { NewThreadRequest, PluginSidebarThread } from "@get-bb/plugin-sdk/a
 import type { BotMetadata } from "../contract";
 import type { ConversationTarget } from "../components/conversation-dialog";
 import { allowsConversationProject } from "../lib/bot-start";
-import { ownedConversationProjectId, projectLaunchEnvironment, worktreeLaunchEnvironment } from "../lib/worktree-launch";
+import { conversationSeedProjectId, projectLaunchEnvironment, projectLaunchHostId, worktreeLaunchEnvironment } from "../lib/worktree-launch";
 import type { useBotData } from "./use-bot-data";
 
 type BotData = ReturnType<typeof useBotData>;
@@ -17,7 +17,8 @@ export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) 
   const { rpc, refresh, bots, projects, personalProjectId } = data;
   const preparing = useRef(false);
 
-  const prepare = useCallback(async (bot: BotMetadata): Promise<ConversationTarget> => {
+  /** `preferredProjectId`: the project group the bot was clicked in, which wins when the bot may use it. */
+  const prepare = useCallback(async (bot: BotMetadata, options: { preferredProjectId?: string | null } = {}): Promise<ConversationTarget> => {
     if (preparing.current) throw new Error("A conversation is already being prepared.");
     preparing.current = true;
     try {
@@ -29,10 +30,11 @@ export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) 
       if (!current) throw new Error("Bot no longer exists.");
       if (current.updatedAt >= prepared.updatedAt) prepared = current;
       if (!prepared.stateReady) throw new Error("The bot’s private state could not be prepared. Try again.");
-      const ownedProjectId = ownedConversationProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared) });
-      if (ownedProjectId) {
+      const projectId = conversationSeedProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared), preferredProjectId: options.preferredProjectId });
+      if (projectId) {
         const worktree = prepared.launchPreset?.workspace === "worktree";
-        return { bot: prepared, kind: worktree ? "worktree" : "project", projectId: ownedProjectId, environment: worktree ? worktreeLaunchEnvironment(prepared.hostId) : projectLaunchEnvironment(prepared.hostId), makeMain: false };
+        const hostId = projectLaunchHostId(snapshot.projects.find((project) => project.id === projectId), prepared.hostId, snapshot.hosts);
+        return { bot: prepared, kind: worktree ? "worktree" : "project", projectId, environment: worktree ? worktreeLaunchEnvironment(hostId) : projectLaunchEnvironment(hostId), makeMain: false };
       }
       if (!snapshot.personalProjectId) throw new Error("BB’s personal project is not available. Refresh and try again.");
       return { bot: prepared, kind: "bot", projectId: snapshot.personalProjectId, environment: { type: "host", hostId: prepared.hostId, workspace: { type: "personal" } }, makeMain: false };

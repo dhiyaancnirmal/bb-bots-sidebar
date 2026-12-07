@@ -34,8 +34,8 @@ export function conversationLaunchProjectId(
   return workProjects[0]?.id ?? null;
 }
 
-// A generic new chat follows ownership, not membership or whichever project
-// happens to be active. Multiple owned projects use main context, then link order.
+// The owned project for a new chat, ignoring whichever project happens to be active.
+// Multiple owned projects use main context, then link order.
 export function ownedConversationProjectId({ bot, projects, owners, personalProjectId, main }: {
   bot: Pick<BotMetadata, "id" | "linkedProjectIds" | "legacyHomeProjectId">;
   projects: ReadonlyArray<{ id: string }>;
@@ -47,6 +47,41 @@ export function ownedConversationProjectId({ bot, projects, owners, personalProj
   const owned = new Set(owners.filter(owner => owner.botId === bot.id && available.has(owner.projectId)).map(owner => owner.projectId));
   if (main && owned.has(main.projectId)) return main.projectId;
   return bot.linkedProjectIds.find(id => owned.has(id)) ?? projects.find(project => owned.has(project.id))?.id ?? null;
+}
+
+// Where a new chat with a bot starts: the project group it was clicked in, then a
+// project it owns, then one it is a member of (its main conversation's first), else
+// none (the caller falls back to Personal). Never personal or legacy homes.
+export function conversationSeedProjectId({ bot, projects, owners, personalProjectId, main, preferredProjectId }: {
+  bot: Pick<BotMetadata, "id" | "linkedProjectIds" | "legacyHomeProjectId">;
+  projects: ReadonlyArray<{ id: string }>;
+  owners: readonly ProjectOwner[];
+  personalProjectId: string | null;
+  main?: Pick<PluginSidebarThread, "projectId"> | null;
+  preferredProjectId?: string | null;
+}): string | null {
+  const available = new Set(projects.filter(project => project.id !== personalProjectId && project.id !== bot.legacyHomeProjectId).map(project => project.id));
+  if (preferredProjectId && available.has(preferredProjectId)) return preferredProjectId;
+  const owned = ownedConversationProjectId({ bot, projects, owners, personalProjectId, main });
+  if (owned) return owned;
+  const linked = bot.linkedProjectIds.filter(id => available.has(id));
+  if (main && linked.includes(main.projectId)) return main.projectId;
+  return linked[0] ?? null;
+}
+
+// The machines with a checkout of a project, its default source first.
+export function projectHostIds(sources: ReadonlyArray<{ hostId: string; isDefault: boolean }>): string[] {
+  return [...new Set([...sources.filter(source => source.isDefault), ...sources].map(source => source.hostId))];
+}
+
+// The composer only honours a seeded machine that has a checkout of the project; on any other
+// it silently drops to BB's primary machine, or to none. So seed the bot's machine when the
+// project lives there, else a connected machine with a checkout (the default source first),
+// else the project's default machine. Unknown sources keep the bot's.
+export function projectLaunchHostId(project: { hostIds?: readonly string[] } | undefined, botHostId: string, hosts: ReadonlyArray<{ id: string; connected: boolean }> = []): string {
+  const hostIds = project?.hostIds ?? [];
+  if (hostIds.length === 0 || hostIds.includes(botHostId)) return botHostId;
+  return hostIds.find(id => hosts.some(host => host.id === id && host.connected)) ?? hostIds[0]!;
 }
 
 export function conversationDraftKey(input: {

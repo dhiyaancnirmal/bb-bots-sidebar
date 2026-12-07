@@ -91,7 +91,8 @@ it("opens the first-message composer for a bot with no conversation instead of a
   const empty: BotMetadata = { ...lyra, id: "empty", name: "Empty", role: "Researcher" };
   const { slot } = await mount({ bots: [empty] });
   fireEvent.click(slot.getByRole("button", { name: /^Empty, Researcher/ }));
-  await slot.findByRole("dialog", { name: "New conversation" });
+  // A member of the project, so its first chat starts there rather than in Personal.
+  await slot.findByRole("dialog", { name: "New conversation in project" });
   expect(slot.inspection.navigateCalls).toEqual([]);
   expect(slot.queryByText("No conversations yet.")).toBeNull();
   expect(slot.queryByRole("button", { name: "New conversation with Empty" })).toBeNull();
@@ -298,15 +299,23 @@ it("keeps explicitly sectioned bots under their custom section", async () => {
   expect(within(release).queryByRole("button", { name: /^Orion, Frontend designer/ })).toBeNull();
 });
 
-it("draws the row anatomy: avatar, name with no role chip, clean subtitle, unread status", async () => {
+it("draws OpenBot's row anatomy: avatar, name, role badge, clean subtitle, unread status", async () => {
   const { slot } = await mount({ projectOwners: [{ projectId: "project", botId: "lyra" }] });
   const row = slot.getByRole("button", { name: /^Lyra, Release manager/ });
   expect(row.querySelector(".agent-row-avatar .bot-avatar")).toBeTruthy();
   expect(row.querySelector(".agent-row-title strong")?.textContent).toBe("Lyra");
-  expect(row.querySelector(".agent-role-badge")).toBeNull();
+  const badge = row.querySelector(".agent-role-badge");
+  expect(badge?.outerHTML).toBe('<span class="agent-role-badge" title="Release manager"><span dir="auto">Release manager</span></span>');
+  expect(badge?.previousElementSibling?.className).toBe("agent-row-name");
   expect(row.querySelector(".agent-row-preview")?.textContent).toBe("Synthetic");
   expect(row.querySelector(".agent-row-agent-status")?.getAttribute("data-state")).toBe("unread");
   expect(slot.getByRole("button", { name: /^Orion, Frontend designer/ }).querySelector(".agent-row-agent-status")).toBeNull();
+});
+
+it("draws no role badge for a bot without a role", async () => {
+  const { slot } = await mount({ bots: [{ ...orion, role: "" }, lyra] });
+  expect(slot.getByText("Orion").closest(".agent-row")?.querySelector(".agent-role-badge")).toBeNull();
+  expect(slot.getByText("Lyra").closest(".agent-row")?.querySelector(".agent-role-badge")).toBeTruthy();
 });
 
 it("offers Edit bot from the row's context menu without changing anything", async () => {

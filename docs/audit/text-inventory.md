@@ -142,7 +142,7 @@ Tally: R 4 (+7 R/E) · E 66 · M 2 · M✓ 4 · J 7 (G 4) · S 2. Bytes ≈ E+R 
 | 10 | Sort Recent (default)/Manual; Show toggles; persists per client | E | view-menu.test.tsx: "remembers the View choice for this client", "keeps today's bot order under Manual…" |
 | 11 | Recent activity raises settled thread and its group; held while pointer over | E | view-groups.test.ts: "puts the newest activity first in a group…", "raises a bot when one of its conversations settles…"; view-menu.test.tsx: "holds the order while the pointer is over the list…" |
 | 12 | No New thread/New bot at top; + on Bots and Chats headers | E | openbot-sidebar.test.tsx: "has no New bot or New thread row above the lists…" |
-| 13 | Bot rows show no role chip; role in accessible name/editor | E | openbot-sidebar.test.tsx: "draws the row anatomy: avatar, name with no role chip…" |
+| 13 | Bot rows show the role chip after the name (restored 2026-12-06) | E | openbot-sidebar.test.tsx: "draws OpenBot's row anatomy: avatar, name, role badge…" |
 | 14 | Tobi's data/logic layers being replaced; keep working + tests until a ticket replaces | J | process |
 | 15 | Frontend (app.tsx, components/) stays | J | scope |
 | 16 | One conversation per bot; row has no count, no New conversation | E | openbot-sidebar.test.tsx: "has no New conversation in the bot context menu…" |

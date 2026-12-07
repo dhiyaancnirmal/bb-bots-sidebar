@@ -166,8 +166,16 @@
 .agent-row-title { display: flex; min-width: 4em; flex: 1 1 0; align-items: center; gap: 5px; overflow: hidden; }
 .agent-row-heading > .ob-counts { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; margin-inline-start: auto; }
 @container (max-width: 140px) { .agent-row-time { display: none; } }
+.agent-row-title:has(.agent-role-badge) { display: flex; flex-wrap: wrap; height: 20px; align-items: center; column-gap: 5px; }
+.agent-row-title:has(.agent-role-badge) .agent-row-name { flex: 0 1 auto; max-width: 100%; }
 .agent-row-name { display: flex; min-width: 0; align-items: center; gap: 3px; overflow: hidden; }
 .agent-row-title strong { min-width: 0; overflow: hidden; color: var(--ob-text-primary); font-size: var(--ob-text-lg); line-height: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.agent-role-badge {
+  display: inline-flex; min-width: 0; max-width: max-content; height: 18px; min-height: 18px; overflow: hidden; flex: 1 1 56px; align-items: center;
+  border: 0.5px solid var(--ob-border); border-radius: var(--ob-radius-xs); background: var(--ob-hover); padding: 2px 4px;
+  color: var(--ob-text-readable); font-size: var(--ob-text-sm); font-weight: 400; line-height: 16px; white-space: nowrap;
+}
+.agent-role-badge > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-row-time { min-width: 0; flex: 0 0 auto; color: var(--ob-text-readable); font-size: var(--ob-text-sm); line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Wave 3: a paused bot or section. Muted, never a colour that reads as an error; ≥ 4.5:1 in both themes. */
 .agent-row-paused, .ob-section-paused {
@@ -295,6 +303,8 @@
 .ob[data-compact] .agent-row { --agent-row-avatar-size: 48px; height: auto; min-height: 60px; gap: 10px; padding: 8px 12px 8px 8px; }
 .ob[data-compact] .agent-row-title strong { font-size: 16.5px; line-height: 22px; font-weight: 600; }
 .ob[data-compact] .agent-row-preview { font-size: 15.5px; line-height: 20px; }
+.ob[data-compact] .agent-row-title:has(.agent-role-badge) { height: 22px; }
+.ob[data-compact] .agent-role-badge { height: auto; border: 0; background: none; padding: 0; color: var(--ob-text-muted); font-size: 15.5px; }
 .ob[data-compact] .ob-thread-row, .ob[data-compact] .ob-chat-row { height: 44px; font-size: 16px; }
 .ob[data-compact] .ob-thread-row-shell .ob-thread-row, .ob[data-compact] .ob-thread-row-shell .ob-chat-row { padding-inline-start: 30px; }
 .ob[data-compact] .ob-thread-disclosure, .ob[data-compact] .ob-thread-disclosure-slot { width: 24px; height: 24px; }
