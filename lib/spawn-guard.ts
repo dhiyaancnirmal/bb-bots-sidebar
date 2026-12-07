@@ -18,12 +18,21 @@ type HostClient = {
   call(method: "prepareSpawnGuard", input: PrepareSpawnGuardInput, options: { hostId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<PrepareSpawnGuardOutput>;
 };
 
-/** Every harness a bot can run on. */
-export const SPAWN_GUARD_PROVIDERS: readonly string[] = ["claude-code", "codex", "acp-antigravity", "acp-devin", SWITCHABLE_PROVIDER_ID];
+/**
+ * Every provider BB 0.51.0 bundles, plus bots-switchable: a bot's worker may run on any of them. An id
+ * no host enables costs nothing, and only a bot's threads ever get the guard.
+ */
+export const SPAWN_GUARD_PROVIDERS: readonly string[] = [
+  "claude-code", "codex", "acp-antigravity", "acp-devin", SWITCHABLE_PROVIDER_ID,
+  "pi", "acp-grok", "acp-opencode", "acp-fx", "acp-hermes-agent", "acp-omp",
+];
 /** The names the guard contributes. */
 export const SPAWN_GUARD_ENV_NAMES: ReadonlySet<string> = new Set(["BB_CLI", REAL_CLI_ENV]);
 const REFRESH_MS = 60_000;
 const HOST_CALL_TIMEOUT_MS = 4_000;
+// BB drops a plugin's whole provider environment (the bot's skill view too) when its resolver takes
+// over 5s, so the guard gives up well before that. A late answer still fills the cache for next turn.
+const DEADLINE_MS = 2_500;
 const REASON = "Bots Sidebar: threads a bot starts sit under it";
 
 export function createSpawnGuard({
@@ -31,6 +40,7 @@ export function createSpawnGuard({
   isBotThread,
   now = () => Date.now(),
   refreshMs = REFRESH_MS,
+  deadlineMs = DEADLINE_MS,
   hostClient,
 }: {
   bb: BbPluginApi;
@@ -38,6 +48,7 @@ export function createSpawnGuard({
   isBotThread: (threadId: string) => Promise<boolean>;
   now?: () => number;
   refreshMs?: number;
+  deadlineMs?: number;
   hostClient?: HostClient;
 }) {
   const host = hostClient ?? bb.hosts.experimental_client({ contract: hostContract }) as HostClient;
@@ -70,18 +81,28 @@ export function createSpawnGuard({
     }
   }
 
+  async function resolveUnsafe(threadId: string, hostId: string): Promise<ExperimentalPluginProviderEnvEntry[]> {
+    if (!await isBotThread(threadId)) return [];
+    const guard = await prepare(hostId);
+    if (!guard) return [];
+    const entries: ExperimentalPluginProviderEnvEntry[] = [{ name: "BB_CLI", value: guard.wrapper, reason: REASON }];
+    if (guard.realCli) entries.push({ name: REAL_CLI_ENV, value: guard.realCli, reason: REASON });
+    return entries;
+  }
+
   async function resolve(providerId: string, ctx: ExperimentalPluginProviderEnvContext): Promise<readonly ExperimentalPluginProviderEnvEntry[]> {
     if (!ctx.threadId) return [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (!await isBotThread(ctx.threadId)) return [];
-      const guard = await prepare(ctx.hostId);
-      if (!guard) return [];
-      const entries: ExperimentalPluginProviderEnvEntry[] = [{ name: "BB_CLI", value: guard.wrapper, reason: REASON }];
-      if (guard.realCli) entries.push({ name: REAL_CLI_ENV, value: guard.realCli, reason: REASON });
-      return entries;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer within ${deadlineMs}ms`)), deadlineMs);
+      });
+      return await Promise.race([resolveUnsafe(ctx.threadId, ctx.hostId), deadline]);
     } catch (error) {
       bb.log.warn(`Spawn guard for ${providerId} thread ${ctx.threadId} unavailable: ${error instanceof Error ? error.message : String(error)}`);
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   }
 

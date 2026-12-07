@@ -94,11 +94,14 @@ describe.each(SHELLS)("under $label", (shell) => {
   const s = scenario();
   const go = (argv: string[], options: Parameters<typeof run>[3] = {}) => run(shell, s, argv, options);
 
-  it.each(["spawn", "create"])("adds --parent-self to `bb thread %s` that names no parent, keeping every argument byte for byte", (sub) => {
-    const result = go(["thread", sub, ...TRICKY]);
-    expect(result.status).toBe(0);
-    expect(result.args).toEqual(["thread", sub, "--parent-self", ...TRICKY]);
-  });
+  // Every spelling BB 0.51.0 resolves to `thread spawn`.
+  it.each(["thread", "threads"].flatMap((group) => ["spawn", "create", "new"].map((sub) => [group, sub])))(
+    "adds --parent-self to `bb %s %s` that names no parent, keeping every argument byte for byte", (group, sub) => {
+      const result = go([group, sub, ...TRICKY]);
+      expect(result.status).toBe(0);
+      expect(result.args).toEqual([group, sub, "--parent-self", ...TRICKY]);
+      expect(go([group, sub, "--parent-thread", "thr_other"]).args).toEqual([group, sub, "--parent-thread", "thr_other"]);
+    });
 
   it("passes stdin through for --prompt-file - and keeps stdout, stderr and the exit code", () => {
     const prompt = "line one\nline `two` $(three)\n\n'four'\n";
@@ -143,6 +146,9 @@ describe.each(SHELLS)("under $label", (shell) => {
     [["bots", "message", "Atlas", "thread spawn"]],
     [["spawn", "thread"]],
     [["thread"]],
+    [["threads", "list"]],
+    [["thread", "news"]],
+    [["thread spawn"]],
     [[]],
   ])("runs %j unchanged", (argv) => {
     const result = go(argv);
