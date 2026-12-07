@@ -33,7 +33,7 @@ export function useStartConversation(data: BotData, firstOf: (bot: BotMetadata) 
       const projectId = conversationSeedProjectId({ bot: prepared, projects: snapshot.projects, owners: snapshot.projectOwners ?? [], personalProjectId: snapshot.personalProjectId, main: firstOf(prepared), preferredProjectId: options.preferredProjectId });
       if (projectId) {
         const worktree = prepared.launchPreset?.workspace === "worktree";
-        const hostId = projectLaunchHostId(snapshot.projects.find((project) => project.id === projectId), prepared.hostId);
+        const hostId = projectLaunchHostId(snapshot.projects.find((project) => project.id === projectId), prepared.hostId, snapshot.hosts);
         return { bot: prepared, kind: worktree ? "worktree" : "project", projectId, environment: worktree ? worktreeLaunchEnvironment(hostId) : projectLaunchEnvironment(hostId), makeMain: false };
       }
       if (!snapshot.personalProjectId) throw new Error("BB’s personal project is not available. Refresh and try again.");

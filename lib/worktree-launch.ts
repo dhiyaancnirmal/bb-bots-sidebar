@@ -76,10 +76,12 @@ export function projectHostIds(sources: ReadonlyArray<{ hostId: string; isDefaul
 
 // The composer only honours a seeded machine that has a checkout of the project; on any other
 // it silently drops to BB's primary machine, or to none. So seed the bot's machine when the
-// project lives there, else the project's own default machine. Unknown sources keep the bot's.
-export function projectLaunchHostId(project: { hostIds?: readonly string[] } | undefined, botHostId: string): string {
+// project lives there, else a connected machine with a checkout (the default source first),
+// else the project's default machine. Unknown sources keep the bot's.
+export function projectLaunchHostId(project: { hostIds?: readonly string[] } | undefined, botHostId: string, hosts: ReadonlyArray<{ id: string; connected: boolean }> = []): string {
   const hostIds = project?.hostIds ?? [];
-  return hostIds.length === 0 || hostIds.includes(botHostId) ? botHostId : hostIds[0]!;
+  if (hostIds.length === 0 || hostIds.includes(botHostId)) return botHostId;
+  return hostIds.find(id => hosts.some(host => host.id === id && host.connected)) ?? hostIds[0]!;
 }
 
 export function conversationDraftKey(input: {

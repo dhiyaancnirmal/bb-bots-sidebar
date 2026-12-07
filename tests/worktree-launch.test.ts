@@ -69,6 +69,12 @@ describe("new-chat project seed", () => {
     expect(projectLaunchHostId({}, "server")).toBe("server");
     expect(projectLaunchHostId(undefined, "server")).toBe("server");
   });
+
+  it("prefers a connected checkout machine over an offline default one", () => {
+    const hosts = [{ id: "laptop", connected: false }, { id: "desktop", connected: true }, { id: "server", connected: true }];
+    expect(projectLaunchHostId({ hostIds: ["laptop", "desktop"] }, "server", hosts)).toBe("desktop");
+    expect(projectLaunchHostId({ hostIds: ["laptop"] }, "server", hosts)).toBe("laptop");
+  });
 });
 
 describe("worktree launch", () => {

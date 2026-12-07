@@ -26,8 +26,8 @@ Permissions follow the project unless you enable **Custom permissions**. The
 pickers use the selected machine's live capabilities; BB reconciles unsupported
 selections when opening the composer.
 
-Choose **Fresh worktree** to make the bot's + start a new worktree when it starts
-in a project. Without a work project, + still opens a personal conversation.
+Choose **Fresh worktree** to make a bot's new chat start in a fresh worktree when
+it starts in a project. Without a work project, a new chat still opens in Personal.
 Explicit project/worktree actions keep their requested environment, and forks
 keep their existing behavior. A **Starter prompt** prefills an empty new-chat
 draft; it never sends automatically or replaces an existing draft.
