@@ -3,6 +3,7 @@ import { makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/pl
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { avatar, backend, project, request } from "./backend-fixture";
 import type { BotMetadata } from "../contract";
+import { SPAWN_GUARD_ENV_NAMES } from "../lib/spawn-guard";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => {
@@ -28,6 +29,8 @@ async function scope({ failHost = false, failAdopt = false, claude = true } = {}
   const hostCalls: ExperimentalFakeHostRpcCall[] = [];
   const host = await backend([project()], {
     experimental_callHostRpc(call) {
+      // The spawn guard shares the provider resolver (tests/spawn-guard.test.ts covers it).
+      if (call.method === "prepareSpawnGuard") return { wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/bb" };
       hostCalls.push(call);
       if (failHost) throw new Error("daemon unavailable");
       if (call.method === "adoptSessions") {
@@ -60,11 +63,11 @@ async function scope({ failHost = false, failAdopt = false, claude = true } = {}
     const result = await host.harness.behavior.callRpc("conversation_create", { botId, request: request() }) as { threadId: string };
     return result.threadId;
   };
-  const resolve = (providerId: string, threadId: string | null) => host.harness.behavior.resolveProviderEnv(providerId, {
+  const resolve = async (providerId: string, threadId: string | null) => (await host.harness.behavior.resolveProviderEnv(providerId, {
     threadId,
     projectId: threadId ? "project" : null,
     hostId: "host-home",
-  });
+  })).filter((entry) => !SPAWN_GUARD_ENV_NAMES.has(entry.name));
   return { host, hostCalls, createBot, createConversation, resolve };
 }
 

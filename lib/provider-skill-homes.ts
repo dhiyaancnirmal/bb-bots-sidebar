@@ -222,13 +222,12 @@ export function createProviderSkillHomes({
     }
   }
 
-  function register() {
-    const providerIds = new Set(Object.keys(PROVIDERS));
-    if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) providerIds.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
-    for (const providerId of providerIds) {
-      bb.providers.experimental_contributeEnv(providerId, (ctx) => resolve(providerId, ctx));
-    }
+  /** The providers that get a skill view; registered with lib/provider-env.ts. */
+  function providerIds() {
+    const ids = new Set(Object.keys(PROVIDERS));
+    if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) ids.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
+    return [...ids];
   }
 
-  return { register, resolve, invalidateBot };
+  return { providerIds, resolve, invalidateBot };
 }

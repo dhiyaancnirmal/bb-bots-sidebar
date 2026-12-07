@@ -3,6 +3,7 @@ import path from "node:path";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { hostContract } from "./host-contract";
 import { adoptProviderSessionsFs, prepareSkillHomeFs } from "./lib/skill-home-fs";
+import { prepareSpawnGuardFs } from "./lib/spawn-guard-fs";
 import { switchableProviderBridge } from "./lib/switchable/host-bridge";
 
 /** The bots-switchable provider (one thread, four harnesses). BB loads it by this export name. */
@@ -23,6 +24,11 @@ export default experimental_defineHostEntry({
       realHome: os.homedir(),
       providerId: input.providerId,
       homePath: input.homePath,
+    }),
+    // The host worker's BB_CLI is the daemon's own `bb`, the one the wrapper hands commands to.
+    prepareSpawnGuard: (_input, context) => prepareSpawnGuardFs({
+      baseDir: context.experimental_paths.dataDir,
+      env: process.env,
     }),
   },
 });

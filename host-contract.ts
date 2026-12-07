@@ -34,10 +34,19 @@ export const adoptSessionsOutputSchema = z.object({
   skipped: z.number().int().nonnegative(),
 }).strict();
 
+export const prepareSpawnGuardInputSchema = z.object({}).strict();
+
+export const prepareSpawnGuardOutputSchema = z.object({
+  wrapper: z.string().min(1),
+  realCli: z.string().min(1).nullable(),
+}).strict().nullable();
+
 export type PrepareSkillHomeInput = z.infer<typeof prepareSkillHomeInputSchema>;
 export type PrepareSkillHomeOutput = z.infer<typeof prepareSkillHomeOutputSchema>;
 export type AdoptSessionsInput = z.infer<typeof adoptSessionsInputSchema>;
 export type AdoptSessionsOutput = z.infer<typeof adoptSessionsOutputSchema>;
+export type PrepareSpawnGuardInput = z.infer<typeof prepareSpawnGuardInputSchema>;
+export type PrepareSpawnGuardOutput = z.infer<typeof prepareSpawnGuardOutputSchema>;
 
 export const hostContract = defineRpcContract({
   prepareSkillHome: {
@@ -47,5 +56,9 @@ export const hostContract = defineRpcContract({
   adoptSessions: {
     input: adoptSessionsInputSchema,
     output: adoptSessionsOutputSchema,
+  },
+  prepareSpawnGuard: {
+    input: prepareSpawnGuardInputSchema,
+    output: prepareSpawnGuardOutputSchema,
   },
 });

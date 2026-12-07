@@ -1,0 +1,202 @@
+// Which threads run with the spawn guard's BB_CLI: a bot's own conversation and every agent below
+// it, on every harness a bot runs on. Nothing else, and a failure never stops a bot from starting.
+import { afterEach, expect, it, vi } from "vitest";
+import { makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
+import type { BotMetadata } from "../contract";
+import { avatar, backend, PERSONAL_ID, project, request } from "./backend-fixture";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { createSpawnGuard, SPAWN_GUARD_PROVIDERS } from "../lib/spawn-guard";
+
+const hosts: Awaited<ReturnType<typeof backend>>[] = [];
+afterEach(async () => { await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
+
+const GUARD = [
+  expect.objectContaining({ name: "BB_CLI", value: "/host-data/bot-bin/bb" }),
+  expect.objectContaining({ name: "BB_BOT_REAL_CLI", value: "/opt/bb/host-daemon/dist/bb" }),
+];
+
+async function setup({ guard = { wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" } as { wrapper: string; realCli: string | null } | null, failGuard = false, skillIds = [] as string[] } = {}) {
+  const calls: ExperimentalFakeHostRpcCall[] = [];
+  const host = await backend([project()], {
+    experimental_callHostRpc(call) {
+      calls.push(call);
+      if (call.method === "prepareSpawnGuard") {
+        if (failGuard) throw new Error("daemon unavailable");
+        return guard;
+      }
+      const input = call.input as { botId: string; skillNames: string[] };
+      return { root: `/skill-homes/${input.botId}`, home: `/skill-homes/${input.botId}/home`, linkedSkills: input.skillNames, codexHome: "/home/user/.codex", claude: null };
+    },
+  });
+  hosts.push(host);
+  host.store.setState("segments_since", 1);
+  host.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [{ id: "skill-chief", name: "chief", description: null, filePath: "/home/user/.agents/skills/chief/SKILL.md", manageable: false, pluginId: null, providers: [], registrySkillId: null, scope: "bb-user" as const }] }));
+  const bot = await host.harness.behavior.callRpc("bot_create", { name: "Kyber", role: "Chief of Staff", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: ["project"], soul: "You are Kyber.", skillIds }) as BotMetadata;
+  await host.harness.behavior.callRpc("state_apply", { botId: bot.id, change: { target: "project", action: "own", projectId: "project" } });
+  const { threadId: conversation } = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request() }) as { threadId: string };
+  const add = async (thread: ReturnType<typeof makeThreadResponse>) => {
+    host.threads.set(thread.id, thread);
+    await host.harness.behavior.emitThreadEvent("thread.created", { thread });
+    return thread.id;
+  };
+  const env = (providerId: string, threadId: string | null, hostId = "host-home") => host.harness.behavior.resolveProviderEnv(providerId, { threadId, projectId: threadId ? "project" : null, hostId });
+  const guardCalls = () => calls.filter((call) => call.method === "prepareSpawnGuard");
+  return { host, bot, conversation, add, env, guardCalls };
+}
+
+it("points a bot conversation's BB_CLI at the wrapper on every harness a bot runs on", async () => {
+  const { conversation, env, guardCalls } = await setup();
+  expect(SPAWN_GUARD_PROVIDERS).toEqual([
+    "claude-code", "codex", "acp-antigravity", "acp-devin", "bots-switchable",
+    "pi", "acp-grok", "acp-opencode", "acp-fx", "acp-hermes-agent", "acp-omp",
+  ]);
+  for (const providerId of SPAWN_GUARD_PROVIDERS) expect(await env(providerId, conversation)).toEqual(GUARD);
+  // One host call: the wrapper is cached per host.
+  expect(guardCalls()).toHaveLength(1);
+  expect(guardCalls()[0]).toMatchObject({ hostId: "host-home", input: {} });
+});
+
+it("guards every agent below the bot: children, grandchildren, forks and threads given to it", async () => {
+  const { bot, conversation, add, env, host } = await setup();
+  const ids = [
+    await add(makeThreadResponse({ id: "worker", projectId: "project", parentThreadId: conversation, createdAt: Date.now() + 1 })),
+    await add(makeThreadResponse({ id: "worker-helper", projectId: "project", parentThreadId: "worker", createdAt: Date.now() + 1 })),
+    await add(makeThreadResponse({ id: "fork", projectId: "project", sourceThreadId: conversation, status: "pending", createdAt: Date.now() + 1 })),
+    await add(makeThreadResponse({ id: "picked", projectId: PERSONAL_ID, status: "idle", createdAt: Date.now() + 1 })),
+  ];
+  await host.harness.behavior.callRpc("conversation_set_bot", { threadId: "picked", botId: bot.id });
+  for (const threadId of ids) {
+    for (const providerId of ["claude-code", "codex", "acp-antigravity", "acp-devin"]) expect(await env(providerId, threadId)).toEqual(GUARD);
+  }
+});
+
+it("leaves threads that are not a bot's alone, and asks no host", async () => {
+  const { add, env, guardCalls } = await setup();
+  const loose = await add(makeThreadResponse({ id: "loose", projectId: PERSONAL_ID, status: "idle", createdAt: Date.now() + 1 }));
+  // Grailstreet: bound only because the bot owns the project. Not the bot, not below it.
+  const owned = await add(makeThreadResponse({ id: "grailstreet-agent", projectId: "project", status: "pending", originPluginId: null, createdAt: Date.now() + 1 }));
+  for (const threadId of [loose, owned]) {
+    for (const providerId of SPAWN_GUARD_PROVIDERS) expect(await env(providerId, threadId)).toEqual([]);
+  }
+  for (const providerId of SPAWN_GUARD_PROVIDERS) expect(await env(providerId, null)).toEqual([]);
+  expect(guardCalls()).toEqual([]);
+});
+
+it("adds the guard next to the bot's skill view", async () => {
+  const { host, bot, conversation, env } = await setup({ skillIds: ["skill-chief"] });
+  expect(await env("acp-devin", conversation)).toEqual([expect.objectContaining({ name: "HOME", value: `/skill-homes/${bot.id}/home` }), ...GUARD]);
+  // A thread's skill view is pinned to its first harness, so Codex gets its own conversation.
+  const { threadId: codexConversation } = await host.harness.behavior.callRpc("conversation_create", { botId: bot.id, request: request() }) as { threadId: string };
+  expect(await env("codex", codexConversation)).toEqual([
+    expect.objectContaining({ name: "HOME" }), expect.objectContaining({ name: "CODEX_HOME", value: "/home/user/.codex" }), ...GUARD,
+  ]);
+});
+
+it("starts a bot with BB's own BB_CLI when the host cannot write the wrapper, and keeps its skill view", async () => {
+  const { bot, conversation, env, guardCalls } = await setup({ failGuard: true, skillIds: ["skill-chief"] });
+  expect(await env("acp-devin", conversation)).toEqual([expect.objectContaining({ name: "HOME", value: `/skill-homes/${bot.id}/home` })]);
+  // A failure is not cached: the next turn asks again.
+  await env("acp-devin", conversation);
+  expect(guardCalls()).toHaveLength(2);
+});
+
+it("contributes only BB_CLI when the host does not know its real bb, and nothing on Windows", async () => {
+  const withoutReal = await setup({ guard: { wrapper: "/host-data/bot-bin/bb", realCli: null } });
+  expect(await withoutReal.env("claude-code", withoutReal.conversation)).toEqual([expect.objectContaining({ name: "BB_CLI", value: "/host-data/bot-bin/bb" })]);
+  const windows = await setup({ guard: null });
+  expect(await windows.env("claude-code", windows.conversation)).toEqual([]);
+});
+
+it("prepares the wrapper on the host the thread runs on", async () => {
+  const { conversation, env, guardCalls } = await setup();
+  await env("codex", conversation, "host-home");
+  await env("codex", conversation, "host-dahj");
+  await env("acp-devin", conversation, "host-dahj");
+  expect(guardCalls().map((call) => call.hostId)).toEqual(["host-home", "host-dahj"]);
+});
+
+it("keeps a host's last wrapper when a refresh fails, so a slow host does not flip a thread's environment", async () => {
+  let clock = 0;
+  let fail = false;
+  const call = vi.fn(async () => {
+    if (fail) throw new Error("timed out after 4000ms");
+    return { wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" };
+  });
+  const warn = vi.fn();
+  const guard = createSpawnGuard({
+    bb: { log: { warn } } as unknown as BbPluginApi,
+    isBotThread: async () => true,
+    now: () => clock,
+    refreshMs: 60_000,
+    hostClient: { call },
+  });
+  const ctx = { threadId: "thr_bot", projectId: "project", hostId: "host-home" };
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  fail = true;
+  clock = 61_000;
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping its last wrapper"));
+  // Still stale, so every turn asks again until the host answers.
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(call).toHaveBeenCalledTimes(3);
+  // A host that never answered gets no guard.
+  expect(await guard.resolve("codex", { ...ctx, hostId: "host-dahj" })).toEqual([]);
+});
+
+it("gives up before BB's resolver deadline so a slow host never costs the bot its skill view, and uses the late answer next turn", async () => {
+  let release: () => void = () => {};
+  const call = vi.fn(() => new Promise<{ wrapper: string; realCli: string | null }>((resolve) => {
+    release = () => resolve({ wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" });
+  }));
+  const guard = createSpawnGuard({
+    bb: { log: { warn: vi.fn() } } as unknown as BbPluginApi,
+    isBotThread: async () => true,
+    deadlineMs: 20,
+    hostClient: { call },
+  });
+  const ctx = { threadId: "thr_bot", projectId: "project", hostId: "host-home" };
+  const started = Date.now();
+  expect(await guard.resolve("acp-devin", ctx)).toEqual([]);
+  expect(Date.now() - started).toBeLessThan(1_000);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await guard.resolve("acp-devin", ctx)).toEqual(GUARD);
+  expect(call).toHaveBeenCalledTimes(1);
+});
+
+it("returns the skill view on time when the guard is slow", async () => {
+  const { registerProviderEnv } = await import("../lib/provider-env");
+  let resolver: ((ctx: { threadId: string | null; projectId: string | null; hostId: string }) => Promise<readonly { name: string }[]>) | undefined;
+  const bb = { providers: { experimental_contributeEnv: (_id: string, fn: typeof resolver) => { resolver = fn; } }, log: { warn: vi.fn() } } as unknown as BbPluginApi;
+  const guard = createSpawnGuard({ bb, isBotThread: async () => true, deadlineMs: 20, hostClient: { call: () => new Promise(() => {}) } });
+  const skills = { providerIds: () => ["acp-devin"], resolve: async () => [{ name: "HOME", value: "/skill-homes/bot/home", reason: "skills" }] };
+  registerProviderEnv(bb, [skills, { providerIds: () => ["acp-devin"], resolve: guard.resolve }]);
+  expect(await resolver!({ threadId: "thr_bot", projectId: "project", hostId: "host-home" })).toEqual([expect.objectContaining({ name: "HOME" })]);
+});
+
+it("gives a warm host its last wrapper at once while a slow refresh runs in the background", async () => {
+  let clock = 0;
+  let hang = false;
+  let release: () => void = () => {};
+  const call = vi.fn(() => hang
+    ? new Promise<{ wrapper: string; realCli: string | null }>((resolve) => { release = () => resolve({ wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/v2/bb" }); })
+    : Promise.resolve({ wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" }));
+  const guard = createSpawnGuard({
+    bb: { log: { warn: vi.fn() } } as unknown as BbPluginApi,
+    isBotThread: async () => true,
+    now: () => clock,
+    refreshMs: 60_000,
+    deadlineMs: 20,
+    hostClient: { call },
+  });
+  const ctx = { threadId: "thr_bot", projectId: "project", hostId: "host-home" };
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  hang = true;
+  clock = 61_000;
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(call).toHaveBeenCalledTimes(2);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await guard.resolve("codex", ctx)).toEqual([GUARD[0], expect.objectContaining({ name: "BB_BOT_REAL_CLI", value: "/opt/bb/v2/bb" })]);
+});
