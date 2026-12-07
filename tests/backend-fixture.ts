@@ -39,7 +39,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
   const offline = new Set<string>();
   const initialConfigurations: { threadId: string; instructions: string | null; tools: string[] }[] = [];
   const forks: { threadId: string; sourceThreadId: string; environment: unknown; input: unknown }[] = [];
-  const spawnInputs: { threadId: string; input: unknown[]; permissionMode?: string; providerId?: string; model?: string; reasoningLevel?: string; serviceTier?: string }[] = [];
+  const spawnInputs: { threadId: string; input: unknown[]; permissionMode?: string; providerId?: string; model?: string; reasoningLevel?: string; serviceTier?: string; environment?: unknown; title?: string }[] = [];
   const key = (hostId: string | undefined, path: string) => `${hostId}:${path}`;
   const put = (hostId: string, path: string, content: string) => files.set(key(hostId, path), content);
   const get = (hostId: string, path: string) => files.get(key(hostId, path));
@@ -149,7 +149,7 @@ export async function backend(initialProjects: Project[] = [project()], fakeOpti
         createdEvents.push(host.harness.behavior.emitThreadEvent("thread.created", { thread: value }).then(({ errors }) => { if (errors.length) throw errors[0]; }));
         if (!args.sendAt) {
           const blocks = "input" in args ? args.input! : [];
-          spawnInputs.push({ threadId: value.id, input: [...blocks], permissionMode: args.permissionMode, providerId: args.providerId, model: args.model, reasoningLevel: args.reasoningLevel, serviceTier: args.serviceTier });
+          spawnInputs.push({ threadId: value.id, input: [...blocks], permissionMode: args.permissionMode, providerId: args.providerId, model: args.model, reasoningLevel: args.reasoningLevel, serviceTier: args.serviceTier, environment: args.environment, title: args.title });
           await host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread: value, project: { id: args.projectId }, input: { blocks, text: "" }, originPluginId: host.bb.pluginId, origin: "plugin" }));
           const config = await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: value.id }, project: { id: args.projectId, kind: args.projectId === PERSONAL_ID ? "personal" : "standard" } }));
           initialConfigurations.push({ threadId: value.id, instructions: config.instructions, tools: config.tools.map((tool) => tool.name) });

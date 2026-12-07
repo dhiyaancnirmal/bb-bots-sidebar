@@ -2,7 +2,7 @@ import type { BbPluginApi, PluginCliContext } from "@get-bb/plugin-sdk";
 import type { BotMetadata, PauseScope, PauseState } from "../contract";
 import type { BotStore } from "./bot-store";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
-import { createStandInSender, sendFromThread } from "./plugin-send";
+import { createStandInSender, isNotFound, sendFromThread } from "./plugin-send";
 import { parseUrgentReason, sendMode, URGENT_REASONS, urgentLine, type UrgentReason } from "./message-lanes";
 import { listBotConversations } from "./bot-conversations";
 import type { CompletionRecord } from "./completion";
@@ -14,6 +14,22 @@ import type { BotMemory } from "./memory/bot-memory";
 import type { SweepRow } from "./worker-board-server";
 import { formatSegmentListing, type SegmentListingBot, type SegmentListingRow } from "./segments";
 import { BOT_DIRECTORY_CACHE_TTL_MS, BOT_DIRECTORY_DEFAULT_LIMIT, BOT_DIRECTORY_MAX_LIMIT, BOT_DIRECTORY_URL, type BotDirectorySearcher } from "./bot-directory";
+import { launchComposerSeeds } from "./launch-preset";
+import { conversationSeedProjectId, projectHostIds, projectLaunchEnvironment, projectLaunchHostId } from "./worktree-launch";
+
+const THREAD_NEW_USAGE = "bb bots thread new <bot-id-or-exact-name> [--project <id-or-exact-name>] [--machine <id-or-name>] [--worktree] [--base-branch <branch>] [--title <title>] [--provider <id>] [--model <model>] [--reasoning-level <level>] [--prompt <text> | --prompt-file <path>] [--no-main] [--json]";
+const THREAD_ATTACH_USAGE = "bb bots thread attach <bot-id-or-exact-name> <thread-id> [--no-main] [--force] [--json]";
+const THREAD_USAGE = `${THREAD_NEW_USAGE}\n${THREAD_ATTACH_USAGE}`;
+const THREAD_HELP = `thread new starts a conversation as the bot, the way the sidebar's + does: the bot's saved model and workspace,
+the project it owns or belongs to (its main conversation's first) and a machine with that project's checkout,
+unless flags say otherwise. The thread is bound to the bot before its first turn runs, so that turn already
+has the bot's identity, memory and skills. It is recorded as the bot's main thread (main_set) unless --no-main;
+bb bots message <bot> still goes to the bot's conversation, so reach this thread with --thread <id>. The first
+message is --prompt, the file named by --prompt-file (read on the caller's machine), or the bot's saved first
+message. From an agent's thread it is framed as from that agent, never as Dhiyaan's words.
+thread attach binds an existing thread to the bot, as choosing the bot in the thread header does, and records it
+as the bot's main thread unless --no-main. A thread of another bot moves (with its sub-threads) only with --force.
+To hand a bot's work to a fresh thread, use thread new, never bb thread spawn: a spawned thread is not the bot.`;
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
 bb bots message <bot-id-or-exact-name | thread-id> <message> [--thread <conversation-id>] [--urgent <reason>] [--json]
@@ -25,6 +41,7 @@ bb bots memory <bot-id-or-exact-name> [--file <path>] [--log [--limit 1-100]] [-
 bb bots pause <bot-id-or-exact-name> [--routines] [--json] | bb bots pause --section <section-id-or-name> | bb bots pause --all
 bb bots resume <bot-id-or-exact-name> [--routines] [--json] | bb bots resume --section <section-id-or-name> | bb bots resume --all
 bb bots digest [--flush] [--json]
+${THREAD_USAGE}
 
 Messages go to the bot's conversation (its newest segment) by default and queue while it is busy,
 behind any message Dhiyaan typed there. A thread ID instead of a bot sends to that thread: a worker,
@@ -42,7 +59,8 @@ memory prints one bot's private memory files: MEMORY.md and the topic and log li
 undoes one change with --undo. From a bot's own conversation it reaches only that bot.
 pause stops a bot's running threads, pauses its routines and refuses new messages until resume. --routines pauses
 only its routines. --section holds every bot in a section (and any bot moved into it); --all holds every bot.
-resume --all leaves bots and sections paused on their own still paused.`;
+resume --all leaves bots and sections paused on their own still paused.
+${THREAD_HELP}`;
 const MESSAGE_MAX_CHARS = 12000;
 const THREAD_ID = /^thr_[A-Za-z0-9]{1,64}$/;
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -104,6 +122,42 @@ function parse(argv: string[]): Options | null {
   return options;
 }
 
+type ThreadOptions = {
+  action: "new" | "attach"; json: boolean; noMain: boolean; force: boolean; worktree: boolean; positional: string[];
+  project?: string; machine?: string; baseBranch?: string; title?: string; provider?: string; model?: string; reasoningLevel?: string; prompt?: string; promptFile?: string;
+};
+const THREAD_FLAGS = { "--json": "json", "--no-main": "noMain", "--force": "force", "--worktree": "worktree" } as const;
+const THREAD_VALUES = { "--project": "project", "--machine": "machine", "--base-branch": "baseBranch", "--title": "title", "--provider": "provider", "--model": "model", "--reasoning-level": "reasoningLevel", "--prompt": "prompt", "--prompt-file": "promptFile" } as const;
+const THREAD_ALLOWED: Record<ThreadOptions["action"], ReadonlySet<string>> = {
+  new: new Set(["--json", "--no-main", "--worktree", ...Object.keys(THREAD_VALUES)]),
+  attach: new Set(["--json", "--no-main", "--force"]),
+};
+/** `bb bots thread new|attach …`; null asks for help. */
+function parseThread(argv: string[]): ThreadOptions | null {
+  const action = argv[0];
+  if (!action || action === "--help" || action === "help") return null;
+  if (action !== "new" && action !== "attach") throw new Error(`Unknown thread command: ${action}\n${THREAD_USAGE}`);
+  const options: ThreadOptions = { action, json: false, noMain: false, force: false, worktree: false, positional: [] };
+  const seen = new Set<string>();
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--help") return null;
+    if (arg === "--") { options.positional.push(...argv.slice(i + 1)); break; }
+    if (!arg.startsWith("--")) { options.positional.push(arg); continue; }
+    if (seen.has(arg)) throw new Error(`Repeated option: ${arg}`);
+    seen.add(arg);
+    if (!THREAD_ALLOWED[action].has(arg)) throw new Error(`Unknown option: ${arg}`);
+    if (arg in THREAD_FLAGS) { options[THREAD_FLAGS[arg as keyof typeof THREAD_FLAGS]] = true; continue; }
+    const value = argv[++i];
+    if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
+    options[THREAD_VALUES[arg as keyof typeof THREAD_VALUES]] = value;
+  }
+  if (action === "new" && options.positional.length !== 1) throw new Error(`Supply one bot ID or exact name\n${THREAD_NEW_USAGE}`);
+  if (action === "attach" && options.positional.length !== 2) throw new Error(`Supply one bot and one thread ID\n${THREAD_ATTACH_USAGE}`);
+  if (options.prompt !== undefined && options.promptFile !== undefined) throw new Error("Use --prompt or --prompt-file, not both.");
+  return options;
+}
+
 function recipient(bots: BotMetadata[], selector: string) {
   const byId = bots.find((bot) => bot.id === selector);
   if (byId) return byId;
@@ -159,7 +213,23 @@ export interface PauseCliAccess {
   set: (scope: PauseScope, targetId: string | null, paused: boolean) => Promise<PauseState>;
 }
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, pauseAccess?: PauseCliAccess, digest?: MainDigest) {
+type SpawnArgs = Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0];
+/** What a new bot conversation is started with: a thread spawn with its first message as input. */
+export type ConversationRequest = Omit<SpawnArgs, "input" | "prompt"> & { input: NonNullable<SpawnArgs["input"]> };
+
+/** The server's own paths for bot conversations: the ones conversation_create, conversation_set_bot and main_set use. */
+export interface ThreadCliAccess {
+  prepare: (botId: string) => Promise<BotMetadata>;
+  personalProjectId: () => Promise<string>;
+  mainConversation: (botId: string) => Promise<string | null>;
+  create: (botId: string, request: ConversationRequest, options: { makeMain: boolean; userWords: boolean }) => Promise<{ threadId: string }>;
+  setBot: (threadId: string, botId: string) => Promise<{ threadIds: string[] }>;
+  setMain: (botId: string, threadId: string) => Promise<void>;
+}
+
+const PROMPT_MAX_CHARS = 100_000;
+
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, pauseAccess?: PauseCliAccess, digest?: MainDigest, threadAccess?: ThreadCliAccess) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -175,9 +245,18 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         { name: "resume", summary: "Resume a paused bot, its routines, a section, or every bot; resuming all keeps bots and sections paused on their own", usage: "bb bots resume <bot-id-or-exact-name> [--routines] | --section <section> | --all [--json]" },
       ] : []),
       { name: "digest", summary: "List the routine messages held for the Chief of Staff's next digest; --flush sends them now", usage: "bb bots digest [--flush] [--json]" },
+      ...(threadAccess ? [
+        { name: "thread", summary: "new: start a conversation as a bot (its saved model, project and machine), bound before its first turn. attach: bind an existing thread to a bot. Either is recorded as the bot's main thread unless --no-main", usage: `${THREAD_NEW_USAGE} | ${THREAD_ATTACH_USAGE}` },
+      ] : []),
     ],
     async run(argv, ctx) {
       try {
+        if (argv[0] === "thread") {
+          const options = parseThread(argv.slice(1));
+          if (!options) return { exitCode: 0, stdout: `${THREAD_USAGE}\n\n${THREAD_HELP}` };
+          if (!threadAccess) throw new Error("Bot threads are unavailable.");
+          return options.action === "new" ? await threadNew(options, threadAccess, ctx) : await threadAttach(options, threadAccess, ctx);
+        }
         const options = parse(argv);
         if (!options) return { exitCode: 0, stdout: USAGE };
         if (options.command === "list") {
@@ -526,5 +605,126 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
     await bb.sdk.threads.get({ threadId: ctx.threadId });
     const id = await resolveOwner(ctx.threadId, false);
     return { threadId: ctx.threadId, bot: id ? store.require(id) : null };
+  }
+
+  /** --prompt-file, read on the caller's machine (its thread's), relative to the caller's folder. */
+  async function readPromptFile(path: string, ctx: PluginCliContext) {
+    if (path === "-") throw new Error("bb does not pass stdin to plugin commands. Use --prompt-file <path>, or --prompt \"$(cat)\".");
+    const absolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
+    if (!absolute && !ctx.cwd) throw new Error("Give --prompt-file an absolute path.");
+    const full = absolute ? path : `${ctx.cwd!.replace(/[\\/]+$/, "")}/${path}`;
+    const caller = ctx.threadId ? await bb.sdk.threads.get({ threadId: ctx.threadId }).catch(() => null) : null;
+    const environment = caller?.environmentId ? await bb.sdk.environments.get({ environmentId: caller.environmentId }).catch(() => null) : null;
+    const hostId = environment?.hostLifecycle === "active" ? environment.hostId : undefined;
+    let file: Awaited<ReturnType<typeof bb.sdk.files.read>>;
+    try { file = await bb.sdk.files.read({ path: full, ...(hostId ? { hostId } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}) }); }
+    catch (error) { throw new Error(`Could not read ${full}: ${error instanceof Error ? error.message : String(error)}`); }
+    return file.contentEncoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
+  }
+
+  async function threadNew(options: ThreadOptions, access: ThreadCliAccess, ctx: PluginCliContext) {
+    const bot = await access.prepare(recipient(store.list(), options.positional[0]!).id);
+    if (!bot.stateReady) throw new Error("The bot's private state could not be prepared. Try again.");
+    ctx.signal?.throwIfAborted();
+    const [allProjects, hosts, personalId] = await Promise.all([bb.sdk.projects.list({ includePersonal: true }), bb.sdk.hosts.list(), access.personalProjectId()]);
+    const legacyHomes = new Set(store.list().map((entry) => entry.legacyHomeProjectId).filter(Boolean));
+    const work = allProjects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name, hostIds: projectHostIds(project.sources) }));
+    const personal = allProjects.find((project) => project.id === personalId);
+
+    // The project: --project, else the sidebar's rule (owned, then joined, its main conversation's first), else Personal.
+    let projectId: string;
+    if (options.project !== undefined) {
+      const choices = [...work, ...(personal ? [{ id: personal.id, name: personal.name }] : [])];
+      const named = choices.filter((project) => project.name === options.project);
+      const chosen = choices.find((project) => project.id === options.project) ?? (named.length > 1 ? (() => { throw new Error("Several projects have that name. Use the project ID."); })() : named[0]);
+      if (!chosen) throw new Error("Project not found. Pass a work project's ID or exact name, or the personal project's.");
+      projectId = chosen.id;
+    } else {
+      const mainId = await access.mainConversation(bot.id).catch(() => null);
+      const main = mainId ? await bb.sdk.threads.get({ threadId: mainId }).catch(() => null) : null;
+      projectId = conversationSeedProjectId({ bot, projects: work, owners: store.projectOwners(), personalProjectId: personalId, main: main ? { projectId: main.projectId } : null }) ?? personalId;
+    }
+    const isPersonal = projectId === personalId;
+    const worktree = options.worktree || (!isPersonal && bot.launchPreset?.workspace === "worktree");
+    if (worktree && isPersonal) throw new Error("A worktree needs a work project. Pass --project, or link one to the bot.");
+    if (options.baseBranch !== undefined && !worktree) throw new Error("--base-branch goes with a worktree. Add --worktree.");
+
+    // The machine: --machine, else the bot's when the project has a checkout there, else one that has it.
+    let hostId: string;
+    if (options.machine !== undefined) {
+      const named = hosts.filter((host) => host.name === options.machine);
+      const host = hosts.find((entry) => entry.id === options.machine) ?? (named.length > 1 ? (() => { throw new Error("Several machines have that name. Use the machine ID."); })() : named[0]);
+      if (!host) throw new Error("Machine not found. Pass an enrolled machine's ID or exact name (bb machine list).");
+      hostId = host.id;
+    } else {
+      hostId = isPersonal ? bot.hostId : projectLaunchHostId(work.find((project) => project.id === projectId), bot.hostId, hosts.map((host) => ({ id: host.id, connected: host.status === "connected" })));
+    }
+    const environment: ConversationRequest["environment"] = isPersonal
+      ? { type: "host", hostId, workspace: { type: "personal" } }
+      : worktree
+        ? { type: "host", hostId, workspace: { type: "managed-worktree", baseBranch: options.baseBranch ? { kind: "named", name: options.baseBranch } : { kind: "default" } } }
+        : projectLaunchEnvironment(hostId);
+
+    // The model: the flags, else the bot's saved preset as the sidebar's composer seeds it, else BB's defaults.
+    const seeds = launchComposerSeeds(bot.launchPreset, bot.preferSwitchableProvider === true);
+    const sameProvider = options.provider === undefined || options.provider === seeds.defaultProviderId;
+    const providerId = options.provider ?? seeds.defaultProviderId;
+    const model = options.model ?? (sameProvider ? seeds.defaultModel : undefined);
+    const reasoningLevel = options.reasoningLevel ?? (sameProvider ? seeds.defaultReasoningLevel : undefined);
+    const serviceTier = sameProvider && options.model === undefined ? seeds.defaultServiceTier : undefined;
+    const permissionMode = sameProvider ? seeds.defaultPermissionMode : undefined;
+
+    const text = options.prompt ?? (options.promptFile !== undefined ? await readPromptFile(options.promptFile, ctx) : bot.launchPreset?.initialPrompt);
+    const prompt = text?.trim();
+    if (!prompt) throw new Error("Give the new conversation its first message with --prompt or --prompt-file. BB starts a turn with every new thread.");
+    if (prompt.length > PROMPT_MAX_CHARS) throw new Error(`The first message must be at most ${PROMPT_MAX_CHARS} characters.`);
+    ctx.signal?.throwIfAborted();
+    // An agent's first message is that agent's: framed "From <sender>" with a reply address, and never marked as
+    // Dhiyaan's words. BB cannot draw a sender row on a top-level start (startedOnBehalfOf needs a parent, and a
+    // parent would make the thread the bot's agent, not its conversation), so the framing carries it.
+    const sender = await resolveSender(ctx);
+    const parts = sender ? frameBotMessageParts(sender, prompt) : null;
+    const request: ConversationRequest = {
+      projectId, environment,
+      ...(options.title ? { title: options.title } : {}),
+      ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), ...(reasoningLevel ? { reasoningLevel } : {}),
+      ...(serviceTier ? { serviceTier } : {}), ...(permissionMode ? { permissionMode } : {}),
+      input: parts
+        ? [{ type: "text", text: parts.visible, mentions: [] }, { type: "text", text: parts.agentOnly, mentions: [], visibility: "agent-only" }]
+        : [{ type: "text", text: prompt, mentions: [] }],
+    };
+    const { threadId } = await access.create(bot.id, request, { makeMain: !options.noMain, userWords: !sender });
+    const main = store.get(bot.id)?.mainThreadId === threadId;
+    const projectName = isPersonal ? "Personal" : work.find((project) => project.id === projectId)?.name ?? projectId;
+    const hostName = hosts.find((host) => host.id === hostId)?.name ?? hostId;
+    const value = { botId: bot.id, threadId, projectId, hostId, workspace: isPersonal ? "personal" : worktree ? "worktree" : "checkout", main, ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), ...(reasoningLevel ? { reasoningLevel } : {}) };
+    return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
+      `Started ${printable(bot.name)} (${bot.id}) in thread ${threadId}: ${printable(projectName)} on ${printable(hostName)}${worktree ? ", new worktree" : ""}${model ? `, ${printable(model)}` : ""}.`,
+      main ? "Recorded as the bot's main thread." : "The bot's main thread is unchanged.",
+      `Message it: bb bots message ${bot.id} "<message>" --thread ${threadId}. Follow it: bb thread log ${threadId}`,
+    ].join("\n") };
+  }
+
+  async function threadAttach(options: ThreadOptions, access: ThreadCliAccess, ctx: PluginCliContext) {
+    const bot = recipient(store.list(), options.positional[0]!);
+    const threadId = options.positional[1]!;
+    if (!THREAD_ID.test(threadId)) throw new Error("Give a thread ID (thr_…). Use bb thread list for IDs.");
+    ctx.signal?.throwIfAborted();
+    const thread = await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
+      if (isNotFound(error)) throw new Error(`Thread ${threadId} was not found.`);
+      throw error;
+    });
+    if (thread.archivedAt || thread.deletedAt) throw new Error("That thread is archived or deleted. Restore it before attaching it.");
+    const from = await resolveOwner(threadId, false);
+    if (from && from !== bot.id && !options.force) {
+      throw new Error(`Thread ${threadId} belongs to ${printable(store.get(from)?.name ?? from)} (${from}). Add --force to move it, and the threads below it, to ${printable(bot.name)}.`);
+    }
+    const { threadIds } = from === bot.id ? { threadIds: [] as string[] } : await access.setBot(threadId, bot.id);
+    if (!options.noMain) await access.setMain(bot.id, threadId);
+    const main = store.get(bot.id)?.mainThreadId === threadId;
+    const value = { botId: bot.id, threadId, attached: from !== bot.id, movedFrom: from && from !== bot.id ? from : null, threadIds, main };
+    const what = from === bot.id ? `Thread ${threadId} already belongs to ${printable(bot.name)} (${bot.id}).`
+      : `Attached thread ${threadId} to ${printable(bot.name)} (${bot.id})${from ? `, moved from ${printable(store.get(from)?.name ?? from)}` : ""}${threadIds.length > 1 ? ` with ${threadIds.length - 1} thread${threadIds.length === 2 ? "" : "s"} below it` : ""}.`;
+    return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : `${what}\n${main ? "Recorded as the bot's main thread." : "The bot's main thread is unchanged."}` };
   }
 }
