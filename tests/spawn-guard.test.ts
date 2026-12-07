@@ -1,7 +1,7 @@
 // Which threads run with the spawn guard's BB_CLI: a bot's own conversation and every agent below
 // it, on every harness a bot runs on. Nothing else, and a failure never stops a bot from starting.
 import { afterEach, expect, it, vi } from "vitest";
-import { makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
+import { makeMessageDispatchHookContext, makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
 import { avatar, backend, PERSONAL_ID, project, request } from "./backend-fixture";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -80,6 +80,35 @@ it("leaves threads that are not a bot's alone, and asks no host", async () => {
   }
   for (const providerId of SPAWN_GUARD_PROVIDERS) expect(await env(providerId, null)).toEqual([]);
   expect(guardCalls()).toEqual([]);
+});
+
+it("keeps a dispatch-only bot's handoff open while refusing its worker starts at the server", async () => {
+  const { host, bot, conversation, env } = await setup();
+  const target = await host.harness.behavior.callRpc("bot_create", {
+    name: "Orchestrator", role: "", hostId: "host-home", avatar, sectionId: null,
+    linkedProjectIds: ["project"], soul: "Coordinate workers.",
+  }) as BotMetadata;
+  const { threadId: targetThread } = await host.harness.behavior.callRpc("conversation_create", {
+    botId: target.id, request: request(),
+  }) as { threadId: string };
+  const dispatch = (thread: ReturnType<typeof makeThreadResponse>, overrides: Partial<Parameters<typeof makeMessageDispatchHookContext>[0]> = {}) =>
+    host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread, ...overrides }));
+  const worker = makeThreadResponse({ id: "worker", projectId: "project", status: "pending", parentThreadId: conversation });
+  const targetWorker = makeThreadResponse({ ...worker, id: "target-worker", parentThreadId: targetThread });
+  for (const thread of [worker, targetWorker]) host.threads.set(thread.id, thread);
+  const handoff = host.threads.get(targetThread)!;
+  const workerDelegation = JSON.stringify({ [bot.id]: target.id });
+  await host.harness.behavior.setSettings({ workerDelegation });
+  expect(await env("acp-devin", conversation)).toContainEqual(expect.objectContaining({
+    name: "BB_BOT_WORKER_DELEGATE", value: target.id,
+  }));
+  expect(await env("acp-devin", targetThread)).toEqual(GUARD);
+  expect(await dispatch(worker)).toMatchObject({ action: "reject", message: expect.stringContaining(target.id) });
+  expect(await dispatch(targetWorker, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({ action: "reject" });
+  expect(await dispatch(targetWorker, { origin: "cli", initiator: "agent", senderThreadId: targetThread })).toMatchObject({ action: "proceed" });
+  expect(await dispatch(handoff, { origin: null, initiator: "agent", senderThreadId: conversation })).toMatchObject({ action: "proceed" });
+  await host.harness.behavior.setSettings({ workerDelegation: "{}" });
+  expect(await dispatch(worker)).toMatchObject({ action: "proceed" });
 });
 
 it("adds the guard next to the bot's skill view", async () => {
