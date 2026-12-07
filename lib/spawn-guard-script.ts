@@ -12,6 +12,11 @@
 // The real CLI is $BB_BOT_REAL_CLI (the host daemon's own BB_CLI, contributed with this one), else
 // the first `bb` on PATH that is not this script. It runs with BB_CLI set to itself and
 // BB_CLI_REEXEC=1, so it never re-execs back here.
+//
+// A launch that names --provider and --model is checked against that provider's model catalog first
+// (lib/model-guard-script.ts): an unknown or superseded model ID is refused.
+
+import { modelGuardShell } from "./model-guard-script";
 
 /** The env var that carries the host daemon's real `bb` to the script. */
 export const REAL_CLI_ENV = "BB_BOT_REAL_CLI";
@@ -29,7 +34,8 @@ export function spawnGuardScript({ selfDir }: { selfDir: string }): string {
 # Written by the Bots Sidebar plugin. It is rewritten on every bot turn, so edits do not last.
 # Bot threads run with BB_CLI pointing here: \`bb thread spawn|create|new\` (or \`bb threads ...\`)
 # gets --parent-self unless they already name a parent, ask for help, or ${ALLOW_UNPARENTED_ENV}=1 is set.
-# Every other command runs unchanged.
+# A launch naming --provider and --model is refused when the model is not the newest in the provider's
+# catalog for its family (BB_SPAWN_ALLOW_MODEL=<id> admits one older release). Every other command runs unchanged.
 self_dir=${shellQuote(selfDir)}
 real=\${${REAL_CLI_ENV}:-}
 if [ -z "$real" ] || [ -d "$real" ] || [ ! -x "$real" ] || [ "$real" = "$self_dir/bb" ] || [ "$real" -ef "$0" ]; then
@@ -73,6 +79,13 @@ if [ -n "\${BB_THREAD_ID:-}" ] && [ -n "\${${DELEGATE_WORKERS_ENV}:-}" ]; then
       exit 2
     fi
   fi
+fi
+${modelGuardShell()}checking=$spawning
+case "\${1:-} \${2:-} \${3:-}" in
+  "bots thread new") checking=1 ;;
+esac
+if [ -n "$checking" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
+  model_guard "$@" || exit $?
 fi
 if [ -n "$spawning" ] \\
   && [ -n "\${BB_THREAD_ID:-}" ] && [ "\${${ALLOW_UNPARENTED_ENV}:-}" != 1 ]; then

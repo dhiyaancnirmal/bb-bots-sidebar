@@ -1,0 +1,584 @@
+[
+  {
+    "id": "claude-opus-5-5",
+    "model": "claude-opus-5-5",
+    "displayName": "Opus 5.5",
+    "description": "Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": true
+  },
+  {
+    "id": "claude-fable-5-2",
+    "model": "claude-fable-5-2",
+    "displayName": "Fable 5.2",
+    "description": "Fable 5.2 · Most capable for your hardest and longest-running tasks",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "model": "claude-haiku-5-5",
+    "displayName": "Haiku 5.5",
+    "description": "Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-5",
+    "displayName": "Sonnet 5.5",
+    "description": "Sonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-fable-5-1",
+    "model": "claude-fable-5-1",
+    "displayName": "Fable 5.1",
+    "description": "Claude Fable 5.1",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-opus-5",
+    "model": "claude-opus-5",
+    "displayName": "Opus 5",
+    "description": "Claude Opus 5",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-sonnet-5",
+    "model": "claude-sonnet-5",
+    "displayName": "Sonnet 5",
+    "description": "Claude Sonnet 5",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-fable-5",
+    "model": "claude-fable-5",
+    "displayName": "Fable 5",
+    "description": "Claude Fable 5",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-opus-4-8",
+    "model": "claude-opus-4-8",
+    "displayName": "Opus 4.8",
+    "description": "Claude Opus 4.8",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-opus-4-7",
+    "model": "claude-opus-4-7",
+    "displayName": "Opus 4.7",
+    "description": "Claude Opus 4.7",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-sonnet-4-6",
+    "model": "claude-sonnet-4-6",
+    "displayName": "Sonnet 4.6",
+    "description": "Claude Sonnet 4.6",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-opus-4-6",
+    "model": "claude-opus-4-6",
+    "displayName": "Opus 4.6",
+    "description": "Claude Opus 4.6",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-opus-4-5-20251101",
+    "model": "claude-opus-4-5-20251101",
+    "displayName": "Opus 4.5",
+    "description": "Claude Opus 4.5",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "claude-haiku-4-5-20251001",
+    "model": "claude-haiku-4-5-20251001",
+    "displayName": "Haiku 4.5",
+    "description": "Claude Haiku 4.5",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "isDefault": false
+  },
+  {
+    "id": "opus",
+    "model": "opus",
+    "displayName": "Opus alias",
+    "description": "Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "fable",
+    "model": "fable",
+    "displayName": "Fable alias",
+    "description": "Fable 5.2 · Most capable for your hardest and longest-running tasks",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "sonnet",
+    "model": "sonnet",
+    "displayName": "Sonnet alias",
+    "description": "Sonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  },
+  {
+    "id": "haiku",
+    "model": "haiku",
+    "displayName": "Haiku alias",
+    "description": "Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultracode",
+        "description": "Extra high reasoning effort plus multi-agent workflow orchestration"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      }
+    ],
+    "defaultReasoningEffort": "high",
+    "isDefault": false
+  }
+]
