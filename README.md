@@ -226,9 +226,8 @@ with `bb bots list --json`. For example, `{"bot_main":"bot_orchestrator"}` makes
 `bb bots message bot_orchestrator "<brief>"` the handoff from `bot_main`.
 
 The shell guard refuses direct launches from the dispatch-only bot. BB also
-rejects worker turns parented below that bot and new launches where BB records
-that bot as the sender. The orchestrator can still launch workers and receive
-their reports. Set the value to `{}` to clear the configuration.
+rejects worker turns parented below that bot. The orchestrator can still launch
+workers and receive their reports. Set the value to `{}` to clear the configuration.
 
 ## Plugin identity
 

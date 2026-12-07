@@ -914,13 +914,8 @@ export default async function plugin(bb: BbPluginApi) {
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
     // The shell wrapper catches normal launches before BB creates a row. The server also checks
     // worker starts so a launch from a different client or an old session cannot run under this bot.
-    if (workerDelegation.size > 0) {
-      const parentBot = ctx.thread.parentThreadId ? await roleOf(ctx.thread.parentThreadId) : null;
-      let delegate = delegateForBot(parentBot?.botId);
-      const sender = ctx.senderThreadId;
-      if (!delegate && ctx.thread.status === "pending" && ctx.origin && sender && sender !== "mixed" && sender !== ctx.thread.id) {
-        delegate = delegateForBot((await roleOf(sender))?.botId);
-      }
+    if (workerDelegation.size > 0 && ctx.thread.parentThreadId) {
+      const delegate = delegateForBot((await roleOf(ctx.thread.parentThreadId))?.botId);
       if (delegate) {
         return { action: "reject", message: `This bot delegates worker launches. Send the work with bb bots message ${delegate} "<brief>".` };
       }

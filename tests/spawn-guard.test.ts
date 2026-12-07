@@ -104,7 +104,6 @@ it("keeps a dispatch-only bot's handoff open while refusing its worker starts at
   }));
   expect(await env("acp-devin", targetThread)).toEqual(GUARD);
   expect(await dispatch(worker)).toMatchObject({ action: "reject", message: expect.stringContaining(target.id) });
-  expect(await dispatch(targetWorker, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({ action: "reject" });
   expect(await dispatch(targetWorker, { origin: "cli", initiator: "agent", senderThreadId: targetThread })).toMatchObject({ action: "proceed" });
   expect(await dispatch(handoff, { origin: null, initiator: "agent", senderThreadId: conversation })).toMatchObject({ action: "proceed" });
   await host.harness.behavior.setSettings({ workerDelegation: "{}" });
