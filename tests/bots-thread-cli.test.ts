@@ -95,13 +95,32 @@ describe("bb bots thread new", () => {
     expect(byName).toMatchObject({ projectId: "project", workspace: "worktree" });
   });
 
-  it("reads --prompt-file on the caller's machine, relative to its folder", async () => {
-    const { a, run, texts, host } = await setup();
-    host.files.set("undefined:/work/handoff.md", "Line one\nLine two\n");
-    const result = JSON.parse((await run(["thread", "new", a.id, "--prompt-file", "handoff.md", "--json"], { cwd: "/work" })).stdout!);
-    expect(texts(result.threadId)[0]!.text).toBe("Line one\nLine two");
-    expect(await run(["thread", "new", a.id, "--prompt-file", "-"])).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("does not pass stdin") });
-    expect(await run(["thread", "new", a.id, "--prompt-file", "/missing.md"])).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("Could not read /missing.md") });
+  it("reads --prompt-file on the calling thread's machine, relative to its folder", async () => {
+    const { a, b, main, run, texts, host } = await setup();
+    host.harness.inspection.sdk.stub("environments.get", async () => ({ id: "env", hostId: "host-home", hostLifecycle: "active" }) as never);
+    host.put("host-home", "/work/handoff.md", "Line one\nLine two\n");
+    const caller = { threadId: main(b), cwd: "/work" };
+    const result = JSON.parse((await run(["thread", "new", a.id, "--prompt-file", "handoff.md", "--json"], caller)).stdout!);
+    expect(texts(result.threadId)[0]!.text).toBe("**From Beryl**\n\nLine one\nLine two");
+    expect(await run(["thread", "new", a.id, "--prompt-file", "-"], caller)).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("does not pass stdin") });
+    expect(await run(["thread", "new", a.id, "--prompt-file", "/missing.md"], caller)).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("Could not read /missing.md") });
+    host.put("host-home", "/work/huge.md", "x".repeat(400_001));
+    expect(await run(["thread", "new", a.id, "--prompt-file", "huge.md"], caller)).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("at most 400000") });
+  });
+
+  it("never reads --prompt-file on a machine it cannot confirm is the caller's", async () => {
+    const { a, b, main, run, host } = await setup();
+    // The same path on the server's machine must not stand in for the caller's.
+    host.files.set("undefined:/work/handoff.md", "Wrong machine");
+    host.put("host-home", "/work/handoff.md", "Wrong machine");
+    // From a terminal the caller's machine is unknown.
+    expect(await run(["thread", "new", a.id, "--prompt-file", "handoff.md"], { cwd: "/work" })).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("--prompt \"$(cat <file>)\"") });
+    // From a thread whose machine cannot be looked up, it fails closed.
+    host.harness.inspection.sdk.stub("environments.get", async () => { throw new Error("HTTP 503"); });
+    expect(await run(["thread", "new", a.id, "--prompt-file", "handoff.md"], { threadId: main(b), cwd: "/work" })).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("Could not find the machine this thread runs on") });
+    host.harness.inspection.sdk.stub("environments.get", async () => ({ id: "env", hostId: "host-home", hostLifecycle: "removed" }) as never);
+    expect(await run(["thread", "new", a.id, "--prompt-file", "handoff.md"], { threadId: main(b), cwd: "/work" })).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("Could not find the machine") });
+    expect(host.spawnInputs).toEqual([]);
   });
 
   it("refuses what it cannot start, before spawning anything", async () => {
@@ -166,6 +185,43 @@ describe("bb bots thread attach", () => {
     expect(moved).toMatchObject({ attached: true, movedFrom: b.id, threadIds: ["thr_theirs", "thr_child"], main: true });
     expect(host.store.owner("thr_theirs")).toBe(a.id);
     expect(host.store.owner("thr_child")).toBe(a.id);
+  });
+
+  it("never lets a thread attach itself, or a thread above it, to a bot, even with --force", async () => {
+    const { host, a, b, main, run } = await setup();
+    // Beryl's conversation, a worker under it, and a fork of that worker.
+    host.threads.set("thr_worker", makeThreadResponse({ id: "thr_worker", projectId: "project", parentThreadId: main(b) }));
+    host.threads.set("thr_fork", makeThreadResponse({ id: "thr_fork", projectId: "project", sourceThreadId: "thr_worker" }));
+    for (const [caller, target] of [[main(b), main(b)], ["thr_worker", main(b)], ["thr_fork", "thr_worker"], ["thr_fork", main(b)], ["thr_worker", "thr_worker"]] as const) {
+      expect(await run(["thread", "attach", a.id, target, "--force"], { threadId: caller }), `${caller} → ${target}`).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("cannot attach itself, or a thread above it") });
+    }
+    expect(host.store.owner(main(b))).toBe(b.id);
+    expect(host.store.owner("thr_worker")).toBeNull();
+    // Afterwards Beryl's conversation still cannot read Atlas's memory.
+    expect(await run(["memory", a.id], { threadId: main(b) })).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("only its own bot's memory") });
+    // A thread below the caller may be handed on; Dhiyaan's terminal may move any thread.
+    expect(await run(["thread", "attach", a.id, "thr_worker", "--force", "--json"], { threadId: main(b) })).toMatchObject({ exitCode: 0 });
+    expect(await run(["thread", "attach", a.id, main(b), "--force", "--json"])).toMatchObject({ exitCode: 0 });
+    expect(host.store.owner(main(b))).toBe(a.id);
+  });
+
+  it("treats another bot's background thread as held by that bot", async () => {
+    const { host, a, b, main, run } = await setup();
+    host.threads.set("thr_worker", makeThreadResponse({ id: "thr_worker", projectId: "project", parentThreadId: main(b) }));
+    expect(await run(["thread", "attach", a.id, "thr_worker"])).toMatchObject({ exitCode: 1, stderr: expect.stringContaining(`background thread of Beryl (${b.id}). Add --force`) });
+    expect(host.store.owner("thr_worker")).toBeNull();
+    // Beryl itself may take its own worker without --force.
+    expect(JSON.parse((await run(["thread", "attach", b.id, "thr_worker", "--no-main", "--json"])).stdout!)).toMatchObject({ attached: true, movedFrom: null });
+  });
+
+  it("lets only one of two concurrent attaches without --force win", async () => {
+    const { host, a, b, run } = await setup();
+    host.threads.set("thr_free", makeThreadResponse({ id: "thr_free", projectId: "project" }));
+    const results = await Promise.all([run(["thread", "attach", a.id, "thr_free"]), run(["thread", "attach", b.id, "thr_free"])]);
+    expect(results.map((result) => result.exitCode).sort()).toEqual([0, 1]);
+    const winner = results[0]!.exitCode === 0 ? a.id : b.id;
+    expect(host.store.owner("thr_free")).toBe(winner);
+    expect(results.find((result) => result.exitCode === 1)!.stderr).toContain("Add --force");
   });
 
   it("is a no-op bind for the bot's own thread, and still sets main", async () => {

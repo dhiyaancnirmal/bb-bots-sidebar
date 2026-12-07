@@ -25,10 +25,11 @@ the project it owns or belongs to (its main conversation's first) and a machine 
 unless flags say otherwise. The thread is bound to the bot before its first turn runs, so that turn already
 has the bot's identity, memory and skills. It is recorded as the bot's main thread (main_set) unless --no-main;
 bb bots message <bot> still goes to the bot's conversation, so reach this thread with --thread <id>. The first
-message is --prompt, the file named by --prompt-file (read on the caller's machine), or the bot's saved first
-message. From an agent's thread it is framed as from that agent, never as Dhiyaan's words.
+message is --prompt, the file named by --prompt-file (read on the calling thread's machine; refused from a
+terminal, where --prompt "$(cat <file>)" does it), or the bot's saved first message. From an agent's thread it is framed as from that agent, never as Dhiyaan's words.
 thread attach binds an existing thread to the bot, as choosing the bot in the thread header does, and records it
-as the bot's main thread unless --no-main. A thread of another bot moves (with its sub-threads) only with --force.
+as the bot's main thread unless --no-main. A thread of another bot, or a background thread under one, moves only
+with --force. A thread can never attach itself, or a thread above it.
 To hand a bot's work to a fresh thread, use thread new, never bb thread spawn: a spawned thread is not the bot.`;
 
 const USAGE = `bb bots list [--json] [--limit 1-100] [--offset N]
@@ -223,11 +224,13 @@ export interface ThreadCliAccess {
   personalProjectId: () => Promise<string>;
   mainConversation: (botId: string) => Promise<string | null>;
   create: (botId: string, request: ConversationRequest, options: { makeMain: boolean; userWords: boolean }) => Promise<{ threadId: string }>;
-  setBot: (threadId: string, botId: string) => Promise<{ threadIds: string[] }>;
+  /** `keepOtherBots` refuses, atomically, a thread another bot holds (bound to it or a background thread under it). */
+  setBot: (threadId: string, botId: string, options: { keepOtherBots: boolean }) => Promise<{ threadIds: string[]; from: string | null }>;
   setMain: (botId: string, threadId: string) => Promise<void>;
 }
 
 const PROMPT_MAX_CHARS = 100_000;
+const PROMPT_FILE_MAX_BYTES = 400_000;
 
 export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, pauseAccess?: PauseCliAccess, digest?: MainDigest, threadAccess?: ThreadCliAccess) {
   bb.cli.register({
@@ -607,19 +610,41 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
     return { threadId: ctx.threadId, bot: id ? store.require(id) : null };
   }
 
-  /** --prompt-file, read on the caller's machine (its thread's), relative to the caller's folder. */
+  /**
+   * --prompt-file, read on the calling thread's machine, relative to its folder. Without a calling thread the
+   * caller's machine is unknown (the CLI may run anywhere), and when its machine cannot be found it fails
+   * closed: never a read of the same path on another machine.
+   */
   async function readPromptFile(path: string, ctx: PluginCliContext) {
-    if (path === "-") throw new Error("bb does not pass stdin to plugin commands. Use --prompt-file <path>, or --prompt \"$(cat)\".");
+    const inline = "Pass the text instead: --prompt \"$(cat <file>)\".";
+    if (path === "-") throw new Error(`bb does not pass stdin to plugin commands. ${inline}`);
+    if (!ctx.threadId) throw new Error(`--prompt-file works from an agent's thread, where its machine is known; from a terminal it is not. ${inline}`);
     const absolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
     if (!absolute && !ctx.cwd) throw new Error("Give --prompt-file an absolute path.");
     const full = absolute ? path : `${ctx.cwd!.replace(/[\\/]+$/, "")}/${path}`;
-    const caller = ctx.threadId ? await bb.sdk.threads.get({ threadId: ctx.threadId }).catch(() => null) : null;
+    const caller = await bb.sdk.threads.get({ threadId: ctx.threadId }).catch(() => null);
     const environment = caller?.environmentId ? await bb.sdk.environments.get({ environmentId: caller.environmentId }).catch(() => null) : null;
-    const hostId = environment?.hostLifecycle === "active" ? environment.hostId : undefined;
+    if (!environment || environment.hostLifecycle !== "active") throw new Error(`Could not find the machine this thread runs on, so --prompt-file was not read. ${inline}`);
     let file: Awaited<ReturnType<typeof bb.sdk.files.read>>;
-    try { file = await bb.sdk.files.read({ path: full, ...(hostId ? { hostId } : {}), ...(ctx.signal ? { signal: ctx.signal } : {}) }); }
+    try { file = await bb.sdk.files.read({ path: full, hostId: environment.hostId, ...(ctx.signal ? { signal: ctx.signal } : {}) }); }
     catch (error) { throw new Error(`Could not read ${full}: ${error instanceof Error ? error.message : String(error)}`); }
+    if (file.sizeBytes > PROMPT_FILE_MAX_BYTES) throw new Error(`${full} is ${file.sizeBytes} bytes; --prompt-file takes at most ${PROMPT_FILE_MAX_BYTES}.`);
     return file.contentEncoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
+  }
+
+  /** The calling thread and every thread above it (parents and fork sources); moving any of them moves the caller. */
+  async function callerLineage(threadId: string) {
+    const lineage = new Set<string>();
+    const queue = [threadId];
+    while (queue.length && lineage.size < 64) {
+      const id = queue.shift()!;
+      if (lineage.has(id)) continue;
+      lineage.add(id);
+      const thread = await bb.sdk.threads.get({ threadId: id }).catch(() => null);
+      if (!thread) { if (id === threadId) throw new Error("Could not read the calling thread."); continue; }
+      for (const above of [thread.parentThreadId, thread.sourceThreadId]) if (above) queue.push(above);
+    }
+    return lineage;
   }
 
   async function threadNew(options: ThreadOptions, access: ThreadCliAccess, ctx: PluginCliContext) {
@@ -715,11 +740,12 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       throw error;
     });
     if (thread.archivedAt || thread.deletedAt) throw new Error("That thread is archived or deleted. Restore it before attaching it.");
-    const from = await resolveOwner(threadId, false);
-    if (from && from !== bot.id && !options.force) {
-      throw new Error(`Thread ${threadId} belongs to ${printable(store.get(from)?.name ?? from)} (${from}). Add --force to move it, and the threads below it, to ${printable(bot.name)}.`);
+    // A thread binding itself (or a thread above it) to a bot would take that bot's private memory with it.
+    // --force does not override this; Dhiyaan can do it from the thread header or a terminal.
+    if (ctx.threadId && (await callerLineage(ctx.threadId)).has(threadId)) {
+      throw new Error("A thread cannot attach itself, or a thread above it, to a bot. Dhiyaan can do that from the thread header or a terminal.");
     }
-    const { threadIds } = from === bot.id ? { threadIds: [] as string[] } : await access.setBot(threadId, bot.id);
+    const { threadIds, from } = await access.setBot(threadId, bot.id, { keepOtherBots: !options.force });
     if (!options.noMain) await access.setMain(bot.id, threadId);
     const main = store.get(bot.id)?.mainThreadId === threadId;
     const value = { botId: bot.id, threadId, attached: from !== bot.id, movedFrom: from && from !== bot.id ? from : null, threadIds, main };

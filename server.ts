@@ -1006,14 +1006,24 @@ export default async function plugin(bb: BbPluginApi) {
   /**
    * The user's explicit choice in the thread header or Info tab (conversation_set_bot, and bb bots thread
    * attach). Unlike drag/dialog assignment it may move a conversation between bots or detach it ("No bot");
-   * the conversation's descendants in the old bot move with it.
+   * the conversation's descendants in the old bot move with it. `keepOtherBots` (the CLI without --force)
+   * refuses, inside the registry lock, a thread another bot holds: bound to it, or a background thread under it.
    */
-  function setConversationBot(threadId: string, botId: string | null) {
+  function setConversationBot(threadId: string, botId: string | null, { keepOtherBots = false }: { keepOtherBots?: boolean } = {}) {
     return serial("registry", async () => {
       const thread = await bb.sdk.threads.get({ threadId });
       if (thread.archivedAt || thread.deletedAt) throw new Error("Restore this conversation before changing its bot.");
       const from = await resolveOwner(threadId, false);
-      if (from === botId) return { ok: true as const, threadIds: [] };
+      if (from === botId) return { ok: true as const, threadIds: [], from };
+      if (keepOtherBots) {
+        const holder = from ?? await subagentOf(thread);
+        if (holder && holder !== botId) {
+          const name = store.get(holder)?.name ?? holder;
+          throw new Error(from
+            ? `Thread ${threadId} belongs to ${name} (${holder}). Add --force to move it, and the threads below it.`
+            : `Thread ${threadId} is a background thread of ${name} (${holder}). Add --force to move it.`);
+        }
+      }
       const run = async () => {
         const target = botId ? store.require(botId) : null;
         let projectToJoin: string | null = null;
@@ -1032,7 +1042,7 @@ export default async function plugin(bb: BbPluginApi) {
         const result = store.reassign(threadId, descendants, botId, projectToJoin);
         if (result.joined && target) await state.mirror(store.require(target.id));
         publish();
-        return { ok: true as const, threadIds: [threadId, ...descendants] };
+        return { ok: true as const, threadIds: [threadId, ...descendants], from };
       };
       return from ? serial(from, () => (botId ? serial(botId, run) : run())) : botId ? serial(botId, run) : run();
     });
@@ -1044,7 +1054,7 @@ export default async function plugin(bb: BbPluginApi) {
     {
       prepare: (botId) => serial(botId, () => state.prepare(botId)), personalProjectId, mainConversation,
       create: (botId, request, options) => createConversation(botId, request, options),
-      setBot: (threadId, botId) => setConversationBot(threadId, botId),
+      setBot: (threadId, botId, options) => setConversationBot(threadId, botId, options),
       setMain: async (botId, threadId) => { await setMain(botId, threadId); },
     });
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
@@ -1271,7 +1281,7 @@ export default async function plugin(bb: BbPluginApi) {
     // The user's explicit choice in the thread header or Info tab. Unlike drag/dialog
     // assignment it may move a conversation between bots or detach it ("No bot"); the
     // conversation's descendants in the old bot move with it.
-    conversation_set_bot: ({ threadId, botId }) => setConversationBot(threadId, botId),
+    conversation_set_bot: async ({ threadId, botId }) => { const { ok, threadIds } = await setConversationBot(threadId, botId); return { ok, threadIds }; },
     conversation_assign: ({ botId, threadId, placeFirst }) => serial("registry", () => serial(botId, async () => {
       const bot = store.require(botId); const thread = await bb.sdk.threads.get({ threadId });
       if (thread.archivedAt || thread.deletedAt) throw new Error("Restore this conversation before assigning it.");
