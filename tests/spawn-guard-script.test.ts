@@ -244,6 +244,10 @@ describe.each(SHELLS)("under $label", (shell) => {
       expect(own("--project", "proj_caller")).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
       expect(own("--project", "proj_other")).toEqual(["provider", "models", "claude-code", "--project", "proj_other", "--json"]);
       expect(own("--machine", "doji")).toEqual(["provider", "models", "claude-code", "--machine", "doji", "--json"]);
+      expect(own("--parent-thread", "thr_bot")).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
+      // Another parent, or no parent, can put the launch on another machine: keep BB's default lookup.
+      expect(own("--parent-thread", "thr_elsewhere")).toEqual(["provider", "models", "claude-code", "--json"]);
+      expect(go(spawn("claude-code", "claude-haiku-5-5"), { env: { ...env, BB_ALLOW_UNPARENTED: "1" } }).catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--json"]);
       const bots = go(["bots", "thread", "new", "bot_x", "--provider", "claude-code", "--model", "claude-haiku-5-5"], { env });
       expect(bots.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--json"]);
     });

@@ -137,7 +137,7 @@ END {
  */
 export function modelGuardShell(): string {
   return `model_guard() {
-  mg_provider= mg_model= mg_machine= mg_host= mg_env= mg_project= mg_want=
+  mg_provider= mg_model= mg_machine= mg_host= mg_env= mg_project= mg_want= mg_parent=
   mg_cmd="\${1:-} \${2:-} \${3:-}"
   for mg_arg do
     if [ -n "$mg_want" ]; then
@@ -148,6 +148,7 @@ export function modelGuardShell(): string {
         host) mg_host=$mg_arg ;;
         environment) mg_env=$mg_arg ;;
         project) mg_project=$mg_arg ;;
+        parent-thread) mg_parent=$mg_arg ;;
       esac
       mg_want=
       continue
@@ -155,24 +156,28 @@ export function modelGuardShell(): string {
     case $mg_arg in
       --) break ;;
       -h|--help) return 0 ;;
-      --provider|--model|--machine|--host|--environment|--project) mg_want=\${mg_arg#--} ;;
-      --prompt|--prompt-file|--title|--base-branch|--reasoning-level|--service-tier|--option|--permission-mode|--file|--image|--section|--parent-thread|--lifecycle-owner-thread|--new-environment|--new-machine|--machine-inputs|--environment-provider|--environment-inputs) mg_want=skip ;;
+      --provider|--model|--machine|--host|--environment|--project|--parent-thread) mg_want=\${mg_arg#--} ;;
+      --prompt|--prompt-file|--title|--base-branch|--reasoning-level|--service-tier|--option|--permission-mode|--file|--image|--section|--lifecycle-owner-thread|--new-environment|--new-machine|--machine-inputs|--environment-provider|--environment-inputs) mg_want=skip ;;
       --provider=*) mg_provider=\${mg_arg#*=} ;;
       --model=*) mg_model=\${mg_arg#*=} ;;
       --machine=*) mg_machine=\${mg_arg#*=} ;;
       --host=*) mg_host=\${mg_arg#*=} ;;
       --environment=*) mg_env=\${mg_arg#*=} ;;
       --project=*) mg_project=\${mg_arg#*=} ;;
+      --parent-thread=*) mg_parent=\${mg_arg#*=} ;;
+      --parent-self) mg_parent=\${BB_THREAD_ID:-} ;;
     esac
   done
   [ -n "$mg_provider" ] && [ -n "$mg_model" ] || return 0
   # Read the catalog of the machine the launch will run on. An existing environment selects it (and the
-  # catalog command refuses --project next to it). A spawn with no machine in the caller's own project
-  # lands on the caller's machine, so read the caller's environment then.
+  # catalog command refuses --project next to it). A spawn with no machine, in the caller's own project
+  # and parented to the caller (the wrapper adds --parent-self), lands on the caller's machine, so read
+  # the caller's environment then. Anything else keeps BB's default lookup.
   if [ -n "$mg_env" ]; then
     mg_project=
   elif [ -z "$mg_machine$mg_host" ] && [ "$mg_cmd" != "bots thread new" ] && [ -n "\${BB_ENVIRONMENT_ID:-}" ] \\
-    && { [ -z "$mg_project" ] || [ "$mg_project" = "\${BB_PROJECT_ID:-}" ]; }; then
+    && { [ -z "$mg_project" ] || [ "$mg_project" = "\${BB_PROJECT_ID:-}" ]; } \\
+    && { [ "$mg_parent" = "\${BB_THREAD_ID:-}" ] || { [ -z "$mg_parent" ] && [ "\${BB_ALLOW_UNPARENTED:-}" != 1 ]; }; }; then
     mg_env=$BB_ENVIRONMENT_ID mg_project=
   fi
   set -- provider models "$mg_provider"
