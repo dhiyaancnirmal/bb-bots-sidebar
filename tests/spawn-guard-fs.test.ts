@@ -1,8 +1,8 @@
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, expect, it } from "vitest";
-import { prepareSpawnGuardFs, realCliFrom } from "../lib/spawn-guard-fs";
+import { afterAll, expect, it, vi } from "vitest";
+import { canRun, prepareSpawnGuardFs, realCliFrom } from "../lib/spawn-guard-fs";
 import { spawnGuardScript } from "../lib/spawn-guard-script";
 
 const work = mkdtempSync(path.join(tmpdir(), "spawn-guard-fs-"));
@@ -70,4 +70,28 @@ it("does nothing on Windows, where bb is a .cmd launcher", () => {
   const { baseDir, realCli } = fixture();
   expect(prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "win32" })).toBeNull();
   expect(() => statSync(path.join(baseDir, "bot-bin"))).toThrow();
+});
+
+it("runs the wrapper once before handing it out, and hands out nothing a host cannot execute", () => {
+  const { root, baseDir, realCli } = fixture();
+  const blocked = vi.fn(() => false);
+  // A noexec mount or a missing /bin/sh: BB's launcher would fail every `bb` call, so no guard.
+  expect(prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "linux", canRun: blocked })).toBeNull();
+  expect(prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "linux", canRun: blocked })).toBeNull();
+  expect(blocked).toHaveBeenCalledTimes(2);
+  const works = vi.fn(() => true);
+  expect(prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "linux", canRun: works })).not.toBeNull();
+  prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "linux", canRun: works });
+  expect(works).toHaveBeenCalledTimes(1);
+
+  // The real check: the written wrapper runs; a file the kernel will not execute does not.
+  expect(canRun(path.join(baseDir, "bot-bin", "bb"))).toBe(true);
+  const plain = path.join(root, "not-executable");
+  writeFileSync(plain, "#!/bin/sh\nexit 0\n");
+  chmodSync(plain, 0o644);
+  expect(canRun(plain)).toBe(false);
+  const badInterpreter = path.join(root, "bad-interpreter");
+  writeFileSync(badInterpreter, "#!/nonexistent/sh\nexit 0\n");
+  chmodSync(badInterpreter, 0o755);
+  expect(canRun(badInterpreter)).toBe(false);
 });

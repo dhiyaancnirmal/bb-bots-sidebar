@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { accessSync, chmodSync, constants as fsConstants, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { spawnGuardScript } from "./spawn-guard-script";
+import { REAL_CLI_ENV, spawnGuardScript } from "./spawn-guard-script";
 
 // Host side of the spawn guard: the `bb` wrapper bot threads run (lib/spawn-guard-script.ts),
 // written to <host data>/bot-bin/bb on each host a bot runs on.
@@ -12,6 +13,8 @@ export interface PrepareSpawnGuardFsInput {
   env?: Readonly<Record<string, string | undefined>>;
   /** Defaults to this process's platform. */
   platform?: string;
+  /** Whether the wrapper actually runs here. Defaults to running it once (see canRun). */
+  canRun?: (wrapper: string) => boolean;
 }
 
 export interface SpawnGuardFsResult {
@@ -71,13 +74,39 @@ export function realCliFrom(env: Readonly<Record<string, string | undefined>>, w
   return value;
 }
 
-/** Ensure the wrapper exists, current and executable. Null on Windows, where `bb` is a .cmd launcher. */
+const runnable = new Set<string>();
+
+/**
+ * Run the wrapper once, with node standing in for the real CLI. BB's launcher fails every `bb` call
+ * when $BB_CLI cannot be executed (a noexec mount, no /bin/sh), so such a host gets no guard instead.
+ */
+export function canRun(wrapper: string): boolean {
+  const result = spawnSync(wrapper, ["-e", ""], {
+    env: { PATH: "/usr/bin:/bin", [REAL_CLI_ENV]: process.execPath },
+    stdio: "ignore",
+    timeout: 5_000,
+  });
+  return result.error === undefined && result.status === 0;
+}
+
+/**
+ * Ensure the wrapper exists, current and executable. Null on Windows, where `bb` is a .cmd
+ * launcher, and where the wrapper cannot run.
+ */
 export function prepareSpawnGuardFs(input: PrepareSpawnGuardFsInput): SpawnGuardFsResult | null {
   if ((input.platform ?? process.platform) === "win32") return null;
   const dir = path.join(path.resolve(input.baseDir), "bot-bin");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const wrapper = path.join(dir, "bb");
   const content = spawnGuardScript({ selfDir: dir });
-  if (!isCurrent(wrapper, content)) writeAtomic(wrapper, content);
+  if (!isCurrent(wrapper, content)) {
+    writeAtomic(wrapper, content);
+    runnable.delete(wrapper);
+  }
+  // Checked once per wrapper and worker; a failed check is retried on the next call.
+  if (!runnable.has(wrapper)) {
+    if (!(input.canRun ?? canRun)(wrapper)) return null;
+    runnable.add(wrapper);
+  }
   return { wrapper, realCli: realCliFrom(input.env ?? {}, wrapper) };
 }

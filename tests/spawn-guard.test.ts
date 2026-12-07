@@ -1,10 +1,11 @@
 // Which threads run with the spawn guard's BB_CLI: a bot's own conversation and every agent below
 // it, on every harness a bot runs on. Nothing else, and a failure never stops a bot from starting.
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
 import { avatar, backend, PERSONAL_ID, project, request } from "./backend-fixture";
-import { SPAWN_GUARD_PROVIDERS } from "../lib/spawn-guard";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { createSpawnGuard, SPAWN_GUARD_PROVIDERS } from "../lib/spawn-guard";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
 afterEach(async () => { await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
@@ -109,4 +110,32 @@ it("prepares the wrapper on the host the thread runs on", async () => {
   await env("codex", conversation, "host-dahj");
   await env("acp-devin", conversation, "host-dahj");
   expect(guardCalls().map((call) => call.hostId)).toEqual(["host-home", "host-dahj"]);
+});
+
+it("keeps a host's last wrapper when a refresh fails, so a slow host does not flip a thread's environment", async () => {
+  let clock = 0;
+  let fail = false;
+  const call = vi.fn(async () => {
+    if (fail) throw new Error("timed out after 4000ms");
+    return { wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" };
+  });
+  const warn = vi.fn();
+  const guard = createSpawnGuard({
+    bb: { log: { warn } } as unknown as BbPluginApi,
+    isBotThread: async () => true,
+    now: () => clock,
+    refreshMs: 60_000,
+    hostClient: { call },
+  });
+  const ctx = { threadId: "thr_bot", projectId: "project", hostId: "host-home" };
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  fail = true;
+  clock = 61_000;
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping its last wrapper"));
+  // Still stale, so every turn asks again until the host answers.
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(call).toHaveBeenCalledTimes(3);
+  // A host that never answered gets no guard.
+  expect(await guard.resolve("codex", { ...ctx, hostId: "host-dahj" })).toEqual([]);
 });
