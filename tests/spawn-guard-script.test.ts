@@ -223,6 +223,8 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     expect(result.status).toBe(0);
     expect(result.args).toEqual(["thread", "spawn", "--parent-self", ...argv.slice(2)]);
     expect(result.catalogCount).toBe(1);
+    // Only the real CLI's own output: no job notices from the catalog watchdog (bash 3.2 prints them).
+    expect(result.stderr).toBe("real-stderr\n");
   });
 
   it("refuses skill names BB does not have, naming them", () => {

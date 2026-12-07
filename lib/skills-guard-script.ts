@@ -144,7 +144,7 @@ if [ -n "$spawning" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
       if wait "$skills_pid"; then
         skills_catalog=$(awk ${shellQuote(CATALOG_NAMES_AWK)} "$skills_file")
       fi
-      kill "$skills_dog" >/dev/null 2>&1
+      { kill "$skills_dog"; wait "$skills_dog"; } >/dev/null 2>&1
       rm -f "$skills_file"
     fi
     if [ -z "$skills_catalog" ]; then
