@@ -217,6 +217,9 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     ["an inline line with notes", "Goal: fix it.\nSkills: worker, ui-smells (on the diff) and tasks"],
     ["bold markup and backticks", "- **Skills:** `worker`; `bb-global-skills:tasks`"],
     ["a Skills section", "## Goal\nx\n## Required skills\n- worker\n- ui-smells (rendered)\n## Checks\n- y"],
+    ["a section followed by prose", "## Skills\n1. worker\n2. ui-smells\n\nLoad each skill before the work it governs.\n## Goal\nx"],
+    ["a section whose first paragraph is a comma list (GRAIL-30)", "## Skills\nworker, ui-smells (web). Opus high.\n\nLoad each skill first.\n- tasks\n## Acceptance\n- [ ] x"],
+    ["a fenced example naming another skill", "Skills: worker\nRepro:\n```\nSkills: fake-skill\n```\n~~~\nSkills: other-fake\n~~~"],
   ])("lets %s through with argv untouched", (_label, brief) => {
     const argv = ["thread", "spawn", "--prompt", brief, "--json"];
     const result = go(argv);
@@ -233,6 +236,8 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     expect(result.stderr).toContain("does not have: ios-development none");
     expect(result.args).toBeNull();
     expect(go(["thread", "spawn", "--prompt", "Skills: (none needed)"]).status).toBe(2);
+    // A Skills line only inside fenced code is no Skills line.
+    expect(go(["thread", "spawn", "--prompt", "Fix it.\n```\nSkills: worker\n```"]).status).toBe(2);
   });
 
   it("reads --prompt-file and --prompt-file=, and passes a stdin brief through byte for byte", () => {

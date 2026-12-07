@@ -18,7 +18,7 @@ function items(text,   n, i, parts, item, name) {
   for (i = 1; i <= n; i++) {
     item = parts[i]
     gsub(/[*` + "`" + String.raw`]/, "", item)
-    sub(/^[ \t-]+/, "", item)
+    sub(/^[ \t]*([-*+]|[0-9]+[.)])?[ \t]*/, "", item)
     item = tolower(item)
     if (match(item, /^[a-z0-9][a-z0-9_.:-]*/)) {
       name = substr(item, 1, RLENGTH)
@@ -30,11 +30,20 @@ function items(text,   n, i, parts, item, name) {
 {
   line = $0
   low = tolower(line)
+  # Fenced code (an example or a log the brief quotes) is never the worker's Skills line.
+  if (low ~ /^[ \t]*(` + "```" + String.raw`|~~~)/) { fenced = !fenced; next }
+  if (fenced) next
   if (section) {
+    # A section is its first paragraph plus any list items; prose after a blank line
+    # ("Load each skill...") names none. task-skills reads tasks the same way.
     if (low ~ /^ ? ? ?#/) section = 0
-    else { items(line); next }
+    else {
+      if (low ~ /^[ \t]*$/) { if (got) after = 1 }
+      else if (low ~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/ || !after) { items(line); got = 1 }
+      next
+    }
   }
-  if (low ~ /^ ? ? ?#+[ \t]*(required[ \t]+)?skills[ \t]*:?[ \t]*$/) { print "@"; section = 1; next }
+  if (low ~ /^ ? ? ?#+[ \t]*(required[ \t]+)?skills[ \t]*:?[ \t]*$/) { print "@"; section = 1; got = 0; after = 0; next }
   if (match(low, /^[ \t]*([-*][ \t]+)?(\*\*)?(required[ \t]+)?skills(\*\*)?[ \t]*:(\*\*)?[ \t]*[^ \t]/)) {
     print "@"
     items(substr(line, RLENGTH))
@@ -99,7 +108,10 @@ if [ -n "$spawning" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
     case $skills_kind in
       text) skills_brief=$skills_value; skills_check=1 ;;
       file)
-        if [ "$skills_value" = - ]; then
+        # A terminal on stdin means the caller forgot the pipe: let BB say so instead of waiting on it.
+        if [ "$skills_value" = - ] && [ -t 0 ]; then
+          :
+        elif [ "$skills_value" = - ]; then
           skills_brief=$(cat; printf x)
           skills_brief=\${skills_brief%x}
           skills_stdin=1
