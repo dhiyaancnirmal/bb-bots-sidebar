@@ -35,6 +35,8 @@ async function setup() {
   const resolved: { threadId: string; interactionId: string; resolution: unknown }[] = [];
   let failSendTo: string | null = null;
   let failResolve = false;
+  let status: string = "pending";
+  const stopped: string[] = [];
   host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; senderThreadId?: string; mode?: string; input: { text: string }[] }) => {
     if (args.threadId === failSendTo) throw new Error("HTTP 409: Thread is archived");
     sends.push({ threadId: args.threadId, senderThreadId: args.senderThreadId, mode: args.mode, text: args.input.map((part) => part.text).join("\n") });
@@ -45,6 +47,8 @@ async function setup() {
     resolved.push(args);
     return {} as never;
   });
+  host.harness.inspection.sdk.stub("threads.interactions.get", async () => ({ status }) as never);
+  host.harness.inspection.sdk.stub("threads.stop", async ({ threadId }: { threadId: string }) => { stopped.push(threadId); return {} as never; });
   const add = async (thread: ReturnType<typeof makeThreadResponse>) => {
     host.threads.set(thread.id, thread);
     await host.harness.behavior.emitThreadEvent("thread.created", { thread });
@@ -54,7 +58,7 @@ async function setup() {
     const { errors } = await host.harness.behavior.emitThreadEvent("interaction.pending", { thread, interaction: pending(thread.id, questions, id) } as never);
     if (errors.length) throw errors[0];
   };
-  return { host, bot, conversation, add, ask, sends, resolved, failSendTo: (id: string | null) => { failSendTo = id; }, failResolve: (value: boolean) => { failResolve = value; } };
+  return { host, bot, conversation, add, ask, sends, resolved, failSendTo: (id: string | null) => { failSendTo = id; }, failResolve: (value: boolean) => { failResolve = value; }, setStatus: (value: string) => { status = value; }, stopped };
 }
 
 const worker = (conversation: string, id = "thr_worker") => makeThreadResponse({ id, projectId: "project", parentThreadId: conversation, title: "Fix the cache", createdAt: Date.now() + 1 });
@@ -103,20 +107,35 @@ describe("a worker under a bot", () => {
     expect(text).toContain("failed");
   });
 
-  it("also messages the worker when a question only takes a listed option", async () => {
-    const { conversation, add, ask, sends } = await setup();
+  it("withdraws a question that only takes a listed option by stopping the turn, then messages the worker", async () => {
+    const { conversation, add, ask, sends, resolved, stopped } = await setup();
     const thread = await add(worker(conversation));
     await ask(thread, [{ ...DB_QUESTION, allowFreeText: false }]);
-    expect(sends.map((send) => [send.threadId, send.senderThreadId])).toEqual([[conversation, "thr_worker"], ["thr_worker", conversation]]);
+    // BB refuses free text there, and picking an option would decide for the worker.
+    expect(resolved).toEqual([]);
+    expect(stopped).toEqual(["thr_worker"]);
+    expect(sends.map((send) => [send.threadId, send.senderThreadId, send.mode])).toEqual([[conversation, "thr_worker", "queue-if-active"], ["thr_worker", conversation, "queue-if-active"]]);
     expect(sends[1]!.text).toBe(workerAnswer(conversation, true));
   });
 
-  it("does nothing more when someone answered first", async () => {
-    const { conversation, add, ask, sends, failResolve } = await setup();
+  it("stops the turn when BB refuses the answer and the question is still waiting", async () => {
+    const { conversation, add, ask, sends, failResolve, stopped } = await setup();
     failResolve(true);
     const thread = await add(worker(conversation));
-    await ask(thread, [{ ...DB_QUESTION, allowFreeText: false }]);
-    expect(sends.map((send) => send.threadId)).toEqual([conversation]);
+    await ask(thread);
+    expect(stopped).toEqual(["thr_worker"]);
+    expect(sends.map((send) => send.threadId)).toEqual([conversation, "thr_worker"]);
+  });
+
+  it("does nothing more when someone answered first", async () => {
+    const { conversation, add, ask, sends, failResolve, setStatus, stopped } = await setup();
+    failResolve(true);
+    setStatus("resolved");
+    const thread = await add(worker(conversation));
+    await ask(thread);
+    await ask(thread, [{ ...DB_QUESTION, allowFreeText: false }], "pint_2");
+    expect(stopped).toEqual([]);
+    expect(sends.map((send) => send.threadId)).toEqual([conversation, conversation]);
   });
 
   it("keeps its dialog once Dhiyaan has typed into it after the brief", async () => {

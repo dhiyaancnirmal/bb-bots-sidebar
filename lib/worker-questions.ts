@@ -41,7 +41,7 @@ export function workerResolution(questions: readonly Pick<UserQuestion, "id">[],
   return { kind: "user_answer", answers: Object.fromEntries(questions.map((question) => [question.id, { selected: [], freeText }])) };
 }
 
-/** True when some question only takes a listed option: ACP providers then cannot pass the text on. */
+/** True when some question only takes a listed option: BB refuses a free-text answer to it. */
 export function needsSeparateNote(questions: readonly Pick<UserQuestion, "allowFreeText">[]): boolean {
   return questions.some((question) => !question.allowFreeText);
 }

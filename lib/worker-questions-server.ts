@@ -65,20 +65,32 @@ export function createWorkerQuestionGuard({ bb, roleOf, asksDirectly }: {
       bb.log.warn(`Worker questions: forwarding ${thread.id}'s question to ${parent} failed: ${errorText(error)}`);
     }
     const answer = workerAnswer(parent, forwarded);
-    try {
-      await bb.sdk.threads.interactions.resolve({ threadId: thread.id, interactionId: interaction.id, resolution: workerResolution(questions, answer) });
-    } catch (error) {
-      // Answered first by someone else, or withdrawn: nothing is waiting any more.
-      bb.log.info(`Worker questions: answering ${interaction.id} in ${thread.id} failed: ${errorText(error)}`);
-      return;
+    const target = { threadId: thread.id, interactionId: interaction.id };
+    let answered = false;
+    // Codex and Claude Code take free text on every question. BB refuses free text on a question that
+    // only takes a listed option (ACP forms), and picking an option would decide for the worker.
+    if (!needsSeparateNote(questions)) {
+      try {
+        await bb.sdk.threads.interactions.resolve({ ...target, resolution: workerResolution(questions, answer) });
+        answered = true;
+      } catch (error) {
+        bb.log.info(`Worker questions: answering ${interaction.id} in ${thread.id} failed: ${errorText(error)}`);
+      }
     }
-    // A question that only takes a listed option cannot carry the text on some providers (ACP): the
-    // agent hears that the answer did not fit, so it gets the instruction as a message too.
-    if (needsSeparateNote(questions)) {
+    if (!answered) {
+      // Answered first by someone else, or withdrawn: nothing is waiting any more.
+      const current = await bb.sdk.threads.interactions.get(target).catch(() => null);
+      if (current?.status !== "pending") return;
+      // BB can only withdraw a provider's question by stopping the turn that waits on it (cancel is
+      // for plugin forms). The instruction then starts the worker's next turn.
+      try { await bb.sdk.threads.stop({ threadId: thread.id }); } catch (error) {
+        bb.log.warn(`Worker questions: could not withdraw ${interaction.id} in ${thread.id}; it stays with the user. ${errorText(error)}`);
+        return;
+      }
       await sendFromThread(bb, { threadId: thread.id, senderThreadId: parent, mode: sendMode(null), input: [{ type: "text", text: answer, mentions: [] }] })
         .catch((error: unknown) => bb.log.warn(`Worker questions: telling ${thread.id} where its question went failed: ${errorText(error)}`));
     }
-    bb.log.info(`Worker questions: routed ${interaction.id} from ${thread.id} to ${parent}${forwarded ? "" : " (forward failed)"}`);
+    bb.log.info(`Worker questions: routed ${interaction.id} from ${thread.id} to ${parent}${answered ? "" : " (turn stopped)"}${forwarded ? "" : " (forward failed)"}`);
   }
 
   bb.events.on("interaction.pending", (event) => onPending(event).catch((error: unknown) => {
