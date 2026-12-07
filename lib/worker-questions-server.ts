@@ -1,6 +1,6 @@
 // Applies lib/worker-questions.ts: answers a worker's question dialog for it as soon as BB announces it.
 import type { BbPluginApi, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
-import { sendMode } from "./message-lanes";
+import { isTyped, sendMode } from "./message-lanes";
 import { sendFromThread } from "./plugin-send";
 import { forwardedQuestion, needsSeparateNote, userTypedAfterBrief, workerAnswer, workerResolution, type UserQuestion } from "./worker-questions";
 
@@ -23,6 +23,9 @@ export function createWorkerQuestionGuard({ bb, roleOf, asksDirectly }: {
   const handled = new Set<string>();
 
   async function userTyped(threadId: string): Promise<boolean> {
+    // A message he typed while the worker runs waits in its queue until the turn ends.
+    const queued = await bb.sdk.threads.queuedMessages.list({ threadId });
+    if (queued.some((row) => isTyped(row, bb.pluginId))) return true;
     let afterSeq: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const events = await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "asc", limit: String(EVENT_PAGE), ...(afterSeq ? { afterSeq } : {}) });

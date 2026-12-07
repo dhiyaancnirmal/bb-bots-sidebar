@@ -154,6 +154,20 @@ describe("a worker under a bot", () => {
     expect(resolved).toHaveLength(1);
   });
 
+  it("keeps its dialog when Dhiyaan has a message waiting in its queue", async () => {
+    const { host, conversation, add, ask, resolved, stopped } = await setup();
+    const thread = await add(worker(conversation));
+    host.queuedMessages.set(thread.id, [
+      { id: "q-agent", initiator: "agent", senderThreadId: conversation, originPluginId: null, content: [{ type: "text", text: "from the bot" }] },
+    ]);
+    await ask(thread, [{ ...DB_QUESTION, allowFreeText: false }], "pint_1");
+    expect(stopped).toEqual(["thr_worker"]);
+    host.queuedMessages.get(thread.id)!.push({ id: "q-his", initiator: "user", senderThreadId: null, originPluginId: null, content: [{ type: "text", text: "actually, use SQLite" }] });
+    await ask(thread, [{ ...DB_QUESTION, allowFreeText: false }], "pint_2");
+    expect(stopped).toEqual(["thr_worker"]);
+    expect(resolved).toEqual([]);
+  });
+
   it("keeps its dialog when the bot is set to let its workers ask directly", async () => {
     const { host, bot, conversation, add, ask, resolved } = await setup();
     await host.harness.behavior.setSettings({ workerQuestionsDirect: JSON.stringify([bot.id]) });
