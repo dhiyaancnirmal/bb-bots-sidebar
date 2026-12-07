@@ -25,7 +25,7 @@ const MIRRORED_DIRS = [...HARNESS_SKILL_DIRS, path.join(".gemini", "config")];
 //
 // - home/: a shadow HOME for Devin, Codex and Antigravity. ~/.agents/skills holds
 //   only the bot's skills; each harness folder (~/.claude, ~/.codex, ~/.gemini, ...)
-//   is mirrored without its skills/ child; everything else in HOME is linked.
+//   is mirrored without its skills/ child; ordinary HOME entries are linked.
 //   Codex keeps its real CODEX_HOME (auth.json, sessions/, config.toml), set
 //   explicitly by the resolver.
 // - claude-config/: a CLAUDE_CONFIG_DIR for Claude Code. skills/ holds only the
@@ -200,6 +200,8 @@ function prepareShadowHome(home: string, realHome: string, baseDir: string, sele
   const top = new Map<string, string>();
   for (const entry of readNames(realHome)) {
     if (entry === ".agents" || HARNESS_SKILL_DIRS.has(entry) || NEVER_LINK.has(entry)) continue;
+    // Agent Reach rejects symlinked state directories and keeps browser login state there.
+    if (entry === ".agent-reach") continue;
     const source = path.join(realHome, entry);
     if (path.resolve(source) !== baseDir) top.set(entry, source);
   }
