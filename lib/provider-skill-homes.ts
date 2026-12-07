@@ -88,7 +88,7 @@ export function createProviderSkillHomes({
 }: {
   bb: BbPluginApi;
   store: BotStore;
-  /** The bot whose skills this thread has: its own conversation or an agent below it. Else null: the normal home. */
+  /** The bot whose skill view this thread runs in: its own conversation or routine run. Else null: the normal home. */
   skillBot: (threadId: string) => Promise<string | null>;
   now?: () => number;
   refreshMs?: number;
@@ -175,9 +175,9 @@ export function createProviderSkillHomes({
     // the thread is now, so it resumes in any setup.
     if (ours && isLegacyPin(providerId, existing.homePath) && !await adoptLegacySessions(providerId, threadId, ctx.hostId, existing.homePath)) return [];
 
-    // The bot's conversation and the agents below it share its skills (BOT-52). A thread bound only
-    // by project ownership runs with the normal setup, even one pinned to the bot's view before; every
-    // view shares the real session stores, so it resumes either way.
+    // Only the bot's own threads (its conversation and routine runs) get its view. Its agents, and a thread
+    // bound only by project ownership, run with the normal setup, even one pinned to the bot's view before;
+    // every view shares the real session stores, so it resumes either way.
     const botId = await skillBot(threadId);
     if (!botId) return [];
     const bot = store.get(botId);

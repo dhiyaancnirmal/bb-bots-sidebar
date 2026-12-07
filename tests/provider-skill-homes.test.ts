@@ -187,46 +187,36 @@ it("carries a legacy pin's sessions over even once its thread is no longer the b
   expect(hostCalls.filter((call) => call.method === "adoptSessions").map((call) => call.input)).toEqual([{ providerId: "codex", homePath: legacy }]);
 });
 
-it("does not treat an unisolated pin on a fork's source as an isolated home", async () => {
-  const { host, createBot, createConversation, resolve } = await scope();
-  const bot = await createBot(["skill-alpha"]);
-  const parentId = await createConversation(bot.id);
-  host.store.pinSkillHome({ threadId: parentId, botId: bot.id, hostId: "host-home", providerId: "claude-code", homePath: "" });
-  const fork = makeThreadResponse({ id: "devin-fork", projectId: "project", sourceThreadId: parentId, createdAt: host.store.skillHomesEnabledAt() - 1 });
-  host.threads.set(fork.id, fork);
-
-  expect(await resolve("acp-devin", fork.id)).toEqual([]);
-  expect(host.store.skillHomePin(fork.id)).toMatchObject({ homePath: "" });
-});
-
-it("a bot's subagents and forks are its agents: they share its skill home", async () => {
+it("a bot's subagents and forks are its agents: they run with the host's full skill set, unpinned", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
   const [parentEnv] = await resolve("acp-devin", parentId);
   expect(parentEnv).toMatchObject({ name: "HOME" });
+  const oldAt = host.store.skillHomesEnabledAt() - 1;
   const agents = [
     makeThreadResponse({ id: "skill-child", projectId: "project", parentThreadId: parentId, createdAt: Date.now() }),
     makeThreadResponse({ id: "skill-grandchild", projectId: "project", parentThreadId: "skill-child", createdAt: Date.now() }),
     makeThreadResponse({ id: "skill-fork", projectId: "project", parentThreadId: parentId, sourceThreadId: parentId, createdAt: Date.now() }),
+    makeThreadResponse({ id: "old-skill-fork", projectId: "project", sourceThreadId: parentId, createdAt: oldAt }),
+    makeThreadResponse({ id: "old-skill-fork-2", projectId: "project", sourceThreadId: "old-skill-fork", createdAt: oldAt }),
   ];
   for (const thread of agents) host.threads.set(thread.id, thread);
-  for (const thread of agents) expect(await resolve("acp-devin", thread.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
+  for (const thread of agents) {
+    for (const providerId of ["acp-devin", "codex", "claude-code", "acp-antigravity"]) expect(await resolve(providerId, thread.id)).toEqual([]);
+    expect(host.store.skillHomePin(thread.id)).toBeNull();
+  }
 });
 
-it("keeps forks of a pinned isolated thread isolated even when their timestamps predate the migration", async () => {
+it("moves an agent pinned to its bot's view before back to the normal setup", async () => {
   const { host, createBot, createConversation, resolve } = await scope();
   const bot = await createBot(["skill-alpha"]);
   const parentId = await createConversation(bot.id);
   const [parentEnv] = await resolve("acp-devin", parentId);
-  const oldAt = host.store.skillHomesEnabledAt() - 1;
-  const fork = makeThreadResponse({ id: "old-skill-fork", projectId: "project", sourceThreadId: parentId, createdAt: oldAt });
-  const forkOfFork = makeThreadResponse({ id: "old-skill-fork-2", projectId: "project", sourceThreadId: fork.id, createdAt: oldAt });
-  host.threads.set(fork.id, fork);
-  host.threads.set(forkOfFork.id, forkOfFork);
-
-  expect(await resolve("acp-devin", forkOfFork.id)).toEqual([expect.objectContaining({ value: parentEnv!.value })]);
-  expect(host.store.skillHomePin(forkOfFork.id)?.homePath).toBe(parentEnv!.value);
+  const child = makeThreadResponse({ id: "pinned-child", projectId: "project", parentThreadId: parentId, createdAt: Date.now() });
+  host.threads.set(child.id, child);
+  host.store.pinSkillHome({ threadId: child.id, botId: bot.id, hostId: "host-home", providerId: "acp-devin", homePath: parentEnv!.value });
+  expect(await resolve("acp-devin", child.id)).toEqual([]);
 });
 
 it("degrades to no contributed environment and logs when the host call fails", async () => {
