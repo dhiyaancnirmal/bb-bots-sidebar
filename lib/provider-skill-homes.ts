@@ -184,8 +184,10 @@ export function createProviderSkillHomes({
     let thread: Awaited<ReturnType<typeof bb.sdk.threads.get>> | null = null;
     if (existing) {
       if (!ours) return [];
-      // Like its new threads, a bot with no selected skills runs a thread moved to it in the normal setup.
-      if (!bot || (existing.botId !== botId && !bot.skillIds?.length)) return [];
+      // Like its new threads, a bot with no selected skills runs in the normal setup: an empty
+      // selection means every installed skill, never an empty view (2026-12-07: clearing Kyber's
+      // and Matcha's selections left their pinned conversations a view with no skills).
+      if (!bot?.skillIds?.length) return [];
     } else {
       if (!bot?.skillIds?.length) return [];
       thread = await bb.sdk.threads.get({ threadId });

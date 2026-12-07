@@ -259,6 +259,20 @@ it("throttles refreshes and invalidates them when bot_update saves new skills", 
   expect((hostCalls[1]!.input as { skillNames: string[] }).skillNames).toEqual(["beta"]);
 });
 
+it("returns a pinned conversation to the normal setup when its bot's selection is emptied", async () => {
+  const { host, createBot, createConversation, resolve } = await scope();
+  const bot = await createBot(["skill-alpha"]);
+  const threadId = await createConversation(bot.id);
+  expect(await resolve("acp-devin", threadId)).toEqual([expect.objectContaining({ name: "HOME" })]);
+  const current = host.store.require(bot.id);
+  await host.harness.behavior.callRpc("bot_update", {
+    botId: bot.id, name: current.name, role: current.role, hostId: current.hostId, avatar: current.avatar,
+    sectionId: current.sectionId, linkedProjectIds: current.linkedProjectIds, soul: current.soul,
+    expectedUpdatedAt: current.updatedAt, expectedStateHashes: current.stateHashes, skillIds: [],
+  });
+  for (const providerId of ["acp-devin", "codex", "claude-code"]) expect(await resolve(providerId, threadId)).toEqual([]);
+});
+
 it("registers the scripted test provider only when its environment variable is set", async () => {
   vi.stubEnv("BB_BOTS_TEST_SKILL_ENV_PROVIDER", "acp-scripted-test");
   const { host, createBot, createConversation, resolve } = await scope();
