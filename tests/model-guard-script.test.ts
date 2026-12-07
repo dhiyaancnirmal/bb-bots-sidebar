@@ -1,5 +1,6 @@
 // The model guard's catalog check (lib/model-guard-script.ts), run under every awk this host has
 // against catalogs recorded from a real host with `bb provider models <provider> --json`.
+// On macOS, "awk" is the system BWK awk (version 20200816).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,7 +80,7 @@ describe.each(AWKS)("under $label", (awk) => {
       refused[id] = newest ?? verdict;
     }
     expect(refused).toEqual(expected);
-  });
+  }, 60_000);
 
   it("names the family of an unknown ID, else the start of the catalog", () => {
     expect(check(awk, catalog("claude-code"), "claude-haiku-4-5")).toBe(

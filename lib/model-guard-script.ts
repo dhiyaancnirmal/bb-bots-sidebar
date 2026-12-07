@@ -25,7 +25,7 @@ export const CATALOG_TIMEOUT_SECONDS = 5;
 
 /**
  * Reads `bb provider models <provider> --json` and prints `ok`, `error`, or `refuse <message>` for
- * ENVIRON["mg_model"]. Strict POSIX awk (gawk --posix, mawk, BusyBox, macOS awk); no single quotes, so
+ * ENVIRON["mg_model"]. Strict POSIX awk (tested with gawk --posix, mawk, BusyBox and Apple's awk 20200816); no single quotes, so
  * the shell can quote it whole.
  */
 export const MODEL_CATALOG_AWK = String.raw`
