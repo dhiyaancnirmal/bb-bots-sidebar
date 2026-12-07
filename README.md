@@ -218,6 +218,17 @@ in bot state.
 - The **Toggle Bots sidebar** footer button switches the sidebar between this list
   and Cursor Sidebar through the server-synced `sidebar.threadListProvider` preference.
 
+## Delegate worker launches to an orchestrator
+
+Set **Worker delegation** in Settings → Plugins → Bots Sidebar to a JSON object
+mapping the dispatch-only bot IDs to their orchestrator bot IDs. Get the IDs
+with `bb bots list --json`. For example, `{"bot_main":"bot_orchestrator"}` makes
+`bb bots message bot_orchestrator "<brief>"` the handoff from `bot_main`.
+
+The shell guard refuses direct launches from the dispatch-only bot. BB also
+rejects worker turns parented below that bot. The orchestrator can still launch
+workers and receive their reports. Set the value to `{}` to clear the configuration.
+
 ## Plugin identity
 
 The runtime ID is **`bots-sidebar`**, derived from package **`bb-plugin-bots-sidebar`**.

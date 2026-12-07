@@ -138,6 +138,24 @@ describe.each(SHELLS)("under $label", (shell) => {
     expect(go(argv, { env: { BB_ALLOW_UNPARENTED: "0" } }).args).toEqual(["thread", "spawn", "--parent-self", "--prompt", "x"]);
   });
 
+  it("rejects direct starts for a dispatch-only bot and lets it message the orchestrator", () => {
+    const env = { BB_BOT_WORKER_DELEGATE: "bot_kyber", BB_ALLOW_UNPARENTED: "1" };
+    for (const argv of [
+      ["thread", "spawn", "--parent-self"],
+      ["threads", "create", "--parent-thread", "thr_kyber"],
+      ["thread", "fork", "thr_x"],
+      ["bots", "thread", "new", "bot_kyber"],
+    ]) {
+      const result = run(shell, scenario(), argv, { env, entry: "real" });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('bb bots message bot_kyber "<brief>"');
+      expect(result.args).toBeNull();
+    }
+    const handoff = ["bots", "message", "bot_kyber", "Please run this brief"];
+    expect(go(handoff, { env }).args).toEqual(handoff);
+    expect(go(["thread", "spawn", "--help"], { env }).status).toBe(0);
+  });
+
   it.each([
     [["status"]],
     [["thread", "list", "--json"]],

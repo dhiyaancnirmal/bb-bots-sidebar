@@ -99,13 +99,29 @@ export default async function plugin(bb: BbPluginApi) {
   registerPlushAssets(bb);
   const pluginSettings = bb.settings.define({
     newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
+    workerDelegation: { type: "string", label: "Worker delegation", description: "JSON object mapping each dispatch-only bot ID to its orchestrator bot ID. Use {} to allow every bot to launch workers directly.", default: "{}" },
     ...switchableSettings(),
   });
   // Model discovery and health use the declaration's launches, so they follow the command settings
   // the same way sessions do: re-declare when one changes.
   const initialSettings: Readonly<Record<string, unknown>> = await pluginSettings.get().catch(() => ({}));
+  const delegationSchema = zod.record(zod.string().regex(/^bot_[a-z0-9]+$/), zod.string().regex(/^bot_[a-z0-9]+$/));
+  let workerDelegation = new Map<string, string>();
+  function readDelegation(raw: unknown) {
+    try {
+      const next = delegationSchema.parse(JSON.parse(String(raw ?? "{}")));
+      if (Object.entries(next).some(([source, target]) => source === target || Object.hasOwn(next, target))) {
+        throw new Error("An orchestrator cannot also be a dispatch-only bot.");
+      }
+      workerDelegation = new Map(Object.entries(next));
+    } catch (error) {
+      bb.log.warn(`Worker delegation: use a JSON object of source bot IDs and orchestrator bot IDs. Keeping the last valid setting. ${String(error)}`);
+    }
+  }
+  readDelegation(initialSettings.workerDelegation);
   let switchableProvider = registerSwitchableProvider(bb, initialSettings);
   pluginSettings.onChange((next, prev) => {
+    if (next.workerDelegation !== prev.workerDelegation) readDelegation(next.workerDelegation);
     if (commandSettings(next) === commandSettings(prev)) return;
     switchableProvider.dispose();
     switchableProvider = registerSwitchableProvider(bb, next);
@@ -363,7 +379,12 @@ export default async function plugin(bb: BbPluginApi) {
     return null;
   }
   const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => (await roleOf(threadId))?.botId ?? null });
-  const spawnGuard = createSpawnGuard({ bb, isBotThread: async (threadId) => (await roleOf(threadId)) !== null });
+  const delegateForBot = (botId: string | undefined) => botId ? workerDelegation.get(botId) ?? null : null;
+  const spawnGuard = createSpawnGuard({
+    bb,
+    isBotThread: async (threadId) => (await roleOf(threadId)) !== null,
+    delegateForThread: async (threadId) => delegateForBot((await roleOf(threadId))?.botId),
+  });
   registerProviderEnv(bb, [skillHomes, spawnGuard]);
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
@@ -795,7 +816,10 @@ export default async function plugin(bb: BbPluginApi) {
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"], threadId: string) => {
     const memory = state.memory.forPrompt(bot);
     const extras = { threadNote: state.memory.threadNote(bot.id, threadId), recentWork: recentWork(bot, threadId, memory) };
-    return { tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : []), ...ROUTINE_TOOL_NAMES], skills: ["bots-sidebar"], instructions: botInstructions(bot, botProjectContext(bot, project, store), memory, extras) };
+    const delegate = delegateForBot(bot.id);
+    const instructions = botInstructions(bot, botProjectContext(bot, project, store), memory, extras);
+    const handoff = delegate ? `\n\nSend all worker briefs to your orchestrator with bb bots message ${delegate} "<brief>". The orchestrator launches and supervises workers for you.` : "";
+    return { tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : []), ...ROUTINE_TOOL_NAMES], skills: ["bots-sidebar"], instructions: instructions + handoff };
   };
   // A routine's own run thread: the bot's identity and memory, read tools and routine_no_update. No check_back, no
   // state writes and no raises: a scheduled run reports, and the person decides what to keep.
@@ -888,6 +912,14 @@ export default async function plugin(bb: BbPluginApi) {
   const lanes = createMessageLanes(bb);
   void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
+    // The shell wrapper catches normal launches before BB creates a row. The server also checks
+    // worker starts so a launch from a different client or an old session cannot run under this bot.
+    if (workerDelegation.size > 0 && ctx.thread.parentThreadId) {
+      const delegate = delegateForBot((await roleOf(ctx.thread.parentThreadId))?.botId);
+      if (delegate) {
+        return { action: "reject", message: `This bot delegates worker launches. Send the work with bb bots message ${delegate} "<brief>".` };
+      }
+    }
     // His reply clears open decisions and schedules the digest, but only for a message that is accepted:
     // the Pause refusal below runs first, so a refused message to a paused bot clears and flushes nothing.
     const onAccepted = async () => { await raises.onDispatch(ctx); await digest.onDispatch(ctx); };

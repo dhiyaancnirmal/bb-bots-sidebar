@@ -17,6 +17,8 @@
 export const REAL_CLI_ENV = "BB_BOT_REAL_CLI";
 /** Set to 1 to let one command start a top-level thread from a bot. */
 export const ALLOW_UNPARENTED_ENV = "BB_ALLOW_UNPARENTED";
+/** Source bots with this value send the brief to the named bot ID. */
+export const DELEGATE_WORKERS_ENV = "BB_BOT_WORKER_DELEGATE";
 
 function shellQuote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`;
@@ -53,6 +55,25 @@ case "\${1:-} \${2:-}" in
   "thread spawn"|"thread create"|"thread new"|"threads spawn"|"threads create"|"threads new") spawning=1 ;;
   *) spawning= ;;
 esac
+if [ -n "\${BB_THREAD_ID:-}" ] && [ -n "\${${DELEGATE_WORKERS_ENV}:-}" ]; then
+  case "\${1:-} \${2:-} \${3:-}" in
+    "thread fork "*|"threads fork "*|"bots thread new") restricted=1 ;;
+    *) restricted=$spawning ;;
+  esac
+  if [ -n "$restricted" ]; then
+    help=
+    for arg do
+      case $arg in
+        --) break ;;
+        -h|--help) help=1; break ;;
+      esac
+    done
+    if [ -z "$help" ]; then
+      printf 'This bot delegates worker launches. Send the work with bb bots message %s "<brief>".\\n' "$${DELEGATE_WORKERS_ENV}" >&2
+      exit 2
+    fi
+  fi
+fi
 if [ -n "$spawning" ] \\
   && [ -n "\${BB_THREAD_ID:-}" ] && [ "\${${ALLOW_UNPARENTED_ENV}:-}" != 1 ]; then
   group=$1

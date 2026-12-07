@@ -4,7 +4,7 @@ import type {
   ExperimentalPluginProviderEnvEntry,
 } from "@get-bb/plugin-sdk";
 import { hostContract, type PrepareSpawnGuardInput, type PrepareSpawnGuardOutput } from "../host-contract";
-import { REAL_CLI_ENV } from "./spawn-guard-script";
+import { DELEGATE_WORKERS_ENV, REAL_CLI_ENV } from "./spawn-guard-script";
 import { SWITCHABLE_PROVIDER_ID } from "./switchable/harnesses";
 
 // Threads a bot starts sit under it. Every bot conversation, and every agent below a bot, runs with
@@ -27,7 +27,7 @@ export const SPAWN_GUARD_PROVIDERS: readonly string[] = [
   "pi", "acp-grok", "acp-opencode", "acp-fx", "acp-hermes-agent", "acp-omp",
 ];
 /** The names the guard contributes. */
-export const SPAWN_GUARD_ENV_NAMES: ReadonlySet<string> = new Set(["BB_CLI", REAL_CLI_ENV]);
+export const SPAWN_GUARD_ENV_NAMES: ReadonlySet<string> = new Set(["BB_CLI", REAL_CLI_ENV, DELEGATE_WORKERS_ENV]);
 const REFRESH_MS = 60_000;
 const HOST_CALL_TIMEOUT_MS = 4_000;
 // BB drops a plugin's whole provider environment (the bot's skill view too) when its resolver takes
@@ -38,6 +38,7 @@ const REASON = "Bots Sidebar: threads a bot starts sit under it";
 export function createSpawnGuard({
   bb,
   isBotThread,
+  delegateForThread,
   now = () => Date.now(),
   refreshMs = REFRESH_MS,
   deadlineMs = DEADLINE_MS,
@@ -46,6 +47,7 @@ export function createSpawnGuard({
   bb: BbPluginApi;
   /** A bot's own conversation, a routine run, or an agent below a bot. */
   isBotThread: (threadId: string) => Promise<boolean>;
+  delegateForThread?: (threadId: string) => Promise<string | null>;
   now?: () => number;
   refreshMs?: number;
   deadlineMs?: number;
@@ -92,6 +94,8 @@ export function createSpawnGuard({
     if (!guard) return [];
     const entries: ExperimentalPluginProviderEnvEntry[] = [{ name: "BB_CLI", value: guard.wrapper, reason: REASON }];
     if (guard.realCli) entries.push({ name: REAL_CLI_ENV, value: guard.realCli, reason: REASON });
+    const delegate = await delegateForThread?.(threadId);
+    if (delegate) entries.push({ name: DELEGATE_WORKERS_ENV, value: delegate, reason: "Bots Sidebar: worker delegation" });
     return entries;
   }
 
