@@ -227,13 +227,43 @@ describe.each(SHELLS)("under $label", (shell) => {
     it("reads --flag=value, asks the launch's machine, and checks `bb bots thread new`", () => {
       const result = go(["threads", "create", "--provider=claude-code", "--model=claude-opus-5", "--machine", "doji", "--project=proj_x", "--environment", "env_x"], { env: claude });
       expect(result.status).toBe(2);
-      expect(result.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--machine", "doji", "--environment", "env_x", "--project", "proj_x", "--json"]);
+      // The environment already selects the workspace, and the catalog command refuses --project next to it.
+      expect(result.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--machine", "doji", "--environment", "env_x", "--json"]);
       const host = go(spawn("claude-code", "nope", "--host", "doji"), { env: claude });
       expect(host.stderr).toContain("Its models: claude-opus-5-5, claude-fable-5-2,");
       expect(host.stderr).toContain("... (18 in all). See the catalog: bb provider models claude-code --host doji\n");
       const bots = go(["bots", "thread", "new", "bot_x", "--provider", "claude-code", "--model", "claude-opus-5"], { env: claude });
       expect(bots.status).toBe(2);
       expect(bots.args).toBeNull();
+    });
+
+    it("reads the caller's machine for a spawn in its own project that names no machine", () => {
+      const env = { ...claude, BB_ENVIRONMENT_ID: "env_caller", BB_PROJECT_ID: "proj_caller" };
+      const own = (...rest: string[]) => go(spawn("claude-code", "claude-haiku-5-5", ...rest), { env }).catalogArgs?.slice(0, -2);
+      expect(own()).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
+      expect(own("--project", "proj_caller")).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
+      expect(own("--project", "proj_other")).toEqual(["provider", "models", "claude-code", "--project", "proj_other", "--json"]);
+      expect(own("--machine", "doji")).toEqual(["provider", "models", "claude-code", "--machine", "doji", "--json"]);
+      const bots = go(["bots", "thread", "new", "bot_x", "--provider", "claude-code", "--model", "claude-haiku-5-5"], { env });
+      expect(bots.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--json"]);
+    });
+
+    it("does not read another flag's value as --model", () => {
+      const prompt = "--model=gpt-6.3-terra is in a patch. Check it.";
+      const result = go(spawn("codex", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"), { env: { FAKE_CATALOG: catalog("codex") } });
+      expect(result.status).toBe(0);
+      expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "codex", "--model", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"]);
+      expect(go(["thread", "spawn", "--provider", "codex", "--prompt", "--model=gpt-6.1-sol"], { env: { FAKE_CATALOG: catalog("codex") } }).catalogArgs).toBeNull();
+    });
+
+    it("only age-checks a Switchable ID its catalog leaves out", () => {
+      const env = { FAKE_CATALOG: catalog("bots-switchable") };
+      // A harness whose discovery failed, or that lists only aliases on this machine, is missing from the list.
+      expect(go(spawn("bots-switchable", "claude::claude-opus-5-5"), { env: { FAKE_CATALOG: written('[{"id":"codex::gpt-6.2-sol"}]') } }).status).toBe(0);
+      expect(go(spawn("bots-switchable", "devin::swe-2-1-medium"), { env }).status).toBe(0);
+      const old = go(spawn("bots-switchable", "codex::gpt-6.1-sol"), { env });
+      expect(old.status).toBe(2);
+      expect(old.stderr).toContain("use --model codex::gpt-6.2-sol.");
     });
 
     it("keeps stdin, stdout and the exit code of a checked launch", () => {

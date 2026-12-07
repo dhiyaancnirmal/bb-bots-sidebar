@@ -16,6 +16,11 @@
 // The check fails open: a catalog that cannot be read within the timeout, a non-zero exit, an empty
 // list or output that is not a complete JSON array of objects with ids lets the launch through with one
 // warning line on stderr. No --model, or no --provider, means no check.
+//
+// The catalog is read from the launch's machine: --machine/--host, else --environment, else (a spawn
+// in the caller's own project, which BB puts on the caller's machine) the caller's BB_ENVIRONMENT_ID.
+// A Switchable ID (harness::model) missing from its catalog only gets the age check, since that catalog
+// leaves out any harness whose discovery failed.
 
 /** Set to the exact model ID to launch an older release in its family. */
 export const ALLOW_MODEL_ENV = "BB_SPAWN_ALLOW_MODEL";
@@ -105,7 +110,10 @@ END {
     same[++count] = ids[i]
     if (best == "" || newer(FVER, bestver)) { best = ids[i]; bestver = FVER }
   }
-  if (found) {
+  # Switchable (harness::model) catalogs are best effort: a harness whose discovery failed, or that lists
+  # only aliases on a machine, is missing from them. So an ID not listed there is only checked for age.
+  if (!found && index(m, "::") && (count == 0 || !newer(bestver, mver))) { print "ok"; exit }
+  if (found || index(m, "::")) {
     if (mver == "" || m == ENVIRON["mg_allow"] || !newer(bestver, mver)) print "ok"
     else print "refuse bb: " m " is an older " p " release. The newest in its family is " best ": use --model " best ". Only if Dhiyaan explicitly asked for " m ", rerun with BB_SPAWN_ALLOW_MODEL=" m "."
     exit
@@ -130,6 +138,7 @@ END {
 export function modelGuardShell(): string {
   return `model_guard() {
   mg_provider= mg_model= mg_machine= mg_host= mg_env= mg_project= mg_want=
+  mg_cmd="\${1:-} \${2:-} \${3:-}"
   for mg_arg do
     if [ -n "$mg_want" ]; then
       case $mg_want in
@@ -147,6 +156,7 @@ export function modelGuardShell(): string {
       --) break ;;
       -h|--help) return 0 ;;
       --provider|--model|--machine|--host|--environment|--project) mg_want=\${mg_arg#--} ;;
+      --prompt|--prompt-file|--title|--base-branch|--reasoning-level|--service-tier|--option|--permission-mode|--file|--image|--section|--parent-thread|--lifecycle-owner-thread|--new-environment|--new-machine|--machine-inputs|--environment-provider|--environment-inputs) mg_want=skip ;;
       --provider=*) mg_provider=\${mg_arg#*=} ;;
       --model=*) mg_model=\${mg_arg#*=} ;;
       --machine=*) mg_machine=\${mg_arg#*=} ;;
@@ -156,6 +166,15 @@ export function modelGuardShell(): string {
     esac
   done
   [ -n "$mg_provider" ] && [ -n "$mg_model" ] || return 0
+  # Read the catalog of the machine the launch will run on. An existing environment selects it (and the
+  # catalog command refuses --project next to it). A spawn with no machine in the caller's own project
+  # lands on the caller's machine, so read the caller's environment then.
+  if [ -n "$mg_env" ]; then
+    mg_project=
+  elif [ -z "$mg_machine$mg_host" ] && [ "$mg_cmd" != "bots thread new" ] && [ -n "\${BB_ENVIRONMENT_ID:-}" ] \\
+    && { [ -z "$mg_project" ] || [ "$mg_project" = "\${BB_PROJECT_ID:-}" ]; }; then
+    mg_env=$BB_ENVIRONMENT_ID mg_project=
+  fi
   set -- provider models "$mg_provider"
   mg_see="bb provider models $mg_provider"
   if [ -n "$mg_machine" ]; then set -- "$@" --machine "$mg_machine"; mg_see="$mg_see --machine $mg_machine"; fi
