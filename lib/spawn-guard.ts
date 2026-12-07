@@ -1,0 +1,87 @@
+import type {
+  BbPluginApi,
+  ExperimentalPluginProviderEnvContext,
+  ExperimentalPluginProviderEnvEntry,
+} from "@get-bb/plugin-sdk";
+import { hostContract, type PrepareSpawnGuardInput, type PrepareSpawnGuardOutput } from "../host-contract";
+import { REAL_CLI_ENV } from "./spawn-guard-script";
+import { SWITCHABLE_PROVIDER_ID } from "./switchable/harnesses";
+
+// Threads a bot starts sit under it. Every bot conversation, and every agent below a bot, runs with
+// BB_CLI pointing at a wrapper on its host (lib/spawn-guard-script.ts) that adds --parent-self to
+// `bb thread spawn` when the agent named no parent. BB applies a plugin's provider environment after
+// its own, so this BB_CLI is the one the harness and its shell tools see.
+//
+// Any failure leaves the thread with BB's own BB_CLI: a bot always starts, guarded or not.
+
+type HostClient = {
+  call(method: "prepareSpawnGuard", input: PrepareSpawnGuardInput, options: { hostId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<PrepareSpawnGuardOutput>;
+};
+
+/** Every harness a bot can run on. */
+export const SPAWN_GUARD_PROVIDERS: readonly string[] = ["claude-code", "codex", "acp-antigravity", "acp-devin", SWITCHABLE_PROVIDER_ID];
+/** The names the guard contributes. */
+export const SPAWN_GUARD_ENV_NAMES: ReadonlySet<string> = new Set(["BB_CLI", REAL_CLI_ENV]);
+const REFRESH_MS = 60_000;
+const HOST_CALL_TIMEOUT_MS = 4_000;
+const REASON = "Bots Sidebar: threads a bot starts sit under it";
+
+export function createSpawnGuard({
+  bb,
+  isBotThread,
+  now = () => Date.now(),
+  refreshMs = REFRESH_MS,
+  hostClient,
+}: {
+  bb: BbPluginApi;
+  /** A bot's own conversation, a routine run, or an agent below a bot. */
+  isBotThread: (threadId: string) => Promise<boolean>;
+  now?: () => number;
+  refreshMs?: number;
+  hostClient?: HostClient;
+}) {
+  const host = hostClient ?? bb.hosts.experimental_client({ contract: hostContract }) as HostClient;
+  const prepared = new Map<string, { at: number; result: PrepareSpawnGuardOutput }>();
+  const inflight = new Map<string, Promise<PrepareSpawnGuardOutput>>();
+
+  /** Write (or refresh) the wrapper on a host. Cached per host; a failure is not cached. */
+  async function prepare(hostId: string) {
+    const cached = prepared.get(hostId);
+    if (cached && now() - cached.at < refreshMs) return cached.result;
+    const running = inflight.get(hostId);
+    if (running) return running;
+    const call = host.call("prepareSpawnGuard", {}, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS }).then((result) => {
+      prepared.set(hostId, { at: now(), result });
+      return result;
+    });
+    inflight.set(hostId, call);
+    try {
+      return await call;
+    } finally {
+      if (inflight.get(hostId) === call) inflight.delete(hostId);
+    }
+  }
+
+  async function resolve(providerId: string, ctx: ExperimentalPluginProviderEnvContext): Promise<readonly ExperimentalPluginProviderEnvEntry[]> {
+    if (!ctx.threadId) return [];
+    try {
+      if (!await isBotThread(ctx.threadId)) return [];
+      const guard = await prepare(ctx.hostId);
+      if (!guard) return [];
+      const entries: ExperimentalPluginProviderEnvEntry[] = [{ name: "BB_CLI", value: guard.wrapper, reason: REASON }];
+      if (guard.realCli) entries.push({ name: REAL_CLI_ENV, value: guard.realCli, reason: REASON });
+      return entries;
+    } catch (error) {
+      bb.log.warn(`Spawn guard for ${providerId} thread ${ctx.threadId} unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
+  }
+
+  function providerIds() {
+    const ids = new Set(SPAWN_GUARD_PROVIDERS);
+    if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) ids.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
+    return [...ids];
+  }
+
+  return { resolve, providerIds };
+}

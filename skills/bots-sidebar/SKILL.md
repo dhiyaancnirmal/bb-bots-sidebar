@@ -21,6 +21,10 @@ operations.
   dispatch guidance, or use `bb thread spawn --parent-self` with the intended
   machine and execution options. Use an existing bot when the work belongs to
   that bot and the user has authorized contacting it.
+- In a bot conversation and the agents below it, `bb thread spawn` and
+  `bb thread create` add `--parent-self` themselves when no parent is named.
+  `--parent-thread <id>` still picks another parent. Prefix the command with
+  `BB_ALLOW_UNPARENTED=1` only when the user asked for a top-level thread.
 - To check a parent link, use `bb thread show <thread-id> --json` and inspect
   `thread.parentThreadId`. `bb bots subagents` reports obsolete inherited bot
   bindings. Inspect the children themselves with BB's thread commands.

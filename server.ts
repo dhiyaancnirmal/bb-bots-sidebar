@@ -30,6 +30,8 @@ import { createRaises, raiseToolSchema, REVIEW_GUIDANCE, reviewToolSchema } from
 import { reviewerBot } from "./lib/raises";
 import { createMainDigest } from "./lib/main-digest-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
+import { registerProviderEnv } from "./lib/provider-env";
+import { createSpawnGuard } from "./lib/spawn-guard";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
@@ -360,7 +362,8 @@ export default async function plugin(bb: BbPluginApi) {
     return null;
   }
   const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => (await roleOf(threadId))?.botId ?? null });
-  skillHomes.register();
+  const spawnGuard = createSpawnGuard({ bb, isBotThread: async (threadId) => (await roleOf(threadId)) !== null });
+  registerProviderEnv(bb, [skillHomes, spawnGuard]);
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
     const projects = await bb.sdk.projects.list();

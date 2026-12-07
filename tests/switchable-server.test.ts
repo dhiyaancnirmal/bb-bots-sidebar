@@ -51,9 +51,17 @@ describe("bots-switchable provider", () => {
     expect(derived.harnesses).toEqual(sessionless());
   });
 
-  it("contributes no environment of its own to bots-switchable (sign-in stays with each harness)", async () => {
-    const host = await setup();
-    expect(host.harness.inspection.registrations.providerEnvResolvers.has(SWITCHABLE_PROVIDER_ID)).toBe(false);
+  it("contributes only the spawn guard to bots-switchable: no sign-in, no skill view", async () => {
+    const host = await backend(undefined, {
+      experimental_callHostRpc(call) {
+        if (call.method === "prepareSpawnGuard") return { wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/bb" };
+        throw new Error(`unexpected host call ${call.method}`);
+      },
+    });
+    instances.push(host);
+    const { source } = await conversation(host, SWITCHABLE_PROVIDER_ID, "claude::claude-sonnet-5-5");
+    const env = await host.harness.behavior.resolveProviderEnv(SWITCHABLE_PROVIDER_ID, { threadId: source.id, projectId: PERSONAL_ID, hostId: "host-home" });
+    expect(env.map((entry) => [entry.name, entry.value])).toEqual([["BB_CLI", "/host-data/bot-bin/bb"], ["BB_BOT_REAL_CLI", "/opt/bb/bb"]]);
   });
 });
 
