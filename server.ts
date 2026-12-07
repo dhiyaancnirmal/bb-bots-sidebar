@@ -10,7 +10,7 @@ import { applyState, BotStateConflictError, createPrivateBotState, stateContent 
 import { memoryFacts, mutateSettings } from "./lib/state-actions";
 import { createLegacyImporter } from "./lib/migrate-bots";
 import { browseProjectDirectory, createWorkProject } from "./lib/project-creation";
-import { registerBotsCli } from "./lib/bots-cli";
+import { registerBotsCli, type ConversationRequest } from "./lib/bots-cli";
 import { createPluginMessageLabels } from "./lib/plugin-messages";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { projectHostIds } from "./lib/worktree-launch";
@@ -967,9 +967,96 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness,
   });
 
+  /** Make a conversation the bot's main one (main_set, and bb bots thread). */
+  function setMain(botId: string, threadId: string) {
+    return serial(botId, async () => {
+      if (await resolveOwner(threadId) !== botId) throw new Error("Conversation does not belong to this bot");
+      const thread = await bb.sdk.threads.get({ threadId });
+      if (thread.archivedAt !== null) throw new Error("Restore this conversation before making it main");
+      const latest = store.require(botId);
+      const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return present(next);
+    });
+  }
+  /**
+   * Start a conversation for the bot (conversation_create, and bb bots thread new). The start token in the
+   * first turn's input binds the thread in the dispatch hook, before the turn runs, so its very first turn
+   * already gets the bot's identity, skill home and bb wrapper. `userWords: false` when an agent, not
+   * Dhiyaan, wrote the first message.
+   */
+  async function createConversation(botId: string, request: ConversationRequest, { makeMain, userWords = true }: { makeMain?: boolean; userWords?: boolean } = {}) {
+    routines.assertNotPaused(botId);
+    const candidate = await serial(botId, () => state.prepare(botId));
+    await validateConversationProject(candidate, request.projectId);
+    if (request.projectId !== await personalProjectId()) await updateProjectRole(botId, "join", request.projectId);
+    return serial(botId, async () => {
+      const bot = await state.prepare(botId);
+      await validateConversationMembership(bot, request.projectId);
+      const token = randomUUID();
+      try {
+        store.stageStart(token, botId, request.projectId);
+        const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, ...(userWords ? [userWordsPart()] : []), { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded at session start and managed by BB on its server (bot_read_state / bot_update_state and the memory_* tools), not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
+        store.bind(thread.id, botId);
+        if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
+        publish(); return { threadId: thread.id };
+      } finally {
+        store.cancelStart(token);
+      }
+    });
+  }
+  /**
+   * The user's explicit choice in the thread header or Info tab (conversation_set_bot, and bb bots thread
+   * attach). Unlike drag/dialog assignment it may move a conversation between bots or detach it ("No bot");
+   * the conversation's descendants in the old bot move with it. `keepOtherBots` (the CLI without --force)
+   * refuses, inside the registry lock, a thread another bot holds: bound to it, or a background thread under it.
+   */
+  function setConversationBot(threadId: string, botId: string | null, { keepOtherBots = false }: { keepOtherBots?: boolean } = {}) {
+    return serial("registry", async () => {
+      const thread = await bb.sdk.threads.get({ threadId });
+      if (thread.archivedAt || thread.deletedAt) throw new Error("Restore this conversation before changing its bot.");
+      const from = await resolveOwner(threadId, false);
+      if (from === botId) return { ok: true as const, threadIds: [], from };
+      if (keepOtherBots) {
+        const holder = from ?? await subagentOf(thread);
+        if (holder && holder !== botId) {
+          const name = store.get(holder)?.name ?? holder;
+          throw new Error(from
+            ? `Thread ${threadId} belongs to ${name} (${holder}). Add --force to move it, and the threads below it.`
+            : `Thread ${threadId} is a background thread of ${name} (${holder}). Add --force to move it.`);
+        }
+      }
+      const run = async () => {
+        const target = botId ? store.require(botId) : null;
+        let projectToJoin: string | null = null;
+        if (target && thread.projectId !== await personalProjectId() && thread.projectId !== target.legacyHomeProjectId && !target.linkedProjectIds.includes(thread.projectId)) {
+          await validateLinks([thread.projectId]); projectToJoin = thread.projectId;
+        }
+        const descendants: string[] = [];
+        if (from) {
+          const rows = (await listBotConversations(bb, store.require(from), resolveOwner)).rows;
+          const inSubtree = new Set([threadId]);
+          for (let grew = true; grew;) {
+            grew = false;
+            for (const row of rows) if (row.parentThreadId && inSubtree.has(row.parentThreadId) && !inSubtree.has(row.id)) { inSubtree.add(row.id); descendants.push(row.id); grew = true; }
+          }
+        }
+        const result = store.reassign(threadId, descendants, botId, projectToJoin);
+        if (result.joined && target) await state.mirror(store.require(target.id));
+        publish();
+        return { ok: true as const, threadIds: [threadId, ...descendants], from };
+      };
+      return from ? serial(from, () => (botId ? serial(botId, run) : run())) : botId ? serial(botId, run) : run();
+    });
+  }
+
   registerBotsCli(bb, store, resolveOwner, completion.records, botDirectory, publish, segments.forBot, workerBoard.board, { memory: state.memory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial }, standInSender,
     (sent) => raises.recordMessage(sent.fromBotId, sent.toBotId, sent.fromThreadId, sent.message),
-    { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) }, digest);
+    { isPaused: (botId) => routines.isPaused(botId), set: (scope, targetId, paused) => routines.setPause(scope, targetId, paused) }, digest,
+    {
+      prepare: (botId) => serial(botId, () => state.prepare(botId)), personalProjectId, mainConversation,
+      create: (botId, request, options) => createConversation(botId, request, options),
+      setBot: (threadId, botId, options) => setConversationBot(threadId, botId, options),
+      setMain: async (botId, threadId) => { await setMain(botId, threadId); },
+    });
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
     const threadIds = new Set([...(await segments.forBot(bot.id)).map((segment) => segment.threadId), ...store.branchThreadIds(bot.id)]);
@@ -1104,33 +1191,8 @@ export default async function plugin(bb: BbPluginApi) {
     visibility_set: ({ botId, hiddenUntilActivity }) => serial(botId, async () => {
       const bot = store.require(botId); const next = store.save({ ...bot, hiddenUntilActivity, hiddenAt: hiddenUntilActivity ? Date.now() : null, updatedAt: nextTimestamp(bot.updatedAt) }); publish(); return present(next);
     }),
-    main_set: ({ botId, threadId }) => serial(botId, async () => {
-      if (await resolveOwner(threadId) !== botId) throw new Error("Conversation does not belong to this bot");
-      const thread = await bb.sdk.threads.get({ threadId });
-      if (thread.archivedAt !== null) throw new Error("Restore this conversation before making it main");
-      const latest = store.require(botId);
-      const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return present(next);
-    }),
-    conversation_create: async ({ botId, request, makeMain }) => {
-      routines.assertNotPaused(botId);
-      const candidate = await serial(botId, () => state.prepare(botId));
-      await validateConversationProject(candidate, request.projectId);
-      if (request.projectId !== await personalProjectId()) await updateProjectRole(botId, "join", request.projectId);
-      return serial(botId, async () => {
-        const bot = await state.prepare(botId);
-        await validateConversationMembership(bot, request.projectId);
-        const token = randomUUID();
-        try {
-          store.stageStart(token, botId, request.projectId);
-          const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, userWordsPart(), { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded at session start and managed by BB on its server (bot_read_state / bot_update_state and the memory_* tools), not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
-          store.bind(thread.id, botId);
-          if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
-          publish(); return { threadId: thread.id };
-        } finally {
-          store.cancelStart(token);
-        }
-      });
-    },
+    main_set: ({ botId, threadId }) => setMain(botId, threadId),
+    conversation_create: ({ botId, request, makeMain }) => createConversation(botId, request, { makeMain }),
     conversation_fork: async ({ botId, sourceThreadId, request }) => serial(botId, async () => {
       routines.assertNotPaused(botId);
       const bot = await state.prepare(botId);
@@ -1219,33 +1281,7 @@ export default async function plugin(bb: BbPluginApi) {
     // The user's explicit choice in the thread header or Info tab. Unlike drag/dialog
     // assignment it may move a conversation between bots or detach it ("No bot"); the
     // conversation's descendants in the old bot move with it.
-    conversation_set_bot: ({ threadId, botId }) => serial("registry", async () => {
-      const thread = await bb.sdk.threads.get({ threadId });
-      if (thread.archivedAt || thread.deletedAt) throw new Error("Restore this conversation before changing its bot.");
-      const from = await resolveOwner(threadId, false);
-      if (from === botId) return { ok: true as const, threadIds: [] };
-      const run = async () => {
-        const target = botId ? store.require(botId) : null;
-        let projectToJoin: string | null = null;
-        if (target && thread.projectId !== await personalProjectId() && thread.projectId !== target.legacyHomeProjectId && !target.linkedProjectIds.includes(thread.projectId)) {
-          await validateLinks([thread.projectId]); projectToJoin = thread.projectId;
-        }
-        const descendants: string[] = [];
-        if (from) {
-          const rows = (await listBotConversations(bb, store.require(from), resolveOwner)).rows;
-          const inSubtree = new Set([threadId]);
-          for (let grew = true; grew;) {
-            grew = false;
-            for (const row of rows) if (row.parentThreadId && inSubtree.has(row.parentThreadId) && !inSubtree.has(row.id)) { inSubtree.add(row.id); descendants.push(row.id); grew = true; }
-          }
-        }
-        const result = store.reassign(threadId, descendants, botId, projectToJoin);
-        if (result.joined && target) await state.mirror(store.require(target.id));
-        publish();
-        return { ok: true as const, threadIds: [threadId, ...descendants] };
-      };
-      return from ? serial(from, () => (botId ? serial(botId, run) : run())) : botId ? serial(botId, run) : run();
-    }),
+    conversation_set_bot: async ({ threadId, botId }) => { const { ok, threadIds } = await setConversationBot(threadId, botId); return { ok, threadIds }; },
     conversation_assign: ({ botId, threadId, placeFirst }) => serial("registry", () => serial(botId, async () => {
       const bot = store.require(botId); const thread = await bb.sdk.threads.get({ threadId });
       if (thread.archivedAt || thread.deletedAt) throw new Error("Restore this conversation before assigning it.");
