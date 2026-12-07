@@ -235,9 +235,10 @@ A worker below a bot does not open question dialogs to you, whatever harness
 it runs on. When BB shows such a question, the plugin answers it at once. The
 answer tells the worker to send its options and recommendation to its parent
 thread with `bb thread tell <parent> --mode queue` and carry on. The question
-itself goes to the parent thread as a queued message. If the question only
-takes a listed option, the worker also gets this as a message, because some
-harnesses cannot pass a typed answer on.
+itself goes to the parent thread as a queued message. BB refuses a typed
+answer to a question that only takes a listed option (some ACP harnesses ask
+those). The plugin then stops the worker's turn, which withdraws the question,
+and sends the same instruction as the worker's next message.
 
 A worker keeps its dialogs once you have typed into it yourself after its
 brief. So do top-level threads and a bot's own conversation. To let a bot's
