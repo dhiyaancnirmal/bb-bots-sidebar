@@ -77,12 +77,13 @@ export function realCliFrom(env: Readonly<Record<string, string | undefined>>, w
 const runnable = new Set<string>();
 
 /**
- * Run the wrapper once, with node standing in for the real CLI. BB's launcher fails every `bb` call
- * when $BB_CLI cannot be executed (a noexec mount, no /bin/sh), so such a host gets no guard instead.
+ * Run the wrapper once, with /bin/sh standing in for the real CLI (never process.execPath: under
+ * Electron that would open the desktop app). BB's launcher fails every `bb` call when $BB_CLI cannot
+ * be executed (a noexec mount, no /bin/sh), so such a host gets no guard instead.
  */
 export function canRun(wrapper: string): boolean {
-  const result = spawnSync(wrapper, ["-e", ""], {
-    env: { PATH: "/usr/bin:/bin", [REAL_CLI_ENV]: process.execPath },
+  const result = spawnSync(wrapper, ["-c", "exit 0"], {
+    env: { PATH: "/usr/bin:/bin", [REAL_CLI_ENV]: "/bin/sh" },
     stdio: "ignore",
     timeout: 5_000,
   });

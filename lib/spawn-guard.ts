@@ -55,30 +55,35 @@ export function createSpawnGuard({
   const prepared = new Map<string, { at: number; result: PrepareSpawnGuardOutput }>();
   const inflight = new Map<string, Promise<PrepareSpawnGuardOutput>>();
 
-  /**
-   * Write (or refresh) the wrapper on a host, cached per host. A failed refresh keeps the host's last
-   * answer (the wrapper is still on its disk), so a slow host does not flip a thread's environment
-   * from one turn to the next. A host that never answered gets no guard, and is asked again next turn.
-   */
-  async function prepare(hostId: string) {
-    const cached = prepared.get(hostId);
-    if (cached && now() - cached.at < refreshMs) return cached.result;
+  /** Ask the host to write (or refresh) its wrapper. One call per host at a time. */
+  function refresh(hostId: string) {
     const running = inflight.get(hostId);
     if (running) return running;
     const call = host.call("prepareSpawnGuard", {}, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS }).then((result) => {
       prepared.set(hostId, { at: now(), result });
       return result;
-    }, (error: unknown) => {
-      if (!cached) throw error;
-      bb.log.warn(`Spawn guard refresh on host ${hostId} failed; keeping its last wrapper: ${error instanceof Error ? error.message : String(error)}`);
-      return cached.result;
     });
     inflight.set(hostId, call);
-    try {
-      return await call;
-    } finally {
+    void call.finally(() => {
       if (inflight.get(hostId) === call) inflight.delete(hostId);
+    }).catch(() => {});
+    return call;
+  }
+
+  /**
+   * The host's wrapper. A host that answered before gets its last answer at once (the wrapper is still
+   * on its disk) and is refreshed in the background, so a slow or failing refresh never takes the guard
+   * off a turn. Only a host's first call waits, and a failure there means no guard until it answers.
+   */
+  async function prepare(hostId: string) {
+    const cached = prepared.get(hostId);
+    if (!cached) return refresh(hostId);
+    if (now() - cached.at >= refreshMs) {
+      refresh(hostId).catch((error: unknown) => {
+        bb.log.warn(`Spawn guard refresh on host ${hostId} failed; keeping its last wrapper: ${error instanceof Error ? error.message : String(error)}`);
+      });
     }
+    return cached.result;
   }
 
   async function resolveUnsafe(threadId: string, hostId: string): Promise<ExperimentalPluginProviderEnvEntry[]> {

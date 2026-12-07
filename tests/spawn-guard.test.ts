@@ -173,3 +173,30 @@ it("returns the skill view on time when the guard is slow", async () => {
   registerProviderEnv(bb, [skills, { providerIds: () => ["acp-devin"], resolve: guard.resolve }]);
   expect(await resolver!({ threadId: "thr_bot", projectId: "project", hostId: "host-home" })).toEqual([expect.objectContaining({ name: "HOME" })]);
 });
+
+it("gives a warm host its last wrapper at once while a slow refresh runs in the background", async () => {
+  let clock = 0;
+  let hang = false;
+  let release: () => void = () => {};
+  const call = vi.fn(() => hang
+    ? new Promise<{ wrapper: string; realCli: string | null }>((resolve) => { release = () => resolve({ wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/v2/bb" }); })
+    : Promise.resolve({ wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" }));
+  const guard = createSpawnGuard({
+    bb: { log: { warn: vi.fn() } } as unknown as BbPluginApi,
+    isBotThread: async () => true,
+    now: () => clock,
+    refreshMs: 60_000,
+    deadlineMs: 20,
+    hostClient: { call },
+  });
+  const ctx = { threadId: "thr_bot", projectId: "project", hostId: "host-home" };
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  hang = true;
+  clock = 61_000;
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(await guard.resolve("codex", ctx)).toEqual(GUARD);
+  expect(call).toHaveBeenCalledTimes(2);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await guard.resolve("codex", ctx)).toEqual([GUARD[0], expect.objectContaining({ name: "BB_BOT_REAL_CLI", value: "/opt/bb/v2/bb" })]);
+});
