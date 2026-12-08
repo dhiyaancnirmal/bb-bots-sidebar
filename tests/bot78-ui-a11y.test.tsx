@@ -14,6 +14,7 @@ import { BotQuestionsSection } from "../components/bot-questions";
 import { PluginMessageLabelLine } from "../components/plugin-message-label";
 import { HarnessSwitchMarker } from "../components/harness-switch-marker";
 import { SwitchDivider } from "../components/switch-divider";
+import { ThreadBotInfoRow, ThreadBotPromptSection } from "../components/thread-bot-picker";
 import { bot } from "./fixtures";
 import type { OpenDecision, TeamItemView } from "../contract";
 
@@ -252,4 +253,55 @@ it("exposes full text titles on truncated decision chips, plugin message labels,
     },
   );
   expect((await divSlot.findByText(longSwitch)).getAttribute("title")).toBe(longSwitch);
+});
+
+it("keeps an explicit solid focus-visible outline on ThreadBotSelect and PromptBlock under Tailwind v4", async () => {
+  const infoSlot = renderSdkSlot(
+    { component: ThreadBotInfoRow },
+    { threadId: "t1", projectId: "p1", environment: null },
+    {
+      rpc: {
+        thread_bot: () => ({
+          botId: bot.id,
+          explicit: true,
+          detached: false,
+          bots: [{ id: bot.id, name: bot.name, role: bot.role, avatar: bot.avatar, hidden: false }],
+        }),
+        harness_context: () => ({
+          canSwitch: false,
+          switchBlock: null,
+          environmentId: null,
+          execution: { providerId: "claude-code", model: "opus", reasoningLevel: "high" },
+          previous: null,
+          next: null,
+        }),
+      },
+    },
+  );
+  const trigger = await infoSlot.findByRole("combobox", { name: `Bot: ${bot.name}. Change bot` });
+  expect(trigger.className).toContain("focus:outline-none");
+  expect(trigger.className).toContain("focus-visible:outline-solid");
+  expect(trigger.className).toContain("focus-visible:outline-2");
+  expect(trigger.className).toContain("focus-visible:outline-offset-1");
+  expect(trigger.className).toContain("focus-visible:outline-ring");
+
+  const promptSlot = renderSdkSlot(
+    { component: ThreadBotPromptSection },
+    { threadId: "t1", projectId: "p1", environment: null },
+    {
+      rpc: {
+        thread_bot_prompt: () => ({
+          botId: bot.id,
+          tools: [],
+          skills: [],
+          sections: [{ id: "bot", title: "SOUL.md", text: "Be concise." }],
+        }),
+      },
+    },
+  );
+  const disclosure = await promptSlot.findByRole("button", { name: /SOUL\.md/ });
+  expect(disclosure.className).toContain("focus-visible:outline-solid");
+  expect(disclosure.className).toContain("focus-visible:outline-2");
+  expect(disclosure.className).toContain("focus-visible:outline-offset-1");
+  expect(disclosure.className).toContain("focus-visible:outline-ring");
 });
