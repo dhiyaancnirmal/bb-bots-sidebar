@@ -9,6 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "check:boundary": "node scripts/check-ui-boundary.mjs",
+    "check": "npm run typecheck && npm run check:boundary",
     "build": "bb plugin build",
     "test:library": "npm --prefix library test",
     "typecheck:library": "npm --prefix library run typecheck",

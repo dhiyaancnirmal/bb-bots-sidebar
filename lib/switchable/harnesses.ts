@@ -71,7 +71,7 @@ export const HARNESS_SPECS: Readonly<Record<Harness, HarnessSpec>> = {
 };
 
 export function isHarness(value: unknown): value is Harness {
-  return typeof value === "string" && (HARNESSES as readonly string[]).includes(value);
+  return typeof value === "string" && HARNESSES.some((harness) => harness === value);
 }
 
 export function splitModel(model: string | undefined | null): { harness: Harness; native: string } | null {

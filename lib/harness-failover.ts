@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { BbPluginApi, PluginTurnFailedEvent } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { HarnessLink, HarnessSelection } from "../contract";
+import { errorText, isRecord } from "./boundary";
 import { isTyped } from "./message-lanes";
 
 export type FailoverReason = Exclude<NonNullable<HarnessLink["reason"]>, "manual">;
@@ -38,8 +39,9 @@ async function resolveFailoverReason(bb: BbPluginApi, event: PluginTurnFailedEve
     });
     for (const row of errors) {
       if (row.type !== "provider/error" && row.type !== "system/error") continue;
-      const data = row.data as { message?: unknown; error?: unknown };
-      const raw = typeof data.message === "string" ? data.message : typeof data.error === "string" ? data.error : "";
+      const rawData: unknown = row.data;
+      if (!isRecord(rawData)) continue;
+      const raw = typeof rawData.message === "string" ? rawData.message : typeof rawData.error === "string" ? rawData.error : "";
       const inferred = failoverReasonFromMessage(raw);
       if (inferred) return inferred;
     }
@@ -66,9 +68,7 @@ const retryDecisionSchema = z.object({
   decision: z.object({ kind: z.enum(["retry", "decline"]) }),
 }).nullable();
 
-function errorMessage(cause: unknown) {
-  return cause instanceof Error ? cause.message : String(cause);
-}
+const errorMessage = errorText;
 
 /** BB's built-in retry plugin gets first choice while it owns this turn. */
 export async function canFailOver(bb: BbPluginApi, event: PluginTurnFailedEvent, providerId: string, signal: AbortSignal) {
@@ -133,7 +133,7 @@ export async function pendingFailover(bb: BbPluginApi, source: RoutingThread, ev
   const execution = await bb.sdk.threads.defaultExecutionOptions({ threadId: source.id });
   if (!execution) return null;
   // Only a turn he started is resent as his words; a bot's, agent's or plugin's stays in their lane.
-  const { initiator, senderThreadId, originPluginId } = original.data as typeof original.data & { originPluginId?: string | null };
+  const { initiator, senderThreadId, originPluginId } = original.data;
   const his = isTyped({ initiator, senderThreadId: senderThreadId ?? null, originPluginId: originPluginId ?? null, content: original.data.input ?? [] }, bb.pluginId);
   return { blocks, permissionMode: execution.permissionMode, execution, his };
 }

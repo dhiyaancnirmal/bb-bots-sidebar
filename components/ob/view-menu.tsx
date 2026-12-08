@@ -1,6 +1,6 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { ReactElement, ReactNode } from "react";
-import { VIEW_GROUP_OPTIONS, type ViewGroupBy, type ViewPrefs, type ViewSort } from "../../lib/bot-view";
+import { VIEW_GROUP_OPTIONS, type ViewGroupBy, type ViewPrefs, type ViewSort } from "../../lib/bot-view-groups";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Check, ChevronDown, FolderPlus, ListPlus } from "./icons";

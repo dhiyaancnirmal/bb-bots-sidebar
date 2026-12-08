@@ -18,7 +18,15 @@ type RoutineSave = { name: string; prompt: string; trigger: NonNullable<RoutineV
 type ListResult = { available: boolean; reason: string | null; routines: RoutineView[]; mainThreadId: string | null; defaults: RoutineExecution | null };
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
-const TIMEZONES = (() => { try { return (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("timeZone") ?? []; } catch { return []; } })();
+const TIMEZONES = (() => {
+  try {
+    if ("supportedValuesOf" in Intl && typeof Intl.supportedValuesOf === "function") {
+      const values: unknown = Intl.supportedValuesOf("timeZone");
+      return Array.isArray(values) ? values.filter((v): v is string => typeof v === "string") : [];
+    }
+    return [];
+  } catch { return []; }
+})();
 
 export function RoutinesPanel({ bot, hostId, projects, routinesPaused, onResumeRoutines }: {
   bot: BotMetadata; hostId: string; projects: { id: string; name: string }[];

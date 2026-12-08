@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
-import { flipDeltas } from "../lib/bot-view";
+import { flipDeltas } from "../lib/bot-view-groups";
 
 // BB's standard curve for movement already on screen; short, because a list reorders often.
 const FLIP_MS = 220;

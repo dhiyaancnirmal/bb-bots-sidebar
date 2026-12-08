@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { z } from "zod";
 import type { PullRequestFacts } from "./worker-board";
 
 // A worker that pushes to an existing PR's branch is invisible to BB's per-environment PR lookup.
@@ -13,7 +14,25 @@ export interface GithubPullRequest {
   lastCommitAt: number | null;
 }
 
-type Check = { __typename?: string; status?: string | null; conclusion?: string | null; state?: string | null };
+const checkSchema = z.object({
+  __typename: z.string().optional(),
+  status: z.string().nullish(),
+  conclusion: z.string().nullish(),
+  state: z.string().nullish(),
+});
+const ghPullRequestSchema = z.object({
+  number: z.number(),
+  url: z.string().optional(),
+  state: z.string().min(1),
+  isDraft: z.boolean().optional(),
+  mergedAt: z.string().nullish(),
+  mergeable: z.string().optional(),
+  mergeStateStatus: z.string().optional(),
+  reviewDecision: z.string().nullish(),
+  statusCheckRollup: z.array(checkSchema).nullish(),
+  commits: z.array(z.object({ committedDate: z.string().optional(), authoredDate: z.string().optional() })).nullish(),
+});
+type Check = z.infer<typeof checkSchema>;
 const FAILED = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
 
 function checksState(rollup: readonly Check[] | null | undefined): PullRequestFacts["checks"] {
@@ -29,12 +48,9 @@ function checksState(rollup: readonly Check[] | null | undefined): PullRequestFa
 
 /** Map `gh pr view --json` output to the board's PR facts; null when it is not a PR. */
 export function githubPullRequestFacts(raw: unknown): GithubPullRequest | null {
-  if (!raw || typeof raw !== "object") return null;
-  const pr = raw as {
-    number?: number; url?: string; state?: string; isDraft?: boolean; mergedAt?: string | null; mergeable?: string; mergeStateStatus?: string; reviewDecision?: string | null;
-    statusCheckRollup?: Check[] | null; commits?: { committedDate?: string; authoredDate?: string }[] | null;
-  };
-  if (typeof pr.number !== "number" || !pr.state) return null;
+  const parsed = ghPullRequestSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const pr = parsed.data;
   const state = pr.state.toUpperCase() === "MERGED" ? "merged" : pr.state.toUpperCase() === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
   const mergeable = pr.mergeable === "MERGEABLE" || pr.mergeable === "CONFLICTING" || pr.mergeable === "UNKNOWN" ? pr.mergeable : null;
   const review = pr.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : pr.reviewDecision === "APPROVED" ? "approved" : pr.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : "none";

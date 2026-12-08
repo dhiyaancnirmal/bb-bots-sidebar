@@ -1,5 +1,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { isNotFound } from "./boundary";
 import { USER_WORDS_MARKER } from "./message-lanes";
+
+export { isNotFound };
 
 // BB draws a plugin send without a sender thread as the user's own right-aligned bubble, the
 // same as a message Dhiyaan types; with one it draws its own "Message from <thread>" row
@@ -44,9 +47,7 @@ export interface StandInState { get(): string | null; set(threadId: string): voi
  * A deleted stand-in is replaced on the next send.
  */
 // BB answers a thread that no longer exists with HTTP 404 ("HTTP 404: Thread not found").
-export function isNotFound(error: unknown) {
-  return (error as { status?: unknown } | null)?.status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message));
-}
+// `isNotFound` is re-exported above from ./boundary for existing callers.
 
 export function createStandInSender(bb: BbPluginApi, state: StandInState) {
   let creating: Promise<string> | null = null;

@@ -108,7 +108,7 @@ const LEGACY_COLORS: Record<string, string> = {
 };
 
 const hasValue = <T extends readonly string[]>(values: T, value: unknown): value is T[number] =>
-  typeof value === "string" && (values as readonly string[]).includes(value);
+  typeof value === "string" && values.includes(value);
 
 export function normalizeAvatarShape(value: unknown): AvatarShape {
   if (hasValue(AVATAR_SHAPE_IDS, value)) return value;
@@ -133,7 +133,7 @@ export function normalizeAvatarColor(value: unknown): string {
 }
 
 export function normalizeAvatar(value: unknown): BotAvatar {
-  const input = typeof value === "object" && value !== null ? value as Partial<BotAvatar> : {};
+  const input = typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
   return {
     color: normalizeAvatarColor(input.color),
     shape: normalizeAvatarShape(input.shape),

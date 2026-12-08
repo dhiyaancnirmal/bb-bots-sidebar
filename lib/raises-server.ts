@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { BotMetadata } from "../contract";
+import { isRecord } from "./boundary";
+import { readRow, readRows } from "./sql-store";
 import { sendFromThread, sendUserWords } from "./plugin-send";
 import { isTyped, userWordsPart } from "./message-lanes";
 import {
@@ -40,8 +42,50 @@ export const REVIEW_GUIDANCE = [
   "Mark each one as he decides with bot_review_queue({\"action\":\"review\",\"itemId\":\"…\",\"outcome\":\"accepted\"}), or outcome sent_back with his note, which goes to the bot that did the work. Only record a decision he made.",
 ].join("\n\n");
 
+const raiseRowSchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  taskKey: z.string(),
+  kind: z.enum(["done", "stuck", "escalation"]),
+  threadId: z.string(),
+  summary: z.string(),
+  proof: z.string().nullable(),
+  needed: z.string().nullable(),
+  outOfScope: z.string().nullable(),
+  raisedAt: z.number(),
+  seenAt: z.number().nullable(),
+  clearedAt: z.number().nullable(),
+  notifiedAt: z.number().nullable(),
+  reviewedAt: z.number().nullable(),
+  reviewOutcome: z.enum(["accepted", "sent_back"]).nullable(),
+  reviewNote: z.string().nullable(),
+});
+const decisionRowSchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  taskKey: z.string().nullable(),
+  lane: z.string().nullable(),
+  threadId: z.string(),
+  question: z.string(),
+  options: z.string(),
+  recommendation: z.string().nullable(),
+  context: z.string().nullable(),
+  raisedAt: z.number(),
+  seenAt: z.number().nullable(),
+  clearedAt: z.number().nullable(),
+  answeredAt: z.number().nullable(),
+});
+const openDecisionSummarySchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  raisedAt: z.number(),
+  seenAt: z.number().nullable(),
+  clearedAt: z.number().nullable(),
+});
+const lastNotifiedRowSchema = z.object({ at: z.number().nullable() });
+
 const DECISION_COLUMNS = `id, bot_id AS botId, task_key AS taskKey, lane, thread_id AS threadId, question, options, recommendation, context, raised_at AS raisedAt, seen_at AS seenAt, cleared_at AS clearedAt, answered_at AS answeredAt`;
-const readDecision = (row: Omit<Decision, "options"> & { options: string }): Decision => {
+const readDecision = (row: z.infer<typeof decisionRowSchema>): Decision => {
   let options: unknown = [];
   try { options = JSON.parse(row.options); } catch { /* a torn row reads as no options */ }
   return { ...row, options: Array.isArray(options) ? options.filter((option): option is string => typeof option === "string") : [] };
@@ -94,7 +138,6 @@ export async function sendReviewBatch(bb: BbPluginApi, threadId: string, items: 
 const AGENT_ONLY_PLUGIN_MARKERS = /^\[(?:worker board|bot message|bot digest|bb-bot-start:|decision answers\])/;
 
 type MessageAuthor = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
-type Block = { type?: unknown; text?: unknown; visibility?: unknown };
 
 /**
  * A message that is Dhiyaan's own (lib/message-lanes.ts isTyped: typed by him, no sender thread, no other
@@ -103,8 +146,8 @@ type Block = { type?: unknown; text?: unknown; visibility?: unknown };
  */
 export function isHumanReply(author: MessageAuthor, pluginId: string): boolean {
   if (author.initiator !== "user" || author.senderThreadId !== null || author.originPluginId === "mixed") return false;
-  if (!isTyped(author as Parameters<typeof isTyped>[0], pluginId)) return false;
-  return !(author.content as Block[] | undefined ?? []).some((block) => block?.type === "text" && typeof block.text === "string"
+  if (!isTyped(author, pluginId)) return false;
+  return !(author.content ?? []).some((block) => isRecord(block) && block.type === "text" && typeof block.text === "string"
     && (block.text === REVIEW_BATCH_CONTEXT || (block.visibility === "agent-only" && AGENT_ONLY_PLUGIN_MARKERS.test(block.text))));
 }
 
@@ -129,9 +172,9 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   const selectPendingReview = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`);
   const selectUnnotifiedReview = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL AND notified_at IS NULL ORDER BY raised_at, rowid`);
   const selectLastNotified = db.prepare("SELECT MAX(notified_at) AS at FROM bot_raises WHERE kind = 'done'");
-  const all = () => selectAllRaises.all() as Raise[];
-  const forBot = (botId: string) => selectRaisesForBot.all(botId) as Raise[];
-  const forTask = (taskKey: string) => selectForTask.all(taskKey) as Raise[];
+  const all = (): Raise[] => readRows(selectAllRaises, raiseRowSchema);
+  const forBot = (botId: string): Raise[] => readRows(selectRaisesForBot, raiseRowSchema, botId);
+  const forTask = (taskKey: string): Raise[] => readRows(selectForTask, raiseRowSchema, taskKey);
   const insert = db.prepare(`INSERT INTO bot_raises(id, bot_id, task_key, kind, thread_id, summary, proof, needed, out_of_scope, raised_at)
     VALUES (@id, @botId, @taskKey, @kind, @threadId, @summary, @proof, @needed, @outOfScope, @raisedAt)`);
   const botName = (botId: string) => deps.bots().find((bot) => bot.id === botId)?.name ?? "a deleted bot";
@@ -158,12 +201,12 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   };
   const decisions = () => {
     flushDelivered();
-    return (selectAllDecisions.all() as (Omit<Decision, "options"> & { options: string })[]).map(readDecision)
+    return readRows(selectAllDecisions, decisionRowSchema).map(readDecision)
       .filter((row) => !delivered.has(row.id));
   };
   const openDecisions = (botId: string) => {
     flushDelivered();
-    return (selectOpenDecisionsForBot.all(botId) as (Omit<Decision, "options"> & { options: string })[]).map(readDecision)
+    return readRows(selectOpenDecisionsForBot, decisionRowSchema, botId).map(readDecision)
       .filter((row) => !delivered.has(row.id));
   };
 
@@ -223,10 +266,11 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     const tried = input.tried?.trim(); const needed = input.needed?.trim();
     if (!tried || !needed) throw new Error("stuck needs what was tried and what is needed from Dhiyaan.");
     const chief = reviewer();
+    const isReviewer = chief?.id === botId;
     const refusal = stuckRefusal({
-      isReviewer: chief?.id === botId, reviewerId: chief?.id ?? null, reviewerName: chief?.name ?? null, taskKey,
+      isReviewer, reviewerId: chief?.id ?? null, reviewerName: chief?.name ?? null, taskKey,
       escalations: forTask(taskKey).filter((row) => row.kind === "escalation" && row.botId === botId).map((row) => row.raisedAt),
-      workStartedAt: await deps.workStartedAt(taskKey) ?? 0,
+      workStartedAt: isReviewer ? 0 : await deps.workStartedAt(taskKey) ?? 0,
     });
     if (refusal) throw new Error(refusal);
     const existing = forTask(taskKey).find((row) => row.kind === "stuck" && row.botId === botId && row.clearedAt === null && row.seenAt === null);
@@ -377,7 +421,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     return { sent: ids.length, remaining: openDecisions(botId).length };
   }
 
-  const pendingReview = () => selectPendingReview.all() as Raise[];
+  const pendingReview = (): Raise[] => readRows(selectPendingReview, raiseRowSchema);
 
   async function review(threadId: string, input: z.infer<typeof reviewToolSchema>, now = Date.now()) {
     const botId = await deps.resolveOwner(threadId);
@@ -419,9 +463,9 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     // Clear the guard in a later microtask: a sweep with nothing to send finishes synchronously, and
     // clearing it inside the run would happen before the assignment and leave it set for good.
     batching ??= (async () => {
-      const pending = selectUnnotifiedReview.all() as Raise[];
+      const pending = readRows(selectUnnotifiedReview, raiseRowSchema);
       if (!pending.length) { lastNoChiefWarning = null; return { sent: 0 }; }
-      const last = (selectLastNotified.get() as { at: number | null }).at;
+      const last = readRow(selectLastNotified, lastNotifiedRowSchema)?.at ?? null;
       // Avoid listing live board threads while inside the 2-hour cooldown or once the oldest item already waited 2 hours.
       if (last !== null && now - last < REVIEW_BATCH_INTERVAL_MS) return { sent: 0 };
       const oldest = Math.min(...pending.map((item) => item.raisedAt));
@@ -454,8 +498,8 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     /** Per-bot sidebar counts (reads only unseen/open rows). */
     counts: () => {
       flushDelivered();
-      const merged = new Map([...raiseCounts(selectUnseenActiveRaises.all() as Raise[])].map(([botId, counts]) => [botId, { ...counts }]));
-      const openDecs = (selectOpenDecisionsAll.all() as Pick<Decision, "id" | "botId" | "raisedAt" | "seenAt" | "clearedAt">[])
+      const merged = new Map([...raiseCounts(readRows(selectUnseenActiveRaises, raiseRowSchema))].map(([botId, counts]) => [botId, { ...counts }]));
+      const openDecs = readRows(selectOpenDecisionsAll, openDecisionSummarySchema)
         .filter((row) => !delivered.has(row.id));
       for (const [botId, { decide, decideAt }] of decisionCounts(openDecs)) merged.set(botId, { ...merged.get(botId) ?? { done: 0, stuck: 0, doneAt: 0, stuckAt: 0 }, decide, decideAt });
       return [...merged].map(([botId, counts]) => ({ botId, ...counts }));

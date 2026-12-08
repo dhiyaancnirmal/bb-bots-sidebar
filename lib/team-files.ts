@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
+import { errorCode } from "./boundary";
 
 export const TEAM_FILES_DIR = "team-files";
 export const TEAM_FILE_MAX_BYTES = 256 * 1024;
@@ -47,11 +48,11 @@ export function createTeamFiles(databasePath: string) {
   const root = join(dirname(databasePath), TEAM_FILES_DIR);
 
   function ensureRoot() {
-    try { mkdirSync(root, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    try { mkdirSync(root, { mode: 0o700 }); } catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
     if (!lstatSync(root).isDirectory()) throw new TeamFilesError("path", "The team files folder is a link, not a folder.");
     return realpathSync(root);
   }
-  const stat = (path: string): Stats | null => { try { return lstatSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; } };
+  const stat = (path: string): Stats | null => { try { return lstatSync(path); } catch (error) { if (errorCode(error) === "ENOENT") return null; throw error; } };
 
   /**
    * The absolute path for `path`, after walking it from the root: every existing segment must be a real folder
@@ -99,7 +100,7 @@ export function createTeamFiles(databasePath: string) {
   function readText(absolute: string): { text: string; bytes: number; modifiedAt: number; binary: boolean; hash: string; ino: number } {
     let fd: number;
     try { fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new TeamFilesError("path", "Team files cannot be links.");
+      if (errorCode(error) === "ELOOP") throw new TeamFilesError("path", "Team files cannot be links.");
       throw error;
     }
     try {

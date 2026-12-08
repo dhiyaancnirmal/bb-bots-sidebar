@@ -7,6 +7,7 @@
 // A crash never tears the file; the fsync is what keeps a power loss from leaving it empty.
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fsyncSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { errorCode } from "../boundary";
 
 export type AtomicWriteOptions = {
   mode?: number;
@@ -30,7 +31,7 @@ export function renameWithRetry(tmp: string, path: string, rename: (from: string
       rename(tmp, path);
       return;
     } catch (e) {
-      const code = (e as { code?: string }).code;
+      const code = errorCode(e);
       if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw e;
       sleepSync(RENAME_RETRY_DELAYS_MS[attempt]!);
     }

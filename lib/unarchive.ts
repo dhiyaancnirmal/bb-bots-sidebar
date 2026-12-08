@@ -16,7 +16,19 @@
  * here warns about a deleted branch (docs/spikes/BOT-63.md).
  */
 
-type Thread = { canRestoreEnvironment: boolean; environmentId: string | null; status: string };
+import { z } from "zod";
+import { isRecord } from "./boundary";
+
+const continuePermissionModeSchema = z.enum(["accept-edits", "auto", "full"]);
+
+type Thread = {
+  canRestoreEnvironment: boolean;
+  environmentId: string | null;
+  status: string;
+  providerId?: string;
+  title?: string | null;
+  titleFallback?: string | null;
+};
 type Environment = {
   hostId: string;
   projectId: string;
@@ -46,9 +58,9 @@ export interface ContinueSdk extends UnarchiveSdk {
   threads: UnarchiveSdk["threads"] & {
     defaultExecutionOptions(args: { threadId: string }): Promise<{ model: string; reasoningLevel: string; permissionMode: string } | null>;
     spawn(args: ContinueSpawn): Promise<{ id: string }>;
-    getPluginMetadata(args: { threadId: string }): Promise<Record<string, unknown>>;
-    list(args: { projectId: string; archived?: boolean; limit?: number }): Promise<readonly { id: string; createdAt?: number }[]>;
-    experimental_listPluginMetadata(args: { threadIds: readonly string[] }): Promise<{ threads: readonly { threadId: string; metadata: Record<string, unknown> }[] }>;
+    getPluginMetadata(args: { threadId: string }): Promise<{ metadata?: Readonly<Record<string, unknown>> } & Readonly<Record<string, unknown>>>;
+    list(args: { projectId: string; archived: boolean; limit: number }): Promise<readonly { id: string; createdAt?: number }[]>;
+    experimental_listPluginMetadata(args: { threadIds: string[] }): Promise<{ threads: readonly { threadId: string; metadata: Readonly<Record<string, unknown>> }[] }>;
   };
 }
 
@@ -138,7 +150,7 @@ async function settled(sdk: UnarchiveSdk, threadId: string) {
 async function latestError(sdk: UnarchiveSdk, threadId: string) {
   const [event] = await sdk.threads.events.list({ threadId, types: ["system/error"], order: "desc", limit: "1" });
   if (!event) return null;
-  const data = (event.data ?? {}) as { detail?: unknown; message?: unknown };
+  const data = isRecord(event.data) ? event.data : {};
   const text = typeof data.detail === "string" && data.detail ? data.detail : typeof data.message === "string" ? data.message : "";
   return { seq: event.seq, text };
 }
@@ -229,17 +241,18 @@ export async function continueInNewThread(sdk: ContinueSdk, threadId: string, pe
 }
 
 async function spawnContinuation(sdk: ContinueSdk, threadId: string, personal: { projectId: string; hostId: string | null }) {
-  const old = await sdk.threads.get({ threadId }) as Thread & { providerId?: string; title?: string | null; titleFallback?: string | null };
+  const old = await sdk.threads.get({ threadId });
   const environment = old.environmentId ? await sdk.environments.get({ environmentId: old.environmentId }).catch(() => null) : null;
   const hostId = environment?.hostLifecycle === "active" ? environment.hostId : personal.hostId;
   const execution = await sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
+  const parsedPermission = execution ? continuePermissionModeSchema.safeParse(execution.permissionMode) : null;
   const title = old.title || old.titleFallback || undefined;
   const created = await sdk.threads.spawn({
     projectId: personal.projectId,
     ...(title ? { title } : {}),
     prompt: continuePrompt(threadId),
     ...(old.providerId ? { providerId: old.providerId } : {}),
-    ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, permissionMode: execution.permissionMode as ContinueSpawn["permissionMode"] } : {}),
+    ...(execution ? { model: execution.model, reasoningLevel: execution.reasoningLevel, ...(parsedPermission?.success ? { permissionMode: parsedPermission.data } : {}) } : {}),
     environment: hostId ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
     pluginMetadata: { [CONTINUES]: threadId },
   });

@@ -1,6 +1,7 @@
 // Pure rules for bot routines and check-backs (GrokBots v2 Wave 3). No I/O: the server and the
 // Routines tab share them, and the tests pin them.
 import { z } from "zod";
+import { isRecord } from "./boundary";
 
 /**
  * A routine run that ends with exactly one of these, and nothing else, had nothing new.
@@ -12,12 +13,11 @@ export const QUIET_SENTINELS = ["[[no-update]]", "[SILENT]"] as const;
 export function isQuietText(text: string | null | undefined): boolean {
   if (typeof text !== "string") return false;
   const trimmed = text.trim();
-  if ((QUIET_SENTINELS as readonly string[]).includes(trimmed)) return true;
+  if (QUIET_SENTINELS.some((sentinel) => sentinel === trimmed)) return true;
   if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
   try {
     const value: unknown = JSON.parse(trimmed);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      && Object.keys(value).length === 1 && (value as { quiet?: unknown }).quiet === true;
+    return isRecord(value) && Object.keys(value).length === 1 && value.quiet === true;
   } catch {
     return false;
   }
@@ -106,9 +106,11 @@ export function resolveCheckBackTime(when: string, now: number): number {
   let at: number;
   const relative = text.match(RELATIVE);
   if (relative) {
-    const unit = UNIT_ALIASES[relative[2]!.toLowerCase()];
+    const unitKey = relative[2]!.toLowerCase();
+    const unit = Object.hasOwn(UNIT_ALIASES, unitKey) ? UNIT_ALIASES[unitKey] : undefined;
     if (!unit) throw new Error(`Unknown unit in "${when}". Use m, h, d or w, like "in 15m".`);
     at = now + Math.round(Number(relative[1]) * UNIT_MS[unit]!);
+    if (!Number.isFinite(at)) throw new Error(`Could not read "${when}". Use "in 15m", "in 2h", "in 3d" or an ISO-8601 time with an offset, like "2026-12-11T09:00:00-08:00".`);
   } else if (ISO.test(text)) {
     at = Date.parse(text);
     if (!Number.isFinite(at)) throw new Error(`"${when}" is not a valid ISO-8601 time.`);

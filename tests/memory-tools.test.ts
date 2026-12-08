@@ -239,13 +239,13 @@ describe("migration", () => {
     expect(imported).toMatchObject({ actor: "import", via: "migration", canRevert: false });
     // The other bot's file already held its row's text: marked, no write, no row.
     expect(host.store.memoryJournal.list(other.id, 5).filter((row) => row.via === "migration")).toEqual([]);
-    const markers = [bot.id, other.id].map((id) => host.store.state<MemoryMarker>(memoryMarkerKey(id)));
+    const markers = [bot.id, other.id].map((id) => host.store.state(memoryMarkerKey(id)));
     expect(markers.every(Boolean)).toBe(true);
     const journalCount = host.store.memoryJournal.list(bot.id, 100).length + host.store.memoryJournal.list(other.id, 100).length;
 
     await host.reload();
     expect(file("MEMORY.md")).toBe("- Row fact one\n");
-    expect([bot.id, other.id].map((id) => host.store.state<MemoryMarker>(memoryMarkerKey(id)))).toEqual(markers);
+    expect([bot.id, other.id].map((id) => host.store.state(memoryMarkerKey(id)))).toEqual(markers);
     expect(host.store.memoryJournal.list(bot.id, 100).length + host.store.memoryJournal.list(other.id, 100).length).toBe(journalCount);
   });
 
@@ -261,7 +261,7 @@ describe("migration", () => {
     expect(host.store.memoryJournal.list(bot.id, 1)[0]).toMatchObject({ via: "migration", canRevert: false });
     expect(JSON.stringify(host.store.memoryJournal.list(bot.id, 5))).not.toContain("AAAABBBB");
     expect(host.store.require(bot.id).memory).toContain(key);
-    const marker = host.store.state<MemoryMarker>(memoryMarkerKey(bot.id))!;
+    const marker = host.store.state(memoryMarkerKey(bot.id)) as MemoryMarker;
     expect(marker.rowSha256).not.toBe(marker.fileSha256);
   });
 });

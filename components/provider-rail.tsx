@@ -19,7 +19,7 @@ import { HARNESSES, HARNESS_SPECS, SWITCHABLE_PROVIDER_ID, harnessForProvider, j
 import { favoriteKey } from "../lib/switchable/rail";
 import { buildRailRows, catalogProviderId, rowExecution, switchOutcome, type Catalog, type RailPath, type RailRow } from "../lib/switchable/rail-options";
 import { switchBlockCopy } from "../lib/harness-copy";
-import { BOTS_CHANGED, useHarnessContext, type HarnessContext } from "./harness-switch";
+import { BOTS_CHANGED, useHarnessContext, type HarnessContext } from "../hooks/use-harness-context";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import "../provider-rail.css";
 

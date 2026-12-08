@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSdk } from "@get-bb/plugin-sdk/app";
+import { isRecord } from "../lib/boundary";
 
 /**
  * BB's "Hide from list" choice (`sidebar.hiddenGroups`: `project:<id>`, `machine:<id>`).
@@ -13,7 +14,9 @@ export function useHiddenGroups(): { hiddenGroups: readonly string[]; refresh: (
     let read: Promise<Awaited<ReturnType<typeof sdk.system.uiPreferences.list>> | undefined>;
     try { read = Promise.resolve(sdk.system?.uiPreferences?.list?.()); } catch { return; }
     void read.then((result) => {
-      const value = (result?.preferences as Record<string, { value?: unknown }> | undefined)?.["sidebar.hiddenGroups"]?.value;
+      const prefs = isRecord(result?.preferences) ? result.preferences : undefined;
+      const entry = prefs && isRecord(prefs["sidebar.hiddenGroups"]) ? prefs["sidebar.hiddenGroups"] : undefined;
+      const value = entry?.value;
       const next = Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
       setHidden((current) => current.length === next.length && current.every((entry, index) => entry === next[index]) ? current : next);
     }, () => {});

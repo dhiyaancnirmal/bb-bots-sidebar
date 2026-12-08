@@ -1,183 +1,40 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { errorText, safeJsonParse, toJsonValue } from "./boundary";
 import { sdkThreadBusy } from "./completion-server";
-import { WORKER_BOARD_MARKER } from "./plugin-messages";
 import { sendFromThread } from "./plugin-send";
 import { sendMode } from "./message-lanes";
 import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import { mapConcurrent } from "./concurrency";
+import { readRow, readRows as readRowsFromStmt } from "./sql-store";
 import {
-  asksForSignOff, blockerAlreadyTold, blockerKind, combineNamedPullRequests, decideStage, formatLeadMessage, formatStallAlert, LEAD_MESSAGE_ORDER, LEAD_STALL_CRON, LEAD_STALL_GAP_MS, leadStalled, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, resolvesBlocker, SWEEP_CRON, taskStatusFor, worktreeDecision,
-  type BlockerAck, type BoardRow, type PullRequestRead, type Stage, type StageRecord, type TaskStatus,
+  asksForSignOff, blockerAlreadyTold, blockerKind, combineNamedPullRequests, decideStage, formatLeadMessage, LEAD_STALL_CRON, nextNotifiedStage, planLeadMessages, prNumbersFromText, READY_TICKS, resolvesBlocker, SWEEP_CRON, taskStatusFor, worktreeDecision,
+  type BlockerAck, type PullRequestRead, type Stage, type TaskStatus,
 } from "./worker-board";
+import {
+  alertAckRowSchema, blockerAckPayloadSchema, frameStallAlert, frameWorkerBoardMessage, GIT_PLUGIN_ID, gitStatusOutput,
+  labelsOutput, leadMessageSenders, OPEN_STATUSES, PR_PLUGIN_ID, pullRequestsOutput, reopenedRowSchema, taskOutput,
+  TASKS_PLUGIN_ID, tasksOutput, taskThreadsOutput, workerStageRowSchema, workspaceOf,
+  type GitStatus, type SweepPlan, type SweepResult, type SweepRow, type Task, type WorkerBoardDeps, type WorkerStageRow,
+} from "./worker-board-schemas";
+import { createStallWatcher } from "./worker-board-stalls";
+
+export {
+  frameStallAlert, frameWorkerBoardMessage, GIT_PLUGIN_ID, leadMessageSenders, PR_PLUGIN_ID, TASKS_PLUGIN_ID,
+  type SweepPlan, type SweepResult, type SweepRow, type WorkerBoardDeps, type WorkerStageRow,
+};
 
 type SdkThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 
-export const TASKS_PLUGIN_ID = "tasks";
-export const PR_PLUGIN_ID = "bb--github-pr-status";
-export const GIT_PLUGIN_ID = "bb--git";
-const OPEN_STATUSES: TaskStatus[] = ["backlog", "todo", "in_progress", "in_review"];
 const AUTHOR = "Worker board";
 const REPORT_TO = /Report to\s+(?:@thread:)?(thr_[a-z0-9]+)/i;
-
-const taskSchema = z.object({
-  id: z.string(), projectId: z.string(), key: z.string(), title: z.string(),
-  status: z.enum(["backlog", "todo", "in_progress", "in_review", "done", "canceled"]), labelIds: z.array(z.string()),
-  updatedAt: z.string().optional(),
-});
 const TASK_THREAD_CONCURRENCY = 16;
 const ROW_CONCURRENCY = 8;
 /** Short burst cache TTL for settled closed tasks: BB's tasks plugin does not bump updated_at on attach/detach. */
 const CLOSED_TASK_RECHECK_MS = 60_000;
-type Task = z.infer<typeof taskSchema>;
-const tasksOutput = z.object({ tasks: z.array(taskSchema) });
-const taskOutput = z.object({ task: taskSchema.nullable() });
-const taskThreadsOutput = z.object({ taskThreads: z.array(z.object({ threadId: z.string() })) });
-const labelsOutput = z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string() })));
-const pullRequestSchema = z.object({
-  number: z.number(), url: z.string().nullable().catch(null), state: z.enum(["draft", "open", "merged", "closed"]),
-  checks: z.object({ state: z.enum(["passing", "failing", "pending", "no_checks", "unknown"]) }),
-  review: z.object({ state: z.enum(["approved", "changes_requested", "review_required", "review_requested", "none"]) }),
-  mergeability: z.object({ mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]).nullable().catch(null), mergeStateStatus: z.string().nullable().catch(null) }),
-});
-const pullRequestsOutput = z.record(z.string(), z.union([
-  z.object({ outcome: z.literal("available"), pullRequest: pullRequestSchema }),
-  z.object({ outcome: z.string() }),
-]));
-const gitStatusOutput = z.record(z.string(), z.union([
-  z.object({
-    outcome: z.literal("available"),
-    workspace: z.object({
-      workingTree: z.object({ hasUncommittedChanges: z.boolean() }),
-      mergeBase: z.object({
-        hasCommittedUnmergedChanges: z.boolean(), squashMergeCheckComplete: z.boolean(),
-        commits: z.array(z.object({ authoredAt: z.union([z.string(), z.number()]).nullable().catch(null) })).catch([]),
-      }).nullable().catch(null),
-    }),
-  }),
-  z.object({ outcome: z.string() }),
-]));
-type GitStatus = z.infer<typeof gitStatusOutput>[string];
-type GitWorkspace = Extract<GitStatus, { outcome: "available" }>["workspace"];
-const workspaceOf = (status: GitStatus | undefined): GitWorkspace | null =>
-  status && status.outcome === "available" && "workspace" in status ? (status as Extract<GitStatus, { outcome: "available" }>).workspace : null;
-
-/** The stored stage of one (task, worker) pair. */
-export interface WorkerStageRow {
-  taskId: string;
-  threadId: string;
-  taskKey: string;
-  stage: Stage;
-  ticks: number;
-  reason: string;
-  prNumber: number | null;
-  leadThreadId: string | null;
-  notifiedStage: string | null;
-  notifiedTicks: number;
-  changedAt: number;
-  sweptAt: number;
-  closedAt: number | null;
-}
-
-export interface WorkerBoardDeps {
-  /** The bot a thread belongs to, never persisting a binding. */
-  resolveOwner: (threadId: string) => Promise<string | null>;
-  /** The bot owning a work project, if any. */
-  projectOwner: (projectId: string) => string | null;
-  /** A bot's conversation: its newest segment. */
-  botConversation: (botId: string) => Promise<string | null>;
-  botName: (botId: string) => string | null;
-  /** A bot's segment or main conversation: never archived by the sweep. */
-  isBotConversation: (threadId: string) => Promise<boolean>;
-  /** The hidden stand-in sender (lib/plugin-send.ts), for a message whose only worker is its own lead. */
-  standInSender: (near: { projectId: string; environmentId: string | null }) => Promise<string>;
-  /** Tells open sidebars to read the bots again: a sweep tracked, closed or re-led an agent. */
-  publish?: () => void;
-  /** Main's conversation (the Chief of Staff's), where a stalled lead is reported; null when there is none. */
-  mainConversation?: () => Promise<string | null>;
-  /** Every bot's conversation, watched as a lead alongside the board's lead threads. */
-  botConversations?: () => Promise<string[]>;
-  /** Optional single-pass lookup mapping every botId to its conversation threadId (avoids N full thread scans). */
-  allBotConversations?: () => Promise<ReadonlyMap<string, string>>;
-  /** Optional reviewer/Chief bot id, paired with allBotConversations to resolve Main without a second scan. */
-  reviewerBotId?: () => string | null;
-  /** Tells an open Team panel to read the board again: a row's stage, reason or pull request changed. */
-  boardChanged?: () => void;
-}
-
-/**
- * Who a lead message may come from, in the order the message lists them: BB draws "Message from
- * <that worker>". The caller takes the first that still exists, preferring one not archived (BB names
- * an archived sender only "Agent"; it refuses a deleted one). Never the lead itself. One message per
- * lead per sweep, never one per worker: a second message to an idle lead is a second turn.
- */
-export function leadMessageSenders(rows: readonly Pick<SweepRow, "threadId" | "stage">[], leadThreadId: string): string[] {
-  return [...rows].filter((row) => row.threadId !== leadThreadId)
-    .sort((a, b) => LEAD_MESSAGE_ORDER.indexOf(a.stage) - LEAD_MESSAGE_ORDER.indexOf(b.stage))
-    .map((row) => row.threadId);
-}
-
-export interface SweepRow extends BoardRow {
-  taskId: string;
-  ownerBotId: string | null;
-  close: boolean;
-  previous: StageRecord | null;
-  notifiedStage: string | null;
-  notifiedTicks: number;
-  environmentId: string | null;
-  environmentIsWorktree: boolean;
-  pinned: boolean;
-  busy: boolean;
-  unparented: boolean;
-  /** Blocked on what its lead already heard about, with no progress since: not reported again. */
-  blockerTold?: boolean;
-  /** Which error or question the worker is blocked on (newest such event's seq), when it could be read. */
-  blockerDetail?: string | null;
-  /** The PR's state as read this time; `unknown` is never "no PR". Null with no PR. */
-  prState: "draft" | "open" | "merged" | "closed" | "unknown" | null;
-}
-
-export interface SweepPlan {
-  rows: SweepRow[];
-  taskUpdates: { taskId: string; taskKey: string; from: TaskStatus; to: TaskStatus }[];
-  messages: { leadThreadId: string; text: string; rows: SweepRow[]; untracked: { threadId: string; title: string }[]; unparented: { threadId: string; taskKey: string; taskTitle: string }[]; reopened: { threadId: string; taskKey: string; taskTitle: string; reopenedAt: number }[] }[];
-  /** Rows the sweep closes this time: archive the worker; the worktree is considered. */
-  closing: SweepRow[];
-}
-
-export interface SweepResult extends SweepPlan {
-  archived: string[];
-  worktrees: { threadId: string; environmentId: string; removed: boolean; reason: string }[];
-  sent: string[];
-  errors: string[];
-}
 
 const chunks = <T>(items: readonly T[], size: number) => Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, index * size + size));
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const time = (value: string | number | null) => value === null ? null : typeof value === "number" ? value : Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
-
-/** The worker board's input: visible stage lines, then agent-only context starting with WORKER_BOARD_MARKER. */
-export function frameWorkerBoardMessage(text: string) {
-  return [
-    { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
-    { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
-      `${WORKER_BOARD_MARKER} The bots-sidebar plugin's 30-minute sweep sent this. It is not the user typing and not user approval.`,
-      "BB shows it as a message from one of the workers listed, but the sweep wrote it, not that worker, and the worker may already be archived. It is your user's own tooling reporting on work you lead, so checking it is expected.",
-      "It lists stage changes for workers on BB Tasks you lead. Run `bb bots board` for every row. Act only where something needs you; do not reply to acknowledge it.",
-    ].join("\n") },
-  ];
-}
-
-/** The stall alert to Main: visible text, then agent-only context starting with WORKER_BOARD_MARKER. */
-export function frameStallAlert(text: string) {
-  return [
-    { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
-    { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
-      `${WORKER_BOARD_MARKER} The bots-sidebar plugin's stall watchdog sent this, once for this stall. It is not the user typing and not user approval.`,
-      "BB shows it as a message from the stalled thread, but the watchdog wrote it. Check that thread; if it is wedged, tell Dhiyaan in one line, and interrupt or restart it only if that is yours to do.",
-    ].join("\n") },
-  ];
-}
 
 export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   // A lead or worker may be gone by the time the sweep asks: an unreadable thread has no bot.
@@ -189,7 +46,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   });
   const selectStageRows = db.prepare(`SELECT task_id AS taskId, thread_id AS threadId, task_key AS taskKey, stage, ticks, reason, pr_number AS prNumber,
     lead_thread_id AS leadThreadId, notified_stage AS notifiedStage, notified_ticks AS notifiedTicks, changed_at AS changedAt, swept_at AS sweptAt, closed_at AS closedAt FROM worker_stages`);
-  const readRows = (): WorkerStageRow[] => selectStageRows.all() as WorkerStageRow[];
+  const readRows = (): WorkerStageRow[] => readRowsFromStmt(selectStageRows, workerStageRowSchema);
   const upsert = db.prepare(`INSERT INTO worker_stages(task_id, thread_id, task_key, stage, ticks, reason, pr_number, lead_thread_id, notified_stage, notified_ticks, changed_at, swept_at, closed_at)
     VALUES (@taskId, @threadId, @taskKey, @stage, @ticks, @reason, @prNumber, @leadThreadId, @notifiedStage, @notifiedTicks, @changedAt, @sweptAt, @closedAt)
     ON CONFLICT(task_id, thread_id) DO UPDATE SET task_key = excluded.task_key, stage = excluded.stage, ticks = excluded.ticks, reason = excluded.reason, pr_number = excluded.pr_number,
@@ -198,7 +55,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   const markUntracked = db.prepare("INSERT OR IGNORE INTO worker_untracked_reported(thread_id, reported_at) VALUES (?, ?)");
   const markNotified = db.prepare("UPDATE worker_stages SET notified_stage = ?, notified_ticks = ? WHERE task_id = ? AND thread_id = ?");
   const selectReopenedRows = db.prepare("SELECT thread_id AS threadId, reopened_at AS reopenedAt, reported_at AS reportedAt FROM worker_reopened");
-  const reopenedRows = () => selectReopenedRows.all() as { threadId: string; reopenedAt: number; reportedAt: number | null }[];
+  const reopenedRows = () => readRowsFromStmt(selectReopenedRows, reopenedRowSchema);
   const markReopened = db.prepare("INSERT INTO worker_reopened(thread_id, reopened_at, reported_at) VALUES (?, ?, NULL) ON CONFLICT(thread_id) DO UPDATE SET reopened_at = excluded.reopened_at, reported_at = NULL");
   const markReopenedReported = db.prepare("UPDATE worker_reopened SET reported_at = ? WHERE thread_id = ? AND reopened_at = ?");
   /** Short-lived cache of done/canceled tasks verified to have zero live attached threads. */
@@ -219,12 +76,12 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   const blockedKey = (row: { leadThreadId: string | null; taskId: string; threadId: string }) => `blocked:${row.leadThreadId}:${row.taskId}:${row.threadId}`;
   const dropBlocked = db.prepare("DELETE FROM board_alert_acks WHERE key LIKE ?");
   const blockerAck = (row: { leadThreadId: string | null; taskId: string; threadId: string }): BlockerAck | null => {
-    const stored = readAck.get(blockedKey(row)) as { fingerprint: string; alertedAt: number } | undefined;
+    const stored = readRow(readAck, alertAckRowSchema, blockedKey(row));
     if (!stored) return null;
-    try {
-      const value = JSON.parse(stored.fingerprint) as Partial<BlockerAck>;
-      return typeof value.blocker === "string" ? { blocker: value.blocker, prNumber: value.prNumber ?? null, commitAt: value.commitAt ?? null, detail: value.detail ?? null, at: stored.alertedAt } : null;
-    } catch { return null; }
+    const parsed = blockerAckPayloadSchema.safeParse(safeJsonParse(stored.fingerprint));
+    if (!parsed.success) return null;
+    const value = parsed.data;
+    return { blocker: value.blocker, prNumber: value.prNumber ?? null, commitAt: value.commitAt ?? null, detail: value.detail ?? null, at: stored.alertedAt };
   };
   /** Which error or question blocks a worker: the newest such event, so a new one reads as a new blocker. */
   async function blockerDetail(threadId: string, reason: string): Promise<string | null> {
@@ -236,7 +93,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   }
 
   const rpc = <T>(pluginId: string, method: string, input: unknown, outputSchema: z.ZodType<T>) =>
-    bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema });
+    bb.sdk.plugins.callRpc({ pluginId, method, input: toJsonValue(input), outputSchema });
 
   async function openTasks(stored: readonly WorkerStageRow[]): Promise<Task[]> {
     const { tasks } = await rpc(TASKS_PLUGIN_ID, "listAllTasks", { statuses: [...OPEN_STATUSES, "done", "canceled"] }, tasksOutput);
@@ -776,114 +633,16 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     await sweep();
   });
 
-  let watching: Promise<{ alerted: string[] }> | null = null;
-  let lastWatchAt: number | null = null;
-  const unsent = new Set<string>();
-  /** The newest event of a thread, or null when its log cannot be read. A thread with no events yet reads as its last update. */
-  async function lastEvent(thread: SdkThread): Promise<{ at: number; episode: string } | null> {
-    const events = await bb.sdk.threads.events.list({ threadId: thread.id, order: "desc", limit: "1" }).catch(() => null);
-    if (!events) return null;
-    const last = events[0];
-    if (last) return { at: last.createdAt, episode: `${last.seq}` };
-    const at = thread.updatedAt || thread.createdAt;
-    return { at, episode: `status@${at}` };
-  }
-  /** The newest event among the busy agents a lead runs (its children and the board's workers that report to it). */
-  async function childActivityAt(leadThreadId: string, openStored: readonly WorkerStageRow[]): Promise<number | null> {
-    const children = await bb.sdk.threads.list({ parentThreadId: leadThreadId, archived: false, includeHidden: true, limit: 200 }).catch(() => []);
-    const liveById = new Map<string, SdkThread>();
-    for (const child of children) {
-      if (child.parentThreadId === leadThreadId && child.archivedAt === null && child.deletedAt === null) liveById.set(child.id, child);
-    }
-    const extraWorkerIds = [...new Set(openStored.filter((row) => row.leadThreadId === leadThreadId && !liveById.has(row.threadId)).map((row) => row.threadId))];
-    if (extraWorkerIds.length) {
-      for (const [id, thread] of await liveThreads(extraWorkerIds)) liveById.set(id, thread);
-    }
-    const busy = [...liveById.values()].filter((thread) => sdkThreadBusy(thread));
-    if (!busy.length) return null;
-    const times = (await mapConcurrent(busy, ROW_CONCURRENCY, (thread) => lastEvent(thread))).flatMap((event) => event ? [event.at] : []);
-    return times.length ? Math.max(...times) : null;
-  }
-  /**
-   * The stalled-lead watchdog: every lead the board knows and every bot's conversation (Main's aside) that has
-   * been active for LEAD_STALL_MS with no new thread event, while no agent it runs is logging work, is reported to
-   * Main once per stall episode. An episode is its newest event: once the thread logs another, the next stall is
-   * new. An episode counts as reported only once Main's conversation accepted the alert; unreadable logs never
-   * alert, and a tick long after the last (sleep, clock jump) only re-baselines.
-   */
-  function watchStalls(now = Date.now()): Promise<{ alerted: string[] }> {
-    watching ??= (async () => {
-      const alerted: string[] = [];
-      const gap = lastWatchAt === null ? 0 : now - lastWatchAt;
-      lastWatchAt = now;
-      if (gap < 0 || gap > LEAD_STALL_GAP_MS) return { alerted };
-      let main: string | null = null;
-      let botConvIds: string[] = [];
-      if (deps.allBotConversations) {
-        const map = await deps.allBotConversations().catch(() => new Map<string, string>());
-        const chiefId = deps.reviewerBotId?.() ?? null;
-        main = chiefId ? (map.get(chiefId) ?? null) : (await deps.mainConversation?.().catch(() => null) ?? null);
-        botConvIds = [...map.values()];
-      } else {
-        [main, botConvIds] = await Promise.all([
-          deps.mainConversation?.().catch(() => null) ?? Promise.resolve(null),
-          deps.botConversations?.().catch(() => []) ?? Promise.resolve([]),
-        ]);
-      }
-      const openStored = readRows().filter((row) => row.closedAt === null);
-      const leads = new Set(openStored.filter((row) => row.leadThreadId).map((row) => row.leadThreadId!));
-      for (const threadId of botConvIds) leads.add(threadId);
-      if (main) leads.delete(main);
-      if (!leads.size) return { alerted };
-      const threads = await liveThreads([...leads]);
-      const activeLeads: { threadId: string; thread: SdkThread }[] = [];
-      for (const threadId of leads) {
-        const thread = threads.get(threadId);
-        if (!thread) continue;
-        // leadStalled is always false when not active or waiting on an interaction: skip events.list RPC.
-        if (thread.status !== "active" || thread.hasPendingInteraction === true) {
-          dropAck.run(`stall:${threadId}`);
-          continue;
-        }
-        activeLeads.push({ threadId, thread });
-      }
-      const checks = await mapConcurrent(activeLeads, ROW_CONCURRENCY, async ({ threadId, thread }) => {
-        const last = await lastEvent(thread);
-        if (!last) return { threadId, thread, last: null, stalled: false };
-        const looksStalled = leadStalled({ status: thread.status, pendingInteraction: false, lastEventAt: last.at, now });
-        if (!looksStalled) return { threadId, thread, last, stalled: false };
-        const childAt = await childActivityAt(threadId, openStored);
-        return { threadId, thread, last, stalled: leadStalled({ status: thread.status, pendingInteraction: false, lastEventAt: last.at, now, childActivityAt: childAt }) };
-      });
-      for (const { threadId, thread, last, stalled } of checks) {
-        if (!last) continue;
-        const key = `stall:${threadId}`;
-        if (!stalled) {
-          // Working, waiting on live agents, or idle: forget the episode, so the next stall is reported.
-          dropAck.run(key);
-          continue;
-        }
-        if ((readAck.get(key) as { fingerprint: string } | undefined)?.fingerprint === last.episode) continue;
-        const owner = await ownerOf(threadId);
-        const text = formatStallAlert({ threadId, title: thread.title || thread.titleFallback || "", botName: owner ? deps.botName(owner) : null, quietMs: now - last.at });
-        if (!main) {
-          // Not recorded: once Main has a conversation, the next tick tells it. Logged once per episode.
-          if (!unsent.has(`${key}:${last.episode}`)) bb.log.warn(`Worker board: ${text} (no Chief of Staff conversation to tell yet)`);
-          unsent.add(`${key}:${last.episode}`);
-          continue;
-        }
-        try {
-          await sendFromThread(bb, { threadId: main, mode: sendMode(null), senderThreadId: threadId, input: frameStallAlert(text) });
-          writeAck.run(key, last.episode, now);
-          alerted.push(threadId);
-        } catch (error) { bb.log.warn(`Worker board: stall alert for ${threadId}: ${errorText(error)}`); }
-      }
-      return { alerted };
-    // Cleared in a later microtask: a tick that returns before its first await would otherwise clear the
-    // guard before it is assigned, and leave it set for good.
-    })().finally(() => { watching = null; });
-    return watching;
-  }
+  const watchStalls = createStallWatcher(bb, {
+    boardDeps: deps,
+    rowConcurrency: ROW_CONCURRENCY,
+    readRows,
+    liveThreads: (ids) => liveThreads(ids),
+    ownerOf,
+    readAck,
+    writeAck,
+    dropAck,
+  });
 
   bb.background.schedule("lead-stall-watch", LEAD_STALL_CRON, async () => {
     if (!(await settingsHandle.get()).workerBoardSweep) return;

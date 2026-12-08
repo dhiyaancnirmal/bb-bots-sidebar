@@ -119,7 +119,7 @@ export function createProviderSkillHomes({
   deadlineMs?: number;
   hostClient?: HostClient;
 }) {
-  const host = hostClient ?? bb.hosts.experimental_client({ contract: hostContract }) as HostClient;
+  const host: HostClient = hostClient ?? bb.hosts.experimental_client({ contract: hostContract });
   const refreshed = new Map<string, { at: number; result: PrepareSkillHomeOutput }>();
   const inflight = new Map<string, Promise<PrepareSkillHomeOutput>>();
   const generations = new Map<string, number>();
@@ -171,10 +171,11 @@ export function createProviderSkillHomes({
 
   /** Copy a legacy pin's transcripts into the real store. False: not yet, keep the thread in its normal home. */
   async function adoptLegacySessions(providerId: string, threadId: string, hostId: string, homePath: string) {
+    if (providerId !== "claude-code" && providerId !== "codex") return false;
     const key = `${threadId}\0${hostId}\0${providerId}\0${homePath}`;
     if (adopted.has(key)) return true;
     try {
-      await host.call("adoptSessions", { providerId: providerId as AdoptSessionsInput["providerId"], homePath }, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
+      await host.call("adoptSessions", { providerId, homePath }, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
       adopted.add(key);
       return true;
     } catch (error) {

@@ -4,6 +4,7 @@
 // enforces (strict, as BB is) before it is sent, and every output against the fields this plugin
 // reads (tolerant of fields BB adds later). A shape change fails loudly here, never as a half-read row.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { errorCode, errorText, toJsonValue } from "./boundary";
 import { z } from "zod";
 
 export const AUTOMATIONS_PLUGIN_ID = "automations";
@@ -149,10 +150,10 @@ export function createAutomationsBridge(bb: Pick<BbPluginApi, "sdk" | "log">) {
     if (!status.available) throw new AutomationsUnavailableError(status.reason);
     try {
       // Parsed here as well as by the host, so a changed shape fails the same way on every BB build.
-      return output.parse(await bb.sdk.plugins.callRpc({ pluginId: AUTOMATIONS_PLUGIN_ID, method, input: parsed as never, outputSchema: output }));
+      return output.parse(await bb.sdk.plugins.callRpc({ pluginId: AUTOMATIONS_PLUGIN_ID, method, input: toJsonValue(parsed), outputSchema: output }));
     } catch (error) {
       // A plugin turned off since the last check: say so instead of an RPC transport error.
-      const code = (error as { code?: unknown })?.code;
+      const code = errorCode(error);
       if (code === "plugin_not_found" || code === "plugin_not_running") {
         cached = null;
         throw new AutomationsUnavailableError(UNAVAILABLE);
@@ -179,12 +180,12 @@ export function createAutomationsBridge(bb: Pick<BbPluginApi, "sdk" | "log">) {
       try {
         const result = await bb.sdk.plugins.callRpc({
           pluginId: PUSH_PLUGIN_ID, method: "notifications.send",
-          input: { title: input.title.slice(0, 4000), body: input.body.slice(0, 4000), ...(input.threadId ? { threadId: input.threadId } : {}) } as never,
+          input: { title: input.title.slice(0, 4000), body: input.body.slice(0, 4000), ...(input.threadId ? { threadId: input.threadId } : {}) },
           outputSchema: z.object({ ok: z.literal(true), channels: z.array(z.string()) }),
         });
         return notifyOutput.parse(result).channels.length;
       } catch (error) {
-        bb.log.warn(`Routine notification failed: ${error instanceof Error ? error.message : String(error)}`);
+        bb.log.warn(`Routine notification failed: ${errorText(error)}`);
         return 0;
       }
     },
@@ -192,7 +193,7 @@ export function createAutomationsBridge(bb: Pick<BbPluginApi, "sdk" | "log">) {
     async threadLevel(threadId: string): Promise<ThreadLevel | null> {
       try {
         const result = threadLevelsOutput.parse(await bb.sdk.plugins.callRpc({
-          pluginId: PUSH_PLUGIN_ID, method: "threadNotifications.list", input: { threadIds: [threadId] } as never, outputSchema: threadLevelsOutput,
+          pluginId: PUSH_PLUGIN_ID, method: "threadNotifications.list", input: { threadIds: [threadId] }, outputSchema: threadLevelsOutput,
         }));
         return result.threads[threadId] ?? { own: "inherit", ancestorCap: null };
       } catch {
@@ -202,7 +203,7 @@ export function createAutomationsBridge(bb: Pick<BbPluginApi, "sdk" | "log">) {
     /** Set a thread's own level (a routine's own run thread only); false when the push plugin is unavailable. */
     async setThreadLevel(threadId: string, level: z.infer<typeof ownLevel>) {
       try {
-        await bb.sdk.plugins.callRpc({ pluginId: PUSH_PLUGIN_ID, method: "threadNotifications.set", input: { threadId, level } as never, outputSchema: threadLevelSchema });
+        await bb.sdk.plugins.callRpc({ pluginId: PUSH_PLUGIN_ID, method: "threadNotifications.set", input: { threadId, level }, outputSchema: threadLevelSchema });
         return true;
       } catch {
         return false;

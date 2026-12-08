@@ -1,5 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import type { BotStore } from "./bot-store";
+import { readRows } from "./sql-store";
 import { conversationSegments, type SegmentRule } from "./segments";
 import {
   decideCompletion, descendantIds, hiddenCompletedIds, normalizeCompletionSettings,
@@ -83,7 +85,13 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
   const selectOpenCompletions = db.prepare("SELECT thread_id AS threadId, completed_at AS completedAt FROM thread_completion WHERE completed_at IS NOT NULL");
   const reopenStmt = db.prepare("UPDATE thread_completion SET completed_at = NULL, reopened_at = ? WHERE thread_id = ? AND completed_at IS NOT NULL");
   const deleteStmt = db.prepare("DELETE FROM thread_completion WHERE thread_id = ?");
-  const rows = () => selectRows.all() as CompletionRecord[];
+  const completionRecordSchema = z.object({
+    threadId: z.string(),
+    completedAt: z.number().nullable(),
+    reopenedAt: z.number().nullable(),
+  });
+  const openCompletionSchema = z.object({ threadId: z.string(), completedAt: z.number() });
+  const rows = (): CompletionRecord[] => readRows(selectRows, completionRecordSchema);
   const records = () => new Map(rows().map((row) => [row.threadId, row]));
   const upsert = db.prepare("INSERT INTO thread_completion(thread_id, completed_at, reopened_at) VALUES (?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET completed_at = excluded.completed_at, reopened_at = excluded.reopened_at");
   const markCompleted = db.transaction((ids: readonly string[], at: number) => {
@@ -190,7 +198,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
     records,
     evaluate,
     setCompleted,
-    completions: () => selectOpenCompletions.all() as { threadId: string; completedAt: number }[],
+    completions: () => readRows(selectOpenCompletions, openCompletionSchema),
     readSettings,
   };
 }

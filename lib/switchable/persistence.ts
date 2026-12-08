@@ -5,16 +5,43 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { writeFileAtomic } from "../memory/atomic";
 import type { BridgePersistence, ThreadState } from "./bridge";
+import { HARNESSES } from "./harnesses";
+import { switchRecordSchema } from "./records";
+
+const harnessSchema = z.enum(HARNESSES);
+const turnSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  text: z.string(),
+  by: z.string().optional(),
+});
+const threadStateSchema: z.ZodType<ThreadState> = z.object({
+  harness: harnessSchema,
+  model: z.string(),
+  providerThreadId: z.string().optional(),
+  construction: z.unknown().optional(),
+  transcript: z.array(turnSchema),
+  switches: z.array(switchRecordSchema),
+  pendingSwitch: z.object({ from: harnessSchema, fromModel: z.string() }).optional(),
+  updatedAt: z.number(),
+});
+const legacyThreadsSchema = z.record(z.string(), threadStateSchema);
+const modelNamesSchema = z.record(z.string(), z.string());
 
 export const STATE_MODE = 0o600;
 /** Thread files kept on disk; the least recently written go first. */
 export const MAX_THREAD_FILES = 500;
 const PRUNE_EVERY = 50;
 
-function readJson<T>(path: string): T | null {
-  try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return null; }
+function readJson<T>(path: string, schema: z.ZodType<T>): T | null {
+  try {
+    const parsed = schema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A thread id as a file name: BB's ids pass through; anything else becomes its digest. */
@@ -47,8 +74,8 @@ export function filePersistence(dir: string): BridgePersistence {
   }
   return {
     loadThread(threadId) {
-      return readJson<ThreadState>(join(threadsDir, threadFileName(threadId)))
-        ?? readJson<Record<string, ThreadState>>(legacyPath)?.[threadId]
+      return readJson(join(threadsDir, threadFileName(threadId)), threadStateSchema)
+        ?? readJson(legacyPath, legacyThreadsSchema)?.[threadId]
         ?? null;
     },
     saveThread(threadId, state) {
@@ -56,10 +83,10 @@ export function filePersistence(dir: string): BridgePersistence {
       write(join(threadsDir, threadFileName(threadId)), state);
       if (++saves % PRUNE_EVERY === 0) prune();
     },
-    loadModelNames: () => readJson(namesPath) ?? {},
+    loadModelNames: () => readJson(namesPath, modelNamesSchema) ?? {},
     saveModelNames(names) {
       // Another workspace's bridge may have learned names this one has not: merge, newest wins.
-      write(namesPath, { ...(readJson<Record<string, string>>(namesPath) ?? {}), ...names });
+      write(namesPath, { ...(readJson(namesPath, modelNamesSchema) ?? {}), ...names });
     },
   };
 }

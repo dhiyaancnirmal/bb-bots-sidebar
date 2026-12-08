@@ -7,6 +7,7 @@ import { stateFileSchema, strictSettingsRecordSchema, type BotMetadata, type Bot
 import { SOUL_MAX_CHARS, validateMemory } from "./memory-limit";
 import { nextTimestamp, type BotStore, type LegacyBotStateSource } from "./bot-store";
 import { createBotMemory, type MemoryWho } from "./memory/bot-memory";
+import { errorCode } from "./boundary";
 
 export class BotStateConflictError extends Error {
   override name = "BotStateConflictError";
@@ -41,13 +42,20 @@ function assertId(id: string) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) throw new Error("Invalid bot ID");
 }
 function withHashes(bot: BotMetadata): BotMetadata {
-  return { ...bot, stateHashes: { ...bot.stateHashes, ...Object.fromEntries(exportedStateFiles.map((file) => [file, hash(stateContent(bot, file))])) } as BotMetadata["stateHashes"] };
+  return {
+    ...bot,
+    stateHashes: {
+      ...bot.stateHashes,
+      "SOUL.md": hash(stateContent(bot, "SOUL.md")),
+      "settings.json": hash(stateContent(bot, "settings.json")),
+    },
+  };
 }
 function document(bot: BotMetadata, file: Exclude<BotStateFile, "MEMORY.md">) {
   const content = stateContent(bot, file);
   return { botId: bot.id, file, content, sha256: hash(content) };
 }
-function missing(error: unknown) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
+function missing(error: unknown) { return errorCode(error) === "ENOENT"; }
 function stat(path: string) {
   try { return lstatSync(path); } catch (error) { if (missing(error)) return null; throw error; }
 }
@@ -58,7 +66,7 @@ function assertDirectory(path: string) {
 }
 function ensureDirectory(path: string) {
   try { mkdirSync(path, { mode: 0o700 }); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
   assertDirectory(path);
 }
 function privateMode(path: string) {
@@ -91,7 +99,12 @@ function atomicExport(directory: string, file: string, content: string) {
   }
 }
 
-type StateWarnings = Partial<Record<"source" | "export" | "memory", string>>;
+const stateWarningsSchema = z.object({
+  source: z.string().optional(),
+  export: z.string().optional(),
+  memory: z.string().optional(),
+});
+type StateWarnings = z.infer<typeof stateWarningsSchema>;
 export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish: () => void) {
   const preparing = new Map<string, Promise<BotMetadata>>();
   const localWarnings = new Map<string, StateWarnings>();
@@ -112,7 +125,7 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     let storedPresent = localWarnings.has(botId);
     if (previous === undefined) {
       try {
-        const stored = store.state<StateWarnings>(key);
+        const stored = store.parsedState(key, stateWarningsSchema);
         storedPresent = stored !== null;
         previous = stored ?? {};
       } catch {
@@ -140,7 +153,7 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     return bots.flatMap((bot) => {
       let entry = localWarnings.get(bot.id);
       if (entry === undefined) {
-        entry = store.state<StateWarnings>(`private-state-warning:${bot.id}`) ?? {};
+        entry = store.parsedState(`private-state-warning:${bot.id}`, stateWarningsSchema) ?? {};
         localWarnings.set(bot.id, entry);
       }
       return Object.values(entry);
@@ -291,7 +304,7 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
         publish();
         return { botId, file, content: written.doc.text, sha256: written.doc.hash };
       } catch (error) {
-        if ((error as { code?: string }).code === "conflict") throw new BotStateConflictError(`${file} changed. Read it again and merge your update.`);
+        if (errorCode(error) === "conflict") throw new BotStateConflictError(`${file} changed. Read it again and merge your update.`);
         throw error;
       }
     }

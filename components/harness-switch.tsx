@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   experimental_ProviderModelPicker as ProviderModelPicker,
   useBbNavigate,
@@ -7,48 +7,18 @@ import {
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import type { ExperimentalProviderModelPickerValue } from "@get-bb/plugin-sdk/app";
-import type { z } from "zod";
 import type { rpcContract } from "../contract";
+import { BOTS_CHANGED, useHarnessContext, type HarnessContext } from "../hooks/use-harness-context";
 import { switchBlockCopy } from "../lib/harness-copy";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { ProviderRail } from "./provider-rail";
 
-export type HarnessContext = NonNullable<z.infer<typeof rpcContract.harness_context.output>>;
-export const BOTS_CHANGED = "project-bots-changed";
+export { BOTS_CHANGED, useHarnessContext, type HarnessContext };
 export const HARNESS_SWITCH_EVENT = "bots-sidebar:open-harness-switch";
 
 export function requestHarnessSwitch(threadId: string) {
   window.dispatchEvent(new CustomEvent(HARNESS_SWITCH_EVENT, { detail: threadId }));
-}
-
-/** Live harness/switch state for one thread. */
-export function useHarnessContext(threadId: string) {
-  const rpc = useRpc<typeof rpcContract>();
-  const [context, setContext] = useState<HarnessContext | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const sequence = useRef(0);
-  const refresh = useCallback(() => {
-    const request = ++sequence.current;
-    return rpc.call("harness_context", { threadId }).then((value) => {
-      if (request === sequence.current) { setContext(value); setLoaded(true); }
-    }).catch(() => {
-      if (request === sequence.current) setLoaded(true);
-    });
-  }, [rpc, threadId]);
-  useEffect(() => {
-    setContext(null); setLoaded(false);
-    void refresh();
-    return () => { sequence.current++; };
-  }, [refresh]);
-  const connection = useRealtimeConnectionState();
-  const previousConnection = useRef(connection);
-  useEffect(() => {
-    if (connection === "connected" && previousConnection.current !== "connected") void refresh();
-    previousConnection.current = connection;
-  }, [connection, refresh]);
-  useRealtime(BOTS_CHANGED, () => { void refresh(); });
-  return { context, loaded, refresh };
 }
 
 export function SwitchDialog({ threadId, context, onClose, onSwitch }: {

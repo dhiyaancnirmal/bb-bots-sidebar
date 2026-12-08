@@ -113,7 +113,7 @@ const watching = (ticks: number, reason: string): StageDecision =>
  * turn running, then the PR ladder or, with no PR, Stalled after STALL_MS idle.
  */
 export function decideStage(previous: StageRecord | null, facts: StageFacts, now: number): StageDecision {
-  const prior = previous ?? { stage: "working" as Stage, ticks: 0 };
+  const prior: StageRecord = previous ?? { stage: "working", ticks: 0 };
   const { thread, pr } = facts;
   if (facts.taskStatus === "canceled") return { stage: "cancelled", ticks: 0, reason: "task canceled", close: true };
   if (pr.kind === "available" && pr.pr.state === "merged") return { stage: "done", ticks: 0, reason: `#${pr.pr.number} merged`, close: true };

@@ -1,6 +1,7 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import type { BotMetadata } from "../../contract";
-import { countsLabel, hasRed, sidebarTime, type BotViewRow, type NeedsBotItem } from "../../lib/bot-view";
+import { countsLabel, hasRed, sidebarTime, type BotViewRow } from "../../lib/bot-view";
+import type { NeedsBotItem } from "../../lib/bot-view-groups";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { BotIcon } from "../bot-icon";
 import type { RowItem } from "./flat-row";

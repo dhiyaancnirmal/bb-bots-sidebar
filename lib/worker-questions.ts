@@ -7,13 +7,28 @@
 // tool of its built-in ask-user-question plugin. That question is the plugin's form, not a provider
 // `user_question`, and it is answered with `interactions.respond` instead of `resolve`.
 import type { BbPluginApi, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import { isRecord } from "./boundary";
 import { isTyped } from "./message-lanes";
+
+const questionOptionSchema = z.object({
+  label: z.string(),
+  value: z.string().optional(),
+  description: z.string().optional(),
+});
+const userQuestionSchema = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  shortLabel: z.string().optional(),
+  options: z.array(questionOptionSchema).optional(),
+  allowFreeText: z.boolean(),
+});
 
 export type UserQuestion = {
   id: string;
   prompt: string;
   shortLabel?: string;
-  options?: readonly { label: string; value: string; description?: string }[];
+  options?: readonly { label: string; value?: string; description?: string }[];
   allowFreeText: boolean;
 };
 
@@ -42,29 +57,28 @@ export function workerAnswer(parentThreadId: string, forwarded: boolean): string
   ].join("\n\n");
 }
 
-const isQuestion = (value: unknown): value is UserQuestion => {
-  const question = value as Partial<UserQuestion> | null;
-  return typeof question?.id === "string" && typeof question.prompt === "string" && typeof question.allowFreeText === "boolean"
-    && (question.options === undefined || (Array.isArray(question.options) && question.options.every((option) => typeof option?.label === "string")));
-};
-
 /**
  * The questions a pending interaction asks the user: a provider's question, or the form of BB's
  * ask-user-question plugin. Null for anything else (approvals, other plugins' forms, a form whose
  * shape changed), which stays with the user.
  */
 export function askedQuestions(interaction: Interaction): { form: boolean; questions: readonly UserQuestion[] } | null {
-  if (interaction.payload.kind === "user_question") return { form: false, questions: interaction.payload.questions as readonly UserQuestion[] };
+  if (interaction.payload.kind === "user_question") {
+    return { form: false, questions: interaction.payload.questions };
+  }
   const origin = interaction.origin;
   if (interaction.payload.kind !== "plugin" || origin?.kind !== "plugin" || origin.pluginId !== ASK_USER_QUESTION_PLUGIN) return null;
-  const questions = (interaction.payload.data as { questions?: unknown } | null)?.questions;
-  return Array.isArray(questions) && questions.length > 0 && questions.every(isQuestion) ? { form: true, questions } : null;
+  const rawQuestions = isRecord(interaction.payload.data) ? interaction.payload.data.questions : undefined;
+  const parsed = z.array(userQuestionSchema).min(1).safeParse(rawQuestions);
+  return parsed.success ? { form: true, questions: parsed.data } : null;
 }
 
 /** Every question gets the instruction as its free-text answer: Codex rejects an answer with nothing in it. */
-function freeTextAnswers(questions: readonly Pick<UserQuestion, "id">[], text: string) {
+function freeTextAnswers(questions: readonly Pick<UserQuestion, "id">[], text: string): Record<string, { selected: string[]; freeText: string }> {
   const freeText = clip(text, FREE_TEXT_LIMIT);
-  return Object.fromEntries(questions.map((question) => [question.id, { selected: [] as string[], freeText }]));
+  const out: Record<string, { selected: string[]; freeText: string }> = {};
+  for (const question of questions) out[question.id] = { selected: [], freeText };
+  return out;
 }
 
 export function workerResolution(questions: readonly Pick<UserQuestion, "id">[], text: string): QuestionResolution {
@@ -97,7 +111,6 @@ export function forwardedQuestion(worker: { id: string; title?: string | null },
 }
 
 type TurnRequested = { type?: unknown; data?: unknown };
-type TurnRequestedData = { source?: unknown; initiator?: unknown; senderThreadId?: unknown; originPluginId?: unknown; input?: unknown };
 
 /**
  * Whether Dhiyaan typed into the thread after the spawn brief: a `tell` (not the `spawn` that carried
@@ -105,10 +118,10 @@ type TurnRequestedData = { source?: unknown; initiator?: unknown; senderThreadId
  */
 export function userTypedAfterBrief(events: readonly TurnRequested[], pluginId: string): boolean {
   return events.some((event) => {
-    const data = event.type === "client/turn/requested" && event.data && typeof event.data === "object" ? event.data as TurnRequestedData : undefined;
+    const data = event.type === "client/turn/requested" && isRecord(event.data) ? event.data : undefined;
     if (!data || data.source !== "tell") return false;
     return isTyped({
-      initiator: data.initiator as never,
+      initiator: data.initiator,
       senderThreadId: typeof data.senderThreadId === "string" ? data.senderThreadId : null,
       originPluginId: typeof data.originPluginId === "string" ? data.originPluginId : null,
       content: Array.isArray(data.input) ? data.input : [],
@@ -116,11 +129,14 @@ export function userTypedAfterBrief(events: readonly TurnRequested[], pluginId: 
   });
 }
 
+const directAskBotsSchema = z.array(z.string().regex(/^bot_[a-z0-9]+$/));
+
 /** The "Worker questions" setting: bot IDs whose workers may still ask the user directly. */
 export function parseDirectAskBots(raw: unknown): Set<string> {
   const value: unknown = JSON.parse(String(raw ?? "[]").trim() || "[]");
-  if (!Array.isArray(value) || value.some((id) => typeof id !== "string" || !/^bot_[a-z0-9]+$/.test(id))) {
+  const parsed = directAskBotsSchema.safeParse(value);
+  if (!parsed.success) {
     throw new Error("Use a JSON array of bot IDs, for example [\"bot_abc123\"].");
   }
-  return new Set(value as string[]);
+  return new Set(parsed.data);
 }

@@ -7,7 +7,10 @@
 // BB accepted are never put back, even if bookkeeping after the send fails.
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi, MessageDispatchHookContext } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import type { BotMetadata } from "../contract";
+import { errorText, isNotFound } from "./boundary";
+import { readRow, readRows } from "./sql-store";
 import { sendFromThread } from "./plugin-send";
 import { reviewerBot } from "./raises";
 import { dispatchAuthor, isHumanReply } from "./raises-server";
@@ -37,11 +40,21 @@ export type HoldResult = { held: false; verdict: Exclude<DigestVerdict, { hold: 
 type DigestPart = { type: "text"; text: string; mentions: []; visibility?: "agent-only" };
 type Author = { initiator: string; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
 
-const isNotFound = (error: unknown) => (error as { status?: unknown } | null)?.status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message));
+const digestItemRowSchema = z.object({
+  id: z.string(),
+  toBotId: z.string(),
+  threadId: z.string(),
+  fromBotId: z.string().nullable(),
+  senderThreadId: z.string(),
+  text: z.string(),
+  repeats: z.number(),
+  queuedAt: z.number(),
+  lastAt: z.number(),
+});
+const sameDigestRowSchema = z.object({ id: z.string(), repeats: z.number() });
 
 export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
   const db = bb.storage.database();
-  const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
   const botName = (botId: string) => deps.bots().find((bot) => bot.id === botId)?.name ?? null;
   const mainBotId = () => reviewerBot(deps.bots())?.id ?? null;
 
@@ -59,9 +72,9 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
   const pruneDelivered = db.prepare("DELETE FROM bot_digest_items WHERE flushed_at IS NOT NULL AND flushed_at < ?");
 
   /** Every relay not yet delivered, claimed or not: what `bb bots digest` lists. */
-  const pending = (toBotId?: string) => (toBotId ? selectPendingForBot.all(toBotId) : selectPendingAll.all()) as DigestItem[];
+  const pending = (toBotId?: string): DigestItem[] => toBotId ? readRows(selectPendingForBot, digestItemRowSchema, toBotId) : readRows(selectPendingAll, digestItemRowSchema);
   /** Relays for one conversation that no live send holds. */
-  const available = (toBotId: string, threadId: string, now: number) => selectAvailable.all(toBotId, threadId, now - DIGEST_CLAIM_LEASE_MS) as DigestItem[];
+  const available = (toBotId: string, threadId: string, now: number): DigestItem[] => readRows(selectAvailable, digestItemRowSchema, toBotId, threadId, now - DIGEST_CLAIM_LEASE_MS);
 
   const claim = (items: readonly DigestItem[], now: number) => db.transaction(() =>
     items.filter((item) => markClaimed.run(now, item.id, now - DIGEST_CLAIM_LEASE_MS).changes > 0),
@@ -100,7 +113,7 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
     const senderThreadId = input.senderThreadId!;
     const key = digestKey(senderThreadId, input.text);
     const result = db.transaction(() => {
-      const same = db.prepare("SELECT id, repeats FROM bot_digest_items WHERE flushed_at IS NULL AND claimed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND dedup_key = ?").get(input.toBotId, input.threadId, key) as { id: string; repeats: number } | undefined;
+      const same = readRow(db.prepare("SELECT id, repeats FROM bot_digest_items WHERE flushed_at IS NULL AND claimed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND dedup_key = ?"), sameDigestRowSchema, input.toBotId, input.threadId, key);
       if (same) {
         db.prepare("UPDATE bot_digest_items SET repeats = repeats + 1, last_at = ? WHERE id = ?").run(now, same.id);
         return { id: same.id, repeats: same.repeats + 1 };

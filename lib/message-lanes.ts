@@ -5,6 +5,8 @@
 // not by instructions; the `message.queued` handler (`laneMoves`) makes BB's Queue box show the
 // same order. Evidence: docs/spikes/BOT-49.md.
 import type { MessageDispatchHookContext, MessageDispatchHookDecision, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import { isRecord } from "./boundary";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
 
 type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
@@ -14,10 +16,12 @@ export const URGENT_REASONS = {
   "blocking-question": "the sender is blocked until the recipient answers",
   conflict: "the recipient's current work conflicts with other work in progress",
 } as const;
-export type UrgentReason = keyof typeof URGENT_REASONS;
+const urgentReasonSchema = z.enum(["stop-work", "blocking-question", "conflict"]);
+export type UrgentReason = z.infer<typeof urgentReasonSchema>;
 
 export function parseUrgentReason(value: string): UrgentReason {
-  if (Object.hasOwn(URGENT_REASONS, value)) return value as UrgentReason;
+  const parsed = urgentReasonSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
   throw new Error(`Unknown urgent reason "${value}". Use one of: ${Object.keys(URGENT_REASONS).join(", ")}. Without --urgent the message queues behind the running turn.`);
 }
 
@@ -33,15 +37,15 @@ export function sendMode(urgent: UrgentReason | null): "queue-if-active" | "stee
 }
 
 type Author = Pick<ThreadQueuedMessage, "initiator" | "senderThreadId" | "originPluginId"> & { content?: readonly unknown[] };
-type Part = { type?: unknown; text?: unknown; visibility?: unknown };
-const agentOnlyTexts = (parts: readonly unknown[]) => (parts as Part[]).flatMap((part) =>
-  part?.type === "text" && part.visibility === "agent-only" && typeof part.text === "string" ? [part.text] : []);
+type TypedAuthor = { initiator: unknown; senderThreadId: string | null; originPluginId: string | null; content?: readonly unknown[] };
+const agentOnlyTexts = (parts: readonly unknown[]): string[] => parts.flatMap((part) =>
+  isRecord(part) && part.type === "text" && part.visibility === "agent-only" && typeof part.text === "string" ? [part.text] : []);
 
 /** First line of the agent-only part this plugin adds when it sends Dhiyaan's own words for him. */
 export const USER_WORDS_MARKER = "[user's own words]";
 /** Add to a plugin send whose visible input is his: a bot start, a failover resend. Nothing else. */
-export function userWordsPart() {
-  return { type: "text" as const, text: `${USER_WORDS_MARKER} The visible message is the user's own; the Bots plugin sent it for them.`, mentions: [] as [], visibility: "agent-only" as const };
+export function userWordsPart(): { type: "text"; text: string; mentions: []; visibility: "agent-only" } {
+  return { type: "text", text: `${USER_WORDS_MARKER} The visible message is the user's own; the Bots plugin sent it for them.`, mentions: [], visibility: "agent-only" };
 }
 
 /**
@@ -50,7 +54,7 @@ export function userWordsPart() {
  * send without a sender is also initiator "user" (BOT-39), so originPluginId is what keeps the
  * worker board out of his lane.
  */
-export function isTyped(row: Author, pluginId: string): boolean {
+export function isTyped(row: TypedAuthor, pluginId: string): boolean {
   if (row.initiator === "user" && !row.senderThreadId && !row.originPluginId) return true;
   return row.originPluginId === pluginId && agentOnlyTexts(row.content ?? []).some((text) => text.startsWith(USER_WORDS_MARKER));
 }

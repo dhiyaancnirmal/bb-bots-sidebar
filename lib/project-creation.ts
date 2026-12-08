@@ -1,5 +1,6 @@
 import { posix, win32 } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import type { ProjectCreateInput } from "../contract";
 import type { BotStore } from "./bot-store";
 
@@ -8,16 +9,17 @@ const PATH_MAX = 4096;
 const requestKey = (requestId: string) => `project-create:${requestId}`;
 
 type PathKind = "posix" | "win32";
-type ProjectCreateRecord = {
-  name: string;
-  hostId: string;
-  path: string;
-  resolvedPath: string;
-  startedAt: number;
-  knownProjectIds: string[];
-  createAttempted: boolean;
-  projectId: string | null;
-};
+const projectCreateRecordSchema = z.object({
+  name: z.string(),
+  hostId: z.string(),
+  path: z.string(),
+  resolvedPath: z.string(),
+  startedAt: z.number(),
+  knownProjectIds: z.array(z.string()),
+  createAttempted: z.boolean(),
+  projectId: z.string().nullable(),
+});
+type ProjectCreateRecord = z.infer<typeof projectCreateRecordSchema>;
 
 type ListedProject = Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["list"]>>[number];
 
@@ -158,7 +160,7 @@ export async function browseProjectDirectory(bb: BbPluginApi, input: { hostId: s
 
 export async function createWorkProject(bb: BbPluginApi, store: BotStore, input: ProjectCreateInput) {
   const key = requestKey(input.requestId);
-  const stored = store.state<ProjectCreateRecord>(key);
+  const stored = store.parsedState(key, projectCreateRecordSchema);
   if (stored && !samePayload(stored, input)) throw new Error("This create request already used different project details. Use a new requestId.");
 
   if (stored?.projectId) {
