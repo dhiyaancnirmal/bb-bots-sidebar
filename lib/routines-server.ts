@@ -248,7 +248,15 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     // The plugin may have reloaded by then; a stale handle throws synchronously.
     setTimeout(() => { try { void bb.sdk.threads.archive({ threadId }).catch((error) => bb.log.warn(`Could not archive refused routine run ${threadId}: ${errorText(error)}`)); } catch { /* reloaded */ } }, 0);
   };
-  type DispatchOutcome = { run: RoutineRunContext | null; decision: MessageDispatchHookDecision | null; laneDecision?: MessageDispatchHookDecision };
+  type DispatchOutcome = {
+    run: RoutineRunContext | null;
+    decision: MessageDispatchHookDecision | null;
+    laneDecision?: MessageDispatchHookDecision;
+    /** Surviving row IDs after removing stale row(s) from a claimed group; triggers post-wait ungroup/reorder. */
+    reconcileQueue?: string[];
+    /** Reverts check-backs moved `pending -> firing` during this call if a later check in `message.dispatch` rejects. */
+    revertCheckBacks?: () => void;
+  };
   const reject = (message: string): DispatchOutcome => ({ run: null, decision: { action: "reject", message } });
 
   function withCheckBackLocks<T>(botIds: Iterable<string>, operation: () => Promise<T>): Promise<T> {
@@ -337,56 +345,111 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     pairedRoutine: RoutineRow | null = null,
   ): Promise<DispatchOutcome> {
     return withCheckBackLocks(targets.map((target) => target.row.botId), async () => {
-      const staleQueuedIds: string[] = [];
-      let hasStaleInline = false;
-      const live: CheckBackRow[] = [];
-      for (const target of targets) {
-        const latest = records.checkBacks.get(target.row.id);
-        if (!latest || (latest.status !== "pending" && latest.status !== "firing")) {
-          if (target.queuedMessageId !== null) staleQueuedIds.push(target.queuedMessageId);
-          else hasStaleInline = true;
-        } else {
-          live.push(latest);
+      const partition = () => {
+        const staleQueuedIds: string[] = [];
+        let hasStaleInline = false;
+        const liveById = new Map<string, CheckBackRow>();
+        for (const target of targets) {
+          const latest = records.checkBacks.get(target.row.id);
+          if (!latest || (latest.status !== "pending" && latest.status !== "firing")) {
+            if (target.queuedMessageId !== null) staleQueuedIds.push(target.queuedMessageId);
+            else hasStaleInline = true;
+          } else {
+            liveById.set(latest.id, latest);
+          }
         }
-      }
-      if (staleQueuedIds.length > 0 || hasStaleInline) {
+        return { staleQueuedIds, hasStaleInline, live: [...liveById.values()] };
+      };
+      const revertFiring = (ids: Iterable<string>) => {
+        let reverted = false;
+        for (const id of ids) reverted = records.checkBacks.setStatus(id, "pending", ["firing"]) || reverted;
+        if (reverted) publish();
+      };
+      const handleStale = async (staleQueuedIds: readonly string[], live: readonly CheckBackRow[]): Promise<DispatchOutcome> => {
         let allDeleted = true;
         for (const queuedMessageId of staleQueuedIds) {
           if (!(await deleteQueuedRow(ctx.thread.id, queuedMessageId, "stale admission"))) allDeleted = false;
         }
-        if (ctx.queuedMessages.length > staleQueuedIds.length) {
+        const staleSet = new Set(staleQueuedIds);
+        const survivingIds = ctx.queuedMessages.map((row) => row.id).filter((id) => !staleSet.has(id));
+        if (survivingIds.length > 0) {
+          revertFiring(live.map((entry) => entry.id));
           return {
             run: null,
             decision: { action: "wait", reason: REMOVING_CHECK_BACK_REASON, recheckAt: Date.now() + (allDeleted ? 1_100 : 15_000) },
+            reconcileQueue: survivingIds,
           };
         }
         return reject("This check-back was cancelled.");
-      }
-      for (const entry of live) {
-        const refused = holdRejection(ctx.thread, entry.botId, false, entry);
-        if (refused) return refused;
-      }
-      if (pairedRoutine) {
-        const refused = holdRejection(ctx.thread, pairedRoutine.botId, true);
-        if (refused) return refused;
-      }
-      const laneDecision = decideLane ? await decideLane() : { action: "proceed" as const };
-      if (laneDecision.action !== "proceed") {
-        let reverted = false;
+      };
+      const checkHolds = (live: readonly CheckBackRow[]): DispatchOutcome | null => {
         for (const entry of live) {
-          if (entry.status === "firing") reverted = records.checkBacks.setStatus(entry.id, "pending", ["firing"]) || reverted;
+          const refused = holdRejection(ctx.thread, entry.botId, false, entry);
+          if (refused) return refused;
         }
-        if (reverted) publish();
+        const threadOwner = store.owner(ctx.thread.id);
+        if (threadOwner && !live.some((entry) => entry.botId === threadOwner)) {
+          const ownerBot = store.get(threadOwner);
+          if (ownerBot && isPaused(threadOwner, ownerBot)) return reject(pausedMessage(ownerBot.name));
+        }
+        if (pairedRoutine) {
+          const refused = holdRejection(ctx.thread, pairedRoutine.botId, true);
+          if (refused) return refused;
+        }
+        return null;
+      };
+
+      const initial = partition();
+      if (initial.staleQueuedIds.length > 0 || initial.hasStaleInline) {
+        return handleStale(initial.staleQueuedIds, initial.live);
+      }
+      const initialHold = checkHolds(initial.live);
+      if (initialHold) {
+        if (ctx.queuedMessages.length > 0) revertFiring(initial.live.map((entry) => entry.id));
+        return initialHold;
+      }
+
+      const laneDecision = decideLane ? await decideLane() : { action: "proceed" as const };
+
+      // Re-read after awaiting decideLane(): onSettled, reconcile and setPause run outside check-back:<botId>.
+      const fresh = partition();
+      if (fresh.staleQueuedIds.length > 0 || fresh.hasStaleInline) {
+        return handleStale(fresh.staleQueuedIds, fresh.live);
+      }
+      const freshHold = checkHolds(fresh.live);
+      if (freshHold) {
+        if (ctx.queuedMessages.length > 0 || laneDecision.action !== "proceed") revertFiring(fresh.live.map((entry) => entry.id));
+        return freshHold;
+      }
+      if (laneDecision.action !== "proceed") {
+        revertFiring(fresh.live.map((entry) => entry.id));
         return { run: null, decision: laneDecision };
       }
-      let started = false;
-      for (const entry of live) {
-        if (entry.status === "pending") started = records.checkBacks.setStatus(entry.id, "firing", ["pending"]) || started;
+
+      const transitioned: string[] = [];
+      for (const entry of fresh.live) {
+        if (entry.status !== "pending") continue;
+        if (!records.checkBacks.setStatus(entry.id, "firing", ["pending"])) {
+          for (const id of transitioned) records.checkBacks.setStatus(id, "pending", ["firing"]);
+          const retry = partition();
+          if (retry.staleQueuedIds.length > 0 || retry.hasStaleInline) {
+            return handleStale(retry.staleQueuedIds, retry.live);
+          }
+          const retryHold = checkHolds(retry.live);
+          if (retryHold) return retryHold;
+          return reject("This check-back was cancelled.");
+        }
+        transitioned.push(entry.id);
       }
-      if (started) publish();
-      if (pairedRoutine) return { ...admitRoutine(ctx, pairedRoutine), laneDecision };
-      const first = live[0]!;
-      return { run: { kind: "check_back", botId: first.botId, automationId: first.automationId, checkBackId: first.id }, decision: null, laneDecision };
+      const revertCheckBacks = transitioned.length > 0 ? () => revertFiring(transitioned) : undefined;
+      if (transitioned.length > 0) publish();
+      if (pairedRoutine) {
+        const routineOutcome = admitRoutine(ctx, pairedRoutine);
+        if (routineOutcome.decision) { revertCheckBacks?.(); return routineOutcome; }
+        return { ...routineOutcome, laneDecision, revertCheckBacks };
+      }
+      const first = fresh.live[0]!;
+      return { run: { kind: "check_back", botId: first.botId, automationId: first.automationId, checkBackId: first.id }, decision: null, laneDecision, revertCheckBacks };
     });
   }
 
@@ -557,7 +620,15 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     if (event.outcome === "cancelled") {
       // Removing a single queued message never stops an unrelated turn already executing on the thread.
       const automationId = queuedAutomationId(event.entry);
-      if (!automationId) return;
+      if (!automationId) {
+        // BB 0.51.0 creates queued retries with originPluginId: null while keeping the due marker in content.
+        if (event.thread.originPluginId === AUTOMATIONS_PLUGIN_ID && event.entry.payload.kind === "retry") {
+          const retryId = firstAutomationId(event.entry.content ?? []);
+          const row = retryId ? records.runs.runningForThread(threadId) : null;
+          if (row?.automationId === retryId) await settleRoutineRun(row, event);
+        }
+        return;
+      }
       const row = records.runs.runningForThread(threadId);
       if (row?.automationId === automationId) await settleRoutineRun(row, event);
       const cb = records.checkBacks.byAutomation(automationId);

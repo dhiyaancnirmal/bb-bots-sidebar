@@ -969,13 +969,24 @@ export default async function plugin(bb: BbPluginApi) {
     }
     // A bot's routine or check-back run (Wave 3): binds a fresh routine thread to its bot, refuses a paused one.
     const scheduled = await routines.onDispatch(ctx, () => lanes.decide(ctx));
-    if (scheduled.decision) return scheduled.decision;
-    await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
-    const role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine" ? knownRole(ctx.thread.id) : await refreshRole(ctx.thread.id);
-    // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
-    const owner = role?.botId ?? null;
-    if (owner && routines.isPaused(owner)) return { action: "reject", message: pausedMessage(store.get(owner)?.name ?? "This bot") };
-    await onAccepted();
+    if (scheduled.decision) {
+      if (scheduled.reconcileQueue?.length) lanes.scheduleOrder(ctx.thread.id, scheduled.reconcileQueue);
+      return scheduled.decision;
+    }
+    try {
+      await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId));
+      const role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine" ? knownRole(ctx.thread.id) : await refreshRole(ctx.thread.id);
+      // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
+      const owner = role?.botId ?? null;
+      if (owner && routines.isPaused(owner)) {
+        scheduled.revertCheckBacks?.();
+        return { action: "reject", message: pausedMessage(store.get(owner)?.name ?? "This bot") };
+      }
+      await onAccepted();
+    } catch (error) {
+      scheduled.revertCheckBacks?.();
+      throw error;
+    }
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
     return scheduled.laneDecision ?? lanes.decide(ctx);
   });

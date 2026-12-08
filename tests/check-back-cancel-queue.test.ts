@@ -74,15 +74,47 @@ async function setup() {
     host.threads.set(conversation, { ...host.threads.get(conversation)!, status });
   };
 
-  // Wire queue delete like BB 0.51.0 (404 when already absent; deletes even claimed rows).
+  // Mirror BB 0.51.0 `listQueuedThreadMessages` (`ne(state, "claimed")`): claimed rows are hidden from list.
+  const listUnclaimed = (threadId: string) => queueRows(host, threadId).filter((row) => row.state !== "claimed");
+  host.harness.inspection.sdk.stub("threads.queuedMessages.list", async ({ threadId }: { threadId: string }) => listUnclaimed(threadId));
+
+  // Mirror BB 0.51.0 `deleteQueuedThreadMessage`: 404 when absent, deletes even claimed rows, and
+  // `clearPreviousQueuedMessageGroupEdgeInTransaction` only clears the nearest *unclaimed* predecessor.
   host.harness.inspection.sdk.stub("threads.queuedMessages.delete", async ({ threadId, queuedMessageId }: { threadId: string; queuedMessageId: string }) => {
     const rows = queueRows(host, threadId);
     const index = rows.findIndex((row) => row.id === queuedMessageId);
     if (index < 0) throw Object.assign(new Error("HTTP 404: Queued message not found"), { status: 404 });
     rows.splice(index, 1);
-    if (index > 0) rows[index - 1] = { ...rows[index - 1]!, groupWithNext: false };
+    for (let prev = index - 1; prev >= 0; prev--) {
+      if (rows[prev]!.state === "claimed") continue;
+      if (rows[prev]!.groupWithNext) rows[prev] = { ...rows[prev]!, groupWithNext: false };
+      break;
+    }
     setQueueRows(host, threadId, rows);
     return { ok: true };
+  });
+
+  // Mirror BB 0.51.0 `applyQueuedThreadMessageGroupBoundary` over unclaimed rows only.
+  const GROUP_ENVELOPE = ["senderThreadId", "model", "reasoningLevel", "permissionMode", "serviceTier"] as const;
+  host.harness.inspection.sdk.stub("threads.queuedMessages.setGroupBoundary", async ({
+    threadId, groupBoundaryQueuedMessageId, expectedGroupedPrefixQueuedMessageIds,
+  }: { threadId: string; groupBoundaryQueuedMessageId: string; expectedGroupedPrefixQueuedMessageIds: string[] }) => {
+    const all = queueRows(host, threadId);
+    const unclaimed = all.filter((row) => row.state !== "claimed");
+    const end = unclaimed.findIndex((row) => row.id === groupBoundaryQueuedMessageId);
+    if (end < 0) {
+      const claimed = all.find((row) => row.id === groupBoundaryQueuedMessageId && row.state === "claimed");
+      throw Object.assign(new Error(claimed ? "HTTP 409: Queued message is already being sent" : "HTTP 404: Queued message not found"), { status: claimed ? 409 : 404 });
+    }
+    if (unclaimed.slice(0, end + 1).map((row) => row.id).join() !== expectedGroupedPrefixQueuedMessageIds.join()) {
+      throw Object.assign(new Error("HTTP 409: Queued message order changed"), { status: 409 });
+    }
+    if (end > 0 && unclaimed.slice(0, end + 1).some((row) => GROUP_ENVELOPE.some((key) => row[key] !== unclaimed[0]![key]))) {
+      throw Object.assign(new Error("HTTP 409: Queued messages from different senders cannot be grouped"), { status: 409 });
+    }
+    const groupedIds = new Set(unclaimed.slice(0, end).map((row) => row.id));
+    setQueueRows(host, threadId, all.map((row) => row.state === "claimed" ? row : { ...row, groupWithNext: groupedIds.has(row.id) }));
+    return listUnclaimed(threadId);
   });
 
   const scheduleCheckBack = async (note = "Check CI status", when = "in 5m") => {
@@ -155,15 +187,24 @@ async function setup() {
       }
 
       if (lastDecision.action === "wait") {
-        // requeueClaimedQueuedThreadMessages: update surviving claimed rows to waitingOn plugin.
+        // Mirror BB 0.51.0 `requeueClaimedQueuedThreadMessages`: keeps `groupWithNext` untouched, and
+        // only emits `message.queued` when the original lead (`claimed[0]`) survived.
         const reason = lastDecision.reason;
         const waitingOn = { kind: "plugin" as const, pluginId: "bots-sidebar", reason };
         const claimIds = new Set(claimed.map((row) => row.id));
-        setQueueRows(
-          host,
-          conversation,
-          after.map((row) => claimIds.has(row.id) ? { ...row, state: "waiting" as const, waitingOn, failureReason: null } : row),
-        );
+        const requeued: QueueEntry[] = [];
+        const updated = after.map((row) => {
+          if (!claimIds.has(row.id)) return row;
+          const next = { ...row, state: "waiting" as const, waitingOn, failureReason: null };
+          requeued.push(next);
+          return next;
+        });
+        setQueueRows(host, conversation, updated);
+        if (requeued[0]?.id === claimed[0]!.id) {
+          for (const entry of requeued) {
+            await host.harness.behavior.emitThreadEvent("message.queued", { entry });
+          }
+        }
         return { outcome: "waiting" as const, attempts: attempt, decision: lastDecision };
       }
 
@@ -707,5 +748,303 @@ describe("BOT-96: cancelled check-back queue cleanup and races", () => {
     host.threads.set(conversation, archived);
     await host.harness.behavior.emitThreadEvent("thread.archived", { thread: archived });
     expect((await listCheckBacks()).find((row) => row.id === cb.checkBackId)?.status).toBe("cancelled");
+  });
+
+  // ── Round-1 review P1 regressions ──
+
+  it("P1-1: re-reads check-back status and pause holds after awaiting decideLane()", async () => {
+    // Subcase A: cancelled (via onSettled(cancelled), which skips check-back:<botId>) while decideLane() awaits list.
+    {
+      const { host, conversation, scheduleCheckBack, listCheckBacks, drainGroup, emitCancelled } = await setup();
+      const cb = await scheduleCheckBack("Cancelled during decideLane");
+      const row = makeAutomationQueueRow("q_mid_cancel", conversation, cb.automationId, cb.prompt);
+      setQueueRows(host, conversation, [row]);
+
+      const listStarted = deferred();
+      const releaseList = deferred();
+      let gated = false;
+      host.harness.inspection.sdk.stub("threads.queuedMessages.list", async ({ threadId }: { threadId: string }) => {
+        if (!gated) {
+          gated = true;
+          listStarted.resolve();
+          await releaseList.promise;
+        }
+        return queueRows(host, threadId).filter((r) => r.state !== "claimed");
+      });
+
+      const draining = drainGroup(["q_mid_cancel"]);
+      await listStarted.promise;
+      await emitCancelled(row);
+      releaseList.resolve();
+
+      const res = await draining;
+      expect(res.outcome).toBe("deleted-on-reject");
+      expect(queueRows(host, conversation)).toEqual([]);
+      expect((await listCheckBacks()).find((entry) => entry.id === cb.checkBackId)?.status).toBe("cancelled");
+    }
+
+    // Subcase B: bot is paused (via setPause, which holds "holds" rather than check-back:<botId>) during decideLane().
+    {
+      const { host, bot, rpc, conversation, scheduleCheckBack, listCheckBacks, drainGroup } = await setup();
+      const cb = await scheduleCheckBack("Paused during decideLane");
+      const row = makeAutomationQueueRow("q_mid_pause", conversation, cb.automationId, cb.prompt);
+      setQueueRows(host, conversation, [row]);
+
+      const listStarted = deferred();
+      const releaseList = deferred();
+      let gated = false;
+      host.harness.inspection.sdk.stub("threads.queuedMessages.list", async ({ threadId }: { threadId: string }) => {
+        if (!gated) {
+          gated = true;
+          listStarted.resolve();
+          await releaseList.promise;
+        }
+        return queueRows(host, threadId).filter((r) => r.state !== "claimed");
+      });
+
+      const draining = drainGroup(["q_mid_pause"], { maxAttempts: 1 });
+      await listStarted.promise;
+      await rpc("pause_set", { scope: "bot", targetId: bot.id, paused: true });
+      releaseList.resolve();
+
+      const res = await draining;
+      expect(res.decision).toEqual({ action: "reject", message: "Flint is paused. Resume it from the sidebar to send messages." });
+      expect((await listCheckBacks()).find((entry) => entry.id === cb.checkBackId)?.status).toBe("pending");
+    }
+  });
+
+  it("P1-1: thread reassigned to a paused bot or paused during post-onDispatch refreshRole never strands check-back in firing", async () => {
+    const { host, bot, rpc, conversation, scheduleCheckBack, listCheckBacks, dispatchHook } = await setup();
+    const other = await host.create("PausedBot");
+    await rpc("pause_set", { scope: "bot", targetId: other.id, paused: true });
+
+    const cb = await scheduleCheckBack("Reassigned thread");
+    await rpc("conversation_set_bot", { threadId: conversation, botId: other.id });
+    const decision = await dispatchHook({
+      attempt: "start-turn",
+      origin: "plugin",
+      originPluginId: "automations",
+      input: dueBlocks(cb.automationId, cb.prompt),
+      queuedMessages: [],
+    });
+    expect(decision).toEqual({ action: "reject", message: "PausedBot is paused. Resume it from the sidebar to send messages." });
+    expect((await listCheckBacks()).find((entry) => entry.id === cb.checkBackId)?.status).toBe("pending");
+
+    // Reassign back to unpaused Flint; pause Flint asynchronously while server.ts calls refreshRole after onDispatch.
+    await rpc("conversation_set_bot", { threadId: conversation, botId: bot.id });
+    let pausedOnRefresh = false;
+    host.harness.inspection.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
+      if (!pausedOnRefresh && threadId === conversation) {
+        pausedOnRefresh = true;
+        // Confirm check-back had already been marked firing before refreshRole ran.
+        expect(host.store.routines.checkBacks.get(cb.checkBackId)?.status).toBe("firing");
+        host.store.routines.holds.add("bot", bot.id);
+      }
+      const found = host.threads.get(threadId);
+      if (!found) throw new Error("HTTP 404: Thread not found");
+      return found;
+    });
+    const lateDecision = await dispatchHook({
+      attempt: "start-turn",
+      origin: "plugin",
+      originPluginId: "automations",
+      input: dueBlocks(cb.automationId, cb.prompt),
+      queuedMessages: [],
+    });
+    expect(pausedOnRefresh).toBe(true);
+    expect(lateDecision).toEqual({ action: "reject", message: "Flint is paused. Resume it from the sidebar to send messages." });
+    expect((await listCheckBacks()).find((entry) => entry.id === cb.checkBackId)?.status).toBe("pending");
+  });
+
+  it("P1-1: mixed-group early wait reverts a live sibling that was already in firing back to pending", async () => {
+    const { host, conversation, scheduleCheckBack, listCheckBacks, cancel, dispatchHook, drainGroup } = await setup();
+    const live = await scheduleCheckBack("Live already firing");
+    const stale = await scheduleCheckBack("Stale sibling");
+    expect(await cancel(stale.checkBackId)).toMatchObject({ status: "cancelled" });
+
+    // Move live to firing (as after an earlier proceed followed by a core wait before message.queued ran).
+    expect(await dispatchHook({
+      attempt: "start-turn",
+      origin: "plugin",
+      originPluginId: "automations",
+      input: dueBlocks(live.automationId, live.prompt),
+      queuedMessages: [],
+    })).toEqual({ action: "proceed" });
+    expect((await listCheckBacks()).find((entry) => entry.id === live.checkBackId)?.status).toBe("firing");
+
+    setQueueRows(host, conversation, [
+      makeAutomationQueueRow("q_live_firing", conversation, live.automationId, live.prompt, { groupWithNext: true }),
+      makeAutomationQueueRow("q_stale_sibling", conversation, stale.automationId, stale.prompt),
+    ]);
+
+    const res = await drainGroup(["q_live_firing", "q_stale_sibling"]);
+    expect(res.outcome).toBe("waiting");
+    expect(queueRows(host, conversation).map((r) => r.id)).toEqual(["q_live_firing"]);
+    expect((await listCheckBacks()).find((entry) => entry.id === live.checkBackId)?.status).toBe("pending");
+  });
+
+  it("P1-1: checks failed setStatus and rolls back earlier siblings transitioned in the same grouped dispatch", async () => {
+    const { host, conversation, scheduleCheckBack, listCheckBacks, drainGroup } = await setup();
+    const first = await scheduleCheckBack("Group first");
+    const second = await scheduleCheckBack("Group second");
+    setQueueRows(host, conversation, [
+      makeAutomationQueueRow("q_g1", conversation, first.automationId, first.prompt, { groupWithNext: true }),
+      makeAutomationQueueRow("q_g2", conversation, second.automationId, second.prompt),
+    ]);
+
+    // Simulate second transitioning to cancelled in SQLite right before its pending -> firing update.
+    const db = host.bb.storage.database();
+    const origPrepare = db.prepare.bind(db);
+    let intercepted = false;
+    db.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      if (!sql.startsWith("UPDATE bot_check_backs SET status = ?")) return stmt;
+      const origRun = stmt.run.bind(stmt);
+      stmt.run = ((...args: unknown[]) => {
+        if (!intercepted && args[0] === "firing" && args[2] === second.checkBackId) {
+          intercepted = true;
+          origPrepare("UPDATE bot_check_backs SET status = 'cancelled', finished_at = ? WHERE id = ?").run(Date.now(), second.checkBackId);
+        }
+        return origRun(...args);
+      }) as typeof stmt.run;
+      return stmt;
+    }) as typeof db.prepare;
+
+    const res = await drainGroup(["q_g1", "q_g2"]);
+    db.prepare = origPrepare;
+
+    expect(res.outcome).toBe("waiting");
+    expect(queueRows(host, conversation).map((r) => r.id)).toEqual(["q_g1"]);
+    const states = await listCheckBacks();
+    expect(states.find((entry) => entry.id === first.checkBackId)?.status).toBe("pending");
+    expect(states.find((entry) => entry.id === second.checkBackId)?.status).toBe("cancelled");
+  });
+
+  it("P1-2: clears dangling groupWithNext on a claimed live row even when deleted lead suppresses message.queued", async () => {
+    const future = Date.now() + 3_600_000;
+
+    // Subcase A: [q_live(groupWithNext: true), q_stale, q_scheduled] — message.queued fires and ungroups q_live.
+    {
+      const { host, conversation, scheduleCheckBack, cancel, drainGroup } = await setup();
+      const live = await scheduleCheckBack("Live lead");
+      const stale = await scheduleCheckBack("Stale tail");
+      expect(await cancel(stale.checkBackId)).toMatchObject({ status: "cancelled" });
+      const scheduled = makeQueueEntry({
+        id: "q_scheduled",
+        threadId: conversation,
+        origin: "plugin",
+        originPluginId: "automations",
+        initiator: "user",
+        senderThreadId: null,
+        state: "scheduled",
+        sendAt: future,
+        waitingOn: { kind: "time" },
+        content: [{ type: "text", text: "Later", mentions: [] }],
+      });
+      setQueueRows(host, conversation, [
+        makeAutomationQueueRow("q_live", conversation, live.automationId, live.prompt, { groupWithNext: true }),
+        makeAutomationQueueRow("q_stale", conversation, stale.automationId, stale.prompt, { groupWithNext: false }),
+        scheduled,
+      ]);
+
+      const res = await drainGroup(["q_live", "q_stale"]);
+      expect(res.outcome).toBe("waiting");
+      expect(queueRows(host, conversation).map((r) => ({ id: r.id, groupWithNext: r.groupWithNext }))).toEqual([
+        { id: "q_live", groupWithNext: false },
+        { id: "q_scheduled", groupWithNext: false },
+      ]);
+    }
+
+    // Subcase B: [q_stale_lead(true), q_live(true), q_stale_tail(false), q_scheduled] — lead deleted so BB
+    // suppresses message.queued; scheduleOrder still clears q_live.groupWithNext once q_live is unclaimed.
+    {
+      const { host, conversation, scheduleCheckBack, cancel, dispatchHook } = await setup();
+      const staleLead = await scheduleCheckBack("Stale lead");
+      const liveMid = await scheduleCheckBack("Live middle");
+      const staleTail = await scheduleCheckBack("Stale tail 2");
+      expect(await cancel(staleLead.checkBackId)).toMatchObject({ status: "cancelled" });
+      expect(await cancel(staleTail.checkBackId)).toMatchObject({ status: "cancelled" });
+
+      const leadRow = makeAutomationQueueRow("q_sl", conversation, staleLead.automationId, staleLead.prompt, { state: "claimed", groupWithNext: true });
+      const midRow = makeAutomationQueueRow("q_lm", conversation, liveMid.automationId, liveMid.prompt, { state: "claimed", groupWithNext: true });
+      const tailRow = makeAutomationQueueRow("q_st", conversation, staleTail.automationId, staleTail.prompt, { state: "claimed", groupWithNext: false });
+      const failedRow = makeQueueEntry({
+        id: "q_failed",
+        threadId: conversation,
+        origin: "plugin",
+        originPluginId: "automations",
+        initiator: "user",
+        senderThreadId: null,
+        state: "failed_exhausted",
+        failureReason: "Earlier error",
+        content: [{ type: "text", text: "Failed sibling", mentions: [] }],
+      });
+      setQueueRows(host, conversation, [leadRow, midRow, tailRow, failedRow]);
+
+      const decision = await dispatchHook({
+        attempt: "start-turn",
+        origin: "plugin",
+        originPluginId: "automations",
+        input: { blocks: [...leadRow.content, ...midRow.content, ...tailRow.content], text: "" },
+        queuedMessages: [leadRow, midRow, tailRow],
+      });
+      expect(decision).toMatchObject({ action: "wait", recheckAt: expect.any(Number) });
+      // Because BB's delete skips claimed predecessors, q_lm still has groupWithNext: true right after dispatch.
+      expect(queueRows(host, conversation).find((r) => r.id === "q_lm")?.groupWithNext).toBe(true);
+
+      // Requeue q_lm *without* emitting message.queued (matching start-server.js:139723 when lead was deleted).
+      setQueueRows(host, conversation, [
+        { ...midRow, state: "waiting", waitingOn: { kind: "plugin", pluginId: "bots-sidebar", reason: "Removing cancelled check-back" } },
+        failedRow,
+      ]);
+
+      await vi.waitFor(() => {
+        expect(queueRows(host, conversation).map((r) => ({ id: r.id, groupWithNext: r.groupWithNext }))).toEqual([
+          { id: "q_lm", groupWithNext: false },
+          { id: "q_failed", groupWithNext: false },
+        ]);
+      });
+    }
+  });
+
+  it("P1-3: cancelling a queued retry (originPluginId: null) on a fresh routine thread settles the running routine, while an inline quote does not", async () => {
+    const { host, bot, rpc, automations, emitCancelled } = await setup();
+    const routine = await rpc("routine_create", {
+      botId: bot.id,
+      name: "Nightly check",
+      prompt: "Check builds.",
+      trigger: { triggerType: "schedule", cron: "0 9 * * *", timezone: "UTC" },
+      target: "fresh",
+      execution: { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "accept-edits" },
+      quietEnabled: false,
+    }) as { automationId: string };
+
+    const { thread } = await automations.fire(routine.automationId);
+    expect(host.store.routines.runs.runningForThread(thread.id)?.automationId).toBe(routine.automationId);
+
+    // An ordinary inline user message quoting the marker must NOT settle the running routine.
+    await emitCancelled(makeQueueEntry({
+      id: "q_inline_quote",
+      threadId: thread.id,
+      origin: null,
+      originPluginId: null,
+      payload: { kind: "inline" },
+      content: dueBlocks(routine.automationId, "quoted").blocks,
+    }));
+    expect(host.store.routines.runs.runningForThread(thread.id)?.automationId).toBe(routine.automationId);
+
+    // A BB 0.51.0 retry has originPluginId: null, payload.kind: "retry", and keeps the due marker in content.
+    await emitCancelled(makeQueueEntry({
+      id: "q_retry",
+      threadId: thread.id,
+      origin: null,
+      originPluginId: null,
+      initiator: "system",
+      payload: { kind: "retry", attempt: 2, reason: "Rate limited", retryOfTurnRequestId: "req_1" },
+      content: dueBlocks(routine.automationId, "Check builds.").blocks,
+    }));
+    expect(host.store.routines.runs.runningForThread(thread.id)).toBeNull();
+    const { runs } = await rpc("routine_runs", { botId: bot.id, automationId: routine.automationId }) as { runs: { status: string }[] };
+    expect(runs[0]?.status).toBe("skipped");
   });
 });

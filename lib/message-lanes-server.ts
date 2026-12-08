@@ -37,14 +37,15 @@ export function createMessageLanes(bb: BbPluginApi) {
     return next;
   }
 
+  let disposed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
-  bb.onDispose(() => { for (const timer of timers) clearTimeout(timer); timers.clear(); });
+  bb.onDispose(() => { disposed = true; for (const timer of timers) clearTimeout(timer); timers.clear(); });
   /**
    * Lays out a thread's queue in lanes: his rows first, theirs grouped into one turn. BB checks each
    * call against the order it was computed from. A row still dispatching blocks grouping, so look
    * again shortly after it has gone.
    */
-  function order(threadId: string, retries = 0): Promise<void> {
+  function order(threadId: string, retries = 0, awaitingIds?: readonly string[]): Promise<void> {
     return onThread(threadId, async () => {
       let rows = await bb.sdk.threads.queuedMessages.list({ threadId });
       const gone = refresh(threadId, rows);
@@ -65,11 +66,21 @@ export function createMessageLanes(bb: BbPluginApi) {
         rows = await bb.sdk.threads.queuedMessages.list({ threadId });
       }
       if (gone) await released();
-      if (retries > 0 && rows.some((row) => row.state === "claimed") && rows.some((row) => row.state !== "claimed")) {
-        const timer = setTimeout(() => { timers.delete(timer); void order(threadId, retries - 1); }, 500);
+      // BB 0.51.0 hides claimed rows from queuedMessages.list; keep polling briefly until requeued rows reappear.
+      const stillClaimed = (rows.some((row) => row.state === "claimed") && rows.some((row) => row.state !== "claimed"))
+        || (awaitingIds !== undefined && awaitingIds.length > 0 && !awaitingIds.some((id) => rows.some((row) => row.id === id)));
+      if (!disposed && retries > 0 && stillClaimed) {
+        const timer = setTimeout(() => { timers.delete(timer); void order(threadId, retries - 1, awaitingIds); }, awaitingIds ? 100 : 500);
         timers.add(timer);
       }
     });
+  }
+
+  /** Re-run lane layout after a dispatch hook returns `wait` on a group whose lead was deleted (no `message.queued`). */
+  function scheduleOrder(threadId: string, awaitingIds: readonly string[]) {
+    if (disposed) return;
+    const timer = setTimeout(() => { timers.delete(timer); void order(threadId, 5, awaitingIds); }, 0);
+    timers.add(timer);
   }
 
   bb.events.on("message.queued", async ({ entry }) => { remember(entry.threadId, entry); await order(entry.threadId); });
@@ -100,6 +111,7 @@ export function createMessageLanes(bb: BbPluginApi) {
 
   return {
     start,
+    scheduleOrder,
     async decide(ctx: MessageDispatchHookContext): Promise<MessageDispatchHookDecision> {
       const decision = laneDecision(ctx, bb.pluginId, false);
       if (decision.action !== "proceed" || laneDecision(ctx, bb.pluginId, true).action === "proceed") return decision;
