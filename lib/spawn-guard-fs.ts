@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, chmodSync, constants as fsConstants, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants as fsConstants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { REAL_CLI_ENV, spawnGuardScript } from "./spawn-guard-script";
 
@@ -45,8 +45,8 @@ function isExecutableFile(file: string) {
 
 function isCurrent(file: string, content: string) {
   try {
-    const stat = statSync(file);
-    if (!stat.isFile() || readFileSync(file, "utf8") !== content) return false;
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || readFileSync(file, "utf8") !== content) return false;
     if ((stat.mode & 0o777) !== 0o755) chmodSync(file, 0o755);
     return true;
   } catch {
@@ -98,6 +98,7 @@ export function prepareSpawnGuardFs(input: PrepareSpawnGuardFsInput): SpawnGuard
   if ((input.platform ?? process.platform) === "win32") return null;
   const dir = path.join(path.resolve(input.baseDir), "bot-bin");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!lstatSync(dir).isDirectory()) return null;
   const wrapper = path.join(dir, "bb");
   const content = spawnGuardScript({ selfDir: dir });
   if (!isCurrent(wrapper, content)) {

@@ -1,7 +1,7 @@
 // Which threads run with the spawn guard's BB_CLI: a bot's own conversation and every agent below
 // it, on every harness a bot runs on. Nothing else, and a failure never stops a bot from starting.
 import { afterEach, expect, it, vi } from "vitest";
-import { makeMessageDispatchHookContext, makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
+import { makeMessageDispatchHookContext, makePluginAgentConfigurationContext, makeThreadResponse, type ExperimentalFakeHostRpcCall } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata } from "../contract";
 import { avatar, backend, PERSONAL_ID, project, request } from "./backend-fixture";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -142,6 +142,82 @@ it("reads a moved worker's bot, and its helpers' bot, from its new parent", asyn
   // And back under Flint: refused again.
   host.threads.set(worker.id, worker);
   for (const parent of [worker.id, helper.id]) expect(await dispatch(child(parent))).toMatchObject({ action: "reject", message: expect.stringContaining(cinder.id) });
+});
+
+it("keeps deep worker chains guarded, follows new parent on reparented unbound forks, rejects direct CLI forks and bots thread new for delegating bots, and clears stale cached roles", async () => {
+  const { host, bot, conversation, env } = await setup();
+  const cinder = await host.harness.behavior.callRpc("bot_create", {
+    name: "Cinder", role: "", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: ["project"], soul: "Coordinate workers.",
+  }) as BotMetadata;
+  const { threadId: cinderThread } = await host.harness.behavior.callRpc("conversation_create", { botId: cinder.id, request: request() }) as { threadId: string };
+  await host.harness.behavior.setSettings({ workerDelegation: JSON.stringify({ [bot.id]: cinder.id }) });
+  const dispatch = (thread: ReturnType<typeof makeThreadResponse>, overrides: Partial<Parameters<typeof makeMessageDispatchHookContext>[0]> = {}) =>
+    host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread, ...overrides }));
+
+  // 1. Deep ancestry (20 levels, past the old cap of 16) stays guarded and delegated.
+  let parent = conversation;
+  for (let i = 1; i <= 20; i++) {
+    const id = `deep-${i}`;
+    host.threads.set(id, makeThreadResponse({ id, projectId: "project", status: "idle", parentThreadId: parent }));
+    parent = id;
+  }
+  expect(await env("acp-devin", "deep-20")).toContainEqual(expect.objectContaining({ name: "BB_BOT_WORKER_DELEGATE", value: cinder.id }));
+  const deepChild = makeThreadResponse({ id: "deep-21", projectId: "project", status: "pending", parentThreadId: "deep-20" });
+  host.threads.set(deepChild.id, deepChild);
+  expect(await dispatch(deepChild)).toMatchObject({ action: "reject", message: expect.stringContaining(cinder.id) });
+
+  // 2. Unbound fork of Flint explicitly reparented under Cinder follows its new parentThreadId.
+  const movedFork = makeThreadResponse({ id: "moved-fork", projectId: "project", status: "idle", sourceThreadId: conversation, parentThreadId: cinderThread });
+  host.threads.set(movedFork.id, movedFork);
+  expect(await env("acp-devin", movedFork.id)).toEqual(GUARD);
+  const forkChild = makeThreadResponse({ id: "moved-fork-child", projectId: "project", status: "pending", parentThreadId: movedFork.id });
+  host.threads.set(forkChild.id, forkChild);
+  expect(await dispatch(forkChild)).toMatchObject({ action: "proceed" });
+
+  // 3. Direct agent CLI fork of a delegating bot is rejected at message.dispatch even after thread.created binds it.
+  const cliFork = makeThreadResponse({ id: "cli-fork", projectId: "project", status: "pending", sourceThreadId: conversation, parentThreadId: null, originPluginId: null });
+  host.threads.set(cliFork.id, cliFork);
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: cliFork });
+  expect(host.store.owner(cliFork.id)).toBe(bot.id);
+  expect(await dispatch(cliFork, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({
+    action: "reject",
+    message: expect.stringContaining(cinder.id),
+  });
+  // Human UI fork / plugin branch stays allowed.
+  expect(await dispatch(cliFork, { origin: "app", initiator: "user", senderThreadId: null })).toMatchObject({ action: "proceed" });
+
+  // 4. Server-side `bb bots thread new` rejects delegating bot and its worker, allows reparented worker and bare terminal.
+  const worker = makeThreadResponse({ id: "w-cli", projectId: "project", status: "idle", parentThreadId: conversation });
+  host.threads.set(worker.id, worker);
+  const refusedBot = await host.harness.behavior.runCli(["thread", "new", cinder.id, "--prompt", "bypass"], { threadId: conversation });
+  expect(refusedBot.exitCode).toBe(1);
+  expect(refusedBot.stderr).toContain(`bb bots message ${cinder.id}`);
+  const refusedWorker = await host.harness.behavior.runCli(["thread", "new", cinder.id, "--prompt", "bypass"], { threadId: worker.id });
+  expect(refusedWorker.exitCode).toBe(1);
+  expect(refusedWorker.stderr).toContain(`bb bots message ${cinder.id}`);
+  host.threads.set(worker.id, { ...worker, parentThreadId: cinderThread });
+  const allowedMoved = await host.harness.behavior.runCli(["thread", "new", cinder.id, "--prompt", "ok", "--json"], { threadId: worker.id });
+  expect(allowedMoved.exitCode).toBe(0);
+  const allowedTerminal = await host.harness.behavior.runCli(["thread", "new", cinder.id, "--prompt", "from terminal", "--json"]);
+  expect(allowedTerminal.exitCode).toBe(0);
+
+  // 5. Detaching a bound parent clears stale cached roles for its unbound descendants.
+  const subParent = makeThreadResponse({ id: "sub-parent", projectId: "project", status: "idle" });
+  const subChild = makeThreadResponse({ id: "sub-child", projectId: "project", status: "idle", parentThreadId: subParent.id });
+  host.threads.set(subParent.id, subParent);
+  host.threads.set(subChild.id, subChild);
+  host.store.bind(subParent.id, cinder.id);
+  await host.turn(subChild.id);
+  expect((await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: subChild.id, parentThreadId: subParent.id }, project: { id: "project" } }))).tools.map((t) => t.name)).toEqual(["bot_read_skill"]);
+  await host.harness.behavior.callRpc("conversation_set_bot", { threadId: subParent.id, botId: null });
+  expect((await host.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ thread: { id: subChild.id, parentThreadId: subParent.id }, project: { id: "project" } }))).tools).toEqual([]);
+
+  // 6. A detached child is not treated as a subagent by subagent_visibility_set.
+  const detachedChild = makeThreadResponse({ id: "det-child", projectId: "project", status: "idle", parentThreadId: cinderThread });
+  host.threads.set(detachedChild.id, detachedChild);
+  host.store.bind(detachedChild.id, cinder.id);
+  await host.harness.behavior.callRpc("conversation_set_bot", { threadId: detachedChild.id, botId: null });
+  await expect(host.harness.behavior.callRpc("subagent_visibility_set", { threadId: detachedChild.id, visible: true })).rejects.toThrow(/background threads/);
 });
 
 it("adds the guard next to the bot's skill view", async () => {

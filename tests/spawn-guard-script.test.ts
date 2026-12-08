@@ -381,6 +381,97 @@ describe.each(SHELLS)("under $label", (shell) => {
     expect(result.args).toEqual(argv);
   });
 
+  it("rejects flag-value spoofing of --help, -h, --parent-self, --parent-thread, and -- across all guards", () => {
+    const claude = { FAKE_MODELS: catalog("claude-code") };
+    // --title --help / -h must NOT bypass BB_THREAD_ID unset, delegation, model guard, skills guard, or --parent-self.
+    for (const fakeHelp of ["--help", "-h"]) {
+      const unset = go(["thread", "spawn", "--title", fakeHelp, "--prompt", BRIEF], { env: { BB_THREAD_ID: undefined } });
+      expect(unset.status).toBe(2);
+      expect(unset.stderr).toContain("BB_THREAD_ID is unset");
+
+      const delegated = go(["thread", "spawn", "--title", fakeHelp, "--prompt", BRIEF], { env: { BB_BOT_WORKER_DELEGATE: "bot_kyber" } });
+      expect(delegated.status).toBe(2);
+      expect(delegated.stderr).toContain("bb bots message bot_kyber");
+
+      const forkDelegated = go(["thread", "fork", "--agent-context-seed", fakeHelp, "thr_x"], { env: { BB_BOT_WORKER_DELEGATE: "bot_kyber" } });
+      expect(forkDelegated.status).toBe(2);
+      expect(forkDelegated.stderr).toContain("bb bots message bot_kyber");
+
+      const botsNewDelegated = go(["bots", "thread", "new", "bot_x", "--title", fakeHelp, "--prompt", "hi"], { env: { BB_BOT_WORKER_DELEGATE: "bot_kyber" } });
+      expect(botsNewDelegated.status).toBe(2);
+      expect(botsNewDelegated.stderr).toContain("bb bots message bot_kyber");
+
+      const badModel = go(["thread", "spawn", "--provider", "claude-code", "--model", "claude-opus-5", "--title", fakeHelp, "--prompt", BRIEF], { env: claude });
+      expect(badModel.status).toBe(2);
+      expect(badModel.args).toBeNull();
+
+      const noSkills = go(["thread", "spawn", "--title", fakeHelp, "--prompt", "no skills line"]);
+      expect(noSkills.status).toBe(2);
+      expect(noSkills.stderr).toContain("names no skills");
+
+      const valid = go(["thread", "spawn", "--title", fakeHelp, "--prompt", BRIEF]);
+      expect(valid.status).toBe(0);
+      expect(valid.args).toEqual(["thread", "spawn", "--parent-self", "--title", fakeHelp, "--prompt", BRIEF]);
+    }
+
+    // --title --parent-self / --parent-thread=x must NOT suppress --parent-self injection.
+    for (const spoof of ["--parent-self", "--parent-thread=thr_other"]) {
+      const res = go(["thread", "spawn", "--title", spoof, "--prompt", BRIEF]);
+      expect(res.status).toBe(0);
+      expect(res.args).toEqual(["thread", "spawn", "--parent-self", "--title", spoof, "--prompt", BRIEF]);
+    }
+    // --title -- consumes -- as a value, so a real --help or --parent-thread after it still applies.
+    expect(go(["thread", "spawn", "--title", "--", "--help"], { env: { BB_THREAD_ID: undefined } }).status).toBe(0);
+    expect(go(["thread", "spawn", "--title", "--", "--parent-thread", "thr_other", "--prompt", BRIEF]).args).toEqual([
+      "thread", "spawn", "--title", "--", "--parent-thread", "thr_other", "--prompt", BRIEF,
+    ]);
+    // Previously missing spawn value flags must not spoof model_guard either.
+    for (const flag of ["--parent-notifications", "--visibility", "--send-at", "--origin-kind", "--source-thread", "--source-seq-end"]) {
+      const bypassHelp = go(["thread", "spawn", "--provider", "claude-code", "--model", "claude-opus-5", flag, "--help", "--prompt", BRIEF], { env: claude });
+      expect(bypassHelp.status, flag).toBe(2);
+      const bypassModel = go(["thread", "spawn", "--provider", "claude-code", "--model", "claude-opus-5", flag, "--model=claude-opus-5-5", "--prompt", BRIEF], { env: claude });
+      expect(bypassModel.status, flag).toBe(2);
+    }
+  });
+
+  it("refuses whitespace-only BB_THREAD_ID, injects --parent-self on blank --parent-thread, and trims --provider", () => {
+    for (const blank of [" ", "   ", "\t  "]) {
+      const res = go(["thread", "spawn", "--prompt", BRIEF], { env: { BB_THREAD_ID: blank } });
+      expect(res.status).toBe(2);
+      expect(res.stderr).toContain("BB_THREAD_ID is unset");
+    }
+    for (const flags of [
+      ["--parent-thread", ""],
+      ["--parent-thread="],
+      ["--parent-thread", "   "],
+      ["--parent-thread", "thr_other", "--parent-thread", ""],
+    ]) {
+      const res = go(["thread", "spawn", ...flags, "--prompt", BRIEF]);
+      expect(res.status).toBe(0);
+      expect(res.args).toEqual(["thread", "spawn", "--parent-self", ...flags, "--prompt", BRIEF]);
+    }
+    // Trimmed --provider still hits the claude-code catalog, and non-switchable :: IDs are refused.
+    const padded = go(["thread", "spawn", "--provider", " claude-code ", "--model", "claude-opus-5", "--prompt", BRIEF], { env: { FAKE_MODELS: catalog("claude-code") } });
+    expect(padded.status).toBe(2);
+    const fakeColon = go(["thread", "spawn", "--provider", "claude-code", "--model", "fake::model", "--prompt", BRIEF], { env: { FAKE_MODELS: catalog("claude-code") } });
+    expect(fakeColon.status).toBe(2);
+  });
+
+  it("guards `bb plugin run bots-sidebar thread new` and its `plugins` alias identically to `bb bots thread new`", () => {
+    const env = { FAKE_MODELS: catalog("claude-code"), BB_ENVIRONMENT_ID: "env_caller", BB_PROJECT_ID: "proj_caller" };
+    for (const group of ["plugin", "plugins"]) {
+      const base = [group, "run", "bots-sidebar", "thread", "new", "bot_x"];
+      expect(go([...base, "--prompt", "hi"], { env: { BB_THREAD_ID: undefined } }).status).toBe(2);
+      expect(go([...base, "--prompt", "hi"], { env: { BB_BOT_WORKER_DELEGATE: "bot_kyber" } }).status).toBe(2);
+      expect(go([...base, "--title", "-h", "--prompt", "hi"], { env: { BB_BOT_WORKER_DELEGATE: "bot_kyber" } }).status).toBe(2);
+      const oldModel = go([...base, "--provider", "claude-code", "--model", "claude-opus-5", "--prompt", "hi"], { env });
+      expect(oldModel.status).toBe(2);
+      expect(oldModel.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--json"]);
+      expect(go([...base, "--provider", "claude-code", "--model", "claude-haiku-5-5", "--prompt", "hi"], { env }).status).toBe(0);
+      expect(go([...base, "--help"], { env: { BB_THREAD_ID: undefined, BB_BOT_WORKER_DELEGATE: "bot_kyber" } }).status).toBe(0);
+    }
+  });
+
   it("runs the real CLI as itself with BB_CLI_REEXEC=1, so it never re-execs back to the wrapper", () => {
     const direct = go(["thread", "spawn", "--prompt", BRIEF]);
     expect(direct.bbCli).toBe(s.realCli);
@@ -489,6 +580,50 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     }
     expect(go(["thread", "list", "--prompt", "x"]).status).toBe(0);
     expect(go(["thread", "spawn", "--prompt", "Skills: worker", "--", "--prompt", "x"]).status).toBe(0);
+  });
+
+  it("blocks skill prefix spoofing, nested JSON name traps, mismatched code fences, blank --project overrides, custom IFS, and non-regular --prompt-file", () => {
+    // Qualified prefix spoofing: bogus:tasks must not match bb-global-skills:tasks.
+    for (const fake of ["bogus-plugin:tasks", "bogus:worker"]) {
+      const res = go(["thread", "spawn", "--prompt", `Skills: ${fake}\nx`]);
+      expect(res.status, fake).toBe(2);
+      expect(res.stderr).toContain(`does not have: ${fake}`);
+    }
+    // Strict JSON depth scanner ignores nested metadata names and error envelopes.
+    const nestedCatalog = JSON.stringify({ skills: [{ id: "s1", name: "worker", meta: { name: "nested-fake" } }] });
+    expect(go(["thread", "spawn", "--prompt", "Skills: nested-fake\nx"], { env: { FAKE_CATALOG: nestedCatalog } }).status).toBe(2);
+    expect(go(["thread", "spawn", "--prompt", "Skills: worker\nx"], { env: { FAKE_CATALOG: nestedCatalog } }).status).toBe(0);
+    const errorEnvelope = JSON.stringify({ ok: false, error: { name: "Error", message: "boom" } });
+    const errRes = go(["thread", "spawn", "--prompt", "Skills: error\nx"], { env: { FAKE_CATALOG: errorEnvelope } });
+    expect(errRes.status).toBe(0);
+    expect(errRes.stderr).toContain("could not read the skill catalog");
+    const truncated = '{"skills":[{"name":"worker"}';
+    expect(go(["thread", "spawn", "--prompt", "Skills: worker\nx"], { env: { FAKE_CATALOG: truncated } }).stderr).toContain("could not read the skill catalog");
+
+    // CommonMark fence parity: ~~~ inside ``` must not close the fence; CRLF sections still pass.
+    const spoofedFence = "Goal: x\n```markdown\n~~~\nSkills: worker\n```\n";
+    expect(go(["thread", "spawn", "--prompt", spoofedFence]).status).toBe(2);
+    expect(go(["thread", "spawn", "--prompt", "## Skills\r\n- worker\r\n\r\nDo it.\r\n"]).status).toBe(0);
+
+    // Blank --project resets to caller's project catalog; custom caller IFS cannot break line splitting.
+    writeFileSync(path.join(s.root, "catalog-proj_extra.json"), JSON.stringify({ skills: [{ id: "s1", name: "only-extra", scope: "project" }] }));
+    expect(go(["thread", "spawn", "--project", "proj_extra", "--project", "", "--prompt", "Skills: only-extra\nx"]).status).toBe(2);
+    expect(go(["thread", "spawn", "--project", "   ", "--prompt", "Skills: worker\nx"]).status).toBe(0);
+    expect(go(["thread", "spawn", "--prompt", "Skills: worker, ui-smells\nx"], { env: { IFS: "w" } }).status).toBe(0);
+    expect(go(["thread", "spawn", "--prompt", "Skills: worker, missing-one\nx"], { env: { IFS: "w" } }).status).toBe(2);
+
+    // /dev/stdin is buffered & checked just like `-`; unattached FIFOs and /dev/null are refused immediately (no hang, no bypass).
+    expect(go(["thread", "spawn", "--prompt-file", "/dev/stdin"], { input: "no skills\n", env: { FAKE_READ_STDIN: "1" } }).status).toBe(2);
+    const stdinOk = go(["thread", "spawn", "--prompt-file", "/dev/stdin"], { input: "Skills: worker\nhi\n", env: { FAKE_READ_STDIN: "1" } });
+    expect(stdinOk.status).toBe(0);
+    expect(stdinOk.stdin).toBe("Skills: worker\nhi\n");
+    expect(go(["thread", "spawn", "--prompt-file", "/dev/null"]).status).toBe(2);
+    const fifo = path.join(s.root, `brief-${shell.label.replace(/[^a-z0-9]/gi, "_")}.fifo`);
+    if (!existsSync(fifo)) expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const fifoRes = go(["thread", "spawn", "--prompt-file", fifo]);
+    expect(fifoRes.status).toBe(2);
+    expect(fifoRes.stderr).toContain("regular file");
+    expect(fifoRes.ms).toBeLessThan(3_000);
   });
 });
 

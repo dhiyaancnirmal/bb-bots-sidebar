@@ -1,15 +1,23 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-const safeName = (value: string) => value.trim().length > 0
-  && !value.includes("/")
-  && !value.includes("\\")
-  && !value.includes("\0")
-  && value !== "."
-  && value !== "..";
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export function isSafeSkillName(value: string): boolean {
+  const trimmed = value.trim();
+  return value.length > 0
+    && value.length <= 240
+    && trimmed.length > 0
+    && !CONTROL_CHARS.test(value)
+    && !value.includes("/")
+    && !value.includes("\\")
+    && !trimmed.startsWith(".")
+    && trimmed !== "."
+    && trimmed !== "..";
+}
 
 const botIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "Bot IDs may contain only letters, numbers, underscores, and hyphens");
-const skillNameSchema = z.string().min(1).max(240).refine(safeName, "Skill names must be single path segments");
+const skillNameSchema = z.string().min(1).max(240).refine(isSafeSkillName, "Skill names must be single path segments");
 
 export const prepareSkillHomeInputSchema = z.object({
   botId: botIdSchema,
@@ -26,7 +34,7 @@ export const prepareSkillHomeOutputSchema = z.object({
 
 export const adoptSessionsInputSchema = z.object({
   providerId: z.enum(["claude-code", "codex"]),
-  homePath: z.string().min(1).max(4096),
+  homePath: z.string().min(1).max(4096).refine((value) => value.trim().length > 0 && !value.includes("\0"), "Home path must be non-empty and must not contain NUL"),
 }).strict();
 
 export const adoptSessionsOutputSchema = z.object({

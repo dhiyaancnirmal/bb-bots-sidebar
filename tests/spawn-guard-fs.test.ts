@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
@@ -94,4 +94,28 @@ it("runs the wrapper once before handing it out, and hands out nothing a host ca
   writeFileSync(badInterpreter, "#!/nonexistent/sh\nexit 0\n");
   chmodSync(badInterpreter, 0o755);
   expect(canRun(badInterpreter)).toBe(false);
+});
+
+it("refuses a symlinked bot-bin directory and atomically replaces a symlinked wrapper without chmodding its target", () => {
+  const { root, baseDir, realCli } = fixture();
+  const outside = path.join(root, "outside");
+  mkdirSync(outside, { recursive: true });
+  mkdirSync(baseDir, { recursive: true });
+  symlinkSync(outside, path.join(baseDir, "bot-bin"));
+  expect(prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "linux" })).toBeNull();
+  expect(readdirSync(outside)).toEqual([]);
+
+  rmSync(path.join(baseDir, "bot-bin"));
+  const dir = path.join(baseDir, "bot-bin");
+  mkdirSync(dir, { recursive: true });
+  const target = path.join(outside, "target-bb");
+  writeFileSync(target, spawnGuardScript({ selfDir: dir }));
+  chmodSync(target, 0o600);
+  symlinkSync(target, path.join(dir, "bb"));
+
+  const prepared = prepareSpawnGuardFs({ baseDir, env: { BB_CLI: realCli }, platform: "linux" });
+  expect(prepared).not.toBeNull();
+  expect(lstatSync(path.join(dir, "bb")).isSymbolicLink()).toBe(false);
+  expect(lstatSync(path.join(dir, "bb")).mode & 0o777).toBe(0o755);
+  expect(lstatSync(target).mode & 0o777).toBe(0o600);
 });

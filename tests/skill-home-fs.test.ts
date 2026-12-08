@@ -1,8 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { adoptProviderSessionsFs, prepareSkillHomeFs } from "../lib/skill-home-fs";
+import { adoptProviderSessionsFs, extractSkillFrontmatter, isUserOnlySkillText, prepareSkillHomeFs } from "../lib/skill-home-fs";
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -324,4 +325,260 @@ it("on macOS, refuses a shadow HOME whose Library is not the real one", async ()
   mkdirSync(path.join(result.home, "Library"));
   await expect(prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac", {}, "darwin")).rejects.toThrow(/Library/);
   expect((await prepare(w.baseDir, w.realHome, ["alpha"], "bot_mac")).linkedSkills).toEqual(["alpha"]);
+});
+
+it("matches config/agents/bin/sync-skills YAML 1.2 Core Schema frontmatter parsing across accepted and adversarial cases", async () => {
+  const largeDesc = "x".repeat(16_384); // > 8 KiB legacy readHead cap
+  const deepNested = `${"[".repeat(135)}1${"]".repeat(135)}`;
+  const aliasBomb = [
+    "a: &a [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]",
+    "b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]",
+    "c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]",
+    "d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]",
+    "e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]",
+    "f: &f [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e]",
+    "disable-model-invocation: true",
+  ].join("\n");
+  const accepted: Record<string, string> = {
+    "plain-true": "---\nname: a\ndisable-model-invocation: true\n---\n# a\n",
+    "comment-space": "---\nname: a\ndisable-model-invocation: true # slash\n---\n# a\n",
+    "comment-tab": "---\nname: a\ndisable-model-invocation: true\t# slash\n---\n# a\n",
+    "capital-true": "---\nname: a\ndisable-model-invocation: True\n---\n# a\n",
+    "upper-true": "---\nname: a\ndisable-model-invocation: TRUE\n---\n# a\n",
+    "tagged-bool-lower": "---\nname: a\ndisable-model-invocation: !!bool true\n---\n# a\n",
+    "tagged-bool-cap": "---\nname: a\ndisable-model-invocation: !!bool True\n---\n# a\n",
+    "tagged-bool-upper": "---\nname: a\ndisable-model-invocation: !!bool TRUE\n---\n# a\n",
+    "verbatim-bool-tag": "---\nname: a\ndisable-model-invocation: !<tag:yaml.org,2002:bool> true\n---\n# a\n",
+    "double-quoted-key": '---\nname: a\n"disable-model-invocation": true\n---\n# a\n',
+    "single-quoted-key": "---\nname: a\n'disable-model-invocation': true\n---\n# a\n",
+    "tagged-str-key": "---\nname: a\n!!str disable-model-invocation: true\n---\n# a\n",
+    "explicit-complex-key": "---\n? disable-model-invocation\n: true\n---\n# a\n",
+    "flow-map": "---\n{name: a, disable-model-invocation: true}\n---\n# a\n",
+    "crlf": "---\r\nname: a\r\ndisable-model-invocation: true\r\n---\r\n# a\r\n",
+    "eof-no-nl": "---\nname: a\ndisable-model-invocation: true\n---",
+    "eof-cr": "---\nname: a\ndisable-model-invocation: true\n---\r",
+    "over-8kib": `---\nname: a\ndescription: ${largeDesc}\ndisable-model-invocation: true\n---\n# a\n`,
+    "indented-dashes-in-block": "---\nname: a\ndescription: |\n  ---\ndisable-model-invocation: true\n---\n# a\n",
+    "dup-false-then-true": "---\ndisable-model-invocation: false\ndisable-model-invocation: true\n---\n",
+    "dup-quoted-then-plain-true": '---\n"disable-model-invocation": "true"\ndisable-model-invocation: true\n---\n',
+    "explicit-doc-end": "---\ndisable-model-invocation: true\n...\n---\n",
+    "explicit-doc-end-comment": "---\ndisable-model-invocation: true\n...\n# trailing\n---\n",
+    "anchored-plain-true": "---\ndisable-model-invocation: &flag true\n---\n",
+    "alias-bomb-no-expansion": `---\n${aliasBomb}\n---\n`,
+  };
+  const rejected: Record<string, string> = {
+    "true-hash-note": "---\nname: a\ndisable-model-invocation: true#note\n---\n# a\n",
+    "cap-true-hash-note": "---\nname: a\ndisable-model-invocation: True#note\n---\n# a\n",
+    "upper-true-hash-note": "---\nname: a\ndisable-model-invocation: TRUE#note\n---\n# a\n",
+    "bad-close-oops": "---\nname: a\ndisable-model-invocation: true\n---oops\n# a\n",
+    "bad-close-space": "---\nname: a\ndisable-model-invocation: true\n--- \n# a\n",
+    "bad-open-oops": "---oops\nname: a\ndisable-model-invocation: true\n---\n# a\n",
+    "bad-open-space": "--- \nname: a\ndisable-model-invocation: true\n---\n# a\n",
+    "bad-open-four": "----\nname: a\ndisable-model-invocation: true\n---\n# a\n",
+    "bom-before-open": "\ufeff---\nname: a\ndisable-model-invocation: true\n---\n# a\n",
+    "four-dashes-close": "---\nname: a\ndisable-model-invocation: true\n----\n# a\n",
+    "close-cr-junk": "---\nname: a\ndisable-model-invocation: true\n---\rfoo\n",
+    "close-ls-junk": "---\nname: a\ndisable-model-invocation: true\n---\u2028foo\n",
+    "bare-cr-before-close": "---\nname: a\ndisable-model-invocation: true\r---\n",
+    "unclosed": "---\nname: a\ndisable-model-invocation: true\n",
+    "empty-fm-body-hr": "---\n---\ndisable-model-invocation: true\n---\n",
+    "whitespace-only-fm": "---\n   \n---\ndisable-model-invocation: true\n---\n",
+    "double-quoted": '---\nname: a\ndisable-model-invocation: "true"\n---\n# a\n',
+    "single-quoted": "---\nname: a\ndisable-model-invocation: 'true'\n---\n# a\n",
+    "tagged-str": "---\nname: a\ndisable-model-invocation: !!str true\n---\n# a\n",
+    "tagged-bool-quoted": '---\nname: a\ndisable-model-invocation: !!bool "true"\n---\n# a\n',
+    "custom-tag-value": "---\nname: a\ndisable-model-invocation: !custom true\n---\n# a\n",
+    "custom-tag-key": "---\nname: a\n!custom disable-model-invocation: true\n---\n# a\n",
+    "block-scalar-literal": "---\nname: a\ndisable-model-invocation: |\n  true\n---\n# a\n",
+    "block-scalar-folded": "---\nname: a\ndisable-model-invocation: >\n  true\n---\n# a\n",
+    "yaml11-yes": "---\nname: a\ndisable-model-invocation: yes\n---\n# a\n",
+    "yaml11-Yes": "---\nname: a\ndisable-model-invocation: Yes\n---\n# a\n",
+    "yaml11-on": "---\nname: a\ndisable-model-invocation: on\n---\n# a\n",
+    "yaml11-ON": "---\nname: a\ndisable-model-invocation: ON\n---\n# a\n",
+    "yaml11-y": "---\nname: a\ndisable-model-invocation: y\n---\n# a\n",
+    "int-one": "---\nname: a\ndisable-model-invocation: 1\n---\n# a\n",
+    "explicit-false": "---\nname: a\ndisable-model-invocation: false\n---\n# a\n",
+    "nested": "---\nmetadata:\n  disable-model-invocation: true\n---\n# a\n",
+    "multiline-quoted-desc": '---\nname: a\ndescription: "line1\ndisable-model-invocation: true\nline3"\n---\n# a\n',
+    "body-only": "# a\n\ndisable-model-invocation: true\n",
+    "after-fm": "---\nname: a\n---\ndisable-model-invocation: true\n",
+    "misspelled": "---\ndisable-model-invocations: true\n---\n",
+    "dup-true-then-false": "---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\n",
+    "dup-true-then-quoted": '---\ndisable-model-invocation: true\n"disable-model-invocation": "true"\n---\n',
+    "alias-to-true": "---\na: &x true\ndisable-model-invocation: *x\n---\n",
+    "merge-key": "---\nbase: &b\n  disable-model-invocation: true\n<<: *b\n---\n",
+    "depth-over-128": `---\nnested: ${deepNested}\ndisable-model-invocation: true\n---\n`,
+    "malformed-yaml": "---\nname: [unclosed\ndisable-model-invocation: true\n---\n",
+    "tab-indent": "---\n\tdisable-model-invocation: true\n---\n",
+    "multi-doc": "---\ndisable-model-invocation: true\n...\nother: 1\n---\n",
+    "list-root": "---\n- disable-model-invocation: true\n---\n",
+    "scalar-root": "---\ndisable-model-invocation\n---\n",
+    "null-root": "---\nnull\n---\n",
+  };
+
+  for (const [name, md] of Object.entries(accepted)) {
+    expect(isUserOnlySkillText(md), `expected accepted: ${name}`).toBe(true);
+  }
+  for (const [name, md] of Object.entries(rejected)) {
+    expect(isUserOnlySkillText(md), `expected rejected: ${name}`).toBe(false);
+  }
+  expect(extractSkillFrontmatter("---\n---\nbody\n---\n")).toBe("");
+
+  // Live differential oracle against config/agents/bin/sync-skills (both PyYAML and Ruby Psych when present).
+  const syncSkillsPath = "/home/dhiyaan/Code/config/agents/bin/sync-skills";
+  if (existsSync(syncSkillsPath)) {
+    const corpus = { ...accepted, ...rejected };
+    const py = `
+import importlib.util, json, sys
+from importlib.machinery import SourceFileLoader
+spec = importlib.util.spec_from_loader("sync_skills_mod", SourceFileLoader("sync_skills_mod", sys.argv[1]))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+corpus = json.loads(sys.stdin.read())
+out = {k: {"fm": mod.extract_frontmatter(v), "userOnly": mod.is_user_only_text(v)} for k, v in corpus.items()}
+print(json.dumps(out))
+`;
+    const proc = spawnSync("python3", ["-c", py, syncSkillsPath], {
+      input: JSON.stringify(corpus),
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(proc.status, proc.stderr).toBe(0);
+    const oracle = JSON.parse(proc.stdout) as Record<string, { fm: string | null; userOnly: boolean }>;
+    for (const [name, md] of Object.entries(corpus)) {
+      expect(extractSkillFrontmatter(md), `extract_frontmatter mismatch vs sync-skills for ${name}`).toBe(oracle[name]!.fm);
+      expect(isUserOnlySkillText(md), `is_user_only_text mismatch vs sync-skills for ${name}`).toBe(oracle[name]!.userOnly);
+    }
+  }
+
+  // End-to-end check through prepareSkillHomeFs, including over-8KiB, over-2MiB, invalid UTF-8, dot-prefixed dirs, and symlinks.
+  const w = world();
+  const writeMd = (name: string, data: string | Buffer) => {
+    const dir = path.join(w.realHome, ".agents", "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "SKILL.md"), data);
+    return dir;
+  };
+  writeMd("over-8kib", accepted["over-8kib"]!);
+  writeMd("true-hash-note", rejected["true-hash-note"]!);
+  writeMd("empty-fm-hr", rejected["empty-fm-body-hr"]!);
+  writeMd("cap-true", accepted["capital-true"]!);
+  writeMd("dup-false", rejected["dup-true-then-false"]!);
+  writeMd("invalid-utf8", Buffer.concat([Buffer.from("---\ndisable-model-invocation: true\n---\n"), Buffer.from([0xff, 0xfe])]));
+  writeMd("over-2mib", `---\ndescription: ${"z".repeat(2 * 1024 * 1024)}\ndisable-model-invocation: true\n---\n`);
+  writeMd(".hidden-slash", accepted["plain-true"]!);
+  // Directory named SKILL.md must never count as a skill.
+  mkdirSync(path.join(w.realHome, ".agents", "skills", "dir-skill-md", "SKILL.md"), { recursive: true });
+  // Internal SKILL.md symlink (stays inside skill dir) is allowed; escaping SKILL.md symlink is rejected.
+  const internalDir = path.join(w.realHome, ".agents", "skills", "internal-link");
+  w.write(path.join(internalDir, "docs", "real.md"), accepted["plain-true"]!);
+  symlinkSync(path.join("docs", "real.md"), path.join(internalDir, "SKILL.md"));
+  const outsideMd = path.join(w.temp, "outside-secret.md");
+  w.write(outsideMd, accepted["plain-true"]!);
+  const escapingDir = path.join(w.realHome, ".agents", "skills", "escaping-link");
+  mkdirSync(escapingDir, { recursive: true });
+  symlinkSync(outsideMd, path.join(escapingDir, "SKILL.md"));
+  // Prefix-confusion attack: skill-dir sibling named "prefix-evil".
+  const prefixSibling = path.join(w.realHome, ".agents", "skills", "prefix-evil");
+  w.write(path.join(prefixSibling, "secret.md"), accepted["plain-true"]!);
+  const prefixDir = path.join(w.realHome, ".agents", "skills", "prefix");
+  mkdirSync(prefixDir, { recursive: true });
+  symlinkSync(path.join(prefixSibling, "secret.md"), path.join(prefixDir, "SKILL.md"));
+  // Named FIFO as SKILL.md must not hang or be discovered.
+  const fifoDir = path.join(w.realHome, ".agents", "skills", "fifo-skill");
+  mkdirSync(fifoDir, { recursive: true });
+  const mkfifo = spawnSync("mkfifo", [path.join(fifoDir, "SKILL.md")]);
+
+  const result = await prepare(w.baseDir, w.realHome, ["escaping-link", "dir-skill-md"]);
+  expect(mkfifo.status).toBe(0);
+  expect([...result.linkedSkills].sort()).toEqual(["cap-true", "internal-link", "over-8kib"]);
+});
+
+it("blocks credential symlink aliases, baseDir aliases, symlinked view roots, bad CODEX_HOME, and unsafe segments", async () => {
+  const w = world();
+  w.skill(".agents", "alpha");
+  const realCred = path.join(w.realHome, ".claude", ".credentials.json");
+  w.write(realCred, "secret");
+  symlinkSync(realCred, path.join(w.realHome, ".claude", "cred-alias.json"));
+  symlinkSync("/nonexistent/auth.json", path.join(w.realHome, ".claude", "dangling-auth"));
+  w.write(path.join(w.realHome, ".env"), "SECRET=1");
+  symlinkSync(path.join(w.realHome, ".env"), path.join(w.realHome, "env-alias"));
+  mkdirSync(w.baseDir, { recursive: true });
+  symlinkSync(w.baseDir, path.join(w.realHome, "skill-homes-alias"));
+
+  const res = await prepare(w.baseDir, w.realHome, ["alpha"], "bot_safe", { CODEX_HOME: "/tmp/bad\0codex" });
+  expect(res.codexHome).toBe(path.join(w.realHome, ".codex"));
+  expect(lstatSync(path.join(res.home, "env-alias"), { throwIfNoEntry: false })).toBeUndefined();
+  expect(lstatSync(path.join(res.home, "skill-homes-alias"), { throwIfNoEntry: false })).toBeUndefined();
+  expect(lstatSync(path.join(res.home, ".claude", "cred-alias.json"), { throwIfNoEntry: false })).toBeUndefined();
+  expect(lstatSync(path.join(res.home, ".claude", "dangling-auth"), { throwIfNoEntry: false })).toBeUndefined();
+  expect(lstatSync(path.join(res.root, "claude-config", "cred-alias.json"), { throwIfNoEntry: false })).toBeUndefined();
+
+  // Pre-planted symlink at a managed view directory must throw without touching the victim directory.
+  const victim = path.join(w.temp, "victim");
+  mkdirSync(victim, { recursive: true });
+  symlinkSync(path.join(w.temp, "keep-target"), path.join(victim, "keep-link"));
+  mkdirSync(path.join(w.baseDir, "bot_sym"), { recursive: true });
+  symlinkSync(victim, path.join(w.baseDir, "bot_sym", "home"));
+  await expect(prepare(w.baseDir, w.realHome, ["alpha"], "bot_sym")).rejects.toThrow(/real directory/);
+  expect(lstatSync(path.join(victim, "keep-link")).isSymbolicLink()).toBe(true);
+
+  symlinkSync(victim, path.join(w.baseDir, "bot_root_sym"));
+  await expect(prepare(w.baseDir, w.realHome, ["alpha"], "bot_root_sym")).rejects.toThrow(/real directory/);
+  expect(lstatSync(path.join(victim, "keep-link")).isSymbolicLink()).toBe(true);
+
+  for (const badBot of ["", "  ", "..", " .. ", "bot/x", "bot\nx", "bot\0x"]) {
+    await expect(prepare(w.baseDir, w.realHome, [], badBot)).rejects.toThrow(/single path segment/);
+  }
+  for (const badSkill of ["", "..", " .. ", ".hidden", "a/b", "a\nb", "a\0b"]) {
+    await expect(prepare(w.baseDir, w.realHome, [badSkill], "bot_safe")).rejects.toThrow();
+  }
+});
+
+it("confines adoptProviderSessionsFs against symlinked bot/store roots, symlinked destinations, and hard links", () => {
+  const w = world();
+  const outside = path.join(w.temp, "outside");
+  w.write(path.join(outside, "p", "stolen.jsonl"), "secret-outside");
+
+  // Symlinked projects/ store root inside pinned home must never be copied.
+  const symStore = path.join(w.baseDir, "bot_symstore", "claude");
+  mkdirSync(symStore, { recursive: true });
+  symlinkSync(outside, path.join(symStore, "projects"));
+  expect(adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: symStore })).toEqual({ copied: 0, skipped: 0 });
+  expect(existsSync(path.join(w.realHome, ".claude", "projects", "p", "stolen.jsonl"))).toBe(false);
+
+  // Symlinked leaf and symlinked bot parent inside baseDir are rejected.
+  const realBot = path.join(w.baseDir, "bot_real", "claude");
+  w.write(path.join(realBot, "projects", "w", "s.jsonl"), "x".repeat(200));
+  symlinkSync(path.join(w.baseDir, "bot_real"), path.join(w.baseDir, "bot_alias"));
+  expect(() => adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: path.join(w.baseDir, "bot_alias", "claude") })).toThrow(/not a Bots Sidebar skill home/);
+  mkdirSync(path.join(w.baseDir, "bot_leaf_alias"), { recursive: true });
+  symlinkSync(realBot, path.join(w.baseDir, "bot_leaf_alias", "claude"));
+  expect(() => adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: path.join(w.baseDir, "bot_leaf_alias", "claude") })).toThrow(/not a Bots Sidebar skill home/);
+  expect(() => adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: `${realBot}\0` })).toThrow(/not a Bots Sidebar skill home/);
+
+  // Symlinked destination file whose link path is shorter than source must never overwrite target.
+  const victim = path.join(w.temp, "v.txt");
+  w.write(victim, "intact");
+  const destDir = path.join(w.realHome, ".claude", "projects", "w");
+  mkdirSync(destDir, { recursive: true });
+  symlinkSync(victim, path.join(destDir, "s.jsonl"));
+  // Hard-linked destination file must never mutate its external peer.
+  const peer = path.join(w.temp, "peer.jsonl");
+  w.write(peer, "short");
+  w.write(path.join(realBot, "projects", "w", "h.jsonl"), "much-longer-transcript-data");
+  linkSync(peer, path.join(destDir, "h.jsonl"));
+  // Symlinked file inside source is skipped.
+  symlinkSync(victim, path.join(realBot, "projects", "w", "src-link.jsonl"));
+
+  expect(adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "claude-code", homePath: realBot })).toEqual({ copied: 0, skipped: 2 });
+  expect(readFileSync(victim, "utf8")).toBe("intact");
+  expect(readFileSync(peer, "utf8")).toBe("short");
+  expect(lstatSync(path.join(destDir, "src-link.jsonl"), { throwIfNoEntry: false })).toBeUndefined();
+
+  // Symlinked real ~/.codex store is refused.
+  const codexHome = path.join(w.baseDir, "bot_real", "codex");
+  w.write(path.join(codexHome, "sessions", "r.jsonl"), "r");
+  symlinkSync(outside, path.join(w.realHome, ".codex"));
+  expect(() => adoptProviderSessionsFs({ baseDir: w.baseDir, realHome: w.realHome, providerId: "codex", homePath: codexHome })).toThrow(/symlink/);
 });

@@ -4,10 +4,35 @@
 // Pebble worker briefs named any skill and none named a design or pstack skill, so workers built UI without
 // the skills written for it. The worker itself sees every skill on its host (lib/provider-skill-homes.ts).
 //
-// The check only reads the brief: argv is never rewritten, and a brief on stdin (`--prompt-file -`) is
-// buffered and piped to the real CLI unchanged. It refuses (exit 2) a brief with no Skills line, or one
-// naming a skill the worker's project lacks (`bb skill list`, for the spawn's --project, else the caller's). When the catalog cannot be read in time, it warns and lets the
-// spawn go ahead. --help, a spawn with no prompt (BB refuses it) and an unreadable prompt file pass through.
+// The check only reads the brief: argv is never rewritten, and a brief on stdin (`--prompt-file -` or
+// `/dev/stdin`) is buffered and piped to the real CLI unchanged. It refuses (exit 2) a brief with no Skills line,
+// one naming a skill the worker's project lacks (`bb skill list`, for the spawn's --project, else the caller's),
+// or a non-regular `--prompt-file` such as a FIFO / process substitution. When the catalog cannot be read in
+// time, it warns and lets the spawn go ahead. --help, a spawn with no prompt (BB refuses it) and a missing or
+// unreadable regular prompt file pass through.
+
+/** Every `bb thread spawn|create|new` flag (BB 0.51.0) that takes the next argument as its value. */
+export const SPAWN_VALUE_FLAGS: readonly string[] = [
+  "--prompt", "--prompt-file", "--project",
+  "--title", "--provider", "--model", "--reasoning-level", "--service-tier", "--option", "--permission-mode",
+  "--machine", "--host", "--new-machine", "--machine-inputs", "--environment", "--new-environment",
+  "--environment-provider", "--environment-inputs", "--base-branch", "--parent-thread", "--parent-notifications",
+  "--lifecycle-owner-thread", "--file", "--image", "--section", "--visibility", "--send-at", "--origin-kind",
+  "--source-thread", "--source-seq-end",
+];
+
+/** Every `bb thread fork` flag (BB 0.51.0) that takes the next argument as its value. */
+export const FORK_VALUE_FLAGS: readonly string[] = [
+  "--lifecycle-owner-thread", "--prompt", "--prompt-file", "--title", "--source-seq-end",
+  "--environment", "--new-environment", "--base-branch", "--permission-mode", "--visibility",
+  "--agent-context-seed", "--file", "--image",
+];
+
+/** Every `bb bots thread new` flag that takes the next argument as its value. */
+export const BOTS_THREAD_NEW_VALUE_FLAGS: readonly string[] = [
+  "--project", "--machine", "--base-branch", "--title", "--provider", "--model",
+  "--reasoning-level", "--prompt", "--prompt-file",
+];
 
 /** Prints `@` for each Skills line or section, then each skill name it names, once, lowercased. */
 export const SKILL_LINE_AWK = String.raw`
@@ -29,10 +54,30 @@ function items(text,   n, i, parts, item, name) {
 }
 {
   line = $0
-  low = tolower(line)
+  sub(/\r$/, "", line)
   # Fenced code (an example or a log the brief quotes) is never the worker's Skills line.
-  if (low ~ /^[ \t]*(` + "```" + String.raw`|~~~)/) { fenced = !fenced; next }
-  if (fenced) next
+  # Match CommonMark opening/closing fence characters and minimum length without {3,} (mawk-safe).
+  if (!fenced) {
+    if (match(line, /^[ \t]*(` + "```" + String.raw`+|~~~+)/)) {
+      fseq = substr(line, RSTART, RLENGTH)
+      sub(/^[ \t]*/, "", fseq)
+      fch = substr(fseq, 1, 1)
+      frest = substr(line, RSTART + RLENGTH)
+      if (fch != "` + "`" + String.raw`" || index(frest, "` + "`" + String.raw`") == 0) {
+        fenced = 1; fchar = fch; flen = length(fseq); next
+      }
+    }
+  } else {
+    if (match(line, /^[ \t]*(` + "```" + String.raw`+|~~~+)[ \t]*$/)) {
+      fseq = substr(line, RSTART, RLENGTH)
+      gsub(/[ \t]/, "", fseq)
+      if (substr(fseq, 1, 1) == fchar && length(fseq) >= flen) {
+        fenced = 0; fchar = ""; flen = 0
+      }
+    }
+    next
+  }
+  low = tolower(line)
   if (section) {
     # A section is its first paragraph plus any list items; prose after a blank line
     # ("Load each skill...") names none. task-skills reads tasks the same way.
@@ -51,17 +96,83 @@ function items(text,   n, i, parts, item, name) {
 }
 `;
 
-/** Every skill name in `bb skill list --json`, lowercased, without a plugin prefix (`bb-global-skills:tasks` is `tasks`). */
+/**
+ * Parses `bb skill list --json` (`{"skills":[{"name":"..."},...]}`) with a strict POSIX-awk JSON depth
+ * scanner (no single quotes). Prints `=<full>` (exact lowercased name) and `:<short>` (segment after the
+ * last `:`) for each valid entry. Prints nothing on malformed, truncated, or non-catalog JSON.
+ */
 export const CATALOG_NAMES_AWK = String.raw`
+BEGIN { depth = 0; instr = 0; esc = 0; closed = 0; bad = 0; n = 0; saw_skills = 0; in_skills = 0; want_skills = 0; want_name = 0 }
 {
-  s = $0
-  while (match(s, /"name"[ \t]*:[ \t]*"[^"]*"/)) {
-    t = substr(s, RSTART, RLENGTH)
-    s = substr(s, RSTART + RLENGTH)
-    sub(/^"name"[ \t]*:[ \t]*"/, "", t)
-    sub(/"$/, "", t)
-    n = split(tolower(t), p, ":")
-    print p[n]
+  len = length($0)
+  for (i = 1; i <= len; i++) {
+    c = substr($0, i, 1)
+    if (instr) {
+      if (esc) { esc = 0; str = str c }
+      else if (c == "\\") esc = 1
+      else if (c == "\"") {
+        instr = 0
+        if (expect_key[depth]) {
+          last_key[depth] = str
+        } else if (depth == 3 && in_skills && want_name) {
+          names[++n] = tolower(str)
+          want_name = 0
+        }
+      }
+      else str = str c
+      continue
+    }
+    if (c == " " || c == "\t" || c == "\r") continue
+    if (closed || (depth == 0 && c != "{")) { bad = 1; continue }
+    if (c == "\"") { instr = 1; str = ""; continue }
+    if (c == "{" || c == "[") {
+      if (depth == 1 && want_skills) {
+        if (c == "[") { in_skills = 1; saw_skills = 1 }
+        else bad = 1
+        want_skills = 0
+      } else if (depth == 2 && in_skills && c != "{") {
+        bad = 1
+      }
+      kind[++depth] = c
+      expect_key[depth] = (c == "{")
+      last_key[depth] = ""
+      want_name = 0
+      continue
+    }
+    if (c == "}" || c == "]") {
+      if (depth == 0 || (c == "]") != (kind[depth] == "[")) { bad = 1; continue }
+      if (depth == 2 && in_skills) in_skills = 0
+      depth--
+      if (depth == 0) closed = 1
+      want_skills = 0
+      want_name = 0
+      continue
+    }
+    if (c == ":") {
+      if (depth == 0 || kind[depth] != "{") { bad = 1; continue }
+      expect_key[depth] = 0
+      if (depth == 1 && last_key[1] == "skills") want_skills = 1
+      else if (depth == 3 && in_skills && last_key[3] == "name") want_name = 1
+      continue
+    }
+    if (c == ",") {
+      if (depth > 0 && kind[depth] == "{") { expect_key[depth] = 1; last_key[depth] = "" }
+      want_skills = 0
+      want_name = 0
+      continue
+    }
+    if (depth == 1 && want_skills) { bad = 1; want_skills = 0 }
+    want_name = 0
+  }
+}
+END {
+  if (bad || !closed || instr || depth != 0 || !saw_skills || n == 0) exit
+  for (i = 1; i <= n; i++) {
+    full = names[i]
+    if (full == "") continue
+    print "=" full
+    k = split(full, p, ":")
+    print ":" p[k]
   }
 }
 `;
@@ -69,33 +180,28 @@ export const CATALOG_NAMES_AWK = String.raw`
 /** Seconds the catalog lookup may take before the spawn goes ahead unchecked. */
 export const CATALOG_TIMEOUT_SECONDS = 5;
 
-/** `bb thread spawn` flags, besides --prompt, --prompt-file and --project, that take the next argument as their value. */
-const VALUE_FLAGS = [
-  "--title", "--provider", "--model", "--reasoning-level", "--service-tier", "--option", "--permission-mode",
-  "--machine", "--host", "--new-machine", "--machine-inputs", "--environment", "--new-environment",
-  "--environment-provider", "--environment-inputs", "--base-branch", "--parent-thread", "--parent-notifications",
-  "--lifecycle-owner-thread", "--file", "--image", "--section", "--visibility", "--send-at", "--origin-kind",
-  "--source-thread", "--source-seq-end",
-];
-
 function shellQuote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
- * The shell that runs for a spawn from a bot thread, before the parent is added. `$real` is the real CLI.
+ * The shell that runs for a spawn from a bot thread, before the parent is added. `$real` is the real CLI,
+ * `$cmd_skip` is the number of leading command words, `$help` is already computed respecting value flags,
+ * and `guard_trim` trims POSIX whitespace into `$gt_v`.
  * Sets `skills_stdin` and `skills_brief` when it buffered stdin, which the wrapper then pipes to the real CLI.
  */
 export function skillsGuardShell(): string {
   return `skills_stdin=
 skills_brief=
-if [ -n "$spawning" ]; then
-  skills_help=
+if [ -n "$spawning" ] && [ -z "$help" ]; then
   skills_kind=
   skills_value=
   skills_project=
   skills_prev=
+  skills_idx=0
   for arg do
+    skills_idx=$((skills_idx + 1))
+    [ "$skills_idx" -le "$cmd_skip" ] && continue
     # A flag's value is only ever a value: a --title of "--prompt=x" is not the brief.
     if [ -n "$skills_prev" ]; then
       case $skills_prev in
@@ -108,34 +214,41 @@ if [ -n "$spawning" ]; then
     fi
     case $arg in
       --) break ;;
-      -h|--help) skills_help=1; break ;;
-      --prompt|--prompt-file|--project|${VALUE_FLAGS.join("|")}) skills_prev=$arg ;;
+      ${SPAWN_VALUE_FLAGS.join("|")}) skills_prev=$arg ;;
       --prompt=*) skills_kind=text; skills_value=\${arg#--prompt=} ;;
       --prompt-file=*) skills_kind=file; skills_value=\${arg#--prompt-file=} ;;
       --project=*) skills_project=\${arg#--project=} ;;
     esac
   done
+  guard_trim "$skills_project"
+  skills_project=$gt_v
   skills_check=
-  if [ -z "$skills_help" ]; then
-    case $skills_kind in
-      text) skills_brief=$skills_value; skills_check=1 ;;
-      file)
-        # A terminal on stdin means the caller forgot the pipe: let BB say so instead of waiting on it.
-        if [ "$skills_value" = - ] && [ -t 0 ]; then
-          :
-        elif [ "$skills_value" = - ]; then
-          skills_brief=$(cat; printf x)
-          skills_brief=\${skills_brief%x}
-          skills_stdin=1
-          skills_check=1
-        elif [ -f "$skills_value" ] && [ -r "$skills_value" ]; then
-          skills_brief=$(cat -- "$skills_value"; printf x)
-          skills_brief=\${skills_brief%x}
-          skills_check=1
-        fi
-        ;;
-    esac
-  fi
+  case $skills_kind in
+    text) skills_brief=$skills_value; skills_check=1 ;;
+    file)
+      case $skills_value in
+        -|/dev/stdin|/dev/fd/0|/proc/self/fd/0)
+          # A terminal on stdin means the caller forgot the pipe: let BB say so instead of waiting on it.
+          if [ ! -t 0 ]; then
+            skills_brief=$(cat; printf x)
+            skills_brief=\${skills_brief%x}
+            skills_stdin=1
+            skills_check=1
+          fi
+          ;;
+        *)
+          if [ -f "$skills_value" ] && [ -r "$skills_value" ]; then
+            skills_brief=$(cat -- "$skills_value"; printf x)
+            skills_brief=\${skills_brief%x}
+            skills_check=1
+          elif [ -p "$skills_value" ] || [ -c "$skills_value" ] || { [ -e "$skills_value" ] && [ ! -f "$skills_value" ] && [ ! -d "$skills_value" ]; }; then
+            echo "bb: --prompt-file must be a regular file or - (stdin). Pass the brief as a regular file or pipe it to --prompt-file -." >&2
+            exit 2
+          fi
+          ;;
+      esac
+      ;;
+  esac
   if [ -n "$skills_check" ]; then
     skills_names=$(printf '%s\\n' "$skills_brief" | awk ${shellQuote(SKILL_LINE_AWK)})
     case $skills_names in
@@ -162,35 +275,54 @@ if [ -n "$spawning" ]; then
     skills_file=$(mktemp "\${TMPDIR:-/tmp}/bb-skills.XXXXXX" 2>/dev/null) || skills_file=
     if [ -n "$skills_file" ]; then
       # The worker's skills are its own project's: a spawn into --project <other> is checked against that catalog.
-      if [ -n "$skills_project" ]; then
-        BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --project "$skills_project" --json >"$skills_file" 2>/dev/null </dev/null &
-      else
-        BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --json >"$skills_file" 2>/dev/null </dev/null &
-      fi
-      skills_pid=$!
-      ( sleep ${CATALOG_TIMEOUT_SECONDS}; kill "$skills_pid" ) >/dev/null 2>&1 </dev/null &
-      skills_dog=$!
-      if wait "$skills_pid"; then
-        skills_catalog=$(awk ${shellQuote(CATALOG_NAMES_AWK)} "$skills_file")
-      fi
-      { kill "$skills_dog"; wait "$skills_dog"; } >/dev/null 2>&1
+      (
+        if [ -n "$skills_project" ]; then
+          BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --project "$skills_project" --json >"$skills_file" &
+        else
+          BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --json >"$skills_file" &
+        fi
+        skills_pid=$!
+        (
+          trap 'kill "$skills_sleep"; exit 0' TERM
+          sleep ${CATALOG_TIMEOUT_SECONDS} &
+          skills_sleep=$!
+          wait "$skills_sleep"
+          kill "$skills_pid"
+        ) &
+        skills_dog=$!
+        wait "$skills_pid"
+        skills_status=$?
+        kill "$skills_dog"
+        wait "$skills_dog"
+        exit "$skills_status"
+      ) </dev/null >/dev/null 2>&1 \\
+        && skills_catalog=$(LC_ALL=C awk ${shellQuote(CATALOG_NAMES_AWK)} "$skills_file" 2>/dev/null)
       rm -f "$skills_file"
     fi
     if [ -z "$skills_catalog" ]; then
       echo "bb: could not read the skill catalog (bb skill list), so the brief's skill names were not checked" >&2
     else
       skills_unknown=
+      skills_saved_ifs=$IFS
+      IFS='
+'
+      set -f
       for skills_name in $skills_wanted; do
-        skills_short=\${skills_name##*:}
+        case $skills_name in
+          *:*) skills_needle="=$skills_name" ;;
+          *) skills_needle=":$skills_name" ;;
+        esac
         case "
 $skills_catalog
 " in
           *"
-$skills_short
+$skills_needle
 "*) ;;
           *) skills_unknown="$skills_unknown $skills_name" ;;
         esac
       done
+      set +f
+      IFS=$skills_saved_ifs
       if [ -n "$skills_unknown" ]; then
         echo "bb: the brief's Skills line names skills BB does not have:$skills_unknown. Use exact names from \\\`bb skill list\\\`." >&2
         exit 2

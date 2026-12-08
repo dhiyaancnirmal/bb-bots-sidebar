@@ -5,11 +5,13 @@ import type {
 } from "@get-bb/plugin-sdk";
 import {
   hostContract,
+  isSafeSkillName,
   type AdoptSessionsInput,
   type AdoptSessionsOutput,
   type PrepareSkillHomeInput,
   type PrepareSkillHomeOutput,
 } from "../host-contract";
+import { isHiddenSkillEntry, USER_SKILL_SCOPES } from "./bot-skills";
 import type { BotStore } from "./bot-store";
 import type { BotMetadata } from "../contract";
 
@@ -50,9 +52,17 @@ const HOST_CALL_TIMEOUT_MS = 4_000;
 // A late prepare call still populates the cache for the next turn.
 const DEADLINE_MS = 1_500;
 
+function testSkillEnvProvider(): string | null {
+  const configured = process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER?.trim();
+  return configured && !(configured in PROVIDERS) ? configured : null;
+}
+
 function providerView(providerId: string): ProviderView | null {
-  if (providerId === process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) return (prepared) => [{ name: "BB_BOT_SKILL_HOME", value: prepared.home }];
-  return PROVIDERS[providerId] ?? null;
+  const builtin = PROVIDERS[providerId];
+  if (builtin) return builtin;
+  const testProvider = testSkillEnvProvider();
+  if (testProvider && providerId === testProvider) return (prepared) => [{ name: "BB_BOT_SKILL_HOME", value: prepared.home }];
+  return null;
 }
 
 function isLegacyPin(providerId: string, homePath: string) {
@@ -72,10 +82,20 @@ function fallbackSkillName(skillId: string) {
 async function selectedSkillNames(bb: BbPluginApi, bot: BotMetadata, projectId: string) {
   const selected = bot.skillIds ?? [];
   const catalog = await bb.sdk.skills.list({ projectId, environmentId: null });
-  const byId = new Map(catalog.skills.map((skill) => [skill.id, skill.name]));
+  const byId = new Map<string, string>();
+  const excludedIds = new Set<string>();
+  for (const skill of catalog.skills) {
+    if (USER_SKILL_SCOPES.has(skill.scope) && !isHiddenSkillEntry(skill)) byId.set(skill.id, skill.name);
+    else excludedIds.add(skill.id);
+  }
   const names: string[] = [];
   for (const skillId of selected) {
+    if (excludedIds.has(skillId)) continue;
     const name = byId.get(skillId) ?? fallbackSkillName(skillId);
+    if (!isSafeSkillName(name)) {
+      bb.log.warn(`Ignoring unsafe selected skill name for ${bot.id}: ${JSON.stringify(skillId)}`);
+      continue;
+    }
     if (!names.includes(name)) names.push(name);
   }
   return names;
@@ -171,7 +191,7 @@ export function createProviderSkillHomes({
   async function isolatedAncestorPin(thread: { parentThreadId: string | null; sourceThreadId: string | null }) {
     const pending = [thread.parentThreadId, thread.sourceThreadId].filter((threadId): threadId is string => Boolean(threadId));
     const seen = new Set<string>();
-    for (let current = pending.shift(); current; current = pending.shift()) {
+    for (let current = pending.shift(); current && seen.size < 64; current = pending.shift()) {
       if (seen.has(current)) continue;
       seen.add(current);
       const pin = store.skillHomePin(current);
@@ -252,7 +272,8 @@ export function createProviderSkillHomes({
   /** The providers that get a skill view; registered with lib/provider-env.ts. */
   function providerIds() {
     const ids = new Set(Object.keys(PROVIDERS));
-    if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) ids.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
+    const testProvider = testSkillEnvProvider();
+    if (testProvider) ids.add(testProvider);
     return [...ids];
   }
 
