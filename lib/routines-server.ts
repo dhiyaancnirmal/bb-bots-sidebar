@@ -8,12 +8,15 @@
 // slow BB call in one cannot act on state another has already changed. check_back creation,
 // cancellation and admission share a per-bot lock, so a cancelled check-back is never admitted.
 import { randomUUID } from "node:crypto";
-import type { BbPluginApi, MessageDispatchHookContext, MessageDispatchHookDecision, PluginThreadSettledEvent } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, MessageDispatchHookContext, MessageDispatchHookDecision, PluginThreadEventPayloads, PluginThreadSettledEvent } from "@get-bb/plugin-sdk";
 import type { BotMetadata, CheckBackView, PauseScope, PauseState, RoutineExecution, RoutineRunView, RoutineTarget, RoutineTrigger, RoutineView } from "../contract";
 import type { BotStore } from "./bot-store";
 import { ALL_TARGET, type CheckBackRow, type RoutineRow, type RoutineRunRow } from "./routine-store";
 import { AUTOMATION_DUE_MARKER, AUTOMATIONS_PLUGIN_ID, AutomationsUnavailableError, effectiveNotificationLevel, isProblem, type AgentExecution, type Automation, type AutomationEnvironment, type AutomationsBridge } from "./automations-bridge";
+import { isNotFound } from "./plugin-send";
 import { CHECK_BACK_MAX_PER_BOT, CHECK_BACK_MAX_PER_THREAD, checkBackPrompt, isQuietRun, resolveCheckBackTime, stripQuietFooter, withQuietFooter } from "./routines";
+
+type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
 
 export type BotRoleKind = "conversation" | "agent" | "routine";
 export type RoutineRunContext = { kind: "routine"; botId: string; automationId: string; runKey: string } | { kind: "check_back"; botId: string; automationId: string; checkBackId: string };
@@ -39,7 +42,20 @@ const excerpt = (text: string | null | undefined, length = 180) => {
   return clean ? (clean.length > length ? `${clean.slice(0, length - 1)}…` : clean) : null;
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-const notFound = (error: unknown) => /not found/i.test(errorText(error));
+const notFound = (error: unknown) => isNotFound(error) || /not found/i.test(errorText(error));
+const REMOVING_CHECK_BACK_REASON = "Removing cancelled check-back";
+/** First `[bb automation due:<id>]` header in a prompt's text blocks (ignoring later quoted markers). */
+function firstAutomationId(blocks: readonly unknown[]): string | null {
+  for (const block of blocks as { type?: unknown; text?: unknown }[]) {
+    if (block?.type !== "text" || typeof block.text !== "string") continue;
+    const id = block.text.match(AUTOMATION_DUE_MARKER)?.[1];
+    if (id) return id;
+  }
+  return null;
+}
+function queuedAutomationId(entry: { originPluginId?: string | null; content?: readonly unknown[] }): string | null {
+  return entry.originPluginId === AUTOMATIONS_PLUGIN_ID ? firstAutomationId(entry.content ?? []) : null;
+}
 const permissionMode = (value: string | null | undefined): AgentExecution["permissionMode"] => value && PERMISSION_MODES.has(value) ? value as AgentExecution["permissionMode"] : "accept-edits";
 const environmentOf = (thread: { environmentId: string | null }): AutomationEnvironment => thread.environmentId ? { type: "reuse", environmentId: thread.environmentId } : { type: "project-default" };
 
@@ -225,26 +241,49 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
 
   // ── Dispatch: recognise routine and check-back runs, bind fresh routine threads, enforce holds. ──
   function automationOrigin(ctx: MessageDispatchHookContext) {
-    return ctx.originPluginId === AUTOMATIONS_PLUGIN_ID || ctx.thread.originPluginId === AUTOMATIONS_PLUGIN_ID
-      || ctx.queuedMessages.some((message) => (message as { originPluginId?: string | null }).originPluginId === AUTOMATIONS_PLUGIN_ID);
+    return ctx.originPluginId === AUTOMATIONS_PLUGIN_ID || ctx.thread.originPluginId === AUTOMATIONS_PLUGIN_ID;
   }
   const archiveLater = (threadId: string) => {
     // Archiving the refused run's thread lets BB settle its run (single-flight would otherwise block the next one).
     // The plugin may have reloaded by then; a stale handle throws synchronously.
     setTimeout(() => { try { void bb.sdk.threads.archive({ threadId }).catch((error) => bb.log.warn(`Could not archive refused routine run ${threadId}: ${errorText(error)}`)); } catch { /* reloaded */ } }, 0);
   };
-  const reject = (message: string): { run: null; decision: MessageDispatchHookDecision } => ({ run: null, decision: { action: "reject", message } });
+  type DispatchOutcome = { run: RoutineRunContext | null; decision: MessageDispatchHookDecision | null; laneDecision?: MessageDispatchHookDecision };
+  const reject = (message: string): DispatchOutcome => ({ run: null, decision: { action: "reject", message } });
 
-  /** Null for anything that is not a bot's routine or check-back. A decision means stop here. */
-  async function onDispatch(ctx: MessageDispatchHookContext): Promise<{ run: RoutineRunContext | null; decision: MessageDispatchHookDecision | null }> {
-    const automationId = ctx.input.text.match(AUTOMATION_DUE_MARKER)?.[1]
-      ?? ctx.input.blocks.flatMap((block) => block.type === "text" ? [block.text.match(AUTOMATION_DUE_MARKER)?.[1]] : []).find(Boolean);
-    if (!automationId || !automationOrigin(ctx)) return { run: null, decision: null };
-    const routine = records.routines.get(automationId);
-    const checkBackRow = routine ? null : records.checkBacks.byAutomation(automationId);
-    const botId = routine?.botId ?? checkBackRow?.botId;
-    if (!botId) return { run: null, decision: null };
-    const thread = ctx.thread;
+  function withCheckBackLocks<T>(botIds: Iterable<string>, operation: () => Promise<T>): Promise<T> {
+    const ordered = [...new Set(botIds)].sort();
+    const run = (index: number): Promise<T> =>
+      index >= ordered.length ? operation() : serial(`check-back:${ordered[index]!}`, () => run(index + 1));
+    return run(0);
+  }
+  async function listQueuedCheckBacks(threadId: string, automationId: string) {
+    try {
+      const rows = await bb.sdk.threads.queuedMessages.list({ threadId });
+      return rows.filter((entry) => queuedAutomationId(entry) === automationId);
+    } catch (error) {
+      if (!notFound(error)) bb.log.warn(`Could not read queued messages for ${threadId}: ${errorText(error)}`);
+      return null;
+    }
+  }
+  /** Delete one queued row; true when gone (deleted or already absent), false on other errors. */
+  async function deleteQueuedRow(threadId: string, queuedMessageId: string, reason: string): Promise<boolean> {
+    try {
+      await bb.sdk.threads.queuedMessages.delete({ threadId, queuedMessageId });
+      return true;
+    } catch (error) {
+      if (notFound(error)) return true;
+      bb.log.warn(`Could not delete queued check-back ${queuedMessageId} on ${threadId} (${reason}): ${errorText(error)}`);
+      return false;
+    }
+  }
+  async function removeQueuedCheckBack(threadId: string, automationId: string, reason: string) {
+    const matches = await listQueuedCheckBacks(threadId, automationId);
+    if (!matches?.length) return;
+    for (const entry of matches) await deleteQueuedRow(threadId, entry.id, reason);
+  }
+
+  function holdRejection(thread: MessageDispatchHookContext["thread"], botId: string, routine: boolean, checkBack?: CheckBackRow): DispatchOutcome | null {
     const fresh = thread.originPluginId === AUTOMATIONS_PLUGIN_ID && !thread.parentThreadId;
     const bot = store.get(botId);
     if (!bot) {
@@ -255,33 +294,155 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     }
     if (routine ? routinesHeld(botId, bot) : isPaused(botId, bot)) {
       if (fresh && thread.status === "pending") archiveLater(thread.id);
-      if (checkBackRow && checkBackRow.status === "pending") records.checkBacks.setPausedByHold(checkBackRow.id, true);
+      if (checkBack && checkBack.status === "pending") records.checkBacks.setPausedByHold(checkBack.id, true);
       return reject(pausedMessage(bot.name));
     }
-    if (routine) {
-      if (fresh && store.owner(thread.id) === null) {
-        try { store.bind(thread.id, botId); } catch (error) { bb.log.warn(`Could not bind routine run ${thread.id}: ${errorText(error)}`); }
-        // This plugin owns the run's report push; BB's own push keeps errors and questions only.
-        void bridge.setThreadLevel(thread.id, "input-only");
-      }
-      if (fresh) deps.onRoutineThread(thread.id, botId);
-      const existing = records.runs.runningForThread(thread.id);
-      if (existing?.automationId === automationId) return { run: { kind: "routine", botId, automationId, runKey: existing.runKey }, decision: null };
-      // A targeted run joining a turn the person is in, or arriving on an unread thread, is never marked read.
-      const wasUnread = !fresh && (ctx.attempt === "join-turn" || (thread.lastReadAt ?? 0) < thread.latestAttentionAt);
-      const manual = records.runs.unattachedManual(automationId);
-      let runKey: string;
-      if (manual) { records.runs.attach(manual.runKey, thread.id, wasUnread); runKey = manual.runKey; }
-      else { runKey = `rrun_${randomUUID().replaceAll("-", "")}`; records.runs.start({ runKey, automationId, botId, threadId: thread.id, manual: false, wasUnread }); }
-      publish();
-      return { run: { kind: "routine", botId, automationId, runKey }, decision: null };
+    return null;
+  }
+  function admitRoutine(ctx: MessageDispatchHookContext, routine: RoutineRow): DispatchOutcome {
+    const refused = holdRejection(ctx.thread, routine.botId, true);
+    if (refused) return refused;
+    const { botId, automationId } = routine;
+    const thread = ctx.thread;
+    const fresh = thread.originPluginId === AUTOMATIONS_PLUGIN_ID && !thread.parentThreadId;
+    if (fresh && store.owner(thread.id) === null) {
+      try { store.bind(thread.id, botId); } catch (error) { bb.log.warn(`Could not bind routine run ${thread.id}: ${errorText(error)}`); }
+      // This plugin owns the run's report push; BB's own push keeps errors and questions only.
+      void bridge.setThreadLevel(thread.id, "input-only");
     }
-    // A check-back is admitted under the same lock as its Cancel: whichever comes first wins.
-    return serial(`check-back:${botId}`, async () => {
-      const latest = records.checkBacks.get(checkBackRow!.id);
-      if (!latest || (latest.status !== "pending" && latest.status !== "firing")) return reject("This check-back was cancelled.");
-      if (latest.status === "pending") { records.checkBacks.setStatus(latest.id, "firing", ["pending"]); publish(); }
-      return { run: { kind: "check_back" as const, botId, automationId, checkBackId: latest.id }, decision: null };
+    if (fresh) deps.onRoutineThread(thread.id, botId);
+    const existing = records.runs.runningForThread(thread.id);
+    if (existing?.automationId === automationId) return { run: { kind: "routine", botId, automationId, runKey: existing.runKey }, decision: null };
+    // A targeted run joining a turn the person is in, or arriving on an unread thread, is never marked read.
+    const wasUnread = !fresh && (ctx.attempt === "join-turn" || (thread.lastReadAt ?? 0) < thread.latestAttentionAt);
+    const manual = records.runs.unattachedManual(automationId);
+    let runKey: string;
+    if (manual) { records.runs.attach(manual.runKey, thread.id, wasUnread); runKey = manual.runKey; }
+    else { runKey = `rrun_${randomUUID().replaceAll("-", "")}`; records.runs.start({ runKey, automationId, botId, threadId: thread.id, manual: false, wasUnread }); }
+    publish();
+    return { run: { kind: "routine", botId, automationId, runKey }, decision: null };
+  }
+
+  /**
+   * Admit one or more check-backs under the same per-bot lock as Cancel. Stale/cancelled queued rows
+   * are deleted before returning so BB never records a `failed_exhausted` zombie row; in a grouped
+   * dispatch with surviving live rows we return `wait` so BB requeues those rows cleanly instead of
+   * marking `queuedMessages[0]` failed. Held dispatches (`lane.action !== "proceed"`) keep `pending`
+   * so an earlier turn settling does not falsely finish a queued check-back.
+   */
+  async function admitCheckBacks(
+    ctx: MessageDispatchHookContext,
+    targets: readonly { queuedMessageId: string | null; row: CheckBackRow }[],
+    decideLane?: () => Promise<MessageDispatchHookDecision>,
+    pairedRoutine: RoutineRow | null = null,
+  ): Promise<DispatchOutcome> {
+    return withCheckBackLocks(targets.map((target) => target.row.botId), async () => {
+      const staleQueuedIds: string[] = [];
+      let hasStaleInline = false;
+      const live: CheckBackRow[] = [];
+      for (const target of targets) {
+        const latest = records.checkBacks.get(target.row.id);
+        if (!latest || (latest.status !== "pending" && latest.status !== "firing")) {
+          if (target.queuedMessageId !== null) staleQueuedIds.push(target.queuedMessageId);
+          else hasStaleInline = true;
+        } else {
+          live.push(latest);
+        }
+      }
+      if (staleQueuedIds.length > 0 || hasStaleInline) {
+        let allDeleted = true;
+        for (const queuedMessageId of staleQueuedIds) {
+          if (!(await deleteQueuedRow(ctx.thread.id, queuedMessageId, "stale admission"))) allDeleted = false;
+        }
+        if (ctx.queuedMessages.length > staleQueuedIds.length) {
+          return {
+            run: null,
+            decision: { action: "wait", reason: REMOVING_CHECK_BACK_REASON, recheckAt: Date.now() + (allDeleted ? 1_100 : 15_000) },
+          };
+        }
+        return reject("This check-back was cancelled.");
+      }
+      for (const entry of live) {
+        const refused = holdRejection(ctx.thread, entry.botId, false, entry);
+        if (refused) return refused;
+      }
+      if (pairedRoutine) {
+        const refused = holdRejection(ctx.thread, pairedRoutine.botId, true);
+        if (refused) return refused;
+      }
+      const laneDecision = decideLane ? await decideLane() : { action: "proceed" as const };
+      if (laneDecision.action !== "proceed") {
+        let reverted = false;
+        for (const entry of live) {
+          if (entry.status === "firing") reverted = records.checkBacks.setStatus(entry.id, "pending", ["firing"]) || reverted;
+        }
+        if (reverted) publish();
+        return { run: null, decision: laneDecision };
+      }
+      let started = false;
+      for (const entry of live) {
+        if (entry.status === "pending") started = records.checkBacks.setStatus(entry.id, "firing", ["pending"]) || started;
+      }
+      if (started) publish();
+      if (pairedRoutine) return { ...admitRoutine(ctx, pairedRoutine), laneDecision };
+      const first = live[0]!;
+      return { run: { kind: "check_back", botId: first.botId, automationId: first.automationId, checkBackId: first.id }, decision: null, laneDecision };
+    });
+  }
+
+  /** Null for anything that is not a bot's routine or check-back. A decision means stop here. */
+  async function onDispatch(ctx: MessageDispatchHookContext, decideLane?: () => Promise<MessageDispatchHookDecision>): Promise<DispatchOutcome> {
+    if (ctx.queuedMessages.length > 0) {
+      const queuedCheckBacks: { queuedMessageId: string; row: CheckBackRow }[] = [];
+      let queuedRoutine: RoutineRow | null = null;
+      for (const entry of ctx.queuedMessages) {
+        const id = queuedAutomationId(entry);
+        if (!id) continue;
+        const foundRoutine = records.routines.get(id);
+        if (foundRoutine) { queuedRoutine ??= foundRoutine; continue; }
+        const foundCheckBack = records.checkBacks.byAutomation(id);
+        if (foundCheckBack) queuedCheckBacks.push({ queuedMessageId: entry.id, row: foundCheckBack });
+      }
+      if (queuedCheckBacks.length > 0) return admitCheckBacks(ctx, queuedCheckBacks, decideLane, queuedRoutine);
+      if (queuedRoutine) return admitRoutine(ctx, queuedRoutine);
+      // Fresh routine thread retries may clear entry.originPluginId; never match check-backs from combined text.
+      if (ctx.thread.originPluginId !== AUTOMATIONS_PLUGIN_ID) return { run: null, decision: null };
+      const retryId = ctx.input.text.match(AUTOMATION_DUE_MARKER)?.[1] ?? firstAutomationId(ctx.input.blocks);
+      const retryRoutine = retryId ? records.routines.get(retryId) : null;
+      return retryRoutine ? admitRoutine(ctx, retryRoutine) : { run: null, decision: null };
+    }
+    const automationId = ctx.input.text.match(AUTOMATION_DUE_MARKER)?.[1] ?? firstAutomationId(ctx.input.blocks);
+    if (!automationId || !automationOrigin(ctx)) return { run: null, decision: null };
+    const routine = records.routines.get(automationId);
+    if (routine) return admitRoutine(ctx, routine);
+    const checkBackRow = records.checkBacks.byAutomation(automationId);
+    if (!checkBackRow) return { run: null, decision: null };
+    return admitCheckBacks(ctx, [{ queuedMessageId: null, row: checkBackRow }], decideLane);
+  }
+
+  /**
+   * Reconcile a check-back row the moment BB commits it to a thread's queue: delete it if Cancel
+   * won while enqueue was in flight, or revert `firing` -> `pending` if a core/plugin wait queued
+   * it after our dispatch hook proceeded (verified against the live queue against out-of-order events).
+   */
+  async function onMessageQueued(entry: ThreadQueuedMessage) {
+    const automationId = queuedAutomationId(entry);
+    if (!automationId) return;
+    const row = records.checkBacks.byAutomation(automationId);
+    if (!row) return;
+    await serial(`check-back:${row.botId}`, async () => {
+      const latest = records.checkBacks.get(row.id);
+      if (!latest || (latest.status !== "pending" && latest.status !== "firing")) {
+        await deleteQueuedRow(entry.threadId, entry.id, "queued after cancel");
+        return;
+      }
+      if (latest.status === "firing") {
+        const queued = await listQueuedCheckBacks(entry.threadId, automationId);
+        const current = queued?.find((item) => item.id === entry.id);
+        if (current && current.state !== "claimed" && records.checkBacks.setStatus(latest.id, "pending", ["firing"])) {
+          publish();
+        }
+      }
     });
   }
 
@@ -393,6 +554,16 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
 
   async function onSettled(event: PluginThreadSettledEvent) {
     const threadId = event.thread.id;
+    if (event.outcome === "cancelled") {
+      // Removing a single queued message never stops an unrelated turn already executing on the thread.
+      const automationId = queuedAutomationId(event.entry);
+      if (!automationId) return;
+      const row = records.runs.runningForThread(threadId);
+      if (row?.automationId === automationId) await settleRoutineRun(row, event);
+      const cb = records.checkBacks.byAutomation(automationId);
+      if (cb && records.checkBacks.setStatus(cb.id, "cancelled", ["pending", "firing"])) publish();
+      return;
+    }
     const row = records.runs.runningForThread(threadId);
     if (row) await settleRoutineRun(row, event);
     let changed = false;
@@ -678,16 +849,29 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     const row = records.checkBacks.get(id);
     if (!row) throw new Error("This check-back no longer exists.");
     return serial(`check-back:${row.botId}`, async () => {
-      const latest = records.checkBacks.get(id)!;
-      if (latest.status === "firing") throw new Error("This check-back is running now.");
-      if (latest.status !== "pending") return checkBackView(latest);
-      // Cancelled first, so a dispatch BB already claimed is refused even if the delete below fails.
-      records.checkBacks.setStatus(id, "cancelled", ["pending"]);
+      const latest = records.checkBacks.get(id);
+      if (!latest) throw new Error("This check-back no longer exists.");
+      if (latest.status === "firing") {
+        // Core/plugin waits can queue a check-back after our dispatch hook proceeded; if its row is
+        // still sitting un-claimed in the queue before message.queued reverts it, it is not running yet.
+        const queued = await listQueuedCheckBacks(latest.threadId, latest.automationId);
+        const waitingInQueue = queued !== null && queued.length > 0 && queued.every((entry) => entry.state !== "claimed");
+        if (!waitingInQueue) throw new Error("This check-back is running now.");
+      } else if (latest.status === "cancelled") {
+        // Idempotent retry: clean up any queued/failed_exhausted row left behind by a prior transient error.
+        await removeQueuedCheckBack(latest.threadId, latest.automationId, "cancel retry");
+        return checkBackView(latest);
+      } else if (latest.status !== "pending") {
+        return checkBackView(latest);
+      }
+      // Cancelled first, so a dispatch BB already claimed is refused even if the deletes below fail.
+      records.checkBacks.setStatus(id, "cancelled", [latest.status]);
       publish();
       try { await bridge.delete({ projectId: latest.projectId, automationId: latest.automationId }); } catch (error) {
         if (!notFound(error)) bb.log.warn(`Could not delete cancelled check-back ${id}: ${errorText(error)}. It is refused if it fires.`);
       }
-      return checkBackView(records.checkBacks.get(id)!);
+      await removeQueuedCheckBack(latest.threadId, latest.automationId, "cancel");
+      return checkBackView(records.checkBacks.get(id) ?? { ...latest, status: "cancelled", finishedAt: Date.now() });
     });
   }
 
@@ -746,7 +930,7 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
 
   return {
     isPaused, routinesHeld, pauseState, assertNotPaused, setPause, afterSectionChange, reconcile, stopActiveThreads, enforceHold, warnings,
-    onDispatch, onSettled, routineNoUpdate, checkBack,
+    onDispatch, onMessageQueued, onSettled, routineNoUpdate, checkBack,
     listRoutines, createRoutine, updateRoutine, setRoutineQuiet, deleteRoutine, setRoutineEnabled, runNow, runs, retargetMain,
     listCheckBacks, cancelCheckBack, forgetBot, cleanupOrphans, sweep, routineThreadBot,
   };
