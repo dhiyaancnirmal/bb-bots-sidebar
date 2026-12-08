@@ -21,7 +21,7 @@ export type QuestionResolution = Parameters<BbPluginApi["sdk"]["threads"]["inter
 type Interaction = PluginThreadEventPayloads["interaction.pending"]["interaction"];
 
 /** BB's built-in plugin behind the AskUserQuestion tool of Codex and ACP harnesses. */
-export const ASK_USER_QUESTION_PLUGIN = "ask-user-question";
+const ASK_USER_QUESTION_PLUGIN = "ask-user-question";
 
 /** BB refuses a free-text answer longer than this (BB 0.51.0, `User question free text cannot exceed`). */
 export const FREE_TEXT_LIMIT = 4096;
