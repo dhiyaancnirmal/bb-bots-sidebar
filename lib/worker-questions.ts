@@ -3,7 +3,10 @@
 // moment BB announces it (`interaction.pending`): the worker is told to send its options and
 // recommendation to its parent and carry on, and the question itself is forwarded to the parent.
 // This works for every provider; the Claude Code PreToolUse hook in the config repo covers only Claude.
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+// Codex and ACP harnesses have no native question BB can show, so BB gives them the AskUserQuestion
+// tool of its built-in ask-user-question plugin. That question is the plugin's form, not a provider
+// `user_question`, and it is answered with `interactions.respond` instead of `resolve`.
+import type { BbPluginApi, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
 import { isTyped } from "./message-lanes";
 
 export type UserQuestion = {
@@ -15,6 +18,10 @@ export type UserQuestion = {
 };
 
 export type QuestionResolution = Parameters<BbPluginApi["sdk"]["threads"]["interactions"]["resolve"]>[0]["resolution"];
+type Interaction = PluginThreadEventPayloads["interaction.pending"]["interaction"];
+
+/** BB's built-in plugin behind the AskUserQuestion tool of Codex and ACP harnesses. */
+const ASK_USER_QUESTION_PLUGIN = "ask-user-question";
 
 /** BB refuses a free-text answer longer than this (BB 0.51.0, `User question free text cannot exceed`). */
 export const FREE_TEXT_LIMIT = 4096;
@@ -35,10 +42,38 @@ export function workerAnswer(parentThreadId: string, forwarded: boolean): string
   ].join("\n\n");
 }
 
+const isQuestion = (value: unknown): value is UserQuestion => {
+  const question = value as Partial<UserQuestion> | null;
+  return typeof question?.id === "string" && typeof question.prompt === "string" && typeof question.allowFreeText === "boolean"
+    && (question.options === undefined || (Array.isArray(question.options) && question.options.every((option) => typeof option?.label === "string")));
+};
+
+/**
+ * The questions a pending interaction asks the user: a provider's question, or the form of BB's
+ * ask-user-question plugin. Null for anything else (approvals, other plugins' forms, a form whose
+ * shape changed), which stays with the user.
+ */
+export function askedQuestions(interaction: Interaction): { form: boolean; questions: readonly UserQuestion[] } | null {
+  if (interaction.payload.kind === "user_question") return { form: false, questions: interaction.payload.questions as readonly UserQuestion[] };
+  const origin = interaction.origin;
+  if (interaction.payload.kind !== "plugin" || origin?.kind !== "plugin" || origin.pluginId !== ASK_USER_QUESTION_PLUGIN) return null;
+  const questions = (interaction.payload.data as { questions?: unknown } | null)?.questions;
+  return Array.isArray(questions) && questions.length > 0 && questions.every(isQuestion) ? { form: true, questions } : null;
+}
+
 /** Every question gets the instruction as its free-text answer: Codex rejects an answer with nothing in it. */
-export function workerResolution(questions: readonly Pick<UserQuestion, "id">[], text: string): QuestionResolution {
+function freeTextAnswers(questions: readonly Pick<UserQuestion, "id">[], text: string) {
   const freeText = clip(text, FREE_TEXT_LIMIT);
-  return { kind: "user_answer", answers: Object.fromEntries(questions.map((question) => [question.id, { selected: [], freeText }])) };
+  return Object.fromEntries(questions.map((question) => [question.id, { selected: [] as string[], freeText }]));
+}
+
+export function workerResolution(questions: readonly Pick<UserQuestion, "id">[], text: string): QuestionResolution {
+  return { kind: "user_answer", answers: freeTextAnswers(questions, text) };
+}
+
+/** The ask-user-question form's value: the same free-text answer, no option picked. */
+export function workerFormValue(questions: readonly Pick<UserQuestion, "id">[], text: string) {
+  return { answers: freeTextAnswers(questions, text) };
 }
 
 /** True when some question only takes a listed option: BB refuses a free-text answer to it. */

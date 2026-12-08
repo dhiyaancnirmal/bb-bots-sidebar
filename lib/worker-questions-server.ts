@@ -2,7 +2,7 @@
 import type { BbPluginApi, PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
 import { isTyped, sendMode } from "./message-lanes";
 import { sendFromThread } from "./plugin-send";
-import { forwardedQuestion, needsSeparateNote, userTypedAfterBrief, workerAnswer, workerResolution, type UserQuestion } from "./worker-questions";
+import { askedQuestions, forwardedQuestion, needsSeparateNote, userTypedAfterBrief, workerAnswer, workerFormValue, workerResolution } from "./worker-questions";
 
 type Pending = PluginThreadEventPayloads["interaction.pending"];
 type Role = { botId: string; kind: "conversation" | "agent" | "routine" } | null;
@@ -38,7 +38,7 @@ export function createWorkerQuestionGuard({ bb, roleOf, asksDirectly }: {
 
   /** Whether this question is one to keep from the user; null when it should be shown. */
   async function parentFor({ thread, interaction }: Pending): Promise<string | null> {
-    if (interaction.payload.kind !== "user_question" || interaction.status !== "pending") return null;
+    if (!askedQuestions(interaction) || interaction.status !== "pending") return null;
     const parent = thread.parentThreadId;
     if (!parent) return null;
     const role = await roleOf(thread.id);
@@ -56,10 +56,11 @@ export function createWorkerQuestionGuard({ bb, roleOf, asksDirectly }: {
       bb.log.warn(`Worker questions: could not check ${thread.id}; the question stays with the user. ${errorText(error)}`);
       return;
     }
-    if (!parent || interaction.payload.kind !== "user_question") return;
+    const asked = askedQuestions(interaction);
+    if (!parent || !asked) return;
     handled.add(interaction.id);
     if (handled.size > HANDLED_LIMIT) handled.delete(handled.values().next().value!);
-    const questions = interaction.payload.questions as readonly UserQuestion[];
+    const { form, questions } = asked;
     let forwarded = false;
     try {
       await sendFromThread(bb, { threadId: parent, senderThreadId: thread.id, mode: sendMode(null), input: [{ type: "text", text: forwardedQuestion(thread, questions), mentions: [] }] });
@@ -74,7 +75,8 @@ export function createWorkerQuestionGuard({ bb, roleOf, asksDirectly }: {
     // only takes a listed option (ACP forms), and picking an option would decide for the worker.
     if (!needsSeparateNote(questions)) {
       try {
-        await bb.sdk.threads.interactions.resolve({ ...target, resolution: workerResolution(questions, answer) });
+        if (form) await bb.sdk.threads.interactions.respond({ ...target, value: workerFormValue(questions, answer) });
+        else await bb.sdk.threads.interactions.resolve({ ...target, resolution: workerResolution(questions, answer) });
         answered = true;
       } catch (error) {
         bb.log.info(`Worker questions: answering ${interaction.id} in ${thread.id} failed: ${errorText(error)}`);
@@ -84,16 +86,20 @@ export function createWorkerQuestionGuard({ bb, roleOf, asksDirectly }: {
       // Answered first by someone else, or withdrawn: nothing is waiting any more.
       const current = await bb.sdk.threads.interactions.get(target).catch(() => null);
       if (current?.status !== "pending") return;
-      // BB can only withdraw a provider's question by stopping the turn that waits on it (cancel is
-      // for plugin forms). The instruction then starts the worker's next turn.
-      try { await bb.sdk.threads.stop({ threadId: thread.id }); } catch (error) {
+      // BB can only withdraw a provider's question by stopping the turn that waits on it. A plugin form
+      // has no turn waiting on it (its tool returned at once), so it is cancelled. The instruction then
+      // starts the worker's next turn.
+      try {
+        if (form) await bb.sdk.threads.interactions.cancel(target);
+        else await bb.sdk.threads.stop({ threadId: thread.id });
+      } catch (error) {
         bb.log.warn(`Worker questions: could not withdraw ${interaction.id} in ${thread.id}; it stays with the user. ${errorText(error)}`);
         return;
       }
       await sendFromThread(bb, { threadId: thread.id, senderThreadId: parent, mode: sendMode(null), input: [{ type: "text", text: answer, mentions: [] }] })
         .catch((error: unknown) => bb.log.warn(`Worker questions: telling ${thread.id} where its question went failed: ${errorText(error)}`));
     }
-    bb.log.info(`Worker questions: routed ${interaction.id} from ${thread.id} to ${parent}${answered ? "" : " (turn stopped)"}${forwarded ? "" : " (forward failed)"}`);
+    bb.log.info(`Worker questions: routed ${interaction.id} from ${thread.id} to ${parent}${answered ? "" : form ? " (form cancelled)" : " (turn stopped)"}${forwarded ? "" : " (forward failed)"}`);
   }
 
   bb.events.on("interaction.pending", (event) => onPending(event).catch((error: unknown) => {

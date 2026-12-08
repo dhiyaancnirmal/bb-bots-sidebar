@@ -240,6 +240,13 @@ answer to a question that only takes a listed option (some ACP harnesses ask
 those). The plugin then stops the worker's turn, which withdraws the question,
 and sends the same instruction as the worker's next message.
 
+Codex and ACP harnesses ask through BB's built-in **Ask User Question** plugin
+(its `AskUserQuestion` tool), whose question is a plugin form, not a harness
+question. The plugin answers that form the same way, with the instruction as
+the typed answer and no option picked. If BB refuses the answer, the plugin
+cancels the form and sends the instruction as the worker's next message. Other
+plugins' forms stay with you.
+
 A worker keeps its dialogs once you have typed into it yourself after its
 brief. So do top-level threads and a bot's own conversation. To let a bot's
 workers ask you directly, add the bot's ID to **Worker questions**, a JSON

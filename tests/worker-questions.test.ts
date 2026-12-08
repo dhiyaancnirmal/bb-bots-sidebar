@@ -16,6 +16,20 @@ const DB_QUESTION: Question = {
   options: [{ label: "SQLite", value: "q1:0", description: "Simpler" }, { label: "Postgres", value: "q1:1" }],
 };
 
+// The form BB's ask-user-question plugin opens for a Codex worker's AskUserQuestion call (BB 0.51.0).
+const FORM_QUESTIONS = [{
+  id: "q0", prompt: "Which database should the cache use?", shortLabel: "Database", multiSelect: false, allowFreeText: true,
+  options: [{ value: "q0o0", label: "SQLite (Recommended)", description: "Simpler, one file." }, { value: "q0o1", label: "Postgres", description: "Matches production." }],
+}];
+function form(threadId: string, id = `pint_${threadId}`, pluginId = "ask-user-question", data: unknown = { questions: FORM_QUESTIONS }) {
+  return {
+    id, threadId, status: "pending" as const, statusReason: null, createdAt: 1, expiresAt: 2, resolvedAt: null, turnId: null,
+    origin: { kind: "plugin" as const, pluginId, rendererId: pluginId },
+    payload: { kind: "plugin" as const, title: "Database", data, presentation: { label: { pending: "Asking a question", completed: "Asked" }, icon: { glyph: "MessageQuestion" } } },
+    resolution: null,
+  };
+}
+
 function pending(threadId: string, questions: Question[] = [DB_QUESTION], id = `pint_${threadId}`) {
   return {
     id, threadId, status: "pending" as const, statusReason: null, createdAt: 1, expiresAt: null, resolvedAt: null, turnId: "turn-1",
@@ -35,6 +49,8 @@ async function setup() {
   const resolved: { threadId: string; interactionId: string; resolution: unknown }[] = [];
   let failSendTo: string | null = null;
   let failResolve = false;
+  const responded: { threadId: string; interactionId: string; value: unknown }[] = [];
+  const cancelled: string[] = [];
   let status: string = "pending";
   const stopped: string[] = [];
   host.harness.inspection.sdk.stub("threads.send", async (args: { threadId: string; senderThreadId?: string; mode?: string; input: { text: string }[] }) => {
@@ -47,6 +63,12 @@ async function setup() {
     resolved.push(args);
     return {} as never;
   });
+  host.harness.inspection.sdk.stub("threads.interactions.respond", async (args: { threadId: string; interactionId: string; value: unknown }) => {
+    if (failResolve) throw new Error("HTTP 409: Interaction is not pending");
+    responded.push(args);
+    return {} as never;
+  });
+  host.harness.inspection.sdk.stub("threads.interactions.cancel", async ({ interactionId }: { interactionId: string }) => { cancelled.push(interactionId); return {} as never; });
   host.harness.inspection.sdk.stub("threads.interactions.get", async () => ({ status }) as never);
   host.harness.inspection.sdk.stub("threads.stop", async ({ threadId }: { threadId: string }) => { stopped.push(threadId); return {} as never; });
   const add = async (thread: ReturnType<typeof makeThreadResponse>) => {
@@ -58,7 +80,11 @@ async function setup() {
     const { errors } = await host.harness.behavior.emitThreadEvent("interaction.pending", { thread, interaction: pending(thread.id, questions, id) } as never);
     if (errors.length) throw errors[0];
   };
-  return { host, bot, conversation, add, ask, sends, resolved, failSendTo: (id: string | null) => { failSendTo = id; }, failResolve: (value: boolean) => { failResolve = value; }, setStatus: (value: string) => { status = value; }, stopped };
+  const askForm = async (thread: ReturnType<typeof makeThreadResponse>, interaction = form(thread.id)) => {
+    const { errors } = await host.harness.behavior.emitThreadEvent("interaction.pending", { thread, interaction } as never);
+    if (errors.length) throw errors[0];
+  };
+  return { host, bot, conversation, add, ask, askForm, sends, resolved, responded, cancelled, failSendTo: (id: string | null) => { failSendTo = id; }, failResolve: (value: boolean) => { failResolve = value; }, setStatus: (value: string) => { status = value; }, stopped };
 }
 
 const worker = (conversation: string, id = "thr_worker") => makeThreadResponse({ id, projectId: "project", parentThreadId: conversation, title: "Fix the cache", createdAt: Date.now() + 1 });
@@ -183,6 +209,38 @@ describe("a worker under a bot", () => {
     expect(resolved).toHaveLength(1);
   });
 
+  it("answers a Codex worker's AskUserQuestion form the same way, without picking an option", async () => {
+    const { conversation, add, askForm, sends, resolved, responded, stopped } = await setup();
+    const thread = await add(worker(conversation));
+    await askForm(thread);
+    expect(sends).toEqual([{ threadId: conversation, senderThreadId: "thr_worker", mode: "queue-if-active", text: expect.stringContaining("Which database should the cache use?") }]);
+    expect(sends[0]!.text).toContain("- SQLite (Recommended): Simpler, one file.");
+    expect(responded).toEqual([{ threadId: "thr_worker", interactionId: "pint_thr_worker", value: { answers: { q0: { selected: [], freeText: workerAnswer(conversation, true) } } } }]);
+    expect(resolved).toEqual([]);
+    expect(stopped).toEqual([]);
+  });
+
+  it("cancels the form instead of stopping the turn when BB refuses the answer, then messages the worker", async () => {
+    const { conversation, add, askForm, sends, failResolve, cancelled, stopped } = await setup();
+    failResolve(true);
+    const thread = await add(worker(conversation));
+    await askForm(thread);
+    expect(cancelled).toEqual(["pint_thr_worker"]);
+    expect(stopped).toEqual([]);
+    expect(sends.map((send) => [send.threadId, send.senderThreadId])).toEqual([[conversation, "thr_worker"], ["thr_worker", conversation]]);
+    expect(sends[1]!.text).toBe(workerAnswer(conversation, true));
+  });
+
+  it("leaves other plugins' forms, and an ask-user-question form it cannot read, with the user", async () => {
+    const { conversation, add, askForm, sends, responded, cancelled } = await setup();
+    const thread = await add(worker(conversation));
+    await askForm(thread, form(thread.id, "pint_other", "some-plugin"));
+    await askForm(thread, form(thread.id, "pint_changed", "ask-user-question", { questions: [{ id: "q0", text: "renamed field" }] }));
+    expect(sends).toEqual([]);
+    expect(responded).toEqual([]);
+    expect(cancelled).toEqual([]);
+  });
+
   it("leaves approvals alone", async () => {
     const { conversation, add, host, resolved } = await setup();
     const thread = await add(worker(conversation));
@@ -194,12 +252,16 @@ describe("a worker under a bot", () => {
 
 describe("threads that keep their dialogs", () => {
   it("a top-level thread, the bot's own conversation, and a child of a thread no bot owns", async () => {
-    const { conversation, add, ask, host, sends, resolved } = await setup();
+    const { conversation, add, ask, askForm, host, sends, resolved, responded } = await setup();
     const loose = await add(makeThreadResponse({ id: "thr_loose", projectId: PERSONAL_ID, createdAt: Date.now() + 1 }));
     const child = await add(makeThreadResponse({ id: "thr_child", projectId: PERSONAL_ID, parentThreadId: loose.id, createdAt: Date.now() + 1 }));
-    for (const thread of [loose, child, host.threads.get(conversation)!]) await ask(thread);
+    for (const thread of [loose, child, host.threads.get(conversation)!]) {
+      await ask(thread);
+      await askForm(thread);
+    }
     expect(sends).toEqual([]);
     expect(resolved).toEqual([]);
+    expect(responded).toEqual([]);
   });
 });
 
