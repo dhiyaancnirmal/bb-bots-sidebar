@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { avatarSchema, metadataSchema, rpcContract, type BotMetadata } from "../contract";
+import { z } from "zod";
+import { avatarSchema, metadataSchema, rpcContract, stateMutationToolSchema, type BotMetadata } from "../contract";
 import { hostContract } from "../host-contract";
 import { applyState } from "../lib/private-state";
+import { parseFavoriteKey, toggleFavorite } from "../lib/switchable/rail";
 import { avatar } from "./backend-fixture";
 
 const VALID_HASH = "a".repeat(64);
@@ -52,12 +54,21 @@ describe("RPC & host-contract input validation", () => {
         expect(rpcContract.state_apply.input.safeParse({
           botId: "bot_1", change: { target: "settings", action: "set", values: payload },
         }).success, `state_apply:${jsonText}`).toBe(false);
+        expect(stateMutationToolSchema.safeParse({
+          target: "settings", action: "set", values: payload,
+        }).success, `stateMutationToolSchema:${jsonText}`).toBe(false);
         expect(() => applyState(baseBot(), "settings.json", jsonText), `applyState:${jsonText}`).toThrow();
         // Legacy imports stay readable so old data never blocks startup.
         expect(() => applyState(baseBot(), "settings.json", jsonText, true), `legacy:${jsonText}`).not.toThrow();
       }
     }
     expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), settings: { reviewQueue: true } }).success).toBe(true);
+    expect(stateMutationToolSchema.safeParse({ target: "settings", action: "set", values: { reviewQueue: true } }).success).toBe(true);
+    expect(stateMutationToolSchema.safeParse({ target: "settings", action: "set", values: { bad: () => 1 } }).success).toBe(false);
+    // BB exports registered tool schemas with z.toJSONSchema(schema, { io: "input" }) without unrepresentable fallback.
+    const toolJsonSchema = z.toJSONSchema(stateMutationToolSchema, { io: "input" });
+    expect(toolJsonSchema.type).toBe("object");
+    expect(JSON.stringify(toolJsonSchema)).not.toContain('"$ref"');
   });
 
   it("rejects blank, NUL/control-char, and oversized identifiers across RPC schemas", () => {
@@ -68,8 +79,16 @@ describe("RPC & host-contract input validation", () => {
     for (const badSkillId of ["", "   ", "skill\0x", "skill\nx", "s".repeat(513)]) {
       expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), skillIds: [badSkillId] }).success, `skillId:${JSON.stringify(badSkillId)}`).toBe(false);
     }
-    // 512-char opaque skill IDs remain accepted.
-    expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), skillIds: ["s".repeat(512)] }).success).toBe(true);
+    // 300–512-char opaque skill IDs are accepted consistently across bot_create and bot_skill_catalog.
+    for (const longId of ["s".repeat(300), "s".repeat(512)]) {
+      expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), skillIds: [longId] }).success).toBe(true);
+      expect(rpcContract.bot_skill_catalog.output.safeParse([
+        { id: longId, name: "long", description: null, provider: null },
+      ]).success, `catalog:${longId.length}`).toBe(true);
+    }
+    expect(rpcContract.bot_skill_catalog.output.safeParse([
+      { id: "s".repeat(513), name: "too-long", description: null, provider: null },
+    ]).success).toBe(false);
     expect(rpcContract.memory_file_read.input.safeParse({ botId: "bot_1", path: "MEMORY.md\0" }).success).toBe(false);
   });
 
@@ -86,9 +105,17 @@ describe("RPC & host-contract input validation", () => {
         trigger: { triggerType: "once", runAt: 10 }, target: "main", quietEnabled: true, expectedRevision: num,
       }).success).toBe(false);
     }
-    for (const badFav of ["no-pipe", "|model", "provider|", "codex|gpt\n6"]) {
-      expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), favoriteModels: [badFav] }).success, badFav).toBe(false);
+    for (const badFav of ["no-pipe", "|model", "provider|", " | ", "codex|   ", "   |gpt-6.2-sol", "codex|gpt\n6"]) {
+      expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), favoriteModels: [badFav] }).success, `create:${JSON.stringify(badFav)}`).toBe(false);
+      expect(rpcContract.bot_update.input.safeParse({
+        ...baseCreate(), botId: "bot_1", expectedUpdatedAt: 1, expectedStateHashes: BASE_HASHES, favoriteModels: [badFav],
+      }).success, `update:${JSON.stringify(badFav)}`).toBe(false);
     }
+    for (const badFav of ["no-pipe", "|model", "provider|", " | ", "codex|   ", "   |gpt-6.2-sol"]) {
+      expect(parseFavoriteKey(badFav), `parseFavoriteKey:${JSON.stringify(badFav)}`).toBeNull();
+      expect(() => toggleFavorite([], badFav, true), `toggleFavorite:${JSON.stringify(badFav)}`).toThrow(/Choose a model/);
+    }
+    expect(parseFavoriteKey(" codex | gpt-6.2-sol ")).toEqual({ providerId: "codex", model: "gpt-6.2-sol" });
     expect(rpcContract.bot_create.input.safeParse({ ...baseCreate(), favoriteModels: ["codex|gpt-6.2-sol"] }).success).toBe(true);
     // Stored metadataSchema remains tolerant of legacy rows.
     expect(metadataSchema.safeParse({ ...baseBot(), favoriteModels: ["legacy-entry"] }).success).toBe(true);

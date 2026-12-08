@@ -31,7 +31,7 @@ const favoriteModelsInputSchema = z.array(
 /** New conversations launch on bots-switchable (one thread across harnesses). Absent means false: live bots never change provider silently. */
 const preferSwitchableSchema = z.boolean().optional();
 const botOptions = { fallback: fallbackSchema, skillIds: skillIdsSchema, favoriteModels: favoriteModelsSchema, preferSwitchableProvider: preferSwitchableSchema };
-const skillCatalogItem = z.object({ id, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
+const skillCatalogItem = z.object({ id: skillIdItem, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
 export type BotSkill = z.infer<typeof skillCatalogItem>;
 const botDirectoryEntry = z.object({
   slug: z.string().min(1).max(200), name: z.string().min(1).max(200), author: z.string().min(1).max(160),
@@ -119,17 +119,23 @@ export const projectOwnerSchema = z.object({ projectId: id, botId: id }).strict(
 export type ProjectOwner = z.infer<typeof projectOwnerSchema>;
 const RESERVED_SETTING_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 export const settingKeySchema = z.string().min(1).max(120).refine((key) => !RESERVED_SETTING_KEYS.has(key) && !CONTROL_CHARS.test(key), "Reserved setting key");
-type JsonValue = z.infer<ReturnType<typeof z.json>>;
-// Zod v4's z.record() silently strips own "__proto__" keys instead of passing them to the key schema,
-// so check raw own enumerable keys before delegating to z.record().
-export const strictSettingsRecordSchema = z.custom<Record<string, JsonValue>>(
-  (value) => typeof value === "object" && value !== null && !Array.isArray(value),
-  "settings must be a JSON object",
-).superRefine((value, ctx) => {
-  for (const key of Object.keys(value)) {
-    if (RESERVED_SETTING_KEYS.has(key)) ctx.addIssue({ code: "custom", path: [key], message: "Reserved setting key" });
+function hasReservedOwnKey(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  for (const key of RESERVED_SETTING_KEYS) {
+    if (Object.hasOwn(value, key)) return true;
   }
-}).pipe(z.record(settingKeySchema, z.json()));
+  return false;
+}
+// Zod v4's z.record() silently strips own "__proto__" keys instead of passing them to the key schema.
+// Rewrite objects carrying any reserved own key before z.record() rather than using z.custom(), because
+// BB exports registered tool schemas with z.toJSONSchema(schema, { io: "input" }) (rejecting z.custom()).
+function strictSettingsRecord<V extends z.ZodType>(valueSchema: V) {
+  return z.preprocess(
+    (value) => (hasReservedOwnKey(value) ? { constructor: null } : value),
+    z.record(settingKeySchema, valueSchema),
+  );
+}
+export const strictSettingsRecordSchema = strictSettingsRecord(z.json());
 const settingsObjectSchema = strictSettingsRecordSchema.refine((value) => `${JSON.stringify(value, null, 2)}\n`.length <= 16384, "settings.json is too large");
 const memoryInputSchema = z.string().max(MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR);
 const editFields = { ...botOptions, favoriteModels: favoriteModelsInputSchema, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(SOUL_MAX_CHARS), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
@@ -163,7 +169,9 @@ export const stateMutationToolSchema = z.object({
   content: memoryInputSchema.nullish().describe(`Complete replacement MEMORY.md for memory/overwrite; at most ${MEMORY_MAX_LINES} lines and ${MEMORY_MAX_CHARS} characters. Prefer memory_update for one entry. Otherwise omit or null.`),
   expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).nullish().describe("Required for memory/overwrite; use sha256 from a fresh memory read. Otherwise omit or null."),
   fact: z.string().trim().min(1).max(2000).nullish().describe("Required for memory append/forget. Otherwise omit or null."),
-  values: z.record(settingKey, z.unknown()).nullish().describe("Required for settings/set. Otherwise omit or null."), keys: z.array(settingKey).min(1).max(100).nullish().describe("Required for settings/unset. Otherwise omit or null."), projectId: id.nullish().describe("Required for project join/leave/own/release. Otherwise omit or null."),
+  // Keep valueSchema z.unknown() so tool JSON Schema stays free of recursive z.json() $refs;
+  // stateMutationSchema in superRefine still enforces z.json() values after reserved-key checks.
+  values: strictSettingsRecord(z.unknown()).nullish().describe("Required for settings/set. Otherwise omit or null."), keys: z.array(settingKey).min(1).max(100).nullish().describe("Required for settings/unset. Otherwise omit or null."), projectId: id.nullish().describe("Required for project join/leave/own/release. Otherwise omit or null."),
 }).strict().superRefine((value, ctx) => {
   const result = stateMutationSchema.safeParse(normalizeStateMutation(value));
   if (!result.success) ctx.addIssue({ code: "custom", message: result.error.issues.some((issue) => issue.message === MEMORY_LIMIT_ERROR) ? MEMORY_LIMIT_ERROR : "Invalid target/action fields. Use identity/set with expectedRevision and fields; memory/append|forget with fact or memory/overwrite with content and expectedSha256 from bot_read_state; settings/set with values or unset with keys; project/join|leave|own|release with projectId." });

@@ -22,6 +22,11 @@ import { isMap, isPair, isScalar, isSeq, parseAllDocuments } from "yaml";
 import { isSafeSkillName } from "../host-contract";
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+// Characters outside YAML 1.1/1.2 c-printable: libyaml rejects these everywhere (including comments),
+// whereas `yaml` v2 accepts several without emitting errors.
+const NON_PRINTABLE_YAML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u0086-\u009f\ufffe\uffff]/;
+const LONE_SURROGATE = /(?<![\ud800-\udbff])[\udc00-\udfff]|[\ud800-\udbff](?![\udc00-\udfff])/;
+const YAML_LINE_BREAK_G = /\r\n|\r|\u0085|\u2028|\u2029/g;
 const MAX_METADATA_BYTES = 2 * 1024 * 1024;
 const MAX_YAML_DEPTH = 128;
 const FRONTMATTER_OPEN = /^---\r?\n/;
@@ -378,16 +383,121 @@ function exceedsYamlDepth(root: unknown, maxDepth: number): boolean {
   return false;
 }
 
+function hasInvalidDirectives(fm: string): boolean {
+  let seenYaml = false;
+  const tagHandles = new Set<string>();
+  for (const line of fm.split("\n")) {
+    if (/^[ \t]*(?:#.*)?$/.test(line)) continue;
+    if (/^\.\.\.(?:[ \t]+(?:#.*)?|[ \t]*)$/.test(line)) {
+      seenYaml = false;
+      tagHandles.clear();
+      continue;
+    }
+    if (!line.startsWith("%")) break;
+    if (line.startsWith("%YAML") && (line.length === 5 || /[ \t]/.test(line[5]!))) {
+      const match = /^%YAML[ \t]+(\d+)\.(\d+)(?:[ \t]+(?:#.*)?)?$/.exec(line);
+      if (seenYaml || !match || match[1] !== "1" || (match[2] !== "1" && match[2] !== "2")) return true;
+      seenYaml = true;
+      continue;
+    }
+    if (line.startsWith("%TAG") && (line.length === 4 || /[ \t]/.test(line[4]!))) {
+      const match = /^%TAG[ \t]+(![^\s!]*!|!)[ \t]+\S+(?:[ \t]+(?:#.*)?)?$/.exec(line);
+      if (!match || tagHandles.has(match[1]!)) return true;
+      tagHandles.add(match[1]!);
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reject block-context tab patterns that PyYAML's libyaml (`CSafeLoader`, used by `sync-skills`)
+ * rejects while `yaml` v2 accepts: col-0 tab lines (blank or comment), tabs after block indicators
+ * (`-`, `?`, `:`), space+tab indentation before content, and leading tabs on the first non-empty
+ * line of an auto-indented block scalar. Flow collections, quoted scalars, and block-scalar bodies
+ * are exempted so valid tabs match `sync-skills`.
+ */
+function hasLibyamlTabViolation(fm: string, root: unknown): boolean {
+  if (!fm.includes("\t")) return false;
+  const exemptRanges: Array<[number, number]> = [];
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (isMap(node)) {
+      if (node.flow && node.range) {
+        exemptRanges.push([node.range[0], node.range[1]]);
+        continue;
+      }
+      for (const item of node.items) {
+        if (isPair(item)) {
+          stack.push(item.key);
+          stack.push(item.value);
+        }
+      }
+    } else if (isSeq(node)) {
+      if (node.flow && node.range) {
+        exemptRanges.push([node.range[0], node.range[1]]);
+        continue;
+      }
+      for (const item of node.items) stack.push(item);
+    } else if (isScalar(node) && node.range) {
+      const [start, end] = node.range;
+      if (node.type === "QUOTE_DOUBLE" || node.type === "QUOTE_SINGLE") {
+        exemptRanges.push([start, end]);
+      } else if (node.type === "BLOCK_LITERAL" || node.type === "BLOCK_FOLDED") {
+        const raw = fm.slice(start, end);
+        const firstBreak = raw.indexOf("\n");
+        if (firstBreak !== -1) {
+          const header = raw.slice(0, firstBreak);
+          if (!/^[|>][+-]?[1-9]/.test(header)) {
+            for (const bodyLine of raw.slice(firstBreak + 1).split("\n")) {
+              if (/^ *$/.test(bodyLine)) continue;
+              if (/^ *\t/.test(bodyLine)) return true;
+              break;
+            }
+          }
+        }
+        exemptRanges.push([start, end]);
+      }
+    }
+  }
+  exemptRanges.sort((a, b) => a[0] - b[0]);
+  let pos = 0;
+  let rangeIdx = 0;
+  while (pos <= fm.length) {
+    const next = fm.indexOf("\n", pos);
+    const lineEnd = next === -1 ? fm.length : next;
+    const line = fm.slice(pos, lineEnd);
+    const lineStart = pos;
+    pos = next === -1 ? fm.length + 1 : lineEnd + 1;
+    if (!line.includes("\t")) continue;
+    while (rangeIdx < exemptRanges.length && exemptRanges[rangeIdx]![1] <= lineStart) rangeIdx++;
+    const range = exemptRanges[rangeIdx];
+    if (range && lineStart > range[0] && lineStart < range[1]) continue;
+    if (/^\t/.test(line)) return true;
+    if (/^ *(?:[-?:] +)*[-?:][ \t]*\t/.test(line)) return true;
+    if (/^ +\t[ \t]*[^ \t#]/.test(line)) return true;
+  }
+  return false;
+}
+
 /**
  * Parse SKILL.md frontmatter via YAML 1.2 Core Schema for `disable-model-invocation: true`,
  * matching `config/agents/bin/sync-skills` (`is_user_only_text`):
  * - strict `---` opening/closing lines (no trailing chars, handles empty frontmatter)
  * - single YAML document, root mapping, nesting depth <= 128, non-expanding AST (aliases ignored)
+ * - c-printable chars only, YAML 1.1 line-break normalization, strict directive/tab parity with PyYAML/libyaml
  * - last duplicate top-level key wins; plain `true`/`True`/`TRUE` scalar with untagged or `!!bool` tag only
  */
 export function isUserOnlySkillText(text: string): boolean {
-  const fm = extractSkillFrontmatter(text);
-  if (!fm || !fm.trim()) return false;
+  const rawFm = extractSkillFrontmatter(text);
+  if (!rawFm || !rawFm.trim()) return false;
+  if (NON_PRINTABLE_YAML.test(rawFm) || LONE_SURROGATE.test(rawFm)) return false;
+  // PyYAML/libyaml treats bare CR, NEL (U+0085), LS (U+2028), and PS (U+2029) as line breaks even
+  // under `%YAML 1.2`, whereas `yaml` v2 treats them as content characters inside scalars/comments.
+  const fm = rawFm.replace(YAML_LINE_BREAK_G, "\n");
+  if (hasInvalidDirectives(fm)) return false;
   let docs;
   try {
     docs = parseAllDocuments(fm, {
@@ -402,8 +512,9 @@ export function isUserOnlySkillText(text: string): boolean {
   }
   if (docs.length !== 1) return false;
   const doc = docs[0]!;
-  if (doc.errors.length > 0 || !isMap(doc.contents)) return false;
+  if (doc.errors.length > 0 || doc.warnings.some((warning) => warning.code === "BAD_DIRECTIVE") || !isMap(doc.contents)) return false;
   if (exceedsYamlDepth(doc.contents, MAX_YAML_DEPTH)) return false;
+  if (hasLibyamlTabViolation(fm, doc.contents)) return false;
   let lastValue: unknown;
   let found = false;
   for (const item of doc.contents.items) {

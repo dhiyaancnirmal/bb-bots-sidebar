@@ -220,6 +220,66 @@ it("keeps deep worker chains guarded, follows new parent on reparented unbound f
   await expect(host.harness.behavior.callRpc("subagent_visibility_set", { threadId: detachedChild.id, visible: true })).rejects.toThrow(/background threads/);
 });
 
+it("checks senderThreadId on pending agent CLI dispatches without rejecting orchestrator forks or idle follow-ups", async () => {
+  const { host, bot, conversation } = await setup();
+  const cinder = await host.harness.behavior.callRpc("bot_create", {
+    name: "Cinder", role: "", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: ["project"], soul: "Coordinate workers.",
+  }) as BotMetadata;
+  const { threadId: cinderThread } = await host.harness.behavior.callRpc("conversation_create", { botId: cinder.id, request: request() }) as { threadId: string };
+  await host.harness.behavior.setSettings({ workerDelegation: JSON.stringify({ [bot.id]: cinder.id }) });
+  const dispatch = (thread: ReturnType<typeof makeThreadResponse>, overrides: Partial<Parameters<typeof makeMessageDispatchHookContext>[0]> = {}) =>
+    host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread, ...overrides }));
+
+  // Unparented CLI spawn by a delegating bot is rejected via senderThreadId.
+  const unparented = makeThreadResponse({ id: "cli-unparented", projectId: "project", status: "pending", parentThreadId: null, sourceThreadId: null, originPluginId: null });
+  host.threads.set(unparented.id, unparented);
+  expect(await dispatch(unparented, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({
+    action: "reject",
+    message: expect.stringContaining(cinder.id),
+  });
+
+  // CLI spawn that spoofs parentThreadId under an orchestrator is still rejected via senderThreadId.
+  const spoofedParent = makeThreadResponse({ id: "cli-spoofed-parent", projectId: "project", status: "pending", parentThreadId: cinderThread, sourceThreadId: null, originPluginId: null });
+  host.threads.set(spoofedParent.id, spoofedParent);
+  expect(await dispatch(spoofedParent, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({
+    action: "reject",
+    message: expect.stringContaining(cinder.id),
+  });
+
+  // Delegating bot CLI-forking an unrelated thread with --prompt is rejected via senderThreadId.
+  const unrelatedFork = makeThreadResponse({ id: "cli-unrelated-fork", projectId: "project", status: "pending", parentThreadId: null, sourceThreadId: cinderThread, originPluginId: null });
+  host.threads.set(unrelatedFork.id, unrelatedFork);
+  expect(await dispatch(unrelatedFork, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({
+    action: "reject",
+    message: expect.stringContaining(cinder.id),
+  });
+
+  // Direct CLI fork of a delegating bot when `bb thread fork` omits senderThreadId (null) falls back to sourceThreadId.
+  const forkNoSender = makeThreadResponse({ id: "cli-fork-null-sender", projectId: "project", status: "pending", parentThreadId: null, sourceThreadId: conversation, originPluginId: null });
+  host.threads.set(forkNoSender.id, forkNoSender);
+  expect(await dispatch(forkNoSender, { origin: "cli", initiator: "agent", senderThreadId: null })).toMatchObject({
+    action: "reject",
+    message: expect.stringContaining(cinder.id),
+  });
+
+  // Orchestrator CLI-forking a delegating bot's thread with --prompt stays allowed when senderThreadId identifies it.
+  expect(await dispatch(forkNoSender, { origin: "cli", initiator: "agent", senderThreadId: cinderThread })).toMatchObject({ action: "proceed" });
+
+  // Plugin-owned conversations (e.g. `bb bots message <delegate>`) stay allowed even with senderThreadId = delegating bot.
+  const pluginConv = makeThreadResponse({ id: "plugin-conv", projectId: "project", status: "pending", parentThreadId: null, sourceThreadId: null, originPluginId: "bots-sidebar" });
+  host.threads.set(pluginConv.id, pluginConv);
+  expect(await dispatch(pluginConv, { origin: "cli", initiator: "agent", senderThreadId: conversation })).toMatchObject({ action: "proceed" });
+
+  // Merged senderThreadId ("mixed") is ignored safely rather than looked up as a thread ID.
+  expect(await dispatch(forkNoSender, { origin: "cli", initiator: "agent", senderThreadId: "mixed" })).toMatchObject({ action: "proceed" });
+
+  // Server-side boundary: a follow-up `bb thread tell` to an idle fork arrives with status "idle" and origin null,
+  // indistinguishable from a legitimate agent reply to a human-created fork, so it proceeds (shell wrapper guards idle forks).
+  const idleFork = makeThreadResponse({ id: "idle-fork", projectId: "project", status: "idle", parentThreadId: null, sourceThreadId: conversation, originPluginId: null });
+  host.threads.set(idleFork.id, idleFork);
+  expect(await dispatch(idleFork, { origin: null, initiator: "agent", senderThreadId: conversation })).toMatchObject({ action: "proceed" });
+});
+
 it("adds the guard next to the bot's skill view", async () => {
   const { host, bot, conversation, env } = await setup({ skillIds: ["skill-chief"] });
   expect(await env("acp-devin", conversation)).toEqual([expect.objectContaining({ name: "HOME", value: `/skill-homes/${bot.id}/home` }), ...GUARD]);

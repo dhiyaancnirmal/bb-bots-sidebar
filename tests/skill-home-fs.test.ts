@@ -365,6 +365,23 @@ it("matches config/agents/bin/sync-skills YAML 1.2 Core Schema frontmatter parsi
     "explicit-doc-end-comment": "---\ndisable-model-invocation: true\n...\n# trailing\n---\n",
     "anchored-plain-true": "---\ndisable-model-invocation: &flag true\n---\n",
     "alias-bomb-no-expansion": `---\n${aliasBomb}\n---\n`,
+    "yaml-1.1-directive": "---\n%YAML 1.1\n--- \ndisable-model-invocation: true\n---\n",
+    "yaml-1.2-directive": "---\n%YAML 1.2\n--- \ndisable-model-invocation: true\n---\n",
+    "yaml-1.2-directive-tab-close": "---\n%YAML 1.2\n---\t\ndisable-model-invocation: true\n---\n",
+    "tag-directive-valid": "---\n%TAG !e! tag:example.com,2000:a/\n--- \ndisable-model-invocation: true\n---\n",
+    "tab-after-key-colon": "---\ndisable-model-invocation:\ttrue\n---\n",
+    "tab-before-inline-comment": "---\ndisable-model-invocation: true\t# slash\n---\n",
+    "space-tab-blank-line": "---\nname: a\n  \t \ndisable-model-invocation: true\n---\n",
+    "space-tab-comment-line": "---\nname: a\n  \t# comment\ndisable-model-invocation: true\n---\n",
+    "dquote-inline-tab": '---\nname: "a\tb"\ndisable-model-invocation: true\n---\n',
+    "block-literal-second-line-tab": "---\ndesc: |\n  hello\n  \tworld\ndisable-model-invocation: true\n---\n",
+    "block-literal-dash-tab-body": "---\ndesc: |\n  -\ta\ndisable-model-invocation: true\n---\n",
+    "block-literal-explicit-indent-tab": "---\ndesc: |2\n  \thello\ndisable-model-invocation: true\n---\n",
+    "flow-map-tab-indent": "---\n{name: a,\n\tdisable-model-invocation: true}\n---\n",
+    "emoji-surrogate-pair": "---\nname: hi \u{1f680}\ndisable-model-invocation: true\n---\n",
+    "nel-line-break": "---\nname: a\u0085disable-model-invocation: true\n---\n",
+    "ls-line-break": "---\nname: a\u2028disable-model-invocation: true\n---\n",
+    "cr-only-line-break": "---\nname: a\rdisable-model-invocation: true\n---\n",
   };
   const rejected: Record<string, string> = {
     "true-hash-note": "---\nname: a\ndisable-model-invocation: true#note\n---\n# a\n",
@@ -414,20 +431,69 @@ it("matches config/agents/bin/sync-skills YAML 1.2 Core Schema frontmatter parsi
     "list-root": "---\n- disable-model-invocation: true\n---\n",
     "scalar-root": "---\ndisable-model-invocation\n---\n",
     "null-root": "---\nnull\n---\n",
+    "non-printable-nul-comment": "---\ndisable-model-invocation: true # \u0000\n---\n",
+    "non-printable-bel": "---\nname: a\u0007b\ndisable-model-invocation: true\n---\n",
+    "non-printable-vt": "---\nname: a\u000bb\ndisable-model-invocation: true\n---\n",
+    "non-printable-ff": "---\nname: a\u000cb\ndisable-model-invocation: true\n---\n",
+    "non-printable-esc": "---\nname: a\u001bb\ndisable-model-invocation: true\n---\n",
+    "non-printable-del": "---\nname: a\u007fb\ndisable-model-invocation: true\n---\n",
+    "non-printable-c1-80": "---\nname: a\u0080b\ndisable-model-invocation: true\n---\n",
+    "non-printable-c1-84": "---\nname: a\u0084b\ndisable-model-invocation: true\n---\n",
+    "non-printable-c1-86": "---\nname: a\u0086b\ndisable-model-invocation: true\n---\n",
+    "non-printable-c1-9f": "---\nname: a\u009fb\ndisable-model-invocation: true\n---\n",
+    "non-printable-fffe": "---\nname: a\ufffeb\ndisable-model-invocation: true\n---\n",
+    "non-printable-ffff": "---\nname: a\uffffb\ndisable-model-invocation: true\n---\n",
+    "nel-mid-scalar": "---\nname: a\u0085b\ndisable-model-invocation: true\n---\n",
+    "nel-mid-comment": "---\n# a\u0085b\ndisable-model-invocation: true\n---\n",
+    "ls-mid-scalar": "---\nname: a\u2028b\ndisable-model-invocation: true\n---\n",
+    "ps-mid-comment": "---\n# a\u2029b\ndisable-model-invocation: true\n---\n",
+    "cr-only-mid-comment": "---\n# a\rb\ndisable-model-invocation: true\n---\n",
+    "directive-yaml-1.0": "---\n%YAML 1.0\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-yaml-1.3": "---\n%YAML 1.3\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-yaml-2.0": "---\n%YAML 2.0\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-unknown": "---\n%FOO bar\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-dup-yaml-11-12": "---\n%YAML 1.1\n%YAML 1.2\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-dup-yaml-12-12": "---\n%YAML 1.2\n%YAML 1.2\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-dup-yaml-after-dots": "---\n...\n%YAML 1.1\n%YAML 1.2\n--- \ndisable-model-invocation: true\n---\n",
+    "directive-dup-tag": "---\n%TAG !e! tag:example.com,2000:a/\n%TAG !e! tag:example.com,2000:b/\n--- \ndisable-model-invocation: true\n---\n",
+    "tab-only-blank-line": "---\nname: a\n\t\ndisable-model-invocation: true\n---\n",
+    "tab-only-first-line": "---\n\t\ndisable-model-invocation: true\n---\n",
+    "tab-spaces-blank-line": "---\nname: a\n\t  \ndisable-model-invocation: true\n---\n",
+    "tab-indented-comment": "---\n\t# comment\ndisable-model-invocation: true\n---\n",
+    "tab-after-seq-dash": "---\nitems:\n  -\ta\ndisable-model-invocation: true\n---\n",
+    "tab-after-seq-dash-space": "---\nitems:\n  - \ta\ndisable-model-invocation: true\n---\n",
+    "tab-after-nested-seq-dash": "---\nitems:\n  - -\ta\ndisable-model-invocation: true\n---\n",
+    "tab-after-qmark-indicator": "---\n?\tname\n: a\ndisable-model-invocation: true\n---\n",
+    "tab-after-colon-indicator": "---\n? disable-model-invocation\n:\ttrue\n---\n",
+    "space-tab-multiline-bool": "---\ndisable-model-invocation:\n  \ttrue\n---\n",
+    "space-tab-multiline-str": "---\na:\n  \tb\ndisable-model-invocation: true\n---\n",
+    "space-tab-nested-map": "---\na:\n  \tb: 1\ndisable-model-invocation: true\n---\n",
+    "block-literal-auto-first-tab": "---\ndesc: |\n  \thello\ndisable-model-invocation: true\n---\n",
+    "block-folded-auto-first-tab": "---\ndesc: >\n  \thello\ndisable-model-invocation: true\n---\n",
+    "block-literal-auto-blank-tab": "---\ndesc: |\n  \t\n  hello\ndisable-model-invocation: true\n---\n",
+    "block-literal-trailing-col0-tab": "---\ndesc: |\n  hello\n\t\ndisable-model-invocation: true\n---\n",
+    "block-literal-explicit-col0-tab": "---\ndesc: |2\n\t\n  hello\ndisable-model-invocation: true\n---\n",
+  };
+  // Inputs where TS fails closed even if CSafeLoader accepts (e.g. SafeLoader/YAML 1.2 rejects them).
+  const failClosedRejected: Record<string, string> = {
+    "directive-yaml-hash-nospace": "---\n%YAML 1.2#note\n--- \ndisable-model-invocation: true\n---\n",
+    "plain-multiline-space-tab": "---\nname: a\n  \tb\ndisable-model-invocation: true\n---\n",
   };
 
   for (const [name, md] of Object.entries(accepted)) {
     expect(isUserOnlySkillText(md), `expected accepted: ${name}`).toBe(true);
   }
-  for (const [name, md] of Object.entries(rejected)) {
+  for (const [name, md] of Object.entries({ ...rejected, ...failClosedRejected })) {
     expect(isUserOnlySkillText(md), `expected rejected: ${name}`).toBe(false);
   }
+  expect(isUserOnlySkillText("---\nname: a\ud800b\ndisable-model-invocation: true\n---\n"), "lone surrogate").toBe(false);
   expect(extractSkillFrontmatter("---\n---\nbody\n---\n")).toBe("");
 
   // Live differential oracle against config/agents/bin/sync-skills (both PyYAML and Ruby Psych when present).
   const syncSkillsPath = "/home/dhiyaan/Code/config/agents/bin/sync-skills";
   if (existsSync(syncSkillsPath)) {
     const corpus = { ...accepted, ...rejected };
+    const allCases = { ...corpus, ...failClosedRejected };
     const py = `
 import importlib.util, json, sys
 from importlib.machinery import SourceFileLoader
@@ -439,7 +505,7 @@ out = {k: {"fm": mod.extract_frontmatter(v), "userOnly": mod.is_user_only_text(v
 print(json.dumps(out))
 `;
     const proc = spawnSync("python3", ["-c", py, syncSkillsPath], {
-      input: JSON.stringify(corpus),
+      input: JSON.stringify(allCases),
       encoding: "utf8",
       timeout: 30_000,
     });
@@ -448,6 +514,10 @@ print(json.dumps(out))
     for (const [name, md] of Object.entries(corpus)) {
       expect(extractSkillFrontmatter(md), `extract_frontmatter mismatch vs sync-skills for ${name}`).toBe(oracle[name]!.fm);
       expect(isUserOnlySkillText(md), `is_user_only_text mismatch vs sync-skills for ${name}`).toBe(oracle[name]!.userOnly);
+    }
+    for (const [name, md] of Object.entries(allCases)) {
+      // Safety invariant: TS must never return true (auto-linking into every bot's shadow view) when sync-skills returns false.
+      expect(isUserOnlySkillText(md) && !oracle[name]!.userOnly, `TS broader than sync-skills for ${name}`).toBe(false);
     }
   }
 

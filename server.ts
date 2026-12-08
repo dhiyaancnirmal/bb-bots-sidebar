@@ -998,19 +998,30 @@ export default async function plugin(bb: BbPluginApi) {
     const threadCache: ThreadLookup = new Map([[ctx.thread.id, ctx.thread as RoutingThread]]);
     // The shell wrapper catches normal launches before BB creates a row. The server also checks
     // worker starts so a launch from a different client or an old session cannot run under this bot.
+    // Boundary for idle CLI forks (`bb thread fork <id>` with no `--prompt`): BB's `thread.created`
+    // event exposes no origin or senderThreadId, and a follow-up `bb thread tell` arrives with
+    // `status: "idle"` and `origin: null`, indistinguishable from a legitimate agent reply to a
+    // human-created fork. Keep `status === "pending"` here so idle forks rely on the shell wrapper.
     if (workerDelegation.size > 0) {
-      const upstream = ctx.thread.parentThreadId ?? (
-        ctx.thread.sourceThreadId
-          && ctx.thread.status === "pending"
-          && ctx.origin === "cli"
-          && ctx.initiator === "agent"
-          && ctx.thread.originPluginId !== bb.pluginId
-          && !store.branchOf(ctx.thread.id)
-          && !store.harnessLink(ctx.thread.id, "previous")
-          ? ctx.thread.sourceThreadId
-          : null
-      );
-      if (upstream) {
+      const candidates: string[] = [];
+      if (ctx.thread.parentThreadId) candidates.push(ctx.thread.parentThreadId);
+      const isPendingAgentCli =
+        ctx.thread.status === "pending"
+        && ctx.origin === "cli"
+        && ctx.initiator === "agent"
+        && ctx.thread.originPluginId !== bb.pluginId
+        && !store.branchOf(ctx.thread.id)
+        && !store.harnessLink(ctx.thread.id, "previous");
+      if (isPendingAgentCli) {
+        if (ctx.senderThreadId && ctx.senderThreadId !== "mixed") {
+          if (!candidates.includes(ctx.senderThreadId)) candidates.push(ctx.senderThreadId);
+        } else if (ctx.senderThreadId == null && ctx.thread.sourceThreadId && !ctx.thread.parentThreadId) {
+          // `bb thread fork` omits senderThreadId; only fall back to sourceThreadId when no caller
+          // thread ID was reported so an orchestrator CLI-forking a delegating bot is allowed.
+          candidates.push(ctx.thread.sourceThreadId);
+        }
+      }
+      for (const upstream of candidates) {
         const delegate = delegateForBot((await roleOf(upstream, threadCache))?.botId);
         if (delegate) {
           return { action: "reject", message: `This bot delegates worker launches. Send the work with bb bots message ${delegate} "<brief>".` };
