@@ -12,7 +12,9 @@
     "build": "bb plugin build",
     "test:library": "npm --prefix library test",
     "typecheck:library": "npm --prefix library run typecheck",
-    "smoke:harnesses": "vitest run --config vitest.smoke.config.ts"
+    "smoke:harnesses": "vitest run --config vitest.smoke.config.ts",
+    "semguard": "semguard check --no-server --no-cache",
+    "semguard:fixtures": "vitest run --config vitest.semguard.config.ts"
   },
   "engines": {
     "bb": ">=0.51.0",

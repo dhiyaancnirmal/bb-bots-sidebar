@@ -10,6 +10,7 @@ it("uses the public SDK and declared packages without private BB imports", () =>
   const allowed = packages.map(name => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:/.*)?$`));
   const scan = experimental_scanPublicSdkOnly(root, { allow: [...allowed, /^@\/(?:components|lib|hooks)\/[\w/.-]+$/, /^@\/contract$/] });
   // Spike scripts are throwaway and never bundled; their recorders load a machine-local Playwright by path.
-  expect(scan.violations.filter((v) => !(v.reason === "dynamic-specifier" && v.file.startsWith("spikes/")))).toEqual([]);
+  // SemGuard's known-bad fixtures import Node builtins on purpose and are never bundled either.
+  expect(scan.violations.filter((v) => !(v.reason === "dynamic-specifier" && v.file.startsWith("spikes/")) && !v.file.startsWith("semguard/fixtures/"))).toEqual([]);
   expect(scan.privateDependencies).toEqual([]);
 });

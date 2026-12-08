@@ -30,7 +30,9 @@
     "hooks",
     "tests",
     "smoke",
+    "semguard",
     "vitest.smoke.config.ts",
+    "vitest.semguard.config.ts",
     "vitest.config.ts"
   ]
 }

@@ -341,6 +341,22 @@ run in the root `npm test`. After `npm ci` inside `library/`, run
 `npm run typecheck:library` and `npm run test:library` from the root (or
 `npm run typecheck` and `npm test` inside `library/`).
 
+### SemGuard check (report-only)
+
+`.semguard/rules/ui-no-host-imports.dl` keeps Node builtins and host-only modules
+out of the UI bundle. It starts from imports in `app.tsx` and `components/`. It
+follows value imports, including re-exports through shared modules and literal
+dynamic imports, and ignores type-only imports. `semguard.toml` turns off the
+built-in packs and runs the rule as a warning, so findings never fail a check
+or make an agent plugin ask for a fix. It is not part of `npm test`.
+
+With [SemGuard](https://github.com/leostera/semguard) 0.8 installed:
+
+- `npm run semguard` checks the repo.
+- `npm run semguard:fixtures` proves the rule on the known-bad and known-good
+  imports in `semguard/fixtures/` and checks the repo. Set
+  `SEMGUARD=/path/to/semguard` when the binary is not on `PATH`.
+
 The source began with BB's standard scaffold, not another sidebar plugin. Avatar
 appearance options are adapted from [bloub](https://github.com/NorbertBodziony/bloub).
 See [third-party notices](THIRD_PARTY_NOTICES.md) for its MIT attribution.
