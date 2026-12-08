@@ -40,8 +40,16 @@ if [ "\${1:-} \${2:-}" = "skill list" ] && [ "\${BB_CLI_REEXEC:-}" = 1 ]; then
   printf x >> "$OUT/catalog-count"
   [ -n "\${FAKE_CATALOG_SLEEP:-}" ] && sleep "$FAKE_CATALOG_SLEEP"
   [ -n "\${FAKE_CATALOG_EXIT:-}" ] && exit "$FAKE_CATALOG_EXIT"
-  if [ -n "\${FAKE_CATALOG:-}" ]; then printf '%s\\n' "$FAKE_CATALOG"; else cat "$OUT/../catalog.json"; fi
-  exit 0
+  if [ -n "\${FAKE_CATALOG:-}" ]; then printf '%s\\n' "$FAKE_CATALOG"; exit 0; fi
+  # Like BB: the caller's project (catalog.json) unless --project names another (catalog-<id>.json).
+  project=
+  prev=
+  for arg do
+    [ "$prev" = --project ] && project=$arg
+    prev=$arg
+  done
+  if [ -n "$project" ]; then exec cat "$OUT/../catalog-$project.json"; fi
+  exec cat "$OUT/../catalog.json"
 fi
 printf x >> "$OUT/count"
 if [ "\${BB_CLI_REEXEC:-}" != 1 ] && [ -n "\${BB_CLI:-}" ] && [ "$BB_CLI" != "$0" ]; then
@@ -397,6 +405,28 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     expect(go(["thread", "spawn", "--prompt", "Skills: (none needed)"]).status).toBe(2);
     // A Skills line only inside fenced code is no Skills line.
     expect(go(["thread", "spawn", "--prompt", "Fix it.\n```\nSkills: worker\n```"]).status).toBe(2);
+  });
+
+  it("checks a spawn into another project against that project's skills", () => {
+    writeFileSync(path.join(s.root, "catalog-proj_other.json"), JSON.stringify({ skills: [
+      { id: "skill_w", name: "worker", scope: "bb-user" },
+      { id: "skill_p", name: "other-project-only", scope: "project" },
+    ] }));
+    const brief = "Skills: worker, other-project-only\nx";
+    for (const flags of [["--project", "proj_other"], ["--project=proj_other"]]) {
+      const result = go(["thread", "spawn", ...flags, "--prompt", brief]);
+      expect(result.status).toBe(0);
+      expect(result.args).toEqual(["thread", "spawn", "--parent-self", ...flags, "--prompt", brief]);
+    }
+    // The caller's own project lacks it.
+    const own = go(["thread", "spawn", "--prompt", brief]);
+    expect(own.status).toBe(2);
+    expect(own.stderr).toContain("does not have: other-project-only");
+  });
+
+  it("reads another flag's value as that flag's, never as the brief", () => {
+    expect(go(["thread", "spawn", "--prompt", BRIEF, "--title", "--prompt=Fix the login bug."]).status).toBe(0);
+    expect(go(["thread", "spawn", "--prompt", "Fix the login bug.", "--title", "--prompt=Skills: worker"]).status).toBe(2);
   });
 
   it("reads --prompt-file and --prompt-file=, and passes a stdin brief through byte for byte", () => {

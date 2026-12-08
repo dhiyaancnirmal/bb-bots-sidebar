@@ -6,7 +6,7 @@
 //
 // The check only reads the brief: argv is never rewritten, and a brief on stdin (`--prompt-file -`) is
 // buffered and piped to the real CLI unchanged. It refuses (exit 2) a brief with no Skills line, or one
-// naming a skill `bb skill list` lacks. When the catalog cannot be read in time, it warns and lets the
+// naming a skill the worker's project lacks (`bb skill list`, for the spawn's --project, else the caller's). When the catalog cannot be read in time, it warns and lets the
 // spawn go ahead. --help, a spawn with no prompt (BB refuses it) and an unreadable prompt file pass through.
 
 /** Prints `@` for each Skills line or section, then each skill name it names, once, lowercased. */
@@ -69,6 +69,15 @@ export const CATALOG_NAMES_AWK = String.raw`
 /** Seconds the catalog lookup may take before the spawn goes ahead unchecked. */
 export const CATALOG_TIMEOUT_SECONDS = 5;
 
+/** `bb thread spawn` flags, besides --prompt, --prompt-file and --project, that take the next argument as their value. */
+const VALUE_FLAGS = [
+  "--title", "--provider", "--model", "--reasoning-level", "--service-tier", "--option", "--permission-mode",
+  "--machine", "--host", "--new-machine", "--machine-inputs", "--environment", "--new-environment",
+  "--environment-provider", "--environment-inputs", "--base-branch", "--parent-thread", "--parent-notifications",
+  "--lifecycle-owner-thread", "--file", "--image", "--section", "--visibility", "--send-at", "--origin-kind",
+  "--source-thread", "--source-seq-end",
+];
+
 function shellQuote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
@@ -84,23 +93,26 @@ if [ -n "$spawning" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
   skills_help=
   skills_kind=
   skills_value=
+  skills_project=
   skills_prev=
   for arg do
+    # A flag's value is only ever a value: a --title of "--prompt=x" is not the brief.
     if [ -n "$skills_prev" ]; then
       case $skills_prev in
-        --prompt) skills_kind=text ;;
-        --prompt-file) skills_kind=file ;;
+        --prompt) skills_kind=text; skills_value=$arg ;;
+        --prompt-file) skills_kind=file; skills_value=$arg ;;
+        --project) skills_project=$arg ;;
       esac
-      skills_value=$arg
       skills_prev=
       continue
     fi
     case $arg in
       --) break ;;
       -h|--help) skills_help=1; break ;;
-      --prompt|--prompt-file) skills_prev=$arg ;;
+      --prompt|--prompt-file|--project|${VALUE_FLAGS.join("|")}) skills_prev=$arg ;;
       --prompt=*) skills_kind=text; skills_value=\${arg#--prompt=} ;;
       --prompt-file=*) skills_kind=file; skills_value=\${arg#--prompt-file=} ;;
+      --project=*) skills_project=\${arg#--project=} ;;
     esac
   done
   skills_check=
@@ -149,7 +161,12 @@ if [ -n "$spawning" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
     skills_catalog=
     skills_file=$(mktemp "\${TMPDIR:-/tmp}/bb-skills.XXXXXX" 2>/dev/null) || skills_file=
     if [ -n "$skills_file" ]; then
-      BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --json >"$skills_file" 2>/dev/null </dev/null &
+      # The worker's skills are its own project's: a spawn into --project <other> is checked against that catalog.
+      if [ -n "$skills_project" ]; then
+        BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --project "$skills_project" --json >"$skills_file" 2>/dev/null </dev/null &
+      else
+        BB_CLI=$real BB_CLI_REEXEC=1 "$real" skill list --json >"$skills_file" 2>/dev/null </dev/null &
+      fi
       skills_pid=$!
       ( sleep ${CATALOG_TIMEOUT_SECONDS}; kill "$skills_pid" ) >/dev/null 2>&1 </dev/null &
       skills_dog=$!
