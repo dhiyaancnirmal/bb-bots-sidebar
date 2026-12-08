@@ -25,16 +25,23 @@ let caseCounter = 0;
 
 // Records argv, the re-exec variables and (on request) stdin, then mimics BB's own launcher: it
 // re-execs to $BB_CLI unless BB_CLI_REEXEC=1 or $BB_CLI is itself.
-// `bb provider models` (the model guard's catalog lookup) prints $FAKE_CATALOG and records its own
+// `bb provider models` (the model guard's catalog lookup) prints the file $FAKE_MODELS and records its own
 // argv in catalog-args, leaving args and count to the launch itself.
 const FAKE_BB = `#!/bin/sh
 if [ "\${1:-} \${2:-}" = "provider models" ]; then
   : > "$OUT/catalog-args"
   for arg do printf '%s\\0' "$arg" >> "$OUT/catalog-args"; done
   printf '%s\\0%s\\0' "\${BB_CLI:-}" "\${BB_CLI_REEXEC:-}" >> "$OUT/catalog-args"
-  [ -n "\${FAKE_CATALOG_HANG:-}" ] && sleep "$FAKE_CATALOG_HANG"
-  [ -n "\${FAKE_CATALOG:-}" ] && cat "$FAKE_CATALOG"
-  exit "\${FAKE_CATALOG_EXIT:-0}"
+  [ -n "\${FAKE_MODELS_HANG:-}" ] && sleep "$FAKE_MODELS_HANG"
+  [ -n "\${FAKE_MODELS:-}" ] && cat "$FAKE_MODELS"
+  exit "\${FAKE_MODELS_EXIT:-0}"
+fi
+if [ "\${1:-} \${2:-}" = "skill list" ] && [ "\${BB_CLI_REEXEC:-}" = 1 ]; then
+  printf x >> "$OUT/catalog-count"
+  [ -n "\${FAKE_CATALOG_SLEEP:-}" ] && sleep "$FAKE_CATALOG_SLEEP"
+  [ -n "\${FAKE_CATALOG_EXIT:-}" ] && exit "$FAKE_CATALOG_EXIT"
+  if [ -n "\${FAKE_CATALOG:-}" ]; then printf '%s\\n' "$FAKE_CATALOG"; else cat "$OUT/../catalog.json"; fi
+  exit 0
 fi
 printf x >> "$OUT/count"
 if [ "\${BB_CLI_REEXEC:-}" != 1 ] && [ -n "\${BB_CLI:-}" ] && [ "$BB_CLI" != "$0" ]; then
@@ -57,12 +64,14 @@ function scenario({ dirName = "host data" }: { dirName?: string } = {}) {
   mkdirSync(realDir, { recursive: true });
   const realCli = path.join(realDir, "bb");
   writeFileSync(realCli, FAKE_BB);
+  const catalog = ["worker", "ui-smells", "bb-global-skills:tasks"].map((name, i) => ({ id: `skill_${i}`, name, description: "Use when it says \"name\": \"x\"", scope: "bb-user" }));
+  writeFileSync(path.join(root, "catalog.json"), JSON.stringify({ skills: catalog }, null, 2));
   chmodSync(realCli, 0o755);
   const guard = prepareSpawnGuardFs({ baseDir: path.join(root, dirName), env: { BB_CLI: realCli }, platform: "linux" })!;
   return { root, out, realDir, realCli, wrapper: guard.wrapper, wrapperDir: path.dirname(guard.wrapper) };
 }
 
-type Run = { status: number | null; stdout: string; stderr: string; args: string[] | null; bbCli: string; reexec: string; stdin: string | null; count: number; catalogArgs: string[] | null; ms: number };
+type Run = { status: number | null; stdout: string; stderr: string; args: string[] | null; bbCli: string; reexec: string; stdin: string | null; count: number; catalogCount: number; catalogArgs: string[] | null; ms: number };
 
 /** Run the wrapper (or, with entry "real", BB's launcher first) as a bot thread would. */
 function run(
@@ -93,10 +102,11 @@ function run(
     reexec: lines[1] ?? "",
     stdin: read("stdin"),
     count: (read("count") ?? "").length,
+    catalogCount: (read("catalog-count") ?? "").length,
     catalogArgs: catalogArgs === null ? null : catalogArgs.split("\0").slice(0, -1),
     ms,
   };
-  for (const name of ["args", "env", "stdin", "count", "catalog-args"]) rmSync(path.join(s.out, name), { force: true });
+  for (const name of ["args", "env", "stdin", "count", "catalog-count", "catalog-args"]) rmSync(path.join(s.out, name), { force: true });
   return out;
 }
 
@@ -110,7 +120,9 @@ function written(content: string) {
   return file;
 }
 
-const TRICKY = ["--prompt", "fix the `bb` call; echo $(whoami) and $HOME, 'single' \"double\" *.ts", "--title", "two  spaces\nand a newline", "--model", ""];
+/** A brief that names its skills, as every bot worker spawn must. */
+const BRIEF = "Skills: worker\nx";
+const TRICKY = ["--prompt", "Skills: worker, ui-smells (on the diff)\nfix the `bb` call; echo $(whoami) and $HOME, 'single' \"double\" *.ts", "--title", "two  spaces\nand a newline", "--model", ""];
 
 it("finds at least dash or another POSIX sh to test with", () => {
   expect(SHELLS.length).toBeGreaterThan(0);
@@ -130,7 +142,7 @@ describe.each(SHELLS)("under $label", (shell) => {
     });
 
   it("passes stdin through for --prompt-file - and keeps stdout, stderr and the exit code", () => {
-    const prompt = "line one\nline `two` $(three)\n\n'four'\n";
+    const prompt = "line one\nSkills: worker\nline `two` $(three)\n\n'four'\n";
     const result = go(["thread", "spawn", "--prompt-file", "-", "--json"], { input: prompt, env: { FAKE_READ_STDIN: "1", FAKE_EXIT: "7" } });
     expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--prompt-file", "-", "--json"]);
     expect(result.stdin).toBe(prompt);
@@ -140,8 +152,8 @@ describe.each(SHELLS)("under $label", (shell) => {
   });
 
   it("puts --parent-self before `--`, and ignores parent flags after it", () => {
-    const argv = ["thread", "spawn", "--prompt", "x", "--", "--parent-self", "--help"];
-    expect(go(argv).args).toEqual(["thread", "spawn", "--parent-self", "--prompt", "x", "--", "--parent-self", "--help"]);
+    const argv = ["thread", "spawn", "--prompt", BRIEF, "--", "--parent-self", "--help"];
+    expect(go(argv).args).toEqual(["thread", "spawn", "--parent-self", "--prompt", BRIEF, "--", "--parent-self", "--help"]);
   });
 
   it.each([
@@ -151,17 +163,17 @@ describe.each(SHELLS)("under $label", (shell) => {
     [["-h"]],
     [["--help"]],
   ])("leaves `bb thread spawn` with %j alone", (flags) => {
-    const argv = ["thread", "spawn", "--prompt", "x", ...flags];
+    const argv = ["thread", "spawn", "--prompt", BRIEF, ...flags];
     expect(go(argv).args).toEqual(argv);
-    expect(go(["thread", "create", ...flags, "--prompt", "x"]).args).toEqual(["thread", "create", ...flags, "--prompt", "x"]);
+    expect(go(["thread", "create", ...flags, "--prompt", BRIEF]).args).toEqual(["thread", "create", ...flags, "--prompt", BRIEF]);
   });
 
   it("leaves a spawn alone with BB_ALLOW_UNPARENTED=1 or outside a thread", () => {
-    const argv = ["thread", "spawn", "--prompt", "x"];
+    const argv = ["thread", "spawn", "--prompt", BRIEF];
     expect(go(argv, { env: { BB_ALLOW_UNPARENTED: "1" } }).args).toEqual(argv);
     expect(go(argv, { env: { BB_THREAD_ID: "" } }).args).toEqual(argv);
     expect(go(argv, { env: { BB_THREAD_ID: undefined } }).args).toEqual(argv);
-    expect(go(argv, { env: { BB_ALLOW_UNPARENTED: "0" } }).args).toEqual(["thread", "spawn", "--parent-self", "--prompt", "x"]);
+    expect(go(argv, { env: { BB_ALLOW_UNPARENTED: "0" } }).args).toEqual(["thread", "spawn", "--parent-self", "--prompt", BRIEF]);
   });
 
   it("rejects direct starts for a dispatch-only bot and lets it message the orchestrator", () => {
@@ -183,11 +195,11 @@ describe.each(SHELLS)("under $label", (shell) => {
   });
 
   describe("model catalog guard", () => {
-    const claude = { FAKE_CATALOG: catalog("claude-code") };
+    const claude = { FAKE_MODELS: catalog("claude-code") };
     const spawn = (provider: string, model: string, ...rest: string[]) => ["thread", "spawn", "--provider", provider, "--model", model, ...rest];
 
     it("refuses a model the catalog does not list, naming its family and the catalog command", () => {
-      const result = go(spawn("claude-code", "claude-haiku-4-5", "--prompt", "x"), { env: claude });
+      const result = go(spawn("claude-code", "claude-haiku-4-5", "--prompt", BRIEF), { env: claude });
       expect(result.status).toBe(2);
       expect(result.args).toBeNull();
       expect(result.stdout).toBe("");
@@ -196,25 +208,25 @@ describe.each(SHELLS)("under $label", (shell) => {
     });
 
     it("refuses an older release in its family and names the newest", () => {
-      const result = go(spawn("claude-code", "claude-opus-5", "--prompt", "x"), { env: claude });
+      const result = go(spawn("claude-code", "claude-opus-5", "--prompt", BRIEF), { env: claude });
       expect(result.status).toBe(2);
       expect(result.args).toBeNull();
       expect(result.stderr).toContain("The newest in its family is claude-opus-5-5: use --model claude-opus-5-5.");
       expect(result.stderr).toContain("Only if Dhiyaan explicitly asked for claude-opus-5, rerun with BB_SPAWN_ALLOW_MODEL=claude-opus-5.");
-      const codex = go(spawn("codex", "gpt-6.1-sol"), { env: { FAKE_CATALOG: catalog("codex") } });
+      const codex = go(spawn("codex", "gpt-6.1-sol"), { env: { FAKE_MODELS: catalog("codex") } });
       expect(codex.status).toBe(2);
       expect(codex.stderr).toContain("use --model gpt-6.2-sol.");
     });
 
     it("starts the newest release of a family, and catalog IDs with no single version", () => {
-      const ok = go(spawn("claude-code", "claude-haiku-5-5", "--prompt", "x"), { env: claude });
+      const ok = go(spawn("claude-code", "claude-haiku-5-5", "--prompt", BRIEF), { env: claude });
       expect(ok.status).toBe(0);
-      expect(ok.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-5-5", "--prompt", "x"]);
+      expect(ok.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-5-5", "--prompt", BRIEF]);
       expect(ok.stderr).toBe("real-stderr\n");
       expect(ok.ms).toBeLessThan(3_000);
-      expect(go(spawn("codex", "gpt-6.1-terra"), { env: { FAKE_CATALOG: catalog("codex") } }).status).toBe(0);
+      expect(go(spawn("codex", "gpt-6.1-terra"), { env: { FAKE_MODELS: catalog("codex") } }).status).toBe(0);
       for (const model of ["swe-2-1-medium", "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium", "adaptive"]) {
-        expect(go(spawn("acp-devin", model), { env: { FAKE_CATALOG: catalog("acp-devin") } }).status).toBe(0);
+        expect(go(spawn("acp-devin", model), { env: { FAKE_MODELS: catalog("acp-devin") } }).status).toBe(0);
       }
     });
 
@@ -253,17 +265,17 @@ describe.each(SHELLS)("under $label", (shell) => {
     });
 
     it("does not read another flag's value as --model", () => {
-      const prompt = "--model=gpt-6.3-terra is in a patch. Check it.";
-      const result = go(spawn("codex", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"), { env: { FAKE_CATALOG: catalog("codex") } });
+      const prompt = "Skills: worker\n--model=gpt-6.3-terra is in a patch. Check it.";
+      const result = go(spawn("codex", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"), { env: { FAKE_MODELS: catalog("codex") } });
       expect(result.status).toBe(0);
       expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "codex", "--model", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"]);
-      expect(go(["thread", "spawn", "--provider", "codex", "--prompt", "--model=gpt-6.1-sol"], { env: { FAKE_CATALOG: catalog("codex") } }).catalogArgs).toBeNull();
+      expect(go(["thread", "spawn", "--provider", "codex", "--prompt", "--model=gpt-6.1-sol"], { env: { FAKE_MODELS: catalog("codex") } }).catalogArgs).toBeNull();
     });
 
     it("only age-checks a Switchable ID its catalog leaves out", () => {
-      const env = { FAKE_CATALOG: catalog("bots-switchable") };
+      const env = { FAKE_MODELS: catalog("bots-switchable") };
       // A harness whose discovery failed, or that lists only aliases on this machine, is missing from the list.
-      expect(go(spawn("bots-switchable", "claude::claude-opus-5-5"), { env: { FAKE_CATALOG: written('[{"id":"codex::gpt-6.2-sol"}]') } }).status).toBe(0);
+      expect(go(spawn("bots-switchable", "claude::claude-opus-5-5"), { env: { FAKE_MODELS: written('[{"id":"codex::gpt-6.2-sol"}]') } }).status).toBe(0);
       expect(go(spawn("bots-switchable", "devin::swe-2-1-medium"), { env }).status).toBe(0);
       const old = go(spawn("bots-switchable", "codex::gpt-6.1-sol"), { env });
       expect(old.status).toBe(2);
@@ -271,7 +283,7 @@ describe.each(SHELLS)("under $label", (shell) => {
     });
 
     it("keeps stdin, stdout and the exit code of a checked launch", () => {
-      const prompt = "brief `one`\n$(two)\n";
+      const prompt = "Skills: worker\nbrief `one`\n$(two)\n";
       const result = go(spawn("claude-code", "claude-opus-5-5", "--prompt-file", "-"), { input: prompt, env: { ...claude, FAKE_READ_STDIN: "1", FAKE_EXIT: "7" } });
       expect(result.stdin).toBe(prompt);
       expect(result.stdout).toBe("real-stdout\n");
@@ -279,7 +291,7 @@ describe.each(SHELLS)("under $label", (shell) => {
     });
 
     it.each([
-      ["no --model", ["thread", "spawn", "--provider", "claude-code", "--prompt", "x"], {}],
+      ["no --model", ["thread", "spawn", "--provider", "claude-code", "--prompt", BRIEF], {}],
       ["no --provider", ["thread", "spawn", "--model", "claude-haiku-4-5"], {}],
       ["--help", ["thread", "spawn", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--help"], {}],
       ["flags after --", ["thread", "spawn", "--", "--provider", "claude-code", "--model", "claude-haiku-4-5"], {}],
@@ -293,21 +305,21 @@ describe.each(SHELLS)("under $label", (shell) => {
     });
 
     it.each([
-      ["exits non-zero", { FAKE_CATALOG_EXIT: "1" }],
-      ["lists no models (unknown provider)", { FAKE_CATALOG: written("[]\n") }],
-      ["prints an error object", { FAKE_CATALOG: written('{"ok": false, "error": {"code": "x", "message": "boom"}}') }],
-      ["is cut short", { FAKE_CATALOG: written('[{"id": "claude-opus-5-5"}, {"id": "claude-opus-') }],
-      ["is not JSON", { FAKE_CATALOG: written("Models for claude-code:\nclaude-opus-5-5\n") }],
-      ["has an object with no id", { FAKE_CATALOG: written('[{"model": "claude-haiku-4-5"}]') }],
+      ["exits non-zero", { FAKE_MODELS_EXIT: "1" }],
+      ["lists no models (unknown provider)", { FAKE_MODELS: written("[]\n") }],
+      ["prints an error object", { FAKE_MODELS: written('{"ok": false, "error": {"code": "x", "message": "boom"}}') }],
+      ["is cut short", { FAKE_MODELS: written('[{"id": "claude-opus-5-5"}, {"id": "claude-opus-') }],
+      ["is not JSON", { FAKE_MODELS: written("Models for claude-code:\nclaude-opus-5-5\n") }],
+      ["has an object with no id", { FAKE_MODELS: written('[{"model": "claude-haiku-4-5"}]') }],
     ])("starts the thread with one warning when the catalog %s", (_label, env) => {
-      const result = go(spawn("claude-code", "claude-haiku-4-5", "--prompt", "x"), { env });
+      const result = go(spawn("claude-code", "claude-haiku-4-5", "--prompt", BRIEF), { env });
       expect(result.status).toBe(0);
-      expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--prompt", "x"]);
+      expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--prompt", BRIEF]);
       expect(result.stderr).toBe("bb: could not read the claude-code model catalog, so --model claude-haiku-4-5 was not checked; starting anyway.\nreal-stderr\n");
     });
 
     it("gives up on a catalog that does not answer in time and starts the thread", () => {
-      const result = go(spawn("claude-code", "claude-haiku-4-5"), { env: { ...claude, FAKE_CATALOG_HANG: "8", BB_SPAWN_GUARD_CATALOG_TIMEOUT: "1" } });
+      const result = go(spawn("claude-code", "claude-haiku-4-5"), { env: { ...claude, FAKE_MODELS_HANG: "8", BB_SPAWN_GUARD_CATALOG_TIMEOUT: "1" } });
       expect(result.status).toBe(0);
       expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-4-5"]);
       expect(result.stderr).toBe("bb: could not read the claude-code model catalog, so --model claude-haiku-4-5 was not checked; starting anyway.\nreal-stderr\n");
@@ -334,15 +346,92 @@ describe.each(SHELLS)("under $label", (shell) => {
   });
 
   it("runs the real CLI as itself with BB_CLI_REEXEC=1, so it never re-execs back to the wrapper", () => {
-    const direct = go(["thread", "spawn", "--prompt", "x"]);
+    const direct = go(["thread", "spawn", "--prompt", BRIEF]);
     expect(direct.bbCli).toBe(s.realCli);
     expect(direct.reexec).toBe("1");
     expect(direct.count).toBe(1);
     // The agent's `bb` is BB's launcher: it re-execs to $BB_CLI (the wrapper), which runs it once more.
-    const viaLauncher = go(["thread", "spawn", "--prompt", "x"], { entry: "real" });
+    const viaLauncher = go(["thread", "spawn", "--prompt", BRIEF], { entry: "real" });
     expect(viaLauncher.count).toBe(2);
-    expect(viaLauncher.args).toEqual(["thread", "spawn", "--parent-self", "--prompt", "x"]);
+    expect(viaLauncher.args).toEqual(["thread", "spawn", "--parent-self", "--prompt", BRIEF]);
     expect(viaLauncher.status).toBe(0);
+  });
+});
+
+describe.each(SHELLS)("the skills check under $label", (shell) => {
+  const s = scenario();
+  const go = (argv: string[], options: Parameters<typeof run>[3] = {}) => run(shell, s, argv, options);
+
+  it("refuses a worker brief with no Skills line, and never starts the worker", () => {
+    for (const argv of [["thread", "spawn", "--prompt", "Fix the login bug."], ["threads", "new", "--parent-self", "--prompt=Fix it"]]) {
+      const result = go(argv);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("names no skills");
+      expect(result.stderr).toContain("Skills: worker, principle-prove-it-works");
+      expect(result.args).toBeNull();
+    }
+  });
+
+  it.each([
+    ["an inline line with notes", "Goal: fix it.\nSkills: worker, ui-smells (on the diff) and tasks"],
+    ["bold markup and backticks", "- **Skills:** `worker`; `bb-global-skills:tasks`"],
+    ["a Skills section", "## Goal\nx\n## Required skills\n- worker\n- ui-smells (rendered)\n## Checks\n- y"],
+    ["a section followed by prose", "## Skills\n1. worker\n2. ui-smells\n\nLoad each skill before the work it governs.\n## Goal\nx"],
+    ["a section whose first paragraph is a comma list (GRAIL-30)", "## Skills\nworker, ui-smells (web). Opus high.\n\nLoad each skill first.\n- tasks\n## Acceptance\n- [ ] x"],
+    ["a fenced example naming another skill", "Skills: worker\nRepro:\n```\nSkills: fake-skill\n```\n~~~\nSkills: other-fake\n~~~"],
+  ])("lets %s through with argv untouched", (_label, brief) => {
+    const argv = ["thread", "spawn", "--prompt", brief, "--json"];
+    const result = go(argv);
+    expect(result.status).toBe(0);
+    expect(result.args).toEqual(["thread", "spawn", "--parent-self", ...argv.slice(2)]);
+    expect(result.catalogCount).toBe(1);
+    // Only the real CLI's own output: no job notices from the catalog watchdog (bash 3.2 prints them).
+    expect(result.stderr).toBe("real-stderr\n");
+  });
+
+  it("refuses skill names BB does not have, naming them", () => {
+    const result = go(["thread", "spawn", "--prompt", "Skills: worker, ios-development, none"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("does not have: ios-development none");
+    expect(result.args).toBeNull();
+    expect(go(["thread", "spawn", "--prompt", "Skills: (none needed)"]).status).toBe(2);
+    // A Skills line only inside fenced code is no Skills line.
+    expect(go(["thread", "spawn", "--prompt", "Fix it.\n```\nSkills: worker\n```"]).status).toBe(2);
+  });
+
+  it("reads --prompt-file and --prompt-file=, and passes a stdin brief through byte for byte", () => {
+    const file = path.join(s.root, "brief with spaces.md");
+    writeFileSync(file, "Do it.\nSkills: worker\n");
+    expect(go(["thread", "spawn", "--prompt-file", file]).args).toEqual(["thread", "spawn", "--parent-self", "--prompt-file", file]);
+    expect(go(["thread", "create", `--prompt-file=${file}`]).status).toBe(0);
+    writeFileSync(file, "Do it.\n");
+    expect(go(["thread", "spawn", "--prompt-file", file]).status).toBe(2);
+    const brief = "Skills: worker\n\n`$(not run)` 'q' \"dq\"\n\n\n";
+    const piped = go(["thread", "spawn", "--prompt-file", "-"], { input: brief, env: { FAKE_READ_STDIN: "1", FAKE_EXIT: "5" } });
+    expect(piped.stdin).toBe(brief);
+    expect(piped.status).toBe(5);
+    const refused = go(["thread", "spawn", "--prompt-file", "-"], { input: "no skills here\n", env: { FAKE_READ_STDIN: "1" } });
+    expect(refused.status).toBe(2);
+    expect(refused.args).toBeNull();
+  });
+
+  it("lets the spawn go ahead with one warning when the catalog fails or hangs", () => {
+    for (const env of [{ FAKE_CATALOG_EXIT: "1" }, { FAKE_CATALOG: "[]" }, { FAKE_CATALOG_SLEEP: "30" }]) {
+      const started = Date.now();
+      const result = go(["thread", "spawn", "--prompt", "Skills: anything-at-all"], { env });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain("could not read the skill catalog");
+      expect(Date.now() - started).toBeLessThan(15_000);
+    }
+  }, 60_000);
+
+  it("leaves --help, a spawn with no prompt, a missing prompt file and non-bot shells alone", () => {
+    for (const argv of [["thread", "spawn", "--help", "--prompt", "x"], ["thread", "spawn", "--title", "t"], ["thread", "spawn", "--prompt-file", path.join(s.root, "missing.md")]]) {
+      expect(go(argv).status).toBe(0);
+    }
+    expect(go(["thread", "spawn", "--prompt", "x"], { env: { BB_THREAD_ID: undefined } }).status).toBe(0);
+    expect(go(["thread", "list", "--prompt", "x"]).status).toBe(0);
+    expect(go(["thread", "spawn", "--prompt", "Skills: worker", "--", "--prompt", "x"]).status).toBe(0);
   });
 });
 
@@ -379,9 +468,9 @@ describe("finding the real CLI", () => {
 
   it("works from a host folder whose path has spaces and quotes", () => {
     const s = scenario({ dirName: "Application Support/it's \"bb\" $HOME" });
-    const result = run(shell, s, ["thread", "spawn", "--prompt", "x"], { env: { BB_BOT_REAL_CLI: undefined } });
+    const result = run(shell, s, ["thread", "spawn", "--prompt", BRIEF], { env: { BB_BOT_REAL_CLI: undefined } });
     expect(result.status).toBe(0);
-    expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--prompt", "x"]);
+    expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--prompt", BRIEF]);
   });
 });
 

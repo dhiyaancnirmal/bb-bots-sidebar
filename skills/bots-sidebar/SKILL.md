@@ -14,9 +14,9 @@ operations.
   relationships. A bound conversation runs as that bot. As the bot, own the
   user's request, decisions, review, and handoff across turns.
 - A thread spawned or adopted as a child is a subagent. It uses its own
-  execution and workspace context. It can read the bot's skills with
-  `bot_read_skill`; the bot's identity, memory and state tools stay with the
-  bot conversation.
+  execution and workspace context. Its harness sees every skill on its host,
+  and it can still read the bot's skills with `bot_read_skill`; the bot's
+  identity, memory and state tools stay with the bot conversation.
   Assign it one bounded task with acceptance checks. Follow the project's
   dispatch guidance, or use `bb thread spawn --parent-self` with the intended
   machine and execution options. Use an existing bot when the work belongs to
@@ -25,6 +25,10 @@ operations.
   `bb thread create` add `--parent-self` themselves when no parent is named.
   `--parent-thread <id>` still picks another parent. Prefix the command with
   `BB_ALLOW_UNPARENTED=1` only when the user asked for a top-level thread.
+- The brief must name the worker's skills on one line, such as
+  `Skills: worker, ui-smells, better-interface`, with exact names from
+  `bb skill list`; tell the worker to load each one before the work it governs.
+  The spawn is refused (exit 2) with no Skills line or with a name BB lacks.
 - To check a parent link, use `bb thread show <thread-id> --json` and inspect
   `thread.parentThreadId`. `bb bots subagents` reports obsolete inherited bot
   bindings. Inspect the children themselves with BB's thread commands.

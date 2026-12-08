@@ -389,7 +389,13 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return null;
   }
-  const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => (await roleOf(threadId))?.botId ?? null });
+  // Only the bot itself (its conversation and routine runs) is narrowed to its selected skills. Its agents run
+  // with the host's whole skill set: a worker needs the skills its task names, which are rarely the bot's own
+  // (2026-12-07: Kyber's workers could load 11 skills and never one of the design or pstack skills).
+  const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => {
+    const role = await roleOf(threadId);
+    return role && role.kind !== "agent" ? role.botId : null;
+  } });
   const delegateForBot = (botId: string | undefined) => botId ? workerDelegation.get(botId) ?? null : null;
   const spawnGuard = createSpawnGuard({
     bb,
@@ -837,7 +843,7 @@ export default async function plugin(bb: BbPluginApi) {
   // state writes and no raises: a scheduled run reports, and the person decides what to keep.
   const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
     ({ tools: ["bot_read_skill", "bot_read_state", "memory_read", "memory_search", "routine_no_update"], skills: ["bots-sidebar"], instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot))}\n\n${ROUTINE_GUIDANCE}` });
-  // An agent keeps the bot's skills (bot_read_skill and the harness skill view) and nothing else of it.
+  // An agent keeps bot_read_skill and nothing else of the bot; its harness sees every skill on the host.
   const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
   bb.agents.configure((ctx) => {
     const role = knownRole(ctx.thread.id);

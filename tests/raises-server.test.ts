@@ -70,7 +70,7 @@ describe("who may raise", () => {
     expect(await tools(lead.id)).toContain("bot_raise");
     expect(await tools(lead.id)).not.toContain("bot_review_queue");
     expect(await tools(chief.id)).toEqual(expect.arrayContaining(["bot_raise", "bot_review_queue"]));
-    // An agent keeps only the bot's skills (BOT-52).
+    // An agent keeps only bot_read_skill (BOT-52).
     expect(await tools("agent-712")).toEqual(["bot_read_skill"]);
   });
 
