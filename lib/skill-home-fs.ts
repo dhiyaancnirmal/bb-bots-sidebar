@@ -1,10 +1,13 @@
 import {
+  closeSync,
   copyFileSync,
   constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
+  readSync,
   readlinkSync,
   realpathSync,
   renameSync,
@@ -24,12 +27,13 @@ const MIRRORED_DIRS = [...HARNESS_SKILL_DIRS, path.join(".gemini", "config")];
 // stores by symlink and differs from the normal setup only in its skill folders:
 //
 // - home/: a shadow HOME for Devin, Codex and Antigravity. ~/.agents/skills holds
-//   only the bot's skills; each harness folder (~/.claude, ~/.codex, ~/.gemini, ...)
+//   only the bot's skills, plus every user-only slash skill (see isUserOnlySkill);
+//   each harness folder (~/.claude, ~/.codex, ~/.gemini, ...)
 //   is mirrored without its skills/ child; ordinary HOME entries are linked.
 //   Codex keeps its real CODEX_HOME (auth.json, sessions/, config.toml), set
 //   explicitly by the resolver.
-// - claude-config/: a CLAUDE_CONFIG_DIR for Claude Code. skills/ holds only the
-//   bot's skills; every other entry of the real config folder (projects/, settings,
+// - claude-config/: a CLAUDE_CONFIG_DIR for Claude Code. skills/ holds the same
+//   skills as home/; every other entry of the real config folder (projects/, settings,
 //   plugins, ...) and the global .claude.json are linked. Claude Code finds its
 //   sign-in through CLAUDE_SECURESTORAGE_CONFIG_DIR, which the resolver sets to the
 //   default store, so no credential file is linked or copied and the macOS
@@ -176,6 +180,30 @@ function skillRoots(realHome: string) {
   return [".agents", ".claude", ".codex", path.join(".gemini", "config"), ".gemini"].map((dir) => path.join(realHome, dir, "skills"));
 }
 
+function readHead(file: string, bytes: number) {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(bytes);
+    return buffer.toString("utf8", 0, readSync(fd, buffer, 0, bytes, 0));
+  } catch {
+    return "";
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * A user-only slash skill: its SKILL.md frontmatter sets `disable-model-invocation: true`.
+ * The harness lists it in the `/` menu but never in the model's skill list, so it is
+ * linked into every bot view without adding prompt context.
+ */
+function isUserOnlySkill(skillFile: string) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?$/m.exec(readHead(skillFile, 8192));
+  if (!match || match.index !== 0) return false;
+  return /^disable-model-invocation:[ \t]*true[ \t]*(?:#.*)?$/m.test(match[1]!);
+}
+
 function discoverSkills(realHome: string, skillNames: readonly string[]) {
   const found = new Map<string, string>();
   for (const name of new Set(skillNames)) {
@@ -186,6 +214,19 @@ function discoverSkills(realHome: string, skillNames: readonly string[]) {
         found.set(name, candidate);
         break;
       }
+    }
+  }
+  // Selection scopes what the model sees; user-only slash skills add nothing to it,
+  // so every bot keeps them in its `/` menu. The first root that has a name wins,
+  // as for selected skills.
+  const shadowed = new Set(found.keys());
+  for (const root of skillRoots(realHome)) {
+    for (const entry of readEntries(root)) {
+      if (shadowed.has(entry.name) || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
+      const candidate = path.join(root, entry.name);
+      if (!existsSync(path.join(candidate, "SKILL.md"))) continue;
+      shadowed.add(entry.name);
+      if (isUserOnlySkill(path.join(candidate, "SKILL.md"))) found.set(entry.name, candidate);
     }
   }
   return found;
