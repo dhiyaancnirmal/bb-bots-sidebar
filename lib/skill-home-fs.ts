@@ -383,14 +383,25 @@ function exceedsYamlDepth(root: unknown, maxDepth: number): boolean {
   return false;
 }
 
+const TAG_DIRECTIVE_RE = /^%TAG[ \t]+(![0-9A-Za-z_-]*!|!)[ \t]+((?:%[0-9A-Fa-f]{2}|[0-9A-Za-z;/?:@&=+$,_.!~*'()[\]-])+)(?:[ \t]+(?:#.*)?)?$/;
+
+function isValidTagPrefix(prefix: string): boolean {
+  if (!prefix.includes("%")) return true;
+  try {
+    decodeURIComponent(prefix);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hasInvalidDirectives(fm: string): boolean {
   let seenYaml = false;
   const tagHandles = new Set<string>();
   for (const line of fm.split("\n")) {
     if (/^[ \t]*(?:#.*)?$/.test(line)) continue;
     if (/^\.\.\.(?:[ \t]+(?:#.*)?|[ \t]*)$/.test(line)) {
-      seenYaml = false;
-      tagHandles.clear();
+      if (seenYaml || tagHandles.size > 0) return true;
       continue;
     }
     if (!line.startsWith("%")) break;
@@ -401,8 +412,8 @@ function hasInvalidDirectives(fm: string): boolean {
       continue;
     }
     if (line.startsWith("%TAG") && (line.length === 4 || /[ \t]/.test(line[4]!))) {
-      const match = /^%TAG[ \t]+(![^\s!]*!|!)[ \t]+\S+(?:[ \t]+(?:#.*)?)?$/.exec(line);
-      if (!match || tagHandles.has(match[1]!)) return true;
+      const match = TAG_DIRECTIVE_RE.exec(line);
+      if (!match || tagHandles.has(match[1]!) || !isValidTagPrefix(match[2]!)) return true;
       tagHandles.add(match[1]!);
       continue;
     }
@@ -411,41 +422,79 @@ function hasInvalidDirectives(fm: string): boolean {
   return false;
 }
 
+function hasTrailingDirective(fm: string, docEnd: number): boolean {
+  if (docEnd >= fm.length) return false;
+  let pos = docEnd;
+  if (pos > 0 && fm[pos - 1] !== "\n") {
+    const nl = fm.indexOf("\n", pos);
+    if (nl === -1) return false;
+    pos = nl + 1;
+  }
+  while (pos < fm.length) {
+    if (fm[pos] === "%") return true;
+    const nl = fm.indexOf("\n", pos);
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return false;
+}
+
+function hasDoubleQuotedSurrogateEscape(raw: string): boolean {
+  if (!raw.includes("\\")) return false;
+  const esc = /\\(?:u[dD][89a-fA-F][0-9a-fA-F]{2}|U0000[dD][89a-fA-F][0-9a-fA-F]{2})/g;
+  for (let match = esc.exec(raw); match; match = esc.exec(raw)) {
+    let backslashes = 0;
+    for (let i = match.index - 1; i >= 0 && raw[i] === "\\"; i--) backslashes++;
+    // Match includes one backslash; even preceding count means odd total backslashes (active escape).
+    if (backslashes % 2 === 0) return true;
+  }
+  return false;
+}
+
 /**
- * Reject block-context tab patterns that PyYAML's libyaml (`CSafeLoader`, used by `sync-skills`)
- * rejects while `yaml` v2 accepts: col-0 tab lines (blank or comment), tabs after block indicators
- * (`-`, `?`, `:`), space+tab indentation before content, and leading tabs on the first non-empty
- * line of an auto-indented block scalar. Flow collections, quoted scalars, and block-scalar bodies
- * are exempted so valid tabs match `sync-skills`.
+ * Reject AST/line patterns that PyYAML's libyaml (`CSafeLoader`, used by `sync-skills`) rejects
+ * while `yaml` v2 accepts:
+ * - double-quoted YAML surrogate escapes (`\uD800`–`\uDFFF`, `\U0000D800`–`\U0000DFFF`)
+ * - block-context tab indentation (`/^ *\t/`, failing closed on blank/comment lines too)
+ * - tabs after block indicators (`-`, `?`, `:`)
+ * - leading tabs on the first non-empty line of an auto-indented block scalar
+ * Flow collections, quoted scalars, and block-scalar bodies are exempted from line tab checks.
  */
-function hasLibyamlTabViolation(fm: string, root: unknown): boolean {
-  if (!fm.includes("\t")) return false;
+function hasLibyamlAstViolation(fm: string, root: unknown): boolean {
+  const hasTab = fm.includes("\t");
+  const hasBackslash = fm.includes("\\");
+  if (!hasTab && !hasBackslash) return false;
   const exemptRanges: Array<[number, number]> = [];
-  const stack: unknown[] = [root];
+  const stack: Array<{ node: unknown; inFlow: boolean }> = [{ node: root, inFlow: false }];
   while (stack.length > 0) {
-    const node = stack.pop();
+    const { node, inFlow } = stack.pop()!;
     if (isMap(node)) {
-      if (node.flow && node.range) {
-        exemptRanges.push([node.range[0], node.range[1]]);
-        continue;
+      const nextInFlow = inFlow || Boolean(node.flow);
+      if (node.flow && !inFlow && node.range) {
+        if (hasTab) exemptRanges.push([node.range[0], node.range[1]]);
+        if (!hasBackslash) continue;
       }
       for (const item of node.items) {
         if (isPair(item)) {
-          stack.push(item.key);
-          stack.push(item.value);
+          stack.push({ node: item.key, inFlow: nextInFlow });
+          stack.push({ node: item.value, inFlow: nextInFlow });
         }
       }
     } else if (isSeq(node)) {
-      if (node.flow && node.range) {
-        exemptRanges.push([node.range[0], node.range[1]]);
-        continue;
+      const nextInFlow = inFlow || Boolean(node.flow);
+      if (node.flow && !inFlow && node.range) {
+        if (hasTab) exemptRanges.push([node.range[0], node.range[1]]);
+        if (!hasBackslash) continue;
       }
-      for (const item of node.items) stack.push(item);
+      for (const item of node.items) stack.push({ node: item, inFlow: nextInFlow });
     } else if (isScalar(node) && node.range) {
       const [start, end] = node.range;
-      if (node.type === "QUOTE_DOUBLE" || node.type === "QUOTE_SINGLE") {
-        exemptRanges.push([start, end]);
-      } else if (node.type === "BLOCK_LITERAL" || node.type === "BLOCK_FOLDED") {
+      if (node.type === "QUOTE_DOUBLE") {
+        if (hasBackslash && hasDoubleQuotedSurrogateEscape(fm.slice(start, end))) return true;
+        if (hasTab && !inFlow) exemptRanges.push([start, end]);
+      } else if (node.type === "QUOTE_SINGLE") {
+        if (hasTab && !inFlow) exemptRanges.push([start, end]);
+      } else if (hasTab && !inFlow && (node.type === "BLOCK_LITERAL" || node.type === "BLOCK_FOLDED")) {
         const raw = fm.slice(start, end);
         const firstBreak = raw.indexOf("\n");
         if (firstBreak !== -1) {
@@ -462,6 +511,7 @@ function hasLibyamlTabViolation(fm: string, root: unknown): boolean {
       }
     }
   }
+  if (!hasTab) return false;
   exemptRanges.sort((a, b) => a[0] - b[0]);
   let pos = 0;
   let rangeIdx = 0;
@@ -475,9 +525,8 @@ function hasLibyamlTabViolation(fm: string, root: unknown): boolean {
     while (rangeIdx < exemptRanges.length && exemptRanges[rangeIdx]![1] <= lineStart) rangeIdx++;
     const range = exemptRanges[rangeIdx];
     if (range && lineStart > range[0] && lineStart < range[1]) continue;
-    if (/^\t/.test(line)) return true;
+    if (/^ *\t/.test(line)) return true;
     if (/^ *(?:[-?:] +)*[-?:][ \t]*\t/.test(line)) return true;
-    if (/^ +\t[ \t]*[^ \t#]/.test(line)) return true;
   }
   return false;
 }
@@ -514,7 +563,8 @@ export function isUserOnlySkillText(text: string): boolean {
   const doc = docs[0]!;
   if (doc.errors.length > 0 || doc.warnings.some((warning) => warning.code === "BAD_DIRECTIVE") || !isMap(doc.contents)) return false;
   if (exceedsYamlDepth(doc.contents, MAX_YAML_DEPTH)) return false;
-  if (hasLibyamlTabViolation(fm, doc.contents)) return false;
+  if (hasTrailingDirective(fm, doc.range?.[1] ?? doc.contents.range?.[1] ?? fm.length)) return false;
+  if (hasLibyamlAstViolation(fm, doc.contents)) return false;
   let lastValue: unknown;
   let found = false;
   for (const item of doc.contents.items) {
