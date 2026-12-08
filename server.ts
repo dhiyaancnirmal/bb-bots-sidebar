@@ -429,9 +429,9 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return null;
   }
-  // Only the bot itself (its conversation and routine runs) is narrowed to its selected skills. Its agents run
-  // with the host's whole skill set: a worker needs the skills its task names, which are rarely the bot's own
-  // (2026-12-07: Kyber's workers could load 11 skills and never one of the design or pstack skills).
+  // A bot itself (its conversation and routine runs) uses its selected skills. Its workers and other
+  // non-bot threads use a cached, content-hashed shadow skill home built from their own initial brief's
+  // `Skills:` / `Preset:` line (+ user-only `/` skills), falling back to the normal host home when none is present.
   const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => {
     const role = await roleOf(threadId);
     return role && role.kind !== "agent" ? role.botId : null;
@@ -621,9 +621,10 @@ export default async function plugin(bb: BbPluginApi) {
       if (scheduled.reconcileQueue?.length) lanes.scheduleOrder(ctx.thread.id, scheduled.reconcileQueue);
       return scheduled.decision;
     }
+    let role: BotRole | null = null;
     try {
       await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId), threadCache);
-      const role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine"
+      role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine"
         ? knownRole(ctx.thread.id)
         : await refreshRole(ctx.thread.id, scheduled.revertCheckBacks ? undefined : threadCache);
       // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
@@ -638,11 +639,21 @@ export default async function plugin(bb: BbPluginApi) {
       throw error;
     }
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
-    return scheduled.laneDecision ?? lanes.decide(ctx);
+    const decision = scheduled.laneDecision ?? await lanes.decide(ctx);
+    if (decision.action === "proceed" && ctx.thread.status === "pending" && (!role || role.kind === "agent")) {
+      skillHomes.noteDispatch(ctx.thread.id, ctx.input);
+    }
+    return decision;
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
-  bb.events.on("thread.archived", () => { segments.invalidate(); });
-  bb.events.on("thread.unarchived", () => { segments.invalidate(); });
+  bb.events.on("thread.archived", ({ thread }) => {
+    segments.invalidate();
+    skillHomes.noteArchived(thread.id);
+  });
+  bb.events.on("thread.unarchived", ({ thread }) => {
+    segments.invalidate();
+    skillHomes.noteUnarchived(thread.id);
+  });
   bb.events.on("message.queued", ({ entry }) => routines.onMessageQueued(entry));
   bb.events.on("experimental_thread.settled", (event) => routines.onSettled(event));
   // Pause also holds turns that skip message.dispatch (BB's Send now on a queued message): they are stopped as they start.
@@ -658,6 +669,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (deletedThreads.size > 10_000) deletedThreads.delete(deletedThreads.values().next().value!);
     segments.invalidate();
     roles.delete(thread.id);
+    skillHomes.forgetThread(thread.id);
     store.forgetBranch(thread.id);
     const pruned = await Promise.all(store.list().map((bot) => serial(bot.id, async () => state.memory.pruneThread(bot.id, thread.id))));
     // An open Memory panel reloads, so a stale editor cannot save the note back.
