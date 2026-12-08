@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { prepareSpawnGuardFs } from "../lib/spawn-guard-fs";
 
@@ -24,7 +25,17 @@ let caseCounter = 0;
 
 // Records argv, the re-exec variables and (on request) stdin, then mimics BB's own launcher: it
 // re-execs to $BB_CLI unless BB_CLI_REEXEC=1 or $BB_CLI is itself.
+// `bb provider models` (the model guard's catalog lookup) prints the file $FAKE_MODELS and records its own
+// argv in catalog-args, leaving args and count to the launch itself.
 const FAKE_BB = `#!/bin/sh
+if [ "\${1:-} \${2:-}" = "provider models" ]; then
+  : > "$OUT/catalog-args"
+  for arg do printf '%s\\0' "$arg" >> "$OUT/catalog-args"; done
+  printf '%s\\0%s\\0' "\${BB_CLI:-}" "\${BB_CLI_REEXEC:-}" >> "$OUT/catalog-args"
+  [ -n "\${FAKE_MODELS_HANG:-}" ] && sleep "$FAKE_MODELS_HANG"
+  [ -n "\${FAKE_MODELS:-}" ] && cat "$FAKE_MODELS"
+  exit "\${FAKE_MODELS_EXIT:-0}"
+fi
 if [ "\${1:-} \${2:-}" = "skill list" ] && [ "\${BB_CLI_REEXEC:-}" = 1 ]; then
   printf x >> "$OUT/catalog-count"
   [ -n "\${FAKE_CATALOG_SLEEP:-}" ] && sleep "$FAKE_CATALOG_SLEEP"
@@ -60,7 +71,7 @@ function scenario({ dirName = "host data" }: { dirName?: string } = {}) {
   return { root, out, realDir, realCli, wrapper: guard.wrapper, wrapperDir: path.dirname(guard.wrapper) };
 }
 
-type Run = { status: number | null; stdout: string; stderr: string; args: string[] | null; bbCli: string; reexec: string; stdin: string | null; count: number; catalogCount: number };
+type Run = { status: number | null; stdout: string; stderr: string; args: string[] | null; bbCli: string; reexec: string; stdin: string | null; count: number; catalogCount: number; catalogArgs: string[] | null; ms: number };
 
 /** Run the wrapper (or, with entry "real", BB's launcher first) as a bot thread would. */
 function run(
@@ -75,9 +86,12 @@ function run(
     else vars[name] = value;
   }
   const script = entry === "wrapper" ? s.wrapper : s.realCli;
+  const started = Date.now();
   const result = spawnSync(shell.command, [...shell.args, script, ...argv], { env: vars, input: input ?? "", encoding: "utf8", timeout: 20_000 });
+  const ms = Date.now() - started;
   const read = (name: string) => (existsSync(path.join(s.out, name)) ? readFileSync(path.join(s.out, name), "utf8") : null);
   const args = read("args");
+  const catalogArgs = read("catalog-args");
   const lines = (read("env") ?? "\n").split("\n");
   const out: Run = {
     status: result.status,
@@ -89,9 +103,21 @@ function run(
     stdin: read("stdin"),
     count: (read("count") ?? "").length,
     catalogCount: (read("catalog-count") ?? "").length,
+    catalogArgs: catalogArgs === null ? null : catalogArgs.split("\0").slice(0, -1),
+    ms,
   };
-  for (const name of ["args", "env", "stdin", "count", "catalog-count"]) rmSync(path.join(s.out, name), { force: true });
+  for (const name of ["args", "env", "stdin", "count", "catalog-count", "catalog-args"]) rmSync(path.join(s.out, name), { force: true });
   return out;
+}
+
+const CATALOGS = fileURLToPath(new URL("./fixtures/model-catalogs/", import.meta.url));
+/** A `bb provider models <provider> --json` recorded from a real host. */
+const catalog = (provider: string) => path.join(CATALOGS, `${provider}.json`);
+let writtenCounter = 0;
+function written(content: string) {
+  const file = path.join(work, `catalog-${writtenCounter += 1}.json`);
+  writeFileSync(file, content);
+  return file;
 }
 
 /** A brief that names its skills, as every bot worker spawn must. */
@@ -166,6 +192,139 @@ describe.each(SHELLS)("under $label", (shell) => {
     const handoff = ["bots", "message", "bot_kyber", "Please run this brief"];
     expect(go(handoff, { env }).args).toEqual(handoff);
     expect(go(["thread", "spawn", "--help"], { env }).status).toBe(0);
+  });
+
+  describe("model catalog guard", () => {
+    const claude = { FAKE_MODELS: catalog("claude-code") };
+    const spawn = (provider: string, model: string, ...rest: string[]) => ["thread", "spawn", "--provider", provider, "--model", model, ...rest];
+
+    it("refuses a model the catalog does not list, naming its family and the catalog command", () => {
+      const result = go(spawn("claude-code", "claude-haiku-4-5", "--prompt", BRIEF), { env: claude });
+      expect(result.status).toBe(2);
+      expect(result.args).toBeNull();
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toBe("bb: claude-code has no model claude-haiku-4-5. The newest in its family is claude-haiku-5-5 (also listed: claude-haiku-4-5-20251001): use --model claude-haiku-5-5. See the catalog: bb provider models claude-code\n");
+      expect(result.catalogArgs).toEqual(["provider", "models", "claude-code", "--json", s.realCli, "1"]);
+    });
+
+    it("refuses an older release in its family and names the newest", () => {
+      const result = go(spawn("claude-code", "claude-opus-5", "--prompt", BRIEF), { env: claude });
+      expect(result.status).toBe(2);
+      expect(result.args).toBeNull();
+      expect(result.stderr).toContain("The newest in its family is claude-opus-5-5: use --model claude-opus-5-5.");
+      expect(result.stderr).toContain("Only if Dhiyaan explicitly asked for claude-opus-5, rerun with BB_SPAWN_ALLOW_MODEL=claude-opus-5.");
+      const codex = go(spawn("codex", "gpt-6.1-sol"), { env: { FAKE_MODELS: catalog("codex") } });
+      expect(codex.status).toBe(2);
+      expect(codex.stderr).toContain("use --model gpt-6.2-sol.");
+    });
+
+    it("starts the newest release of a family, and catalog IDs with no single version", () => {
+      const ok = go(spawn("claude-code", "claude-haiku-5-5", "--prompt", BRIEF), { env: claude });
+      expect(ok.status).toBe(0);
+      expect(ok.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-5-5", "--prompt", BRIEF]);
+      expect(ok.stderr).toBe("real-stderr\n");
+      expect(ok.ms).toBeLessThan(3_000);
+      expect(go(spawn("codex", "gpt-6.1-terra"), { env: { FAKE_MODELS: catalog("codex") } }).status).toBe(0);
+      for (const model of ["swe-2-1-medium", "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium", "adaptive"]) {
+        expect(go(spawn("acp-devin", model), { env: { FAKE_MODELS: catalog("acp-devin") } }).status).toBe(0);
+      }
+    });
+
+    it("lets BB_SPAWN_ALLOW_MODEL admit that one older release, never an unknown ID", () => {
+      expect(go(spawn("claude-code", "claude-opus-5"), { env: { ...claude, BB_SPAWN_ALLOW_MODEL: "claude-opus-5" } }).status).toBe(0);
+      expect(go(spawn("claude-code", "claude-opus-5"), { env: { ...claude, BB_SPAWN_ALLOW_MODEL: "claude-sonnet-5" } }).status).toBe(2);
+      expect(go(spawn("claude-code", "claude-haiku-4-5"), { env: { ...claude, BB_SPAWN_ALLOW_MODEL: "claude-haiku-4-5" } }).status).toBe(2);
+    });
+
+    it("reads --flag=value, asks the launch's machine, and checks `bb bots thread new`", () => {
+      const result = go(["threads", "create", "--provider=claude-code", "--model=claude-opus-5", "--machine", "doji", "--project=proj_x", "--environment", "env_x"], { env: claude });
+      expect(result.status).toBe(2);
+      // The environment already selects the workspace, and the catalog command refuses --project next to it.
+      expect(result.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--machine", "doji", "--environment", "env_x", "--json"]);
+      const host = go(spawn("claude-code", "nope", "--host", "doji"), { env: claude });
+      expect(host.stderr).toContain("Its models: claude-opus-5-5, claude-fable-5-2,");
+      expect(host.stderr).toContain("... (18 in all). See the catalog: bb provider models claude-code --host doji\n");
+      const bots = go(["bots", "thread", "new", "bot_x", "--provider", "claude-code", "--model", "claude-opus-5"], { env: claude });
+      expect(bots.status).toBe(2);
+      expect(bots.args).toBeNull();
+    });
+
+    it("reads the caller's machine for a spawn in its own project that names no machine", () => {
+      const env = { ...claude, BB_ENVIRONMENT_ID: "env_caller", BB_PROJECT_ID: "proj_caller" };
+      const own = (...rest: string[]) => go(spawn("claude-code", "claude-haiku-5-5", ...rest), { env }).catalogArgs?.slice(0, -2);
+      expect(own()).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
+      expect(own("--project", "proj_caller")).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
+      expect(own("--project", "proj_other")).toEqual(["provider", "models", "claude-code", "--project", "proj_other", "--json"]);
+      expect(own("--machine", "doji")).toEqual(["provider", "models", "claude-code", "--machine", "doji", "--json"]);
+      expect(own("--parent-thread", "thr_bot")).toEqual(["provider", "models", "claude-code", "--environment", "env_caller", "--json"]);
+      // Another parent, or no parent, can put the launch on another machine: keep BB's default lookup.
+      expect(own("--parent-thread", "thr_elsewhere")).toEqual(["provider", "models", "claude-code", "--json"]);
+      expect(go(spawn("claude-code", "claude-haiku-5-5"), { env: { ...env, BB_ALLOW_UNPARENTED: "1" } }).catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--json"]);
+      const bots = go(["bots", "thread", "new", "bot_x", "--provider", "claude-code", "--model", "claude-haiku-5-5"], { env });
+      expect(bots.catalogArgs?.slice(0, -2)).toEqual(["provider", "models", "claude-code", "--json"]);
+    });
+
+    it("does not read another flag's value as --model", () => {
+      const prompt = "Skills: worker\n--model=gpt-6.3-terra is in a patch. Check it.";
+      const result = go(spawn("codex", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"), { env: { FAKE_MODELS: catalog("codex") } });
+      expect(result.status).toBe(0);
+      expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "codex", "--model", "gpt-6.1-terra", "--prompt", prompt, "--title", "--model"]);
+      expect(go(["thread", "spawn", "--provider", "codex", "--prompt", "--model=gpt-6.1-sol"], { env: { FAKE_MODELS: catalog("codex") } }).catalogArgs).toBeNull();
+    });
+
+    it("only age-checks a Switchable ID its catalog leaves out", () => {
+      const env = { FAKE_MODELS: catalog("bots-switchable") };
+      // A harness whose discovery failed, or that lists only aliases on this machine, is missing from the list.
+      expect(go(spawn("bots-switchable", "claude::claude-opus-5-5"), { env: { FAKE_MODELS: written('[{"id":"codex::gpt-6.2-sol"}]') } }).status).toBe(0);
+      expect(go(spawn("bots-switchable", "devin::swe-2-1-medium"), { env }).status).toBe(0);
+      const old = go(spawn("bots-switchable", "codex::gpt-6.1-sol"), { env });
+      expect(old.status).toBe(2);
+      expect(old.stderr).toContain("use --model codex::gpt-6.2-sol.");
+    });
+
+    it("keeps stdin, stdout and the exit code of a checked launch", () => {
+      const prompt = "Skills: worker\nbrief `one`\n$(two)\n";
+      const result = go(spawn("claude-code", "claude-opus-5-5", "--prompt-file", "-"), { input: prompt, env: { ...claude, FAKE_READ_STDIN: "1", FAKE_EXIT: "7" } });
+      expect(result.stdin).toBe(prompt);
+      expect(result.stdout).toBe("real-stdout\n");
+      expect(result.status).toBe(7);
+    });
+
+    it.each([
+      ["no --model", ["thread", "spawn", "--provider", "claude-code", "--prompt", BRIEF], {}],
+      ["no --provider", ["thread", "spawn", "--model", "claude-haiku-4-5"], {}],
+      ["--help", ["thread", "spawn", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--help"], {}],
+      ["flags after --", ["thread", "spawn", "--", "--provider", "claude-code", "--model", "claude-haiku-4-5"], {}],
+      ["outside a thread", ["thread", "spawn", "--provider", "claude-code", "--model", "claude-haiku-4-5"], { BB_THREAD_ID: undefined }],
+      ["other commands", ["thread", "list", "--provider", "claude-code", "--model", "claude-haiku-4-5"], {}],
+    ])("does not check with %s", (_label, argv, env) => {
+      const result = go(argv as string[], { env: { ...claude, ...env } });
+      expect(result.status).toBe(0);
+      expect(result.args).not.toBeNull();
+      expect(result.catalogArgs).toBeNull();
+    });
+
+    it.each([
+      ["exits non-zero", { FAKE_MODELS_EXIT: "1" }],
+      ["lists no models (unknown provider)", { FAKE_MODELS: written("[]\n") }],
+      ["prints an error object", { FAKE_MODELS: written('{"ok": false, "error": {"code": "x", "message": "boom"}}') }],
+      ["is cut short", { FAKE_MODELS: written('[{"id": "claude-opus-5-5"}, {"id": "claude-opus-') }],
+      ["is not JSON", { FAKE_MODELS: written("Models for claude-code:\nclaude-opus-5-5\n") }],
+      ["has an object with no id", { FAKE_MODELS: written('[{"model": "claude-haiku-4-5"}]') }],
+    ])("starts the thread with one warning when the catalog %s", (_label, env) => {
+      const result = go(spawn("claude-code", "claude-haiku-4-5", "--prompt", BRIEF), { env });
+      expect(result.status).toBe(0);
+      expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--prompt", BRIEF]);
+      expect(result.stderr).toBe("bb: could not read the claude-code model catalog, so --model claude-haiku-4-5 was not checked; starting anyway.\nreal-stderr\n");
+    });
+
+    it("gives up on a catalog that does not answer in time and starts the thread", () => {
+      const result = go(spawn("claude-code", "claude-haiku-4-5"), { env: { ...claude, FAKE_MODELS_HANG: "8", BB_SPAWN_GUARD_CATALOG_TIMEOUT: "1" } });
+      expect(result.status).toBe(0);
+      expect(result.args).toEqual(["thread", "spawn", "--parent-self", "--provider", "claude-code", "--model", "claude-haiku-4-5"]);
+      expect(result.stderr).toBe("bb: could not read the claude-code model catalog, so --model claude-haiku-4-5 was not checked; starting anyway.\nreal-stderr\n");
+      expect(result.ms).toBeLessThan(5_000);
+    });
   });
 
   it.each([

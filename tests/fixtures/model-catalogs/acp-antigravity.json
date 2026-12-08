@@ -1,0 +1,50 @@
+[
+  {
+    "id": "gemini-4-neon",
+    "model": "gemini-4-neon",
+    "displayName": "Gemini 4 Neon",
+    "isDefault": true
+  },
+  {
+    "id": "gemini-4-carbon",
+    "model": "gemini-4-carbon",
+    "displayName": "Gemini 4 Carbon",
+    "isDefault": false
+  },
+  {
+    "id": "gemini-4-hydrogen",
+    "model": "gemini-4-hydrogen",
+    "displayName": "Gemini 4 Hydrogen",
+    "isDefault": false
+  },
+  {
+    "id": "gemini-pro-orchestrator-neon",
+    "model": "gemini-pro-orchestrator-neon",
+    "displayName": "Orchestrator (Neon)",
+    "isDefault": false
+  },
+  {
+    "id": "gemini-pro-orchestrator",
+    "model": "gemini-pro-orchestrator",
+    "displayName": "Orchestrator (Carbon)",
+    "isDefault": false
+  },
+  {
+    "id": "gemini-pro-orchestrator-argon",
+    "model": "gemini-pro-orchestrator-argon",
+    "displayName": "Orchestrator (Argon)",
+    "isDefault": false
+  },
+  {
+    "id": "claude-opus-5-5",
+    "model": "claude-opus-5-5",
+    "displayName": "Claude Opus 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-5",
+    "displayName": "Claude Sonnet 5.5",
+    "isDefault": false
+  }
+]

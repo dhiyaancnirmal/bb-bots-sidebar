@@ -256,6 +256,34 @@ BB has no hook that runs before a question is shown. The dialog exists for a
 moment before the plugin answers it. A question raised while the plugin is
 reloading stays with you.
 
+## Model catalog guard
+
+A bot, or any agent below it, that runs `bb thread spawn` (or `create`/`new`, or
+`bb bots thread new`) with both `--provider` and `--model` has the model checked
+against `bb provider models <provider> --json` on the machine the launch will use:
+its `--machine`/`--host`, else its `--environment`, else (a spawn in the caller's
+own project, which BB puts on the caller's machine) the caller's environment, else
+its `--project`. The wrapper refuses the launch with exit 2 when:
+
+- the catalog does not list the model. The message names the newest ID in the
+  model's family, or the start of the catalog, and the command that lists it.
+- the catalog has a newer release in the same family, for example `claude-opus-5`
+  next to `claude-opus-5-5`, or `gpt-6.1-sol` next to `gpt-6.2-sol`. The message
+  names the newest ID.
+
+A family is the ID without its version numbers: `claude-opus-#`, `gpt-#-sol`,
+`swe-#-medium`. An ID with no version, or with more than one version number (Devin
+fusion slugs), is only checked against the catalog. To launch an older release on
+request, set `BB_SPAWN_ALLOW_MODEL=<exact id>` for that one command. The override
+never admits an ID the catalog does not list. A Switchable ID (`harness::model`)
+that its catalog leaves out is only checked for age, because that catalog drops
+any harness whose model discovery failed.
+
+The launch goes ahead, with one warning line, when the catalog cannot be read: an
+error, no answer within 5 seconds, an empty list or unreadable output. A launch
+without `--model` uses the project's default and is not checked. A launch
+without `--provider` is not checked either.
+
 ## Plugin identity
 
 The runtime ID is **`bots-sidebar`**, derived from package **`bb-plugin-bots-sidebar`**.

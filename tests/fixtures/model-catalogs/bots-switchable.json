@@ -1,0 +1,1034 @@
+[
+  {
+    "id": "claude::default",
+    "model": "claude::default",
+    "displayName": "Claude Code \u00b7 Default (recommended)",
+    "isDefault": true
+  },
+  {
+    "id": "claude::opus",
+    "model": "claude::opus",
+    "displayName": "Claude Code \u00b7 Opus 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "claude::fable",
+    "model": "claude::fable",
+    "displayName": "Claude Code \u00b7 Fable 5.2",
+    "isDefault": false
+  },
+  {
+    "id": "claude::sonnet",
+    "model": "claude::sonnet",
+    "displayName": "Claude Code \u00b7 Sonnet 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "claude::haiku",
+    "model": "claude::haiku",
+    "displayName": "Claude Code \u00b7 Haiku 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6.2-sol",
+    "model": "codex::gpt-6.2-sol",
+    "displayName": "Codex \u00b7 GPT-6.2 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6.2-astra",
+    "model": "codex::gpt-6.2-astra",
+    "displayName": "Codex \u00b7 GPT-6.2 Astra",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6.1-terra",
+    "model": "codex::gpt-6.1-terra",
+    "displayName": "Codex \u00b7 GPT-6.1 Terra",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6.1-sol",
+    "model": "codex::gpt-6.1-sol",
+    "displayName": "Codex \u00b7 GPT-6.1 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6-astra",
+    "model": "codex::gpt-6-astra",
+    "displayName": "Codex \u00b7 GPT-6 Astra",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6-sol",
+    "model": "codex::gpt-6-sol",
+    "displayName": "Codex \u00b7 GPT-6 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-6-luna",
+    "model": "codex::gpt-6-luna",
+    "displayName": "Codex \u00b7 GPT-6 Luna",
+    "isDefault": false
+  },
+  {
+    "id": "codex::gpt-5.6-luna",
+    "model": "codex::gpt-5.6-luna",
+    "displayName": "Codex \u00b7 GPT-5.6 Luna",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::gemini-4-neon",
+    "model": "antigravity::gemini-4-neon",
+    "displayName": "Antigravity \u00b7 Gemini 4 Neon",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::gemini-4-carbon",
+    "model": "antigravity::gemini-4-carbon",
+    "displayName": "Antigravity \u00b7 Gemini 4 Carbon",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::gemini-4-hydrogen",
+    "model": "antigravity::gemini-4-hydrogen",
+    "displayName": "Antigravity \u00b7 Gemini 4 Hydrogen",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::gemini-pro-orchestrator-neon",
+    "model": "antigravity::gemini-pro-orchestrator-neon",
+    "displayName": "Antigravity \u00b7 Orchestrator (Neon)",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::gemini-pro-orchestrator",
+    "model": "antigravity::gemini-pro-orchestrator",
+    "displayName": "Antigravity \u00b7 Orchestrator (Carbon)",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::gemini-pro-orchestrator-argon",
+    "model": "antigravity::gemini-pro-orchestrator-argon",
+    "displayName": "Antigravity \u00b7 Orchestrator (Argon)",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::claude-opus-5-5",
+    "model": "antigravity::claude-opus-5-5",
+    "displayName": "Antigravity \u00b7 Claude Opus 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "antigravity::claude-sonnet-5-5",
+    "model": "antigravity::claude-sonnet-5-5",
+    "displayName": "Antigravity \u00b7 Claude Sonnet 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::adaptive",
+    "model": "devin::adaptive",
+    "displayName": "Devin \u00b7 Adaptive",
+    "isDefault": false
+  },
+  {
+    "id": "devin::swe-2-1-medium",
+    "model": "devin::swe-2-1-medium",
+    "displayName": "Devin \u00b7 SWE-2.1",
+    "isDefault": false
+  },
+  {
+    "id": "devin::swe-2-high",
+    "model": "devin::swe-2-high",
+    "displayName": "Devin \u00b7 SWE-2",
+    "isDefault": false
+  },
+  {
+    "id": "devin::swe-2-flash-medium",
+    "model": "devin::swe-2-flash-medium",
+    "displayName": "Devin \u00b7 SWE-2 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-fable-5-2-medium",
+    "model": "devin::claude-fable-5-2-medium",
+    "displayName": "Devin \u00b7 Claude Fable 5.2",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-5-5-medium",
+    "model": "devin::claude-opus-5-5-medium",
+    "displayName": "Devin \u00b7 Claude Opus 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-2-astra-medium",
+    "model": "devin::gpt-6-2-astra-medium",
+    "displayName": "Devin \u00b7 GPT-6.2 Astra",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-astra-medium",
+    "model": "devin::gpt-6-astra-medium",
+    "displayName": "Devin \u00b7 GPT-6 Astra",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-sol-medium",
+    "model": "devin::gpt-6-sol-medium",
+    "displayName": "Devin \u00b7 GPT-6 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-luna-medium",
+    "model": "devin::gpt-6-luna-medium",
+    "displayName": "Devin \u00b7 GPT-6 Luna",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-4-carbon-medium",
+    "model": "devin::gemini-4-carbon-medium",
+    "displayName": "Devin \u00b7 Gemini 4 Carbon",
+    "isDefault": false
+  },
+  {
+    "id": "devin::kimi-k3-1-pro-max",
+    "model": "devin::kimi-k3-1-pro-max",
+    "displayName": "Devin \u00b7 Kimi K3.1 Pro",
+    "isDefault": false
+  },
+  {
+    "id": "devin::glm-5-3-max",
+    "model": "devin::glm-5-3-max",
+    "displayName": "Devin \u00b7 GLM-5.3",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-sonnet-5-5-medium",
+    "model": "devin::claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Claude Sonnet 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-3-8-flash-medium",
+    "model": "devin::gemini-3-8-flash-medium",
+    "displayName": "Devin \u00b7 Gemini 3.8 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-4-7-medium",
+    "model": "devin::claude-opus-4-7-medium",
+    "displayName": "Devin \u00b7 Claude Opus 4.7",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-4-8-medium",
+    "model": "devin::claude-opus-4-8-medium",
+    "displayName": "Devin \u00b7 Claude Opus 4.8",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-5-medium",
+    "model": "devin::claude-opus-5-medium",
+    "displayName": "Devin \u00b7 Claude Opus 5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-5-fable-medium",
+    "model": "devin::claude-5-fable-medium",
+    "displayName": "Devin \u00b7 Claude Fable 5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-fable-5-1-medium",
+    "model": "devin::claude-fable-5-1-medium",
+    "displayName": "Devin \u00b7 Claude Fable 5.1",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-sonnet-5-medium",
+    "model": "devin::claude-sonnet-5-medium",
+    "displayName": "Devin \u00b7 Claude Sonnet 5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-haiku-5-5-medium",
+    "model": "devin::claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Claude Haiku 5.5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-3-5-flash-medium",
+    "model": "devin::gemini-3-5-flash-medium",
+    "displayName": "Devin \u00b7 Gemini 3.5 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-3-6-flash-medium",
+    "model": "devin::gemini-3-6-flash-medium",
+    "displayName": "Devin \u00b7 Gemini 3.6 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-3-7-flash-medium",
+    "model": "devin::gemini-3-7-flash-medium",
+    "displayName": "Devin \u00b7 Gemini 3.7 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-4-argon-medium",
+    "model": "devin::gemini-4-argon-medium",
+    "displayName": "Devin \u00b7 Gemini 4 Argon",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-4-hydrogen-medium",
+    "model": "devin::gemini-4-hydrogen-medium",
+    "displayName": "Devin \u00b7 Gemini 4 Hydrogen",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gemini-4-neon-high",
+    "model": "devin::gemini-4-neon-high",
+    "displayName": "Devin \u00b7 Gemini 4 Neon",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-5-6-sol-medium",
+    "model": "devin::gpt-5-6-sol-medium",
+    "displayName": "Devin \u00b7 GPT-5.6 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-5-6-terra-medium",
+    "model": "devin::gpt-5-6-terra-medium",
+    "displayName": "Devin \u00b7 GPT-5.6 Terra",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-5-6-luna-medium",
+    "model": "devin::gpt-5-6-luna-medium",
+    "displayName": "Devin \u00b7 GPT-5.6 Luna",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-2-sol-medium",
+    "model": "devin::gpt-6-2-sol-medium",
+    "displayName": "Devin \u00b7 GPT-6.2 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-1-sol-medium",
+    "model": "devin::gpt-6-1-sol-medium",
+    "displayName": "Devin \u00b7 GPT-6.1 Sol",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-6-1-terra-medium",
+    "model": "devin::gpt-6-1-terra-medium",
+    "displayName": "Devin \u00b7 GPT-6.1 Terra",
+    "isDefault": false
+  },
+  {
+    "id": "devin::glm-5-2",
+    "model": "devin::glm-5-2",
+    "displayName": "Devin \u00b7 GLM-5.2 High",
+    "isDefault": false
+  },
+  {
+    "id": "devin::glm-5-2-1m",
+    "model": "devin::glm-5-2-1m",
+    "displayName": "Devin \u00b7 GLM-5.2 High 1M",
+    "isDefault": false
+  },
+  {
+    "id": "devin::grok-4-6-medium",
+    "model": "devin::grok-4-6-medium",
+    "displayName": "Devin \u00b7 Grok 4.6",
+    "isDefault": false
+  },
+  {
+    "id": "devin::grok-4-7-medium",
+    "model": "devin::grok-4-7-medium",
+    "displayName": "Devin \u00b7 Grok 4.7",
+    "isDefault": false
+  },
+  {
+    "id": "devin::muse-wonder-1-0-high",
+    "model": "devin::muse-wonder-1-0-high",
+    "displayName": "Devin \u00b7 Muse Wonder",
+    "isDefault": false
+  },
+  {
+    "id": "devin::ergo-1-0-medium",
+    "model": "devin::ergo-1-0-medium",
+    "displayName": "Devin \u00b7 Ergo 1.0",
+    "isDefault": false
+  },
+  {
+    "id": "devin::nemotron-3-5-super-high",
+    "model": "devin::nemotron-3-5-super-high",
+    "displayName": "Devin \u00b7 Nemotron 3.5 Super",
+    "isDefault": false
+  },
+  {
+    "id": "devin::nemotron-3-5-lightning-high",
+    "model": "devin::nemotron-3-5-lightning-high",
+    "displayName": "Devin \u00b7 Nemotron 3.5 Lightning",
+    "isDefault": false
+  },
+  {
+    "id": "devin::kimi-k3-high",
+    "model": "devin::kimi-k3-high",
+    "displayName": "Devin \u00b7 Kimi K3",
+    "isDefault": false
+  },
+  {
+    "id": "devin::glm-5-3-flash-max",
+    "model": "devin::glm-5-3-flash-max",
+    "displayName": "Devin \u00b7 GLM-5.3 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::deepseek-v4-flash-high",
+    "model": "devin::deepseek-v4-flash-high",
+    "displayName": "Devin \u00b7 DeepSeek V4 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::deepseek-v4-1-flash-1017-high",
+    "model": "devin::deepseek-v4-1-flash-1017-high",
+    "displayName": "Devin \u00b7 DeepSeek V4.1 Flash",
+    "isDefault": false
+  },
+  {
+    "id": "devin::swe-1-7-medium",
+    "model": "devin::swe-1-7-medium",
+    "displayName": "Devin \u00b7 SWE-1.7",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-medium",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-medium",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-medium",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-medium",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-medium",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-medium",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-medium",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-swe-2-medium",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-swe-2-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + SWE-2 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-swe-2-1-medium",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-swe-2-1-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + SWE-2.1 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-gpt-6-luna-high",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-gpt-6-luna-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + GPT-6 Luna High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-gpt-6-1-terra-high",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-gpt-6-1-terra-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + GPT-6.1 Terra High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-glm-5-2",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-glm-5-2",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-glm-5-2",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-glm-5-2",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-glm-5-2",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-glm-5-2",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-glm-5-2",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-glm-5-2",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-glm-5-2",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-glm-5-2",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + GLM-5.2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-gpt-5-6-sol-high",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-gpt-5-6-sol-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + GPT-5.6 Sol High Thinking)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-high",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-high",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-high",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-high",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-high",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-high",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-high",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-high",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-swe-2-high",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-swe-2-high",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + SWE-2 High)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-swe-2-flash-max",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-swe-2-flash-max",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + SWE-2 Flash Max)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-claude-sonnet-5-5-medium",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-claude-sonnet-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + Claude Sonnet 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-5-medium-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-claude-opus-5-5-medium-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5.5 Medium + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-2-medium-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-claude-fable-5-2-medium-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.2 Medium + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-sonnet-5-5-high-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-claude-sonnet-5-5-high-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Sonnet 5.5 High + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-astra-high-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-gpt-6-2-astra-high-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Astra High Thinking + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-6-2-sol-high-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-gpt-6-2-sol-high-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-6.2 Sol High Thinking + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gemini-4-neon-high-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-gemini-4-neon-high-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Gemini 4 Neon High + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-fable-5-1-low-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-claude-fable-5-1-low-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Fable 5.1 Low + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-gpt-5-6-sol-low-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-gpt-5-6-sol-low-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (GPT-5.6 Sol Low Thinking + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::fusion-claude-opus-5-low-sidekick-claude-haiku-5-5-medium",
+    "model": "devin::fusion-claude-opus-5-low-sidekick-claude-haiku-5-5-medium",
+    "displayName": "Devin \u00b7 Fusion (Claude Opus 5 Low + Claude Haiku 5.5 Medium)",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-4-6",
+    "model": "devin::claude-opus-4-6",
+    "displayName": "Devin \u00b7 Claude Opus 4.6",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-4-6-thinking",
+    "model": "devin::claude-opus-4-6-thinking",
+    "displayName": "Devin \u00b7 Claude Opus 4.6 Thinking",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-4-6-1m",
+    "model": "devin::claude-opus-4-6-1m",
+    "displayName": "Devin \u00b7 Claude Opus 4.6 1M",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-opus-4-6-thinking-1m",
+    "model": "devin::claude-opus-4-6-thinking-1m",
+    "displayName": "Devin \u00b7 Claude Opus 4.6 Thinking 1M",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-5-4-none",
+    "model": "devin::gpt-5-4-none",
+    "displayName": "Devin \u00b7 GPT-5.4",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-5-5-low",
+    "model": "devin::gpt-5-5-low",
+    "displayName": "Devin \u00b7 GPT-5.5",
+    "isDefault": false
+  },
+  {
+    "id": "devin::gpt-5-4-mini-low",
+    "model": "devin::gpt-5-4-mini-low",
+    "displayName": "Devin \u00b7 GPT-5.4 Mini",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-sonnet-4-6",
+    "model": "devin::claude-sonnet-4-6",
+    "displayName": "Devin \u00b7 Claude Sonnet 4.6",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-sonnet-4-6-thinking",
+    "model": "devin::claude-sonnet-4-6-thinking",
+    "displayName": "Devin \u00b7 Claude Sonnet 4.6 Thinking",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-sonnet-4-6-1m",
+    "model": "devin::claude-sonnet-4-6-1m",
+    "displayName": "Devin \u00b7 Claude Sonnet 4.6 1M",
+    "isDefault": false
+  },
+  {
+    "id": "devin::claude-sonnet-4-6-thinking-1m",
+    "model": "devin::claude-sonnet-4-6-thinking-1m",
+    "displayName": "Devin \u00b7 Claude Sonnet 4.6 Thinking 1M",
+    "isDefault": false
+  },
+  {
+    "id": "devin::kimi-k2-6",
+    "model": "devin::kimi-k2-6",
+    "displayName": "Devin \u00b7 Kimi K2.6",
+    "isDefault": false
+  },
+  {
+    "id": "devin::kimi-k2-7",
+    "model": "devin::kimi-k2-7",
+    "displayName": "Devin \u00b7 Kimi K2.7",
+    "isDefault": false
+  },
+  {
+    "id": "devin::nemotron-3-ultra-high",
+    "model": "devin::nemotron-3-ultra-high",
+    "displayName": "Devin \u00b7 Nemotron 3 Ultra",
+    "isDefault": false
+  },
+  {
+    "id": "devin::swe-1-6",
+    "model": "devin::swe-1-6",
+    "displayName": "Devin \u00b7 SWE-1.6",
+    "isDefault": false
+  },
+  {
+    "id": "devin::deepseek-v4-pro-high",
+    "model": "devin::deepseek-v4-pro-high",
+    "displayName": "Devin \u00b7 DeepSeek V4 Pro",
+    "isDefault": false
+  }
+]

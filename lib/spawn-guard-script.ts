@@ -1,3 +1,4 @@
+import { modelGuardShell } from "./model-guard-script";
 import { skillsGuardShell } from "./skills-guard-script";
 
 // The `bb` a bot's thread runs. A bot conversation, and every agent below it, starts with
@@ -17,6 +18,9 @@ import { skillsGuardShell } from "./skills-guard-script";
 //
 // A spawn's brief must also name the worker's skills (lib/skills-guard-script.ts). That check only reads
 // the brief; a brief on stdin is buffered and piped to the real CLI unchanged.
+//
+// A launch that names --provider and --model is checked against that provider's model catalog first
+// (lib/model-guard-script.ts): an unknown or superseded model ID is refused.
 
 /** The env var that carries the host daemon's real `bb` to the script. */
 export const REAL_CLI_ENV = "BB_BOT_REAL_CLI";
@@ -34,7 +38,9 @@ export function spawnGuardScript({ selfDir }: { selfDir: string }): string {
 # Written by the Bots Sidebar plugin. It is rewritten on every bot turn, so edits do not last.
 # Bot threads run with BB_CLI pointing here: \`bb thread spawn|create|new\` (or \`bb threads ...\`)
 # gets --parent-self unless they already name a parent, ask for help, or ${ALLOW_UNPARENTED_ENV}=1 is set.
-# Its brief must name the worker's skills (a Skills: line). Every other command runs unchanged.
+# Its brief must name the worker's skills (a Skills: line). A launch naming --provider and --model is
+# refused when the model is not the newest in the provider's catalog for its family (BB_SPAWN_ALLOW_MODEL=<id>
+# admits one older release). Every other command runs unchanged.
 self_dir=${shellQuote(selfDir)}
 real=\${${REAL_CLI_ENV}:-}
 if [ -z "$real" ] || [ -d "$real" ] || [ ! -x "$real" ] || [ "$real" = "$self_dir/bb" ] || [ "$real" -ef "$0" ]; then
@@ -78,6 +84,13 @@ if [ -n "\${BB_THREAD_ID:-}" ] && [ -n "\${${DELEGATE_WORKERS_ENV}:-}" ]; then
       exit 2
     fi
   fi
+fi
+${modelGuardShell()}checking=$spawning
+case "\${1:-} \${2:-} \${3:-}" in
+  "bots thread new") checking=1 ;;
+esac
+if [ -n "$checking" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
+  model_guard "$@" || exit $?
 fi
 ${skillsGuardShell()}if [ -n "$spawning" ] \\
   && [ -n "\${BB_THREAD_ID:-}" ] && [ "\${${ALLOW_UNPARENTED_ENV}:-}" != 1 ]; then

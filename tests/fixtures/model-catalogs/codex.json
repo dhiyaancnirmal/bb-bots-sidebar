@@ -1,0 +1,369 @@
+[
+  {
+    "id": "gpt-6.2-sol",
+    "model": "gpt-6.2-sol",
+    "displayName": "GPT-6.2-Sol",
+    "description": "Fast, go-to model for coding and everyday work.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "2x speed, increased usage"
+      }
+    ],
+    "isDefault": true
+  },
+  {
+    "id": "gpt-6.2-astra",
+    "model": "gpt-6.2-astra",
+    "displayName": "GPT-6.2-Astra",
+    "description": "Our most capable model for complex coding and professional work.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "2x speed, increased usage"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-6.1-terra",
+    "model": "gpt-6.1-terra",
+    "displayName": "GPT-6.1 Terra",
+    "description": "Efficient model that excels at visual understanding and computer use.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "1.5x speed"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-6.1-sol",
+    "model": "gpt-6.1-sol",
+    "displayName": "GPT-6.1-Sol",
+    "description": "Previous generation model for coding and everyday work.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "2x speed, increased usage"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-6-astra",
+    "model": "gpt-6-astra",
+    "displayName": "GPT-6-Astra",
+    "description": "Previous generation model for complex coding and professional work.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "low",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "2x speed, increased usage"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-6-sol",
+    "model": "gpt-6-sol",
+    "displayName": "GPT-6-Sol",
+    "description": "Legacy model for coding and everyday work.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "medium",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "1.5x speed"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-6-luna",
+    "model": "gpt-6-luna",
+    "displayName": "GPT-6-Luna",
+    "description": "Fast and affordable model for easier tasks.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      }
+    ],
+    "defaultReasoningEffort": "medium",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "1.5x speed"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-5.6-luna",
+    "model": "gpt-5.6-luna",
+    "displayName": "GPT-5.6-Luna",
+    "description": "Legacy fast model for simpler tasks.",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "low",
+        "description": "Fast responses with lighter reasoning"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Balances speed and reasoning depth for everyday tasks"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "Greater reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning depth for complex problems"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning depth for the hardest problems"
+      }
+    ],
+    "defaultReasoningEffort": "medium",
+    "supportedServiceTiers": [
+      {
+        "id": "fast",
+        "label": "Fast",
+        "description": "1.5x speed, increased usage"
+      }
+    ],
+    "isDefault": false
+  },
+  {
+    "id": "gpt-daybreak-blue-latest",
+    "model": "gpt-daybreak-blue-latest",
+    "displayName": "Daybreak Blue",
+    "description": "Custom model from config.json",
+    "reasoningDiscovery": "known",
+    "supportedReasoningEfforts": [
+      {
+        "reasoningEffort": "none",
+        "description": "No extended thinking"
+      },
+      {
+        "reasoningEffort": "low",
+        "description": "Low reasoning effort"
+      },
+      {
+        "reasoningEffort": "medium",
+        "description": "Medium reasoning effort"
+      },
+      {
+        "reasoningEffort": "high",
+        "description": "High reasoning effort"
+      },
+      {
+        "reasoningEffort": "xhigh",
+        "description": "Extra high reasoning effort"
+      },
+      {
+        "reasoningEffort": "max",
+        "description": "Maximum reasoning effort"
+      },
+      {
+        "reasoningEffort": "ultra",
+        "description": "Maximum reasoning with automatic task delegation"
+      }
+    ],
+    "defaultReasoningEffort": "medium",
+    "isDefault": false
+  }
+]
