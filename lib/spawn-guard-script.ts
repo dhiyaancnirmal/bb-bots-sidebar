@@ -21,6 +21,10 @@ import { skillsGuardShell } from "./skills-guard-script";
 //
 // A launch that names --provider and --model is checked against that provider's model catalog first
 // (lib/model-guard-script.ts): an unknown or superseded model ID is refused.
+//
+// Only a bot's threads run this script, so a launch reaching it with BB_THREAD_ID unset or empty is a bot
+// that took its own thread ID away (`env -u BB_THREAD_ID bb thread spawn ...`), which would skip every
+// check below and start a top-level thread. That launch is refused (2026-12-07: thr_fasn4697uf did this).
 
 /** The env var that carries the host daemon's real `bb` to the script. */
 export const REAL_CLI_ENV = "BB_BOT_REAL_CLI";
@@ -40,7 +44,7 @@ export function spawnGuardScript({ selfDir }: { selfDir: string }): string {
 # gets --parent-self unless they already name a parent, ask for help, or ${ALLOW_UNPARENTED_ENV}=1 is set.
 # Its brief must name the worker's skills (a Skills: line). A launch naming --provider and --model is
 # refused when the model is not the newest in the provider's catalog for its family (BB_SPAWN_ALLOW_MODEL=<id>
-# admits one older release). Every other command runs unchanged.
+# admits one older release). A launch with BB_THREAD_ID unset or empty is refused. Every other command runs unchanged.
 self_dir=${shellQuote(selfDir)}
 real=\${${REAL_CLI_ENV}:-}
 if [ -z "$real" ] || [ -d "$real" ] || [ ! -x "$real" ] || [ "$real" = "$self_dir/bb" ] || [ "$real" -ef "$0" ]; then
@@ -66,34 +70,35 @@ case "\${1:-} \${2:-}" in
   "thread spawn"|"thread create"|"thread new"|"threads spawn"|"threads create"|"threads new") spawning=1 ;;
   *) spawning= ;;
 esac
-if [ -n "\${BB_THREAD_ID:-}" ] && [ -n "\${${DELEGATE_WORKERS_ENV}:-}" ]; then
+checking=$spawning
+case "\${1:-} \${2:-} \${3:-}" in
+  "bots thread new") checking=1 ;;
+esac
+help=
+for arg do
+  case $arg in
+    --) break ;;
+    -h|--help) help=1; break ;;
+  esac
+done
+if [ -n "$checking" ] && [ -z "$help" ] && [ -z "\${BB_THREAD_ID:-}" ]; then
+  echo "bb: this bot thread's BB_THREAD_ID is unset, so the launch is refused. Keep BB_THREAD_ID; to start a top-level thread on purpose, set ${ALLOW_UNPARENTED_ENV}=1." >&2
+  exit 2
+fi
+if [ -n "\${${DELEGATE_WORKERS_ENV}:-}" ] && [ -z "$help" ]; then
   case "\${1:-} \${2:-} \${3:-}" in
     "thread fork "*|"threads fork "*|"bots thread new") restricted=1 ;;
     *) restricted=$spawning ;;
   esac
   if [ -n "$restricted" ]; then
-    help=
-    for arg do
-      case $arg in
-        --) break ;;
-        -h|--help) help=1; break ;;
-      esac
-    done
-    if [ -z "$help" ]; then
-      printf 'This bot delegates worker launches. Send the work with bb bots message %s "<brief>".\\n' "$${DELEGATE_WORKERS_ENV}" >&2
-      exit 2
-    fi
+    printf 'This bot delegates worker launches. Send the work with bb bots message %s "<brief>".\\n' "$${DELEGATE_WORKERS_ENV}" >&2
+    exit 2
   fi
 fi
-${modelGuardShell()}checking=$spawning
-case "\${1:-} \${2:-} \${3:-}" in
-  "bots thread new") checking=1 ;;
-esac
-if [ -n "$checking" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
+${modelGuardShell()}if [ -n "$checking" ]; then
   model_guard "$@" || exit $?
 fi
-${skillsGuardShell()}if [ -n "$spawning" ] \\
-  && [ -n "\${BB_THREAD_ID:-}" ] && [ "\${${ALLOW_UNPARENTED_ENV}:-}" != 1 ]; then
+${skillsGuardShell()}if [ -n "$spawning" ] && [ "\${${ALLOW_UNPARENTED_ENV}:-}" != 1 ]; then
   group=$1
   sub=$2
   shift 2

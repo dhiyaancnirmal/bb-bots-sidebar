@@ -176,12 +176,41 @@ describe.each(SHELLS)("under $label", (shell) => {
     expect(go(["thread", "create", ...flags, "--prompt", BRIEF]).args).toEqual(["thread", "create", ...flags, "--prompt", BRIEF]);
   });
 
-  it("leaves a spawn alone with BB_ALLOW_UNPARENTED=1 or outside a thread", () => {
+  it("leaves a spawn alone with BB_ALLOW_UNPARENTED=1", () => {
     const argv = ["thread", "spawn", "--prompt", BRIEF];
     expect(go(argv, { env: { BB_ALLOW_UNPARENTED: "1" } }).args).toEqual(argv);
-    expect(go(argv, { env: { BB_THREAD_ID: "" } }).args).toEqual(argv);
-    expect(go(argv, { env: { BB_THREAD_ID: undefined } }).args).toEqual(argv);
     expect(go(argv, { env: { BB_ALLOW_UNPARENTED: "0" } }).args).toEqual(["thread", "spawn", "--parent-self", "--prompt", BRIEF]);
+  });
+
+  // 2026-12-07: a worker ran `env -u BB_THREAD_ID bb thread spawn ...`, which skipped every check and started a top-level thread.
+  it("refuses a launch whose BB_THREAD_ID was unset or emptied, whatever else it names", () => {
+    const launches: [string[], Record<string, string>][] = [
+      [["thread", "spawn", "--prompt", BRIEF], {}],
+      [["threads", "create", "--prompt", BRIEF], { BB_ALLOW_UNPARENTED: "1" }],
+      [["thread", "spawn", "--parent-thread", "thr_other", "--prompt", BRIEF], {}],
+      [["thread", "spawn", "--prompt", "no skills line"], {}],
+      [["thread", "spawn", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--prompt", BRIEF], { FAKE_MODELS: catalog("claude-code") }],
+      [["bots", "thread", "new", "bot_kyber", "--provider", "claude-code", "--model", "claude-haiku-4-5"], { FAKE_MODELS: catalog("claude-code") }],
+      [["thread", "spawn", "--prompt", BRIEF], { BB_BOT_WORKER_DELEGATE: "bot_kyber" }],
+    ];
+    for (const [argv, env] of launches) {
+      for (const threadId of [undefined, ""]) {
+        const result = run(shell, s, argv, { env: { ...env, BB_THREAD_ID: threadId }, entry: "real" });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("BB_THREAD_ID is unset");
+        expect(result.args).toBeNull();
+        expect(result.catalogArgs).toBeNull();
+      }
+    }
+    // Delegation holds for a fork too, with or without the thread ID.
+    const fork = run(shell, s, ["thread", "fork", "thr_x"], { env: { BB_THREAD_ID: undefined, BB_BOT_WORKER_DELEGATE: "bot_kyber" }, entry: "real" });
+    expect(fork.status).toBe(2);
+    expect(fork.stderr).toContain('bb bots message bot_kyber "<brief>"');
+    expect(fork.args).toBeNull();
+    // Help and every other command still run.
+    for (const argv of [["thread", "spawn", "--help"], ["thread", "list"], ["bots", "message", "bot_kyber", "brief"]]) {
+      expect(go(argv, { env: { BB_THREAD_ID: undefined } }).args).toEqual(argv);
+    }
   });
 
   it("rejects direct starts for a dispatch-only bot and lets it message the orchestrator", () => {
@@ -303,7 +332,6 @@ describe.each(SHELLS)("under $label", (shell) => {
       ["no --provider", ["thread", "spawn", "--model", "claude-haiku-4-5"], {}],
       ["--help", ["thread", "spawn", "--provider", "claude-code", "--model", "claude-haiku-4-5", "--help"], {}],
       ["flags after --", ["thread", "spawn", "--", "--provider", "claude-code", "--model", "claude-haiku-4-5"], {}],
-      ["outside a thread", ["thread", "spawn", "--provider", "claude-code", "--model", "claude-haiku-4-5"], { BB_THREAD_ID: undefined }],
       ["other commands", ["thread", "list", "--provider", "claude-code", "--model", "claude-haiku-4-5"], {}],
     ])("does not check with %s", (_label, argv, env) => {
       const result = go(argv as string[], { env: { ...claude, ...env } });
@@ -455,11 +483,10 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     }
   }, 60_000);
 
-  it("leaves --help, a spawn with no prompt, a missing prompt file and non-bot shells alone", () => {
+  it("leaves --help, a spawn with no prompt and a missing prompt file alone", () => {
     for (const argv of [["thread", "spawn", "--help", "--prompt", "x"], ["thread", "spawn", "--title", "t"], ["thread", "spawn", "--prompt-file", path.join(s.root, "missing.md")]]) {
       expect(go(argv).status).toBe(0);
     }
-    expect(go(["thread", "spawn", "--prompt", "x"], { env: { BB_THREAD_ID: undefined } }).status).toBe(0);
     expect(go(["thread", "list", "--prompt", "x"]).status).toBe(0);
     expect(go(["thread", "spawn", "--prompt", "Skills: worker", "--", "--prompt", "x"]).status).toBe(0);
   });

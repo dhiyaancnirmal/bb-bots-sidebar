@@ -110,6 +110,40 @@ it("keeps a dispatch-only bot's handoff open while refusing its worker starts at
   expect(await dispatch(worker)).toMatchObject({ action: "proceed" });
 });
 
+// 2026-12-07: a worker started under Flint (which delegates to Cinder) and then moved under Cinder kept
+// Flint's role, so its own worker starts were refused as Flint's.
+it("reads a moved worker's bot, and its helpers' bot, from its new parent", async () => {
+  const { host, bot, conversation, env } = await setup();
+  const cinder = await host.harness.behavior.callRpc("bot_create", {
+    name: "Cinder", role: "", hostId: "host-home", avatar, sectionId: null, linkedProjectIds: ["project"], soul: "Coordinate workers.",
+  }) as BotMetadata;
+  const { threadId: cinderThread } = await host.harness.behavior.callRpc("conversation_create", { botId: cinder.id, request: request() }) as { threadId: string };
+  await host.harness.behavior.setSettings({ workerDelegation: JSON.stringify({ [bot.id]: cinder.id }) });
+  const dispatch = (thread: ReturnType<typeof makeThreadResponse>) =>
+    host.harness.inspection.registrations.hooks["message.dispatch"]!(makeMessageDispatchHookContext({ thread }));
+  const worker = makeThreadResponse({ id: "worker", projectId: "project", status: "idle", parentThreadId: conversation });
+  const helper = makeThreadResponse({ id: "helper", projectId: "project", status: "idle", parentThreadId: worker.id });
+  for (const thread of [worker, helper]) host.threads.set(thread.id, thread);
+  // Both take a turn under Flint, so their roles are remembered as Flint's.
+  for (const thread of [worker, helper]) await host.turn(thread.id);
+  const child = (parent: string) => {
+    const thread = makeThreadResponse({ id: `${parent}-child`, projectId: "project", status: "pending", parentThreadId: parent });
+    host.threads.set(thread.id, thread);
+    return thread;
+  };
+  expect(await dispatch(child(worker.id))).toMatchObject({ action: "reject" });
+  expect(await env("acp-devin", worker.id)).toContainEqual(expect.objectContaining({ name: "BB_BOT_WORKER_DELEGATE", value: cinder.id }));
+
+  // `bb thread update worker --parent-thread <Cinder>`: BB tells plugins nothing.
+  host.threads.set(worker.id, { ...worker, parentThreadId: cinderThread });
+  for (const parent of [worker.id, helper.id]) expect(await dispatch(child(parent))).toMatchObject({ action: "proceed" });
+  for (const thread of [worker.id, helper.id]) expect(await env("acp-devin", thread)).toEqual(GUARD);
+
+  // And back under Flint: refused again.
+  host.threads.set(worker.id, worker);
+  for (const parent of [worker.id, helper.id]) expect(await dispatch(child(parent))).toMatchObject({ action: "reject", message: expect.stringContaining(cinder.id) });
+});
+
 it("adds the guard next to the bot's skill view", async () => {
   const { host, bot, conversation, env } = await setup({ skillIds: ["skill-chief"] });
   expect(await env("acp-devin", conversation)).toEqual([expect.objectContaining({ name: "HOME", value: `/skill-homes/${bot.id}/home` }), ...GUARD]);
