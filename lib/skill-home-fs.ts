@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   constants as fsConstants,
@@ -12,14 +12,16 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeSync,
 } from "node:fs";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 import { isMap, isPair, isScalar, isSeq, parseAllDocuments } from "yaml";
-import { isSafeSkillName } from "../host-contract";
+import { isSafeSkillName, WORKER_SKILL_HOME_MAX_SKILLS } from "../host-contract";
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 // Characters outside YAML 1.1/1.2 c-printable: libyaml rejects these everywhere (including comments),
@@ -28,6 +30,19 @@ const NON_PRINTABLE_YAML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084
 const LONE_SURROGATE = /(?<![\ud800-\udbff])[\udc00-\udfff]|[\ud800-\udbff](?![\udc00-\udfff])/;
 const YAML_LINE_BREAK_G = /\r\n|\r|\u0085|\u2028|\u2029/g;
 const MAX_METADATA_BYTES = 2 * 1024 * 1024;
+const MAX_PRESET_BYTES = 256 * 1024;
+const MAX_PRESET_DEPTH = 16;
+const MAX_READY_MARKER_BYTES = 4 * 1024;
+const WORKER_HOMES_SUBDIR = "workers";
+const WORKER_HOME_PREFIX = "w_";
+const WORKER_HOME_DIR_RE = /^w_[0-9a-f]{32}$/;
+const WORKER_TMP_PREFIX = ".tmp-";
+const WORKER_READY_MARKER = ".ready";
+const PRESET_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
+export const DEFAULT_WORKER_CACHE_MAX_ENTRIES = 64;
+export const DEFAULT_WORKER_CACHE_MIN_AGE_MS = 60 * 60 * 1000;
+export const DEFAULT_WORKER_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const DEFAULT_WORKER_TMP_MAX_AGE_MS = 10 * 60 * 1000;
 const MAX_YAML_DEPTH = 128;
 const FRONTMATTER_OPEN = /^---\r?\n/;
 const FRONTMATTER_CLOSE = /(?:^|\n)---\r?(?:\n|$)/;
@@ -91,6 +106,52 @@ export interface PrepareSkillHomeFsResult {
   codexHome: string;
   /** Null when Claude Code is not set up on this host or its stores cannot be shared safely. */
   claude: ClaudeSkillView | null;
+}
+
+export interface PrepareWorkerSkillHomeFsInput {
+  baseDir: string;
+  realHome: string;
+  skillNames: readonly string[];
+  /** Optional preset name in `<realHome>/.agents/worker-presets.json`, used when `skillNames` is empty. */
+  presetName?: string;
+  /** When true, return null without creating a cache directory if zero requested skills exist on disk. */
+  requireMatch?: boolean;
+  /** The host's own provider environment, for where the real Claude Code and Codex stores are. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** Defaults to this process's platform. */
+  platform?: string;
+  /** Optional cache-pruning controls applied when publishing a new worker shadow home. */
+  cache?: WorkerSkillHomeCacheOptions;
+}
+
+export interface WorkerSkillHomeCacheOptions {
+  maxEntries?: number;
+  minAgeMs?: number;
+  maxAgeMs?: number;
+  tmpMaxAgeMs?: number;
+  nowMs?: number;
+}
+
+export interface PrepareWorkerSkillHomeFsResult extends PrepareSkillHomeFsResult {
+  /** 32-char lowercase hex SHA-256 digest of the resolved `name -> target` skill symlink map. */
+  contentHash: string;
+  /** Exact on-disk directory names of requested skills found in the host's skill roots. */
+  matchedRequested: string[];
+  /** Additional user-only (`disable-model-invocation: true`) skills linked beyond `matchedRequested`. */
+  userOnlySkills: string[];
+  /** True when the content-hashed worker shadow home already existed with a valid `.ready` marker. */
+  cacheHit: boolean;
+}
+
+export interface PruneWorkerSkillHomesInput extends WorkerSkillHomeCacheOptions {
+  baseDir: string;
+  /** Directory basename inside `<baseDir>/workers` to protect from eviction (e.g. `w_<hash>`). */
+  keep?: string;
+}
+
+export interface PruneWorkerSkillHomesResult {
+  removed: string[];
+  kept: number;
 }
 
 function code(error: unknown) {
@@ -281,26 +342,27 @@ function skillRoots(realHome: string) {
 }
 
 /**
- * Open `skillDir/SKILL.md` strictly confined to `skillDir` without blocking on FIFOs.
- * Allows a `SKILL.md` symlink only when its resolved target stays strictly inside `realpath(skillDir)`.
+ * Open `dir/fileName` strictly confined to `dir` without blocking on FIFOs.
+ * Allows a symlink only when its resolved target stays strictly inside `realpath(dir)`.
  */
-function openConfinedSkillMd(skillDir: string): number | null {
-  const skillFile = path.join(skillDir, "SKILL.md");
+function openConfinedFile(dir: string, fileName: string): number | null {
+  const filePath = path.join(dir, fileName);
   const flags = fsConstants.O_RDONLY | O_NONBLOCK | O_NOFOLLOW;
   let fd: number;
   try {
-    fd = openSync(skillFile, flags);
+    fd = openSync(filePath, flags);
   } catch (error) {
     if (code(error) !== "ELOOP") return null;
     let jail: string;
     let target: string;
     try {
-      jail = realpathSync(skillDir);
-      target = realpathSync(skillFile);
+      jail = realpathSync(dir);
+      target = realpathSync(filePath);
     } catch {
       return null;
     }
-    if (!target.startsWith(jail + path.sep)) return null;
+    const prefix = jail.endsWith(path.sep) ? jail : jail + path.sep;
+    if (!target.startsWith(prefix)) return null;
     try {
       fd = openSync(target, flags);
     } catch {
@@ -320,6 +382,14 @@ function openConfinedSkillMd(skillDir: string): number | null {
   }
 }
 
+/**
+ * Open `skillDir/SKILL.md` strictly confined to `skillDir` without blocking on FIFOs.
+ * Allows a `SKILL.md` symlink only when its resolved target stays strictly inside `realpath(skillDir)`.
+ */
+function openConfinedSkillMd(skillDir: string): number | null {
+  return openConfinedFile(skillDir, "SKILL.md");
+}
+
 function hasConfinedSkillMd(skillDir: string): boolean {
   const fd = openConfinedSkillMd(skillDir);
   if (fd === null) return false;
@@ -327,21 +397,21 @@ function hasConfinedSkillMd(skillDir: string): boolean {
   return true;
 }
 
-function readRegularUtf8(fd: number): string | null {
+function readRegularUtf8(fd: number, maxBytes = MAX_METADATA_BYTES): string | null {
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_METADATA_BYTES) return null;
+    if (!stat.isFile() || stat.size > maxBytes) return null;
     const chunks: Buffer[] = [];
     let total = 0;
     const scratch = Buffer.allocUnsafe(Math.min(65_536, Math.max(1024, stat.size + 1)));
-    while (total <= MAX_METADATA_BYTES) {
-      const limit = Math.min(scratch.length, MAX_METADATA_BYTES + 1 - total);
+    while (total <= maxBytes) {
+      const limit = Math.min(scratch.length, maxBytes + 1 - total);
       const n = readSync(fd, scratch, 0, limit, null);
       if (n === 0) break;
       chunks.push(Buffer.from(scratch.subarray(0, n)));
       total += n;
     }
-    if (total > MAX_METADATA_BYTES) return null;
+    if (total > maxBytes) return null;
     const raw = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
     return UTF8_FATAL.decode(raw);
   } catch {
@@ -612,26 +682,78 @@ function isUserOnlySkill(skillDir: string, skillFile: string, stat?: UserOnlyCac
   return value;
 }
 
-function discoverSkills(realHome: string, skillNames: readonly string[]) {
+function byteCompare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function asciiLower(text: string): string {
+  return text.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
+function discoverSkillSelection(realHome: string, skillNames: readonly string[], options: { caseInsensitive?: boolean } = {}) {
   const roots = skillRoots(realHome);
   const found = new Map<string, string>();
+  const matchedRequested: string[] = [];
+  const rootEntries = new Map<string, Dirent[]>();
+  const entriesFor = (root: string) => {
+    let entries = rootEntries.get(root);
+    if (!entries) {
+      entries = readEntries(root);
+      rootEntries.set(root, entries);
+    }
+    return entries;
+  };
+  let lowerIndex: Map<string, { name: string; candidate: string }> | null = null;
+  const resolveCaseInsensitive = (needle: string) => {
+    if (!lowerIndex) {
+      lowerIndex = new Map();
+      for (const root of roots) {
+        const sorted = [...entriesFor(root)].sort((a, b) => byteCompare(a.name, b.name));
+        for (const entry of sorted) {
+          if (entry.name.startsWith(".") || !isSafeSkillName(entry.name)) continue;
+          const lowered = asciiLower(entry.name);
+          if (lowerIndex.has(lowered)) continue;
+          const kind = direntKind(root, entry);
+          if (kind !== "dir" && kind !== "symlink") continue;
+          const candidate = path.join(root, entry.name);
+          if (hasConfinedSkillMd(candidate)) lowerIndex.set(lowered, { name: entry.name, candidate });
+        }
+      }
+    }
+    return lowerIndex.get(asciiLower(needle)) ?? null;
+  };
   for (const name of new Set(skillNames)) {
     assertSegment(name, "Skill name");
     if (!isSafeSkillName(name)) throw new Error("Skill name must be a safe non-hidden path segment");
+    let matchedName: string | null = null;
+    let matchedPath: string | null = null;
     for (const root of roots) {
       const candidate = path.join(root, name);
       if (hasConfinedSkillMd(candidate)) {
-        found.set(name, candidate);
+        matchedName = name;
+        matchedPath = candidate;
         break;
       }
     }
+    if (!matchedName && options.caseInsensitive) {
+      const ci = resolveCaseInsensitive(name);
+      if (ci) {
+        matchedName = ci.name;
+        matchedPath = ci.candidate;
+      }
+    }
+    if (matchedName && matchedPath && !found.has(matchedName)) {
+      found.set(matchedName, matchedPath);
+      matchedRequested.push(matchedName);
+    }
   }
   // Selection scopes what the model sees; user-only slash skills add nothing to it,
-  // so every bot keeps them in its `/` menu. The first root that has a name wins,
-  // as for selected skills.
+  // so every bot and worker view keeps them in its `/` menu. The first root that has a
+  // name wins, as for selected skills.
   const shadowed = new Set(found.keys());
+  const userOnlySkills: string[] = [];
   for (const root of roots) {
-    for (const entry of readEntries(root)) {
+    for (const entry of entriesFor(root)) {
       if (entry.name.startsWith(".") || shadowed.has(entry.name)) continue;
       const kind = direntKind(root, entry);
       if (kind !== "dir" && kind !== "symlink") continue;
@@ -649,14 +771,101 @@ function discoverSkills(realHome: string, skillNames: readonly string[]) {
           ctimeNs: info.ctimeNs,
         };
         shadowed.add(entry.name);
-        if (isUserOnlySkill(candidate, skillFile, cacheKey)) found.set(entry.name, candidate);
+        if (isUserOnlySkill(candidate, skillFile, cacheKey)) {
+          found.set(entry.name, candidate);
+          userOnlySkills.push(entry.name);
+        }
       } else if (info.isSymbolicLink() && hasConfinedSkillMd(candidate)) {
         shadowed.add(entry.name);
-        if (isUserOnlySkill(candidate, skillFile)) found.set(entry.name, candidate);
+        if (isUserOnlySkill(candidate, skillFile)) {
+          found.set(entry.name, candidate);
+          userOnlySkills.push(entry.name);
+        }
       }
     }
   }
-  return found;
+  matchedRequested.sort(byteCompare);
+  userOnlySkills.sort(byteCompare);
+  return { selected: found, matchedRequested, userOnlySkills };
+}
+
+function discoverSkills(realHome: string, skillNames: readonly string[]) {
+  return discoverSkillSelection(realHome, skillNames).selected;
+}
+
+/** Deterministic 128-bit (32 hex char) content hash over a resolved `skillName -> targetPath` map. */
+export function computeSkillSetHash(selected: ReadonlyMap<string, string>): string {
+  const digest = createHash("sha256");
+  digest.update("bots-worker-skill-home:v1\0");
+  const entries = [...selected.entries()].sort(([a], [b]) => byteCompare(a, b));
+  for (const [name, target] of entries) {
+    digest.update(name);
+    digest.update("\0");
+    digest.update(target);
+    digest.update("\0");
+  }
+  return digest.digest("hex").slice(0, 32);
+}
+
+/**
+ * Resolve a named preset from `<realHome>/.agents/worker-presets.json` (version 1, following `extends`
+ * with cycle detection), returning deduplicated safe skill names or null when absent/invalid.
+ */
+export function resolveWorkerPresetSkillsFs(realHome: string, presetName: string): string[] | null {
+  if (!PRESET_NAME_RE.test(presetName)) return null;
+  let agentsDir: string;
+  try {
+    agentsDir = realpathSync(path.join(path.resolve(realHome), ".agents"));
+  } catch {
+    return null;
+  }
+  const fd = openConfinedFile(agentsDir, "worker-presets.json");
+  if (fd === null) return null;
+  const text = readRegularUtf8(fd, MAX_PRESET_BYTES);
+  if (!text) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const root = parsed as Record<string, unknown>;
+  if (root.version !== 1) return null;
+  const presets = root.presets;
+  if (!presets || typeof presets !== "object" || Array.isArray(presets)) return null;
+  const table = presets as Record<string, unknown>;
+  if (!Object.hasOwn(table, presetName)) return null;
+
+  const collected: string[] = [];
+  const seenSkills = new Set<string>();
+  const visited = new Set<string>();
+  const walk = (name: string, depth: number): boolean => {
+    if (depth > MAX_PRESET_DEPTH || visited.has(name) || !Object.hasOwn(table, name)) return false;
+    const entry = table[name];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    visited.add(name);
+    const record = entry as Record<string, unknown>;
+    if (record.extends !== undefined && record.extends !== null) {
+      if (typeof record.extends !== "string" || !walk(record.extends, depth + 1)) return false;
+    }
+    if (record.skills !== undefined) {
+      if (!Array.isArray(record.skills)) return false;
+      for (const raw of record.skills) {
+        if (typeof raw !== "string") return false;
+        const cleaned = raw.trim();
+        if (!isSafeSkillName(cleaned)) return false;
+        const key = asciiLower(cleaned);
+        if (!seenSkills.has(key)) {
+          seenSkills.add(key);
+          collected.push(cleaned);
+        }
+      }
+    }
+    return true;
+  };
+  if (!walk(presetName, 0) || collected.length === 0 || collected.length > WORKER_SKILL_HOME_MAX_SKILLS) return null;
+  return collected;
 }
 
 function expandHome(value: string, realHome: string) {
@@ -667,6 +876,7 @@ function expandHome(value: string, realHome: string) {
 function prepareShadowHome(home: string, realHome: string, baseDir: string, selected: ReadonlyMap<string, string>) {
   ensureRealDir(home, baseDir);
   const realBaseDir = realpathOrResolve(baseDir);
+  const realBasePrefix = realBaseDir.endsWith(path.sep) ? realBaseDir : realBaseDir + path.sep;
   const top = new Map<string, string>();
   for (const entry of readNames(realHome)) {
     if (entry === ".agents" || HARNESS_SKILL_DIRS.has(entry) || NEVER_LINK.has(entry)) continue;
@@ -674,7 +884,8 @@ function prepareShadowHome(home: string, realHome: string, baseDir: string, sele
     if (entry === ".agent-reach") continue;
     const source = path.join(realHome, entry);
     if (isNeverLink(source)) continue;
-    if (path.resolve(source) !== baseDir && realpathOrResolve(source) !== realBaseDir) top.set(entry, source);
+    const sourceReal = realpathOrResolve(source);
+    if (path.resolve(source) !== baseDir && sourceReal !== realBaseDir && !sourceReal.startsWith(realBasePrefix)) top.set(entry, source);
   }
   syncLinks(home, top, baseDir);
   // agy-pool would create its shared store here under the shadow HOME, where a refresh
@@ -712,6 +923,269 @@ function prepareClaudeView(view: string, baseDir: string, realHome: string, env:
   return { configDir: view, secureStorageDir: "" };
 }
 
+function assertDarwinLibraryLink(home: string, realHome: string, platform?: string) {
+  // macOS opens the login Keychain at $HOME/Library/Keychains. Through this link that
+  // resolves to the real, already unlocked keychain; without it a harness would look
+  // signed out and the Keychain would prompt.
+  const library = path.join(realHome, "Library");
+  if ((platform ?? process.platform) === "darwin" && existsSync(library) && !isLinkTo(path.join(home, "Library"), library)) {
+    throw new Error("The skill home does not link the real Library folder");
+  }
+}
+
+function resolveCodexHome(realHome: string, env: Readonly<Record<string, string | undefined>>): string {
+  return env.CODEX_HOME?.trim() ? expandHome(env.CODEX_HOME.trim(), realHome) : path.join(realHome, ".codex");
+}
+
+function hasValidReadyMarker(root: string, contentHash: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path.join(root, WORKER_READY_MARKER), fsConstants.O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+  } catch {
+    return false;
+  }
+  const text = readRegularUtf8(fd, MAX_READY_MARKER_BYTES);
+  if (!text) return false;
+  try {
+    const parsed = JSON.parse(text) as { version?: unknown; hash?: unknown };
+    return parsed?.version === 1 && parsed?.hash === contentHash;
+  } catch {
+    return false;
+  }
+}
+
+function writeReadyMarkerAtomic(root: string, contentHash: string, exclusive: boolean) {
+  const payload = Buffer.from(`${JSON.stringify({ version: 1, hash: contentHash })}\n`, "utf8");
+  const destination = path.join(root, WORKER_READY_MARKER);
+  const target = exclusive
+    ? destination
+    : path.join(root, `${WORKER_READY_MARKER}.tmp-${process.pid}-${swapCounter += 1}-${randomBytes(4).toString("hex")}`);
+  const fd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW, 0o600);
+  let closed = false;
+  try {
+    let offset = 0;
+    while (offset < payload.length) {
+      offset += writeSync(fd, payload, offset, payload.length - offset);
+    }
+    closeSync(fd);
+    closed = true;
+    if (!exclusive) {
+      const existing = lstatSync(destination, { throwIfNoEntry: false });
+      if (existing?.isDirectory()) {
+        unlinkSync(target);
+        return;
+      }
+      renameSync(target, destination);
+    }
+  } catch (error) {
+    if (!closed) {
+      try { closeSync(fd); } catch { /* already closed */ }
+    }
+    try { unlinkSync(target); } catch { /* already gone */ }
+    throw error;
+  }
+}
+
+function touchMtimeBestEffort(dir: string, nowMs: number) {
+  const stamp = new Date(nowMs);
+  try {
+    utimesSync(dir, stamp, stamp);
+  } catch {
+    // Non-fatal: pruning still works using creation/previous mtime.
+  }
+}
+
+/**
+ * Bound cached worker shadow skill homes under `<baseDir>/workers` without ever touching per-bot
+ * homes or following symlinks. Deletes orphaned `.tmp-*` staging directories older than `tmpMaxAgeMs`,
+ * expired `w_*` homes older than `maxAgeMs`, LRU entries beyond `maxEntries` older than `minAgeMs`,
+ * and entries beyond a hard ceiling (`maxEntries * 4`).
+ */
+export function pruneWorkerSkillHomesFs(input: PruneWorkerSkillHomesInput): PruneWorkerSkillHomesResult {
+  const baseDir = path.resolve(input.baseDir);
+  const workersDir = path.join(baseDir, WORKER_HOMES_SUBDIR);
+  const workersStat = lstatSync(workersDir, { throwIfNoEntry: false });
+  if (!workersStat || !workersStat.isDirectory()) return { removed: [], kept: 0 };
+  let realWorkersDir: string;
+  try {
+    realWorkersDir = realpathSync(workersDir);
+  } catch {
+    return { removed: [], kept: 0 };
+  }
+  const realPrefix = realWorkersDir.endsWith(path.sep) ? realWorkersDir : realWorkersDir + path.sep;
+  const maxEntries = Math.max(1, Math.floor(input.maxEntries ?? DEFAULT_WORKER_CACHE_MAX_ENTRIES));
+  const hardMaxEntries = Math.max(maxEntries * 4, maxEntries);
+  const minAgeMs = Math.max(0, input.minAgeMs ?? DEFAULT_WORKER_CACHE_MIN_AGE_MS);
+  const maxAgeMs = Math.max(minAgeMs, input.maxAgeMs ?? DEFAULT_WORKER_CACHE_MAX_AGE_MS);
+  const tmpMaxAgeMs = Math.max(0, input.tmpMaxAgeMs ?? DEFAULT_WORKER_TMP_MAX_AGE_MS);
+  const nowMs = input.nowMs ?? Date.now();
+  const removed: string[] = [];
+  const cached: Array<{ name: string; full: string; mtimeMs: number }> = [];
+
+  const removeConfinedDir = (name: string, full: string) => {
+    try {
+      const stat = lstatSync(full, { throwIfNoEntry: false });
+      if (!stat || !stat.isDirectory()) return;
+      const realChild = realpathSync(full);
+      if (!realChild.startsWith(realPrefix)) return;
+      rmSync(full, { recursive: true, force: true });
+      removed.push(name);
+    } catch (error) {
+      const errCode = code(error);
+      if (errCode !== "ENOENT" && errCode !== "EBUSY" && errCode !== "ENOTEMPTY") throw error;
+    }
+  };
+
+  for (const entry of readEntries(workersDir)) {
+    if (direntKind(workersDir, entry) !== "dir") continue;
+    const full = path.join(workersDir, entry.name);
+    const stat = lstatSync(full, { throwIfNoEntry: false });
+    if (!stat || !stat.isDirectory()) continue;
+    if (entry.name.startsWith(WORKER_TMP_PREFIX)) {
+      if (nowMs - stat.mtimeMs >= tmpMaxAgeMs) removeConfinedDir(entry.name, full);
+      continue;
+    }
+    if (!WORKER_HOME_DIR_RE.test(entry.name)) continue;
+    cached.push({ name: entry.name, full, mtimeMs: stat.mtimeMs });
+  }
+
+  cached.sort((a, b) => b.mtimeMs - a.mtimeMs || byteCompare(a.name, b.name));
+  const hasKeep = input.keep !== undefined && cached.some((item) => item.name === input.keep);
+  const nonKeepMax = hasKeep ? Math.max(0, maxEntries - 1) : maxEntries;
+  const nonKeepHardMax = hasKeep ? Math.max(0, hardMaxEntries - 1) : hardMaxEntries;
+  let keptNonKeep = 0;
+  for (const item of cached) {
+    if (item.name === input.keep) continue;
+    const ageMs = nowMs - item.mtimeMs;
+    const shouldRemove = ageMs >= maxAgeMs
+      || (keptNonKeep >= nonKeepMax && ageMs >= minAgeMs)
+      || keptNonKeep >= nonKeepHardMax;
+    if (shouldRemove) removeConfinedDir(item.name, item.full);
+    else keptNonKeep += 1;
+  }
+  return { removed, kept: keptNonKeep + (hasKeep ? 1 : 0) };
+}
+
+function populateExistingWorkerHome(
+  finalRoot: string,
+  baseDir: string,
+  realHome: string,
+  env: Readonly<Record<string, string | undefined>>,
+  platform: string | undefined,
+  selected: ReadonlyMap<string, string>,
+  contentHash: string,
+  matchedRequested: string[],
+  userOnlySkills: string[],
+  nowMs: number,
+  cacheHit: boolean,
+): PrepareWorkerSkillHomeFsResult {
+  const stat = lstatSync(finalRoot);
+  if (!stat.isDirectory()) {
+    throw new Error(`Skill home path must be a real directory, not a symlink: ${finalRoot}`);
+  }
+  const home = path.join(finalRoot, "home");
+  const linkedSkills = prepareShadowHome(home, realHome, baseDir, selected);
+  assertDarwinLibraryLink(home, realHome, platform);
+  const claude = prepareClaudeView(path.join(finalRoot, "claude-config"), baseDir, realHome, env, selected);
+  if (!hasValidReadyMarker(finalRoot, contentHash)) {
+    writeReadyMarkerAtomic(finalRoot, contentHash, false);
+  }
+  touchMtimeBestEffort(finalRoot, nowMs);
+  return {
+    root: finalRoot,
+    home,
+    linkedSkills,
+    codexHome: resolveCodexHome(realHome, env),
+    claude,
+    contentHash,
+    matchedRequested,
+    userOnlySkills,
+    cacheHit,
+  };
+}
+
+function prepareWorkerSkillHomeFsUnsafe(
+  input: PrepareWorkerSkillHomeFsInput,
+  selected: ReadonlyMap<string, string>,
+  matchedRequested: string[],
+  userOnlySkills: string[],
+  contentHash: string,
+): PrepareWorkerSkillHomeFsResult {
+  const baseDir = path.resolve(input.baseDir);
+  const realHome = path.resolve(input.realHome);
+  const env = input.env ?? {};
+  const nowMs = input.cache?.nowMs ?? Date.now();
+  const workersDir = path.join(baseDir, WORKER_HOMES_SUBDIR);
+  ensureRealDir(workersDir, baseDir);
+  const dirName = `${WORKER_HOME_PREFIX}${contentHash}`;
+  const finalRoot = path.join(workersDir, dirName);
+
+  const existingStat = lstatSync(finalRoot, { throwIfNoEntry: false });
+  if (existingStat) {
+    if (!existingStat.isDirectory()) {
+      throw new Error(`Skill home path must be a real directory, not a symlink: ${finalRoot}`);
+    }
+    const wasReady = hasValidReadyMarker(finalRoot, contentHash);
+    return populateExistingWorkerHome(
+      finalRoot, baseDir, realHome, env, input.platform, selected, contentHash, matchedRequested, userOnlySkills, nowMs, wasReady,
+    );
+  }
+
+  const stageRoot = path.join(
+    workersDir,
+    `${WORKER_TMP_PREFIX}${contentHash}-${process.pid}-${swapCounter += 1}-${randomBytes(4).toString("hex")}`,
+  );
+  mkdirSync(stageRoot, { mode: 0o700 });
+  let published = false;
+  try {
+    const stageHome = path.join(stageRoot, "home");
+    const linkedSkills = prepareShadowHome(stageHome, realHome, baseDir, selected);
+    assertDarwinLibraryLink(stageHome, realHome, input.platform);
+    const stageClaude = prepareClaudeView(path.join(stageRoot, "claude-config"), baseDir, realHome, env, selected);
+    writeReadyMarkerAtomic(stageRoot, contentHash, true);
+    touchMtimeBestEffort(stageRoot, nowMs);
+    try {
+      renameSync(stageRoot, finalRoot);
+      published = true;
+    } catch (error) {
+      const errCode = code(error);
+      if (errCode === "EEXIST" || errCode === "ENOTEMPTY" || errCode === "EISDIR" || errCode === "EPERM" || errCode === "EACCES") {
+        const winnerStat = lstatSync(finalRoot, { throwIfNoEntry: false });
+        if (winnerStat?.isDirectory()) {
+          const wasReady = hasValidReadyMarker(finalRoot, contentHash);
+          return populateExistingWorkerHome(
+            finalRoot, baseDir, realHome, env, input.platform, selected, contentHash, matchedRequested, userOnlySkills, nowMs, wasReady,
+          );
+        }
+      }
+      if (errCode === "ENOTDIR") {
+        throw new Error(`Skill home path must be a real directory, not a symlink: ${finalRoot}`);
+      }
+      throw error;
+    }
+    try {
+      pruneWorkerSkillHomesFs({ baseDir, keep: dirName, ...input.cache, nowMs });
+    } catch {
+      // Cache pruning is best-effort and must never fail a worker launch.
+    }
+    return {
+      root: finalRoot,
+      home: path.join(finalRoot, "home"),
+      linkedSkills,
+      codexHome: resolveCodexHome(realHome, env),
+      claude: stageClaude ? { configDir: path.join(finalRoot, "claude-config"), secureStorageDir: stageClaude.secureStorageDir } : null,
+      contentHash,
+      matchedRequested,
+      userOnlySkills,
+      cacheHit: false,
+    };
+  } finally {
+    if (!published) {
+      try { rmSync(stageRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
+  }
+}
+
 function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillHomeFsResult {
   assertSegment(input.botId, "Bot ID");
   const baseDir = path.resolve(input.baseDir);
@@ -722,29 +1196,54 @@ function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillH
   const selected = discoverSkills(realHome, input.skillNames);
   const home = path.join(root, "home");
   const linkedSkills = prepareShadowHome(home, realHome, baseDir, selected);
-  // macOS opens the login Keychain at $HOME/Library/Keychains. Through this link that
-  // resolves to the real, already unlocked keychain; without it a harness would look
-  // signed out and the Keychain would prompt.
-  const library = path.join(realHome, "Library");
-  if ((input.platform ?? process.platform) === "darwin" && existsSync(library) && !isLinkTo(path.join(home, "Library"), library)) {
-    throw new Error("The skill home does not link the real Library folder");
-  }
+  assertDarwinLibraryLink(home, realHome, input.platform);
   const claude = prepareClaudeView(path.join(root, "claude-config"), baseDir, realHome, env, selected);
-  const codexHome = env.CODEX_HOME?.trim() ? expandHome(env.CODEX_HOME.trim(), realHome) : path.join(realHome, ".codex");
-  return { root, home, linkedSkills, codexHome, claude };
+  return { root, home, linkedSkills, codexHome: resolveCodexHome(realHome, env), claude };
 }
 
 const queues = new Map<string, Promise<unknown>>();
 
-/** Prepare a bot home, serializing same-bot writes inside this host worker. */
-export async function prepareSkillHomeFs(input: PrepareSkillHomeFsInput): Promise<PrepareSkillHomeFsResult> {
-  const key = input.botId;
-  const run = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(() => prepareSkillHomeFsUnsafe(input));
+function enqueueKey<T>(key: string, work: () => T): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
   queues.set(key, run);
   void run.finally(() => {
     if (queues.get(key) === run) queues.delete(key);
   }).catch(() => {});
   return run;
+}
+
+/** Prepare a bot home, serializing same-bot writes inside this host worker. */
+export async function prepareSkillHomeFs(input: PrepareSkillHomeFsInput): Promise<PrepareSkillHomeFsResult> {
+  return enqueueKey(`bot:${path.resolve(input.baseDir)}\0${input.botId}`, () => prepareSkillHomeFsUnsafe(input));
+}
+
+/**
+ * Prepare a cached, content-hashed worker shadow skill home under `<baseDir>/workers/w_<sha256>`,
+ * exposing ONLY the worker's named skills (from its `Skills:` line or `worker-presets.json` preset)
+ * plus every user-only (`disable-model-invocation: true`) `/` skill.
+ *
+ * Uses atomic staging + rename publication and serializes concurrent writes per content hash so
+ * simultaneous worker launches converge without races or partial directories. Returns null when
+ * a requested preset is unknown/invalid or when `requireMatch` is true and zero requested skills exist.
+ */
+export async function prepareWorkerSkillHomeFs(input: PrepareWorkerSkillHomeFsInput): Promise<PrepareWorkerSkillHomeFsResult | null> {
+  if (input.skillNames.length > WORKER_SKILL_HOME_MAX_SKILLS) {
+    throw new Error(`Worker skill count exceeds maximum of ${WORKER_SKILL_HOME_MAX_SKILLS}`);
+  }
+  const realHome = path.resolve(input.realHome);
+  let effectiveSkillNames = input.skillNames;
+  if (effectiveSkillNames.length === 0 && input.presetName !== undefined) {
+    const resolved = resolveWorkerPresetSkillsFs(realHome, input.presetName);
+    if (!resolved) return null;
+    effectiveSkillNames = resolved;
+  } else if (effectiveSkillNames.length === 0 && input.requireMatch !== false) {
+    return null;
+  }
+  const { selected, matchedRequested, userOnlySkills } = discoverSkillSelection(realHome, effectiveSkillNames, { caseInsensitive: true });
+  if (input.requireMatch && matchedRequested.length === 0) return null;
+  const contentHash = computeSkillSetHash(selected);
+  const key = `worker:${path.resolve(input.baseDir)}\0${contentHash}`;
+  return enqueueKey(key, () => prepareWorkerSkillHomeFsUnsafe(input, selected, matchedRequested, userOnlySkills, contentHash));
 }
 
 export interface AdoptProviderSessionsInput {

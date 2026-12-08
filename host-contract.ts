@@ -17,11 +17,14 @@ export function isSafeSkillName(value: string): boolean {
 }
 
 const botIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "Bot IDs may contain only letters, numbers, underscores, and hyphens");
+const presetNameSchema = z.string().min(1).max(160).regex(/^[a-z0-9][a-z0-9_-]*$/, "Preset names may contain only lowercase letters, numbers, underscores, and hyphens");
 const skillNameSchema = z.string().min(1).max(240).refine(isSafeSkillName, "Skill names must be single path segments");
+
+export const WORKER_SKILL_HOME_MAX_SKILLS = 50;
 
 export const prepareSkillHomeInputSchema = z.object({
   botId: botIdSchema,
-  skillNames: z.array(skillNameSchema).max(50),
+  skillNames: z.array(skillNameSchema).max(WORKER_SKILL_HOME_MAX_SKILLS),
 }).strict();
 
 export const prepareSkillHomeOutputSchema = z.object({
@@ -31,6 +34,22 @@ export const prepareSkillHomeOutputSchema = z.object({
   codexHome: z.string().min(1),
   claude: z.object({ configDir: z.string().min(1), secureStorageDir: z.string() }).strict().nullable(),
 }).strict();
+
+export const prepareWorkerSkillHomeInputSchema = z.object({
+  skillNames: z.array(skillNameSchema).max(WORKER_SKILL_HOME_MAX_SKILLS),
+  presetName: presetNameSchema.optional(),
+  requireMatch: z.boolean().optional(),
+}).strict().refine(
+  (input) => input.skillNames.length > 0 || input.presetName !== undefined || input.requireMatch === false,
+  "Provide at least one skill name or a preset name",
+);
+
+export const prepareWorkerSkillHomeOutputSchema = prepareSkillHomeOutputSchema.extend({
+  contentHash: z.string().regex(/^[0-9a-f]{32}$/),
+  matchedRequested: z.array(z.string()),
+  userOnlySkills: z.array(z.string()),
+  cacheHit: z.boolean(),
+}).strict().nullable();
 
 export const adoptSessionsInputSchema = z.object({
   providerId: z.enum(["claude-code", "codex"]),
@@ -51,6 +70,8 @@ export const prepareSpawnGuardOutputSchema = z.object({
 
 export type PrepareSkillHomeInput = z.infer<typeof prepareSkillHomeInputSchema>;
 export type PrepareSkillHomeOutput = z.infer<typeof prepareSkillHomeOutputSchema>;
+export type PrepareWorkerSkillHomeInput = z.infer<typeof prepareWorkerSkillHomeInputSchema>;
+export type PrepareWorkerSkillHomeOutput = z.infer<typeof prepareWorkerSkillHomeOutputSchema>;
 export type AdoptSessionsInput = z.infer<typeof adoptSessionsInputSchema>;
 export type AdoptSessionsOutput = z.infer<typeof adoptSessionsOutputSchema>;
 export type PrepareSpawnGuardInput = z.infer<typeof prepareSpawnGuardInputSchema>;
@@ -60,6 +81,10 @@ export const hostContract = defineRpcContract({
   prepareSkillHome: {
     input: prepareSkillHomeInputSchema,
     output: prepareSkillHomeOutputSchema,
+  },
+  prepareWorkerSkillHome: {
+    input: prepareWorkerSkillHomeInputSchema,
+    output: prepareWorkerSkillHomeOutputSchema,
   },
   adoptSessions: {
     input: adoptSessionsInputSchema,

@@ -429,9 +429,9 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return null;
   }
-  // Only the bot itself (its conversation and routine runs) is narrowed to its selected skills. Its agents run
-  // with the host's whole skill set: a worker needs the skills its task names, which are rarely the bot's own
-  // (2026-12-07: Kyber's workers could load 11 skills and never one of the design or pstack skills).
+  // A bot itself (its conversation and routine runs) uses its selected skills. Its workers and other
+  // non-bot threads use a cached, content-hashed shadow skill home built from their own initial brief's
+  // `Skills:` / `Preset:` line (+ user-only `/` skills), falling back to the normal host home when none is present.
   const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => {
     const role = await roleOf(threadId);
     return role && role.kind !== "agent" ? role.botId : null;
@@ -590,6 +590,9 @@ export default async function plugin(bb: BbPluginApi) {
     // His reply clears open decisions and schedules the digest, but only for a message that is accepted:
     // the Pause refusal below runs first, so a refused message to a paused bot clears and flushes nothing.
     const onAccepted = async (resolvedRole: BotRole | null) => {
+      if (ctx.thread.status === "pending" && (!resolvedRole || resolvedRole.kind === "agent")) {
+        skillHomes.noteDispatch(ctx.thread.id, ctx.input);
+      }
       await raises.onDispatch(ctx, undefined, resolvedRole ? { botId: resolvedRole.botId, isConversation: resolvedRole.kind === "conversation" } : null);
       const knownOwner = store.owner(ctx.thread.id) ?? (ctx.thread.sourceThreadId ? undefined : null);
       await digest.onDispatch(ctx, knownOwner);
@@ -658,6 +661,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (deletedThreads.size > 10_000) deletedThreads.delete(deletedThreads.values().next().value!);
     segments.invalidate();
     roles.delete(thread.id);
+    skillHomes.forgetThread(thread.id);
     store.forgetBranch(thread.id);
     const pruned = await Promise.all(store.list().map((bot) => serial(bot.id, async () => state.memory.pruneThread(bot.id, thread.id))));
     // An open Memory panel reloads, so a stale editor cannot save the note back.

@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { hostContract } from "./host-contract";
-import { adoptProviderSessionsFs, prepareSkillHomeFs } from "./lib/skill-home-fs";
+import { adoptProviderSessionsFs, prepareSkillHomeFs, prepareWorkerSkillHomeFs } from "./lib/skill-home-fs";
 import { prepareSpawnGuardFs } from "./lib/spawn-guard-fs";
 import { switchableProviderBridge } from "./lib/switchable/host-bridge";
 
@@ -17,6 +17,14 @@ export default experimental_defineHostEntry({
       realHome: os.homedir(),
       botId: input.botId,
       skillNames: input.skillNames,
+      env: process.env,
+    }),
+    prepareWorkerSkillHome: (input, context) => prepareWorkerSkillHomeFs({
+      baseDir: path.join(context.experimental_paths.dataDir, "skill-homes"),
+      realHome: os.homedir(),
+      skillNames: input.skillNames,
+      ...(input.presetName !== undefined ? { presetName: input.presetName } : {}),
+      ...(input.requireMatch !== undefined ? { requireMatch: input.requireMatch } : {}),
       env: process.env,
     }),
     adoptSessions: (input, context) => adoptProviderSessionsFs({

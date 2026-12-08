@@ -34,6 +34,141 @@ export const BOTS_THREAD_NEW_VALUE_FLAGS: readonly string[] = [
   "--reasoning-level", "--prompt", "--prompt-file",
 ];
 
+export interface ParsedPromptSkills {
+  hasSkillsDeclaration: boolean;
+  skills: string[];
+}
+
+const OPEN_FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const CLOSE_FENCE_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
+const SKILLS_HEADING_RE = /^ {0,3}#+[ \t]*(?:required[ \t]+)?skills[ \t]*:?[ \t]*$/;
+const ANY_HEADING_RE = /^ {0,3}#/;
+const LIST_ITEM_RE = /^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]/;
+const ITEM_LIST_PREFIX_RE = /^[ \t]*(?:[-*+]|[0-9]+[.)])?[ \t]*/;
+const ITEM_TOKEN_RE = /^[a-z0-9][a-z0-9_.:-]*/;
+const INLINE_SKILLS_RE = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:required[ \t]+)?skills(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*([^ \t])/;
+const INLINE_PRESET_RE = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:worker[ \t]+)?preset(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(?:`([a-z0-9][a-z0-9_-]*)`|([a-z0-9][a-z0-9_-]*))[ \t]*$/;
+
+function asciiLower(text: string): string {
+  return text.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
+function stepFence(line: string, state: { char: string; length: number } | null): { next: { char: string; length: number } | null; skip: boolean } {
+  if (!state) {
+    const open = OPEN_FENCE_RE.exec(line);
+    if (open) {
+      const seq = open[1]!;
+      const rest = open[2]!;
+      const ch = seq[0]!;
+      if (ch !== "`" || !rest.includes("`")) {
+        return { next: { char: ch, length: seq.length }, skip: true };
+      }
+    }
+    return { next: null, skip: false };
+  }
+  const close = CLOSE_FENCE_RE.exec(line);
+  if (close) {
+    const seq = close[1]!;
+    if (seq[0] === state.char && seq.length >= state.length) {
+      return { next: null, skip: true };
+    }
+  }
+  return { next: state, skip: true };
+}
+
+function parseSkillItems(text: string, seen: Set<string>, out: string[]): void {
+  const cleaned = text.replace(/\([^)]*\)/g, " ").replace(/[ \t]and[ \t]/g, ",");
+  for (const part of cleaned.split(/[,;/+]/)) {
+    const item = asciiLower(part.replace(/[*`]/g, "").replace(ITEM_LIST_PREFIX_RE, ""));
+    const match = ITEM_TOKEN_RE.exec(item);
+    if (!match) continue;
+    const name = match[0].replace(/[.:]+$/, "");
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+}
+
+/**
+ * TypeScript parser matching `SKILL_LINE_AWK` CommonMark-aware semantics:
+ * ignores backtick/tilde fenced code blocks (matching fence char and minimum length),
+ * supports inline `Skills:` / `Required skills:` lines (with optional bullet/bold/backticks)
+ * and `## Skills` / `## Required skills` sections, and returns lowercased deduplicated tokens.
+ */
+export function parsePromptSkills(prompt: string): ParsedPromptSkills {
+  let fence: { char: string; length: number } | null = null;
+  let section = false;
+  let got = false;
+  let after = false;
+  let hasSkillsDeclaration = false;
+  const seen = new Set<string>();
+  const skills: string[] = [];
+
+  for (const rawLine of prompt.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const stepped = stepFence(line, fence);
+    fence = stepped.next;
+    if (stepped.skip) continue;
+
+    const low = asciiLower(line);
+    if (section) {
+      if (ANY_HEADING_RE.test(low)) {
+        section = false;
+      } else {
+        if (/^[ \t]*$/.test(low)) {
+          if (got) after = true;
+        } else if (LIST_ITEM_RE.test(low) || !after) {
+          parseSkillItems(line, seen, skills);
+          got = true;
+        }
+        continue;
+      }
+    }
+
+    if (SKILLS_HEADING_RE.test(low)) {
+      hasSkillsDeclaration = true;
+      section = true;
+      got = false;
+      after = false;
+      continue;
+    }
+
+    const inline = INLINE_SKILLS_RE.exec(low);
+    if (inline) {
+      hasSkillsDeclaration = true;
+      // Start at the captured first non-whitespace char after ':', matching awk `substr(line, RLENGTH)`.
+      parseSkillItems(line.slice(inline[0].length - 1), seen, skills);
+    }
+  }
+
+  return { hasSkillsDeclaration, skills };
+}
+
+/** Return deduplicated lowercased skill names from unfenced `Skills:` lines/sections in `prompt`. */
+export function extractPromptSkills(prompt: string): string[] {
+  return parsePromptSkills(prompt).skills;
+}
+
+/**
+ * Return the first unfenced explicit `Preset: <name>` (or `Worker preset: <name>`) header in `prompt`,
+ * lowercased, or null when absent. Used when a brief references a `~/.agents/worker-presets.json` preset
+ * without an inline `Skills:` line.
+ */
+export function extractPromptPreset(prompt: string): string | null {
+  let fence: { char: string; length: number } | null = null;
+  for (const rawLine of prompt.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const stepped = stepFence(line, fence);
+    fence = stepped.next;
+    if (stepped.skip) continue;
+    const match = INLINE_PRESET_RE.exec(asciiLower(line));
+    const name = match?.[1] ?? match?.[2];
+    if (name) return name;
+  }
+  return null;
+}
+
 /** Prints `@` for each Skills line or section, then each skill name it names, once, lowercased. */
 export const SKILL_LINE_AWK = String.raw`
 function items(text,   n, i, parts, item, name) {

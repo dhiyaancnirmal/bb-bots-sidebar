@@ -130,6 +130,17 @@ describe("RPC & host-contract input validation", () => {
       expect(hostContract.prepareSkillHome.input.safeParse({ botId: "bot_1", skillNames: [badSkill] }).success, badSkill).toBe(false);
     }
     expect(hostContract.prepareSkillHome.input.safeParse({ botId: "bot_1", skillNames: ["worker", "ui-smells"] }).success).toBe(true);
+    for (const badSkill of ["", "   ", ".", "..", ".hidden", "a/b", "a\\b", "a\0b", "x".repeat(241)]) {
+      expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: [badSkill] }).success, `worker:${badSkill}`).toBe(false);
+    }
+    expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: [] }).success).toBe(false);
+    expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: [], requireMatch: false }).success).toBe(true);
+    expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: [], presetName: "code" }).success).toBe(true);
+    for (const badPreset of ["", "Code", "../etc", "a/b", "code\0", "a".repeat(161)]) {
+      expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: [], presetName: badPreset }).success, `preset:${badPreset}`).toBe(false);
+    }
+    expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: Array.from({ length: 51 }, (_, i) => `s${i}`) }).success).toBe(false);
+    expect(hostContract.prepareWorkerSkillHome.input.safeParse({ skillNames: ["worker"], extra: true }).success).toBe(false);
     for (const badPath of ["", "   ", "/skill-homes/bot_1/claude\0evil"]) {
       expect(hostContract.adoptSessions.input.safeParse({ providerId: "claude-code", homePath: badPath }).success, badPath).toBe(false);
     }
