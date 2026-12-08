@@ -27,8 +27,8 @@ const taskSchema = z.object({
 });
 const TASK_THREAD_CONCURRENCY = 16;
 const ROW_CONCURRENCY = 8;
-/** Recheck settled closed tasks (no live threads on prior scan) at most once every 6h unless updatedAt or thread.unarchived fires. */
-const CLOSED_TASK_RECHECK_MS = 6 * 60 * 60 * 1000;
+/** Short burst cache TTL for settled closed tasks: BB's tasks plugin does not bump updated_at on attach/detach. */
+const CLOSED_TASK_RECHECK_MS = 60_000;
 type Task = z.infer<typeof taskSchema>;
 const tasksOutput = z.object({ tasks: z.array(taskSchema) });
 const taskOutput = z.object({ task: taskSchema.nullable() });
@@ -201,9 +201,11 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
   const reopenedRows = () => selectReopenedRows.all() as { threadId: string; reopenedAt: number; reportedAt: number | null }[];
   const markReopened = db.prepare("INSERT INTO worker_reopened(thread_id, reopened_at, reported_at) VALUES (?, ?, NULL) ON CONFLICT(thread_id) DO UPDATE SET reopened_at = excluded.reopened_at, reported_at = NULL");
   const markReopenedReported = db.prepare("UPDATE worker_reopened SET reported_at = ? WHERE thread_id = ? AND reopened_at = ?");
-  /** Historical done/canceled tasks verified to have zero live attached threads at their last updatedAt. */
+  /** Short-lived cache of done/canceled tasks verified to have zero live attached threads. */
   const settledClosed = new Map<string, { status: TaskStatus; updatedAt: string | null; threadIds: string[]; scannedAt: number }>();
+  let unarchiveSeq = 0;
   bb.events.on("thread.unarchived", ({ thread }) => {
+    unarchiveSeq += 1;
     markReopened.run(thread.id, Date.now());
     for (const [taskId, entry] of settledClosed) {
       if (entry.threadIds.includes(thread.id)) settledClosed.delete(taskId);
@@ -418,6 +420,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
    * so a bot's done check must still see it. Sweeps leave it off: archived workers leave the board.
    */
   async function planInternal(now = Date.now(), { countTicks = true, taskKey, withArchived = false }: { countTicks?: boolean; taskKey?: string; withArchived?: boolean } = {}): Promise<{ plan: SweepPlan; git: Map<string, GitStatus> }> {
+    const scanUnarchiveSeq = unarchiveSeq;
     const stored = readRows();
     const previous = new Map(stored.map((row) => [`${row.taskId}:${row.threadId}`, row]));
     const activeStoredTaskIds = new Set(stored.filter((row) => row.closedAt === null || row.notifiedStage !== row.stage).map((row) => row.taskId));
@@ -436,7 +439,18 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
       if (!withArchived && !taskKey && !activeStoredTaskIds.has(task.id)) {
         const cached = settledClosed.get(task.id);
         const updatedAt = task.updatedAt ?? null;
-        if (cached && cached.status === task.status && cached.updatedAt !== null && cached.updatedAt === updatedAt && now - cached.scannedAt < CLOSED_TASK_RECHECK_MS) {
+        const hasReopened = cached?.threadIds.some((id) => {
+          const event = reopenEvents.get(id);
+          return event !== undefined && event.reportedAt === null;
+        }) ?? false;
+        if (
+          cached
+          && !hasReopened
+          && cached.status === task.status
+          && cached.updatedAt === updatedAt
+          && now >= cached.scannedAt
+          && now - cached.scannedAt < CLOSED_TASK_RECHECK_MS
+        ) {
           for (const threadId of cached.threadIds) attached.push({ task, threadId });
           continue;
         }
@@ -449,7 +463,7 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     });
     for (const { task, threadIds } of fetchedTaskThreads) {
       for (const threadId of threadIds) attached.push({ task, threadId });
-      if ((task.status === "done" || task.status === "canceled") && !withArchived && task.updatedAt !== undefined) {
+      if ((task.status === "done" || task.status === "canceled") && !withArchived) {
         scannedClosed.push({ task, threadIds });
       }
     }
@@ -469,9 +483,19 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
         return map;
       })(),
     ]);
+    if (!taskKey) {
+      const presentIds = new Set(tasks.map((task) => task.id));
+      for (const taskId of settledClosed.keys()) {
+        if (!presentIds.has(taskId)) settledClosed.delete(taskId);
+      }
+    }
+    const unreportedReopened = scannedClosed.length
+      ? new Set(reopenedRows().filter((row) => row.reportedAt === null).map((row) => row.threadId))
+      : null;
     for (const { task, threadIds } of scannedClosed) {
       const hasLive = threadIds.some((threadId) => threads.has(threadId));
-      if (!hasLive && !activeStoredTaskIds.has(task.id)) {
+      const hasReopened = unreportedReopened ? threadIds.some((threadId) => unreportedReopened.has(threadId)) : false;
+      if (unarchiveSeq === scanUnarchiveSeq && !hasLive && !hasReopened && !activeStoredTaskIds.has(task.id)) {
         settledClosed.set(task.id, { status: task.status, updatedAt: task.updatedAt ?? null, threadIds, scannedAt: now });
       } else {
         settledClosed.delete(task.id);

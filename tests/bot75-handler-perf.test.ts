@@ -6,6 +6,8 @@ import { bot as baseBot } from "./fixtures";
 import { createProviderSkillHomes } from "../lib/provider-skill-homes";
 import { registerProviderEnv } from "../lib/provider-env";
 import { createBotStore } from "../lib/bot-store";
+import { createMessageLanes } from "../lib/message-lanes-server";
+import { createRoutines } from "../lib/routines-server";
 
 vi.mock("../lib/github-pr", async (original) => ({
   ...await original<typeof import("../lib/github-pr")>(),
@@ -317,5 +319,306 @@ describe("message-lanes fast paths and routines empty-hold skip", () => {
     host.harness.inspection.sdk.stub("threads.get", getSpy);
     await host.harness.behavior.emitThreadEvent("thread.active", { thread: { ...idleThread, status: "active" } });
     expect(getSpy).not.toHaveBeenCalled();
+  });
+
+  it("unions awaitingIds across coalesced orders in either arrival order, tracks distinct groups, and stops retries on dispose", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseFirst!: () => void;
+      let holdFirst = true;
+      let listCalls = 0;
+      let visibleRows: { id: string; state: string; groupWithNext: boolean; initiator: string; senderThreadId: string | null; originPluginId: string | null; sendAt: number | null; content: unknown[]; model: string; reasoningLevel: string; permissionMode: string; serviceTier: string }[] = [];
+      const row = (id: string) => ({
+        id, state: "queued", groupWithNext: false, initiator: "plugin", senderThreadId: "bot-a",
+        originPluginId: "bots-sidebar", sendAt: null, content: [], model: "m", reasoningLevel: "medium",
+        permissionMode: "accept-edits", serviceTier: "standard",
+      });
+
+      const fake = createFakePluginHost({
+        pluginId: "bots-sidebar",
+        agentSkillIds: ["bots-sidebar"],
+        sdk: {
+          threads: {
+            queuedMessages: {
+              list: async () => {
+                listCalls += 1;
+                if (holdFirst) {
+                  holdFirst = false;
+                  await new Promise<void>((resolve) => { releaseFirst = resolve; });
+                }
+                return visibleRows;
+              },
+              reorder: async () => visibleRows,
+              setGroupBoundary: async () => visibleRows,
+            },
+            queue: { list: async () => [] },
+          },
+        },
+      });
+      disposers.push(() => fake.harness.lifecycle.dispose());
+      const lanes = createMessageLanes(fake.bb);
+
+      // Start an active pass so subsequent calls queue into pendingOrders.
+      const first = fake.harness.behavior.emitThreadEvent("message.queued", {
+        entry: { id: "seed", threadId: "t1", state: "queued" } as never,
+      });
+      // Queue plain order(t1, 0), then scheduleOrder(["g1"]), then plain order(t1, 0), then scheduleOrder(["g2"]).
+      const plainBefore = fake.harness.behavior.emitThreadEvent("message.queued", {
+        entry: { id: "p1", threadId: "t1", state: "queued" } as never,
+      });
+      lanes.scheduleOrder("t1", ["g1"]);
+      await vi.advanceTimersByTimeAsync(0);
+      const plainAfter = fake.harness.behavior.emitThreadEvent("message.queued", {
+        entry: { id: "p2", threadId: "t1", state: "queued" } as never,
+      });
+      lanes.scheduleOrder("t1", ["g2"]);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Release first pass: all four callers coalesce into one trailing pass (call #2).
+      releaseFirst();
+      await Promise.all([first, plainBefore, plainAfter]);
+      expect(listCalls).toBe(2);
+
+      // Neither g1 nor g2 is visible yet -> 100ms retry fires (call #3); reveal only g1.
+      visibleRows = [row("g1")];
+      await vi.advanceTimersByTimeAsync(100);
+      expect(listCalls).toBe(3);
+
+      // g2 is still missing -> must NOT stop early just because g1 reappeared (call #4).
+      await vi.advanceTimersByTimeAsync(100);
+      expect(listCalls).toBe(4);
+
+      // Dispose before next 100ms retry fires -> no further polling after dispose.
+      await fake.harness.lifecycle.dispose();
+      disposers.pop();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(listCalls).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("worker-board mid-scan unarchive and short TTL", () => {
+  it("refuses to cache a closed task when thread.unarchived fires mid-scan and expires entries after 60s with unchanged updatedAt", async () => {
+    const host = await startBackend();
+    const lead = await host.create("Lead");
+    host.threads.set("lead-chat", makeThreadResponse({ id: "lead-chat", projectId: "project", title: "Lead", status: "idle" }));
+    host.store.bind("lead-chat", lead.id);
+    host.threads.set("closed-w", makeThreadResponse({ id: "closed-w", projectId: "project", parentThreadId: "lead-chat", status: "idle", archivedAt: 1000 }));
+
+    let releaseThreads!: () => void;
+    let holdClosedList = true;
+    host.harness.inspection.sdk.stub("threads.list", async ({ threadIds, archived = false }: { threadIds?: string[]; archived?: boolean } = {}) => {
+      const snapshot = [...host.threads.values()];
+      if (holdClosedList && !archived && threadIds?.includes("closed-w")) {
+        holdClosedList = false;
+        await new Promise<void>((resolve) => { releaseThreads = resolve; });
+      }
+      return snapshot.filter((row) => Boolean(row.archivedAt) === archived && (!threadIds || threadIds.includes(row.id)));
+    });
+
+    const scanned: string[] = [];
+    host.installedPlugins.push({ id: "tasks", enabled: true });
+    host.pluginRpcHandlers.set("tasks/listAllTasks", () => ({
+      tasks: [
+        { id: "t-closed", key: "BOT-9", title: "Closed", status: "done", projectKey: "BOT", labelIds: [], updatedAt: "2026-12-01T00:00:00.000Z" },
+      ],
+    }));
+    host.pluginRpcHandlers.set("tasks/listTaskThreads", (input) => {
+      const { taskId } = input as { taskId: string };
+      scanned.push(taskId);
+      return { taskThreads: [{ threadId: "closed-w" }] };
+    });
+    host.pluginRpcHandlers.set("tasks/labelsByProject", () => ({}));
+
+    const board = () => host.harness.behavior.runCli(["board", "--json"], { threadId: "lead-chat", projectId: "project" });
+
+    // Start scan while closed-w is still archived; unarchive mid-scan before liveThreads resolves.
+    const inflight = board();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const reopened = { ...host.threads.get("closed-w")!, archivedAt: null, status: "active" as const };
+    host.threads.set("closed-w", reopened);
+    await host.harness.behavior.emitThreadEvent("thread.unarchived", { thread: reopened });
+    releaseThreads();
+    await inflight;
+
+    // Even if re-archived before the next scan, the mid-scan unarchive prevented caching the stale snapshot.
+    scanned.length = 0;
+    await board();
+    expect(scanned).toEqual(["t-closed"]);
+
+    // Archive closed-w cleanly, mark reopen reported, confirm warm hit within 60s, then expire past 60s with same updatedAt.
+    host.threads.set("closed-w", { ...reopened, archivedAt: 2000, status: "idle" });
+    host.bb.storage.database().prepare("UPDATE worker_reopened SET reported_at = 2000 WHERE thread_id = 'closed-w'").run();
+    const realNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(realNow);
+    try {
+      scanned.length = 0;
+      await board();
+      expect(scanned).toEqual(["t-closed"]);
+
+      scanned.length = 0;
+      await board();
+      expect(scanned).toEqual([]);
+
+      nowSpy.mockReturnValue(realNow + 61_000);
+      scanned.length = 0;
+      await board();
+      expect(scanned).toEqual(["t-closed"]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
+
+describe("routines sweep lock ordering and reconcile freshness", () => {
+  function makeSerial() {
+    const locks = new Map<string, Promise<unknown>>();
+    return async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+      const prev = locks.get(key) ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(fn);
+      locks.set(key, next);
+      try { return await next; } finally { if (locks.get(key) === next) locks.delete(key); }
+    };
+  }
+
+  it("reads allMainConversations inside serial(HOLDS) so sweep cannot revert a concurrent harness switch", async () => {
+    const fake = createFakePluginHost({
+      pluginId: "bots-sidebar",
+      agentSkillIds: ["bots-sidebar"],
+      sdk: {
+        threads: {
+          get: async ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId, projectId: "project", providerId: "claude-code", environmentId: null }),
+          defaultExecutionOptions: async () => ({ model: "claude-sonnet", reasoningLevel: "medium", permissionMode: "accept-edits" }),
+        },
+      },
+    });
+    disposers.push(() => fake.harness.lifecycle.dispose());
+
+    const store = createBotStore(fake.bb);
+    store.save({ ...baseBot, id: "bot_1", name: "Atlas", linkedProjectIds: ["project"] });
+    store.routines.routines.insert({ automationId: "auto_1", botId: "bot_1", projectId: "project", quietEnabled: false });
+
+    let currentMain = "thr_old";
+    let targetThreadId = "thr_old";
+    let releaseSwitch!: () => void;
+    let holdSwitch = true;
+    const events: string[] = [];
+
+    const bridge = {
+      availability: async () => ({ available: true as const }),
+      get: async () => {
+        if (holdSwitch) {
+          holdSwitch = false;
+          events.push("switch:hold");
+          await new Promise<void>((resolve) => { releaseSwitch = resolve; });
+        }
+        return {
+          id: "auto_1", name: "Daily", enabled: true,
+          trigger: { triggerType: "cron", cron: "0 9 * * *" },
+          execution: { mode: "agent", prompt: "hi", targetThreadId, providerId: "claude-code", model: "claude-sonnet", reasoningLevel: "medium", permissionMode: "accept-edits", environment: { type: "project-default" } },
+        };
+      },
+      update: async ({ execution }: { execution?: { targetThreadId?: string } }) => {
+        if (execution?.targetThreadId) {
+          targetThreadId = execution.targetThreadId;
+          events.push(`update:${targetThreadId}`);
+        }
+      },
+      pause: async () => undefined,
+      resume: async () => undefined,
+      delete: async () => undefined,
+      create: async () => ({ id: "new" }),
+      runNow: async () => undefined,
+    };
+
+    const routines = createRoutines(fake.bb, {
+      store,
+      bridge: bridge as never,
+      publish: () => undefined,
+      serial: makeSerial(),
+      mainConversation: async () => currentMain,
+      allMainConversations: async () => {
+        events.push(`allMain:${currentMain}`);
+        return new Map([["bot_1", currentMain]]);
+      },
+      personalProjectId: async () => "personal",
+      roleOf: async () => null,
+      onRoutineThread: () => undefined,
+    });
+
+    // Harness switch holds HOLDS while moving targetThreadId from thr_old -> thr_new.
+    const retarget = routines.retargetMain("bot_1", "thr_new");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const sweeping = routines.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // sweep() must not snapshot allMainConversations before retargetMain releases HOLDS.
+    expect(events).toEqual(["switch:hold"]);
+
+    currentMain = "thr_new";
+    releaseSwitch();
+    await Promise.all([retarget, sweeping]);
+    expect(targetThreadId).toBe("thr_new");
+    expect(events).toEqual(["switch:hold", "update:thr_new", "allMain:thr_new"]);
+  });
+
+  it("re-reads store.get across awaits in reconcile and never overwrites a done check-back to cancelled on 404", async () => {
+    const fake = createFakePluginHost({ pluginId: "bots-sidebar", agentSkillIds: ["bots-sidebar"] });
+    disposers.push(() => fake.harness.lifecycle.dispose());
+
+    const store = createBotStore(fake.bb);
+    store.save({ ...baseBot, id: "bot_1", name: "Atlas", sectionId: "sec_paused", linkedProjectIds: ["project"] });
+    store.save({ ...baseBot, id: "bot_2", name: "Nova", sectionId: null, linkedProjectIds: ["project"] });
+    store.routines.holds.add("section", "sec_paused", null);
+    store.routines.holds.add("bot", "bot_2", null);
+    store.routines.routines.insert({ automationId: "auto_r1", botId: "bot_1", projectId: "project", quietEnabled: false });
+    store.routines.checkBacks.insert({ id: "cb_1", botId: "bot_2", threadId: "t2", projectId: "project", automationId: "auto_cb1", dueAt: Date.now() + 60_000, createdAt: Date.now(), note: "check", condition: null });
+
+    const pausedAutomations: string[] = [];
+    const bridge = {
+      availability: async () => ({ available: true as const }),
+      get: async () => {
+        // Move bot_1 out of the paused section while bridge.get is in flight.
+        store.save({ ...store.require("bot_1"), sectionId: null, updatedAt: Date.now() + 10 });
+        return {
+          id: "auto_r1", name: "Daily", enabled: true,
+          trigger: { triggerType: "cron", cron: "0 9 * * *" },
+          execution: { mode: "agent", prompt: "hi" },
+        };
+      },
+      pause: async ({ automationId }: { automationId: string }) => {
+        pausedAutomations.push(automationId);
+        if (automationId === "auto_cb1") {
+          // Check-back finishes and its one-shot automation disappears while bridge.pause is in flight.
+          store.routines.checkBacks.setStatus("cb_1", "done", ["pending"]);
+          throw new Error("HTTP 404: Automation not found");
+        }
+      },
+      resume: async () => undefined,
+      update: async () => undefined,
+      delete: async () => undefined,
+      create: async () => ({ id: "new" }),
+      runNow: async () => undefined,
+    };
+
+    const routines = createRoutines(fake.bb, {
+      store,
+      bridge: bridge as never,
+      publish: () => undefined,
+      serial: makeSerial(),
+      mainConversation: async () => null,
+      personalProjectId: async () => "personal",
+      roleOf: async () => null,
+      onRoutineThread: () => undefined,
+    });
+
+    await routines.reconcile();
+    // bot_1 moved out of sec_paused during bridge.get -> must NOT pause its routine.
+    expect(pausedAutomations).not.toContain("auto_r1");
+    expect(store.routines.routines.get("auto_r1")?.pausedByHold).toBe(false);
+    // cb_1 transitioned to done before 404 landed -> must stay done, NOT cancelled.
+    expect(store.routines.checkBacks.get("cb_1")?.status).toBe("done");
   });
 });

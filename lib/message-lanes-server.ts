@@ -14,7 +14,15 @@ export function createMessageLanes(bb: BbPluginApi) {
   // Threads where this plugin returned `wait` (or saw a row waitingOn this plugin at start).
   const heldThreads = new Set<string>();
   const chains = new Map<string, Promise<void>>();
-  const pendingOrders = new Map<string, { retries: number; promise: Promise<void> }>();
+  type PendingOrder = { retries: number; awaiting: (readonly string[])[]; promise: Promise<void> };
+  const pendingOrders = new Map<string, PendingOrder>();
+
+  function appendAwaiting(target: (readonly string[])[], incoming?: readonly string[]) {
+    if (!incoming?.length) return;
+    const key = incoming.join("\0");
+    if (target.some((group) => group.join("\0") === key)) return;
+    target.push([...incoming]);
+  }
 
   function remember(threadId: string, row: TypedRow) {
     const rows = typed.get(threadId) ?? new Map<string, TypedRow>();
@@ -51,9 +59,10 @@ export function createMessageLanes(bb: BbPluginApi) {
     return next;
   }
 
+  let disposed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
-  bb.onDispose(() => { for (const timer of timers) clearTimeout(timer); timers.clear(); });
-  async function runOrder(threadId: string, retries: number): Promise<void> {
+  bb.onDispose(() => { disposed = true; for (const timer of timers) clearTimeout(timer); timers.clear(); });
+  async function runOrder(threadId: string, retries: number, awaiting: readonly (readonly string[])[]): Promise<void> {
     let rows = await bb.sdk.threads.queuedMessages.list({ threadId });
     const gone = refresh(threadId, rows);
     // Moves clear every group, so plan once more after them to group what is now at the head.
@@ -73,8 +82,17 @@ export function createMessageLanes(bb: BbPluginApi) {
       rows = await bb.sdk.threads.queuedMessages.list({ threadId });
     }
     if (gone) await released();
-    if (retries > 0 && rows.some((row) => row.state === "claimed") && rows.some((row) => row.state !== "claimed")) {
-      const timer = setTimeout(() => { timers.delete(timer); void order(threadId, retries - 1); }, 500);
+    // BB 0.51.0 hides claimed rows from queuedMessages.list; keep polling briefly until requeued rows reappear.
+    const rowIds = awaiting.length > 0 ? new Set(rows.map((row) => row.id)) : null;
+    const unresolved = rowIds ? awaiting.filter((group) => !group.some((id) => rowIds.has(id))) : [];
+    const stillClaimed = (rows.some((row) => row.state === "claimed") && rows.some((row) => row.state !== "claimed"))
+      || unresolved.length > 0;
+    if (!disposed && retries > 0 && stillClaimed) {
+      const delayMs = awaiting.length > 0 ? 100 : 500;
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        if (!disposed) void enqueueOrder(threadId, retries - 1, unresolved);
+      }, delayMs);
       timers.add(timer);
     }
   }
@@ -82,21 +100,38 @@ export function createMessageLanes(bb: BbPluginApi) {
   /**
    * Lays out a thread's queue in lanes: his rows first, theirs grouped into one turn. BB checks each
    * call against the order it was computed from. Bursts on the same thread coalesce into at most one
-   * trailing pass behind the currently running pass.
+   * trailing pass behind the currently running pass, unioning awaitingIds across coalesced callers.
    */
-  function order(threadId: string, retries = 0): Promise<void> {
+  function enqueueOrder(threadId: string, retries: number, groups: readonly (readonly string[])[]): Promise<void> {
     const waiting = pendingOrders.get(threadId);
     if (waiting) {
       if (retries > waiting.retries) waiting.retries = retries;
+      for (const group of groups) appendAwaiting(waiting.awaiting, group);
       return waiting.promise;
     }
-    const entry = { retries, promise: Promise.resolve() };
+    const awaiting: (readonly string[])[] = [];
+    for (const group of groups) appendAwaiting(awaiting, group);
+    const entry: PendingOrder = { retries, awaiting, promise: Promise.resolve() };
     entry.promise = onThread(threadId, () => {
       if (pendingOrders.get(threadId) === entry) pendingOrders.delete(threadId);
-      return runOrder(threadId, entry.retries);
+      return runOrder(threadId, entry.retries, entry.awaiting);
     });
     pendingOrders.set(threadId, entry);
     return entry.promise;
+  }
+
+  function order(threadId: string, retries = 0, awaitingIds?: readonly string[]): Promise<void> {
+    return enqueueOrder(threadId, retries, awaitingIds?.length ? [awaitingIds] : []);
+  }
+
+  /** Re-run lane layout after a dispatch hook returns `wait` on a group whose lead was deleted (no `message.queued`). */
+  function scheduleOrder(threadId: string, awaitingIds: readonly string[]) {
+    if (disposed) return;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!disposed) void order(threadId, 5, awaitingIds);
+    }, 0);
+    timers.add(timer);
   }
 
   bb.events.on("message.queued", async ({ entry }) => { remember(entry.threadId, entry); await order(entry.threadId); });
@@ -133,6 +168,7 @@ export function createMessageLanes(bb: BbPluginApi) {
 
   return {
     start,
+    scheduleOrder,
     async decide(ctx: MessageDispatchHookContext): Promise<MessageDispatchHookDecision> {
       const decision = laneDecision(ctx, bb.pluginId, false);
       if (decision.action !== "proceed" || laneDecision(ctx, bb.pluginId, true).action === "proceed") {

@@ -123,7 +123,7 @@ export function lanePlan(rows: readonly QueueRow[], pluginId: string, now: numbe
   }
   if (claimed) return [];
   // His row starts a turn alone: clear any group that begins with it (a boundary at the head ungroups all).
-  if (rest.some(his)) return rest[0]!.groupWithNext ? [{ kind: "group", groupBoundaryQueuedMessageId: rest[0]!.id, expectedGroupedPrefixQueuedMessageIds: [rest[0]!.id] }] : [];
+  if (rest.some(his)) return rest.some((row) => row.groupWithNext) ? [{ kind: "group", groupBoundaryQueuedMessageId: rest[0]!.id, expectedGroupedPrefixQueuedMessageIds: [rest[0]!.id] }] : [];
   // BB groups only rows that share the head's sender thread and execution options; it refuses the rest.
   const head = rest[0];
   const joins = (row: QueueRow) => ["queued", "waiting"].includes(row.state) && (row.sendAt === null || row.sendAt <= now)
@@ -131,8 +131,13 @@ export function lanePlan(rows: readonly QueueRow[], pluginId: string, now: numbe
     && row.permissionMode === head.permissionMode && row.serviceTier === head.serviceTier;
   const end = rest.findIndex((row) => !joins(row));
   const chunk = end < 0 ? rest : rest.slice(0, end);
-  if (chunk.length < 2) return [];
+  // Deleting a claimed non-lead row in BB 0.51.0 leaves its predecessor's groupWithNext true; clear dangling edges.
+  if (chunk.length < 2) {
+    return head && rest.some((row) => row.groupWithNext)
+      ? [{ kind: "group", groupBoundaryQueuedMessageId: head.id, expectedGroupedPrefixQueuedMessageIds: [head.id] }]
+      : [];
+  }
   const grouped = rest.findIndex((row) => !row.groupWithNext) + 1;
-  if (grouped === chunk.length) return [];
+  if (grouped === chunk.length && !rest.slice(chunk.length).some((row) => row.groupWithNext)) return [];
   return [{ kind: "group", groupBoundaryQueuedMessageId: chunk.at(-1)!.id, expectedGroupedPrefixQueuedMessageIds: chunk.map((row) => row.id) }];
 }

@@ -75,6 +75,26 @@ describe("queue lanes", () => {
     expect(lanePlan([agent("a0", { state: "claimed" }), agent("a1"), agent("a2")], "bots-sidebar", NOW)).toEqual([]);
     expect(ids(laidOut([agent("a0", { state: "claimed" }), agent("a1"), typed("u1")]))).toEqual(["a0", "u1", "a1"]);
   });
+
+  it("clears dangling groupWithNext edges when chunk.length < 2 or after a valid chunk", () => {
+    const cases: Entry[][] = [
+      [agent("a1", { groupWithNext: true })],
+      [agent("a1", { groupWithNext: true }), agent("later", { state: "scheduled", sendAt: NOW + 60_000 })],
+      [agent("a1", { groupWithNext: true }), agent("dead", { state: "failed_exhausted", failureReason: "err" })],
+      [agent("dead", { state: "failed_exhausted", failureReason: "err" }), agent("a1", { groupWithNext: true }), agent("later", { state: "scheduled", sendAt: NOW + 60_000 })],
+      [typed("u1"), agent("a1", { groupWithNext: true }), agent("later", { state: "scheduled", sendAt: NOW + 60_000 })],
+    ];
+    for (const rows of cases) {
+      expect(laidOut(rows).map((row) => row.groupWithNext)).toEqual(rows.map(() => false));
+    }
+    const trailing = laidOut([
+      agent("a1", { groupWithNext: true }),
+      agent("a2"),
+      agent("b1", { senderThreadId: "thr_other", groupWithNext: true }),
+      agent("later", { senderThreadId: "thr_other", state: "scheduled", sendAt: NOW + 60_000 }),
+    ]);
+    expect(trailing.map((row) => row.groupWithNext)).toEqual([true, false, false, false]);
+  });
 });
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
