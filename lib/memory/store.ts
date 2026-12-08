@@ -131,7 +131,8 @@ export function resolveMemoryPath(folder: MemoryFolder, path: string): string {
     if (!last && !info.isDirectory()) throw new MemoryStoreError("path", `not a memory folder: ${JSON.stringify(segments.slice(0, index + 1).join("/"))}`);
     if (last && (!info.isFile() || info.nlink > 1)) throw new MemoryStoreError("path", `memory file is not a plain file: ${JSON.stringify(path)}`);
   }
-  assertInsideFolder(realRoot, dirname(absolute), path);
+  const parent = dirname(absolute);
+  if (parent !== root) assertInsideFolder(realRoot, parent, path);
   return absolute;
 }
 

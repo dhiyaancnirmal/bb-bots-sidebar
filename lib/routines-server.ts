@@ -15,6 +15,7 @@ import { ALL_TARGET, type CheckBackRow, type RoutineRow, type RoutineRunRow } fr
 import { AUTOMATION_DUE_MARKER, AUTOMATIONS_PLUGIN_ID, AutomationsUnavailableError, effectiveNotificationLevel, isProblem, type AgentExecution, type Automation, type AutomationEnvironment, type AutomationsBridge } from "./automations-bridge";
 import { isNotFound } from "./plugin-send";
 import { CHECK_BACK_MAX_PER_BOT, CHECK_BACK_MAX_PER_THREAD, checkBackPrompt, isQuietRun, resolveCheckBackTime, stripQuietFooter, withQuietFooter } from "./routines";
+import { mapConcurrent } from "./concurrency";
 
 type ThreadQueuedMessage = PluginThreadEventPayloads["message.queued"]["entry"];
 
@@ -28,6 +29,8 @@ export interface RoutineDeps {
   serial: <T>(key: string, operation: () => Promise<T>) => Promise<T>;
   /** The bot's conversation (its newest segment), or null before its first one. */
   mainConversation: (botId: string) => Promise<string | null>;
+  /** Optional single-pass lookup for every bot's conversation (used by routines-sweep). */
+  allMainConversations?: () => Promise<ReadonlyMap<string, string>>;
   personalProjectId: () => Promise<string>;
   roleOf: (threadId: string) => Promise<{ botId: string; kind: BotRoleKind } | null>;
   /** Called when a routine's own fresh thread joins its bot, before its configuration is read. */
@@ -71,10 +74,11 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     return Boolean(bot?.sectionId && records.holds.has("section", bot.sectionId));
   }
   const routinesHeld = (botId: string, bot: BotMetadata | null = store.get(botId)) => isPaused(botId, bot) || records.holds.has("routines", botId);
-  function pauseState(): PauseState {
-    const bots = store.list();
+  function pauseState(bots: readonly BotMetadata[] = store.list()): PauseState {
+    const holds = records.holds.list();
+    if (!holds.length) return { holds: [], pausedBotIds: [], routinesPausedBotIds: [] };
     return {
-      holds: records.holds.list().map(({ kind, targetId, pausedAt }) => ({ kind, targetId, pausedAt })),
+      holds: holds.map(({ kind, targetId, pausedAt }) => ({ kind, targetId, pausedAt })),
       pausedBotIds: bots.filter((bot) => isPaused(bot.id, bot)).map((bot) => bot.id),
       routinesPausedBotIds: bots.filter((bot) => routinesHeld(bot.id, bot)).map((bot) => bot.id),
     };
@@ -140,6 +144,8 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
    * message): stop it at once. Called on message.dispatched and thread.active.
    */
   async function enforceHold(threadId: string) {
+    // No pause hold exists on the server: avoid walking thread ancestors via SDK RPC on every turn.
+    if (!records.holds.any()) return false;
     const role = await deps.roleOf(threadId).catch(() => null);
     if (!role || !isPaused(role.botId)) return false;
     try { await bb.sdk.threads.stop({ threadId }); } catch (error) { bb.log.warn(`Pause: could not stop a turn that started on paused ${role.botId} in ${threadId}: ${errorText(error)}`); }
@@ -157,54 +163,84 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
    * Callers hold the holds lock.
    */
   async function reconcile(botIds?: readonly string[]) {
+    const scope = botIds ? new Set(botIds) : null;
+    const allBots = store.list();
+    const botsById = new Map(allBots.map((bot) => [bot.id, bot]));
+    const hasAnyHold = records.holds.any();
+    const routineTargets = records.routines.all().filter((row) => {
+      if (scope && !scope.has(row.botId)) return false;
+      const bot = botsById.get(row.botId);
+      if (!bot) return false; // an orphan: the cleanup sweep deletes it
+      return row.pausedByHold || (hasAnyHold && routinesHeld(row.botId, bot));
+    });
+    const checkBackTargets = records.checkBacks.pendingAll().filter((row) => {
+      if (scope && !scope.has(row.botId)) return false;
+      const bot = botsById.get(row.botId);
+      if (!bot) return false;
+      const held = hasAnyHold && isPaused(row.botId, bot);
+      return held !== row.pausedByHold;
+    });
+    if (!routineTargets.length && !checkBackTargets.length) return { changed: 0, skipped: null };
     const status = await bridge.availability();
     if (!status.available) return { changed: 0, skipped: status.reason };
-    const scope = botIds ? new Set(botIds) : null;
     let changed = 0;
-    for (const row of records.routines.all()) {
-      if (scope && !scope.has(row.botId)) continue;
-      if (!store.get(row.botId)) continue; // an orphan: the cleanup sweep deletes it
-      if (!routinesHeld(row.botId) && !row.pausedByHold) continue;
+    for (const row of routineTargets) {
       try {
         const automation = await bridge.get({ projectId: row.projectId, automationId: row.automationId });
         if (isProblem(automation)) continue;
-        // The hold is read right before acting on it, not once per sweep.
-        const held = routinesHeld(row.botId);
+        // Re-read the bot row, routine row, and holds right before acting across awaits.
+        const bot = store.get(row.botId);
+        const latest = records.routines.get(row.automationId);
+        if (!bot || !latest) continue;
+        const held = routinesHeld(row.botId, bot);
         if (held && automation.enabled) {
-          await bridge.pause({ projectId: row.projectId, automationId: row.automationId });
-          records.routines.setPausedByHold(row.automationId, true); changed++;
-        } else if (!held && row.pausedByHold) {
-          if (!automation.enabled) await bridge.resume({ projectId: row.projectId, automationId: row.automationId });
-          records.routines.setPausedByHold(row.automationId, false); changed++;
+          await bridge.pause({ projectId: latest.projectId, automationId: latest.automationId });
+          if (records.routines.get(latest.automationId)) {
+            records.routines.setPausedByHold(latest.automationId, true);
+            changed++;
+          }
+        } else if (!held && latest.pausedByHold) {
+          if (!automation.enabled) await bridge.resume({ projectId: latest.projectId, automationId: latest.automationId });
+          if (records.routines.get(latest.automationId)) {
+            records.routines.setPausedByHold(latest.automationId, false);
+            changed++;
+          }
         }
       } catch (error) {
         if (notFound(error)) { records.routines.delete(row.automationId); changed++; continue; }
         bb.log.warn(`Pause: could not update routine ${row.automationId}: ${errorText(error)}`);
       }
     }
-    for (const bot of store.list()) {
-      if (scope && !scope.has(bot.id)) continue;
-      for (const row of records.checkBacks.pendingForBot(bot.id)) {
-        const held = isPaused(bot.id, bot);
-        if (held === row.pausedByHold) continue;
-        try {
-          if (held) {
-            await bridge.pause({ projectId: row.projectId, automationId: row.automationId });
-            records.checkBacks.setPausedByHold(row.id, true);
-          } else {
-            if (row.dueAt <= Date.now() + 30_000) {
-              const runAt = Date.now() + 2 * 60_000;
-              await bridge.update({ projectId: row.projectId, automationId: row.automationId, trigger: { triggerType: "once", runAt } });
-              records.checkBacks.setDueAt(row.id, runAt);
-            }
-            await bridge.resume({ projectId: row.projectId, automationId: row.automationId });
-            records.checkBacks.setPausedByHold(row.id, false);
+    for (const row of checkBackTargets) {
+      const latest = records.checkBacks.get(row.id);
+      if (!latest || latest.status !== "pending") continue;
+      const bot = store.get(row.botId);
+      if (!bot) continue;
+      const held = isPaused(row.botId, bot);
+      if (held === latest.pausedByHold) continue;
+      try {
+        if (held) {
+          await bridge.pause({ projectId: latest.projectId, automationId: latest.automationId });
+          if (records.checkBacks.get(row.id)?.status !== "pending") continue;
+          records.checkBacks.setPausedByHold(row.id, true);
+        } else {
+          if (latest.dueAt <= Date.now() + 30_000) {
+            const runAt = Date.now() + 2 * 60_000;
+            await bridge.update({ projectId: latest.projectId, automationId: latest.automationId, trigger: { triggerType: "once", runAt } });
+            if (records.checkBacks.get(row.id)?.status !== "pending") continue;
+            records.checkBacks.setDueAt(row.id, runAt);
           }
-          changed++;
-        } catch (error) {
-          if (notFound(error)) { records.checkBacks.setStatus(row.id, "cancelled"); changed++; continue; }
-          bb.log.warn(`Pause: could not update check-back ${row.id}: ${errorText(error)}`);
+          await bridge.resume({ projectId: latest.projectId, automationId: latest.automationId });
+          if (records.checkBacks.get(row.id)?.status !== "pending") continue;
+          records.checkBacks.setPausedByHold(row.id, false);
         }
+        changed++;
+      } catch (error) {
+        if (notFound(error)) {
+          if (records.checkBacks.setStatus(row.id, "cancelled", ["pending"])) changed++;
+          continue;
+        }
+        bb.log.warn(`Pause: could not update check-back ${row.id}: ${errorText(error)}`);
       }
     }
     return { changed, skipped: null };
@@ -733,17 +769,17 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     if (status.available) await retargetMain(botId).catch((error) => bb.log.warn(`Could not retarget ${botId}'s routines: ${errorText(error)}`));
     const rows = records.routines.forBot(botId);
     if (!status.available) return { available: false, reason: status.reason, routines: rows.map((row) => view(row, null, "automations-unavailable")), mainThreadId, defaults };
-    const routines: RoutineView[] = [];
-    for (const row of rows) {
+    const entries = await mapConcurrent(rows, 8, async (row): Promise<RoutineView | null> => {
       try {
         const automation = await bridge.get({ projectId: row.projectId, automationId: row.automationId });
-        routines.push(view(row, isProblem(automation) ? { name: automation.name, problem: automation.problem } : automation));
+        return view(row, isProblem(automation) ? { name: automation.name, problem: automation.problem } : automation);
       } catch (error) {
         // Deleted in BB's Automations panel: forget it here too.
-        if (notFound(error)) { records.routines.delete(row.automationId); continue; }
-        routines.push(view(row, null, errorText(error)));
+        if (notFound(error)) { records.routines.delete(row.automationId); return null; }
+        return view(row, null, errorText(error));
       }
-    }
+    });
+    const routines = entries.filter((entry): entry is RoutineView => entry !== null);
     return { available: true, reason: null, routines, mainThreadId, defaults };
   }
 
@@ -890,28 +926,38 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     return { runs: records.runs.forAutomation(automationId, limit).map(({ runKey, status, quiet, manual, threadId, summary, startedAt, finishedAt }) => ({ runKey, status, quiet, manual, threadId, summary, startedAt, finishedAt })) };
   }
 
+  async function retargetMainUnlocked(botId: string, knownMain?: string | null, shouldPublish = true) {
+    const rows = records.routines.forBot(botId);
+    if (!rows.length) return 0;
+    const main = knownMain !== undefined ? knownMain : await deps.mainConversation(botId);
+    if (!main) return 0;
+    const automations = await mapConcurrent(rows, 8, (row) =>
+      bridge.get({ projectId: row.projectId, automationId: row.automationId }).catch(() => null),
+    );
+    const drifted: { row: RoutineRow; name: string; trigger: NonNullable<Parameters<typeof moveRoutine>[2]["trigger"]>; enabled: boolean; prompt: string }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const automation = automations[i];
+      if (!automation || isProblem(automation) || automation.execution.mode !== "agent" || !automation.execution.targetThreadId || automation.execution.targetThreadId === main) continue;
+      drifted.push({ row, name: automation.name, trigger: automation.trigger, enabled: automation.enabled, prompt: automation.execution.prompt });
+    }
+    if (!drifted.length) return 0;
+    const { thread, ...defaults } = await conversationExecution(main);
+    await mapConcurrent(drifted, 6, async ({ row, name, trigger, enabled, prompt }) => {
+      const execution: AgentExecution = { mode: "agent", prompt, ...defaults, environment: environmentOf(thread), targetThreadId: main };
+      if (thread.projectId !== row.projectId) await moveRoutine(row, thread.projectId, { name, trigger, execution }, row.quietEnabled, enabled);
+      else await bridge.update({ projectId: row.projectId, automationId: row.automationId, execution });
+    });
+    if (shouldPublish) publish();
+    return drifted.length;
+  }
+
   /**
    * After a harness switch the bot's conversation is a new thread: point every conversation routine at
    * it, with that thread's environment, provider and model (what BB will run the targeted send with).
    */
-  async function retargetMain(botId: string) {
-    return serial(HOLDS, async () => {
-      if (!records.routines.forBot(botId).length) return 0;
-      const main = await deps.mainConversation(botId);
-      if (!main) return 0;
-      let changed = 0;
-      for (const row of records.routines.forBot(botId)) {
-        const automation = await bridge.get({ projectId: row.projectId, automationId: row.automationId }).catch(() => null);
-        if (!automation || isProblem(automation) || automation.execution.mode !== "agent" || !automation.execution.targetThreadId || automation.execution.targetThreadId === main) continue;
-        const { thread, ...defaults } = await conversationExecution(main);
-        const execution: AgentExecution = { mode: "agent", prompt: automation.execution.prompt, ...defaults, environment: environmentOf(thread), targetThreadId: main };
-        if (thread.projectId !== row.projectId) await moveRoutine(row, thread.projectId, { name: automation.name, trigger: automation.trigger, execution }, row.quietEnabled, automation.enabled);
-        else await bridge.update({ projectId: row.projectId, automationId: row.automationId, execution });
-        changed++;
-      }
-      if (changed) publish();
-      return changed;
-    });
+  async function retargetMain(botId: string, knownMain?: string | null) {
+    return serial(HOLDS, () => retargetMainUnlocked(botId, knownMain, true));
   }
 
   const checkBackView = (row: CheckBackRow): CheckBackView => ({ id: row.id, botId: row.botId, threadId: row.threadId, messageId: row.messageId, dueAt: row.dueAt, note: row.note, status: row.status, finishedAt: row.finishedAt });
@@ -987,9 +1033,27 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
   /** The periodic sweep: orphans first, then holds and conversation routines that drifted. */
   async function sweep() {
     await cleanupOrphans();
+    const allRoutines = records.routines.all();
+    const hasPendingCheckBacks = records.checkBacks.pendingAll().length > 0;
+    if (!allRoutines.length && !hasPendingCheckBacks) return;
     if (!(await bridge.availability()).available) return;
     await serial(HOLDS, () => reconcile());
-    for (const bot of store.list()) await retargetMain(bot.id).catch((error) => bb.log.warn(`Could not retarget ${bot.id}'s routines: ${errorText(error)}`));
+    await serial(HOLDS, async () => {
+      const currentBotsWithRoutines = [...new Set(records.routines.all().map((row) => row.botId))];
+      if (!currentBotsWithRoutines.length) return;
+      const knownBots = new Set(store.list().map((bot) => bot.id));
+      const activeBotIds = currentBotsWithRoutines.filter((id) => knownBots.has(id));
+      if (!activeBotIds.length) return;
+      const mains = deps.allMainConversations ? await deps.allMainConversations().catch(() => null) : null;
+      const counts = await mapConcurrent(activeBotIds, 6, (botId) => {
+        const knownMain = mains ? (mains.get(botId) ?? null) : undefined;
+        return retargetMainUnlocked(botId, knownMain, false).catch((error) => {
+          bb.log.warn(`Could not retarget ${botId}'s routines: ${errorText(error)}`);
+          return 0;
+        });
+      });
+      if (counts.some((count) => count > 0)) publish();
+    });
   }
 
   /** Whether a thread is a fresh routine run's own thread (not a conversation a routine targets). */

@@ -94,6 +94,7 @@ type StateWarnings = Partial<Record<"source" | "export" | "memory", string>>;
 export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish: () => void) {
   const preparing = new Map<string, Promise<BotMetadata>>();
   const localWarnings = new Map<string, StateWarnings>();
+  const cleanPreparedAt = new Map<string, number>();
   function directory(botId: string) {
     assertId(botId);
     if (!isAbsolute(store.databasePath)) throw new Error("Private state requires an absolute SDK storage database path");
@@ -107,17 +108,42 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     // Warning persistence/logging is itself best-effort, never a failed state write.
     const key = `private-state-warning:${botId}`;
     let previous = localWarnings.get(botId);
-    try { previous ??= store.state<StateWarnings>(key) ?? {}; } catch { /* Retain the in-memory warning if storage is unavailable. */ }
+    let storedPresent = localWarnings.has(botId);
+    if (previous === undefined) {
+      try {
+        const stored = store.state<StateWarnings>(key);
+        storedPresent = stored !== null;
+        previous = stored ?? {};
+      } catch {
+        previous = {};
+      }
+    }
+    const had = previous[kind];
+    if ((had ?? undefined) === (message ?? undefined)) {
+      if (!localWarnings.has(botId)) localWarnings.set(botId, previous);
+      if (message || !storedPresent) return;
+      return;
+    }
     const next = { ...previous };
     if (message) next[kind] = message; else delete next[kind];
     localWarnings.set(botId, next);
-    try { store.setState(key, next); } catch { /* The canonical write has already committed. */ }
-    if (message && previous?.[kind] !== message) {
+    try {
+      if (Object.keys(next).length) store.setState(key, next);
+      else if (storedPresent) store.deleteState(key);
+    } catch { /* The canonical write has already committed. */ }
+    if (message && had !== message) {
       try { bb.log.warn(message); } catch { /* Logging cannot invalidate a committed write. */ }
     }
   }
-  function warnings(): string[] {
-    return store.list().flatMap((bot) => Object.values(localWarnings.get(bot.id) ?? store.state<StateWarnings>(`private-state-warning:${bot.id}`) ?? {}));
+  function warnings(bots: readonly BotMetadata[] = store.list()): string[] {
+    return bots.flatMap((bot) => {
+      let entry = localWarnings.get(bot.id);
+      if (entry === undefined) {
+        entry = store.state<StateWarnings>(`private-state-warning:${bot.id}`) ?? {};
+        localWarnings.set(bot.id, entry);
+      }
+      return Object.values(entry);
+    });
   }
   async function mirror(input: BotMetadata) {
     try {
@@ -149,7 +175,9 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
       atomicExport(path, "bot.json", `${JSON.stringify({ version: 3, ...metadata }, null, 2)}\n`);
       for (const file of exportedStateFiles) atomicExport(path, file, stateContent(bot, file));
       warning(bot.id, "export");
+      if (bot.stateReady && !localWarnings.get(bot.id)?.memory && memory.migrated(bot.id)) cleanPreparedAt.set(bot.id, bot.updatedAt);
     } catch {
+      cleanPreparedAt.delete(input.id);
       // Do not leak filesystem paths through warnings shown in bot/agent UIs.
       warning(input.id, "export", `Bot ${input.id}: private state exports could not be refreshed (storage unavailable or ownership unsafe). State remains saved in SQLite.`);
     }
@@ -189,7 +217,8 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     }
     let changed = false;
     let usedFallback = false;
-    const bot = store.mutate(botId, (current) => {
+    const hashesCurrent = initial.stateReady && exportedStateFiles.every((file) => initial.stateHashes[file] === hash(stateContent(initial, file)));
+    const bot = hashesCurrent ? initial : store.mutate(botId, (current) => {
       let next = current;
       if (!current.stateReady) {
         if (imported) for (const state of imported) next = applyState(next, state.file, state.content, true);
@@ -203,14 +232,30 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     if (usedFallback) warning(botId, "source", `Bot ${botId}: legacy state was missing, offline, corrupt, or not owned by this bot. Kept this bot's cached SQLite state; legacy import will not be retried.`);
     await mirror(bot);
     // After the mirror: the folder and its ownership marker exist before any memory file does.
+    let current = changed ? store.require(botId) : bot;
     try {
-      if (memory.migrate(store.require(botId)).changed) changed = true;
+      if (memory.migrate(current).changed) changed = true;
       warning(botId, "memory");
     } catch {
       warning(botId, "memory", `Bot ${botId}: memory could not be moved into its files yet. Sessions keep loading the database copy; the move is retried.`);
     }
-    if (changed) publish();
-    return store.require(botId);
+    const activeWarnings = localWarnings.get(botId);
+    if (!activeWarnings?.export && !activeWarnings?.memory && current.stateReady && memory.migrated(botId)) {
+      cleanPreparedAt.set(botId, current.updatedAt);
+    } else {
+      cleanPreparedAt.delete(botId);
+    }
+    if (changed) {
+      publish();
+      current = store.require(botId);
+    }
+    return current;
+  }
+  function isPreparedClean(bot: BotMetadata): boolean {
+    if (!bot.stateReady || cleanPreparedAt.get(bot.id) !== bot.updatedAt) return false;
+    const activeWarnings = localWarnings.get(bot.id);
+    if (activeWarnings?.export || activeWarnings?.memory) return false;
+    return memory.migrated(bot.id);
   }
   function prepare(botId: string) {
     assertId(botId);
@@ -219,6 +264,10 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
     const promise = initialize(botId).finally(() => preparing.delete(botId));
     preparing.set(botId, promise);
     return promise;
+  }
+  function ensurePrepared(bot: BotMetadata, run: (botId: string) => Promise<BotMetadata> = prepare) {
+    if (isPreparedClean(bot)) return Promise.resolve(bot);
+    return run(bot.id);
   }
   async function read(bot: BotMetadata, file: BotStateFile) {
     assertId(bot.id);
@@ -260,11 +309,12 @@ export function createPrivateBotState(bb: BbPluginApi, store: BotStore, publish:
   function remove(botId: string) {
     const path = directory(botId);
     localWarnings.delete(botId);
+    cleanPreparedAt.delete(botId);
     const info = stat(path);
     if (!info) return;
     // A symlink here would point outside the plugin's data directory: unlink the link only.
     if (info.isSymbolicLink()) unlinkSync(path); else rmSync(path, { recursive: true, force: true });
   }
-  return { prepare, refresh: prepare, read, update, mirror, warnings, directory, remove, memory };
+  return { prepare, ensurePrepared, refresh: prepare, read, update, mirror, warnings, directory, remove, memory };
 }
 export type PrivateBotState = ReturnType<typeof createPrivateBotState>;

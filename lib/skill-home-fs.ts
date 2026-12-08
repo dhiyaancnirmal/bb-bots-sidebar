@@ -105,19 +105,34 @@ function readLink(file: string) {
 let swapCounter = 0;
 
 /** Point `file` at `target`. Never replaces a real file or folder; swaps a stale link atomically. */
-function link(target: string, file: string) {
+function link(target: string, file: string, existing?: Dirent, dirReady = false) {
   if (NEVER_LINK.has(path.basename(target))) return false;
   try {
-    mkdir(path.dirname(file));
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (stat && !stat.isSymbolicLink()) return false;
-    if (stat && readLink(file) === target) return true;
-    if (!stat) {
+    if (!dirReady) mkdir(path.dirname(file));
+    if (existing) {
+      if (!existing.isSymbolicLink()) return false;
+      if (readLink(file) === target) return true;
+    } else if (dirReady) {
       try {
         symlinkSync(target, file);
         return true;
       } catch (error) {
         if (code(error) !== "EEXIST") throw error;
+      }
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (stat && !stat.isSymbolicLink()) return false;
+      if (stat && readLink(file) === target) return true;
+    } else {
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (stat && !stat.isSymbolicLink()) return false;
+      if (stat && readLink(file) === target) return true;
+      if (!stat) {
+        try {
+          symlinkSync(target, file);
+          return true;
+        } catch (error) {
+          if (code(error) !== "EEXIST") throw error;
+        }
       }
     }
     const swap = `${file}.bots-swap-${process.pid}-${swapCounter += 1}`;
@@ -158,11 +173,13 @@ function readNames(dir: string) {
 /** Make `dir`'s links exactly `desired`: drop links no longer wanted, add or retarget the rest. */
 function syncLinks(dir: string, desired: ReadonlyMap<string, string>) {
   mkdir(dir);
+  const existing = new Map<string, Dirent>();
   for (const entry of readEntries(dir)) {
     if (entry.isSymbolicLink() && !desired.has(entry.name)) removeSymlink(path.join(dir, entry.name));
+    else existing.set(entry.name, entry);
   }
   const linked: string[] = [];
-  for (const [name, target] of desired) if (link(target, path.join(dir, name))) linked.push(name);
+  for (const [name, target] of desired) if (link(target, path.join(dir, name), existing.get(name), true)) linked.push(name);
   return linked;
 }
 
@@ -193,22 +210,36 @@ function readHead(file: string, bytes: number) {
   }
 }
 
+const userOnlyCache = new Map<string, { mtimeNs: bigint; size: bigint; ino: bigint; value: boolean }>();
+const USER_ONLY_CACHE_LIMIT = 2_000;
+
 /**
  * A user-only slash skill: its SKILL.md frontmatter sets `disable-model-invocation: true`.
  * The harness lists it in the `/` menu but never in the model's skill list, so it is
  * linked into every bot view without adding prompt context.
  */
-function isUserOnlySkill(skillFile: string) {
+function isUserOnlySkill(skillFile: string, stat?: { mtimeNs: bigint; size: bigint; ino: bigint }) {
+  if (stat) {
+    const cached = userOnlyCache.get(skillFile);
+    if (cached && cached.mtimeNs === stat.mtimeNs && cached.size === stat.size && cached.ino === stat.ino) {
+      return cached.value;
+    }
+  }
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?$/m.exec(readHead(skillFile, 8192));
-  if (!match || match.index !== 0) return false;
-  return /^disable-model-invocation:[ \t]*true[ \t]*(?:#.*)?$/m.test(match[1]!);
+  const value = Boolean(match && match.index === 0 && /^disable-model-invocation:[ \t]*true[ \t]*(?:#.*)?$/m.test(match[1]!));
+  if (stat) {
+    if (userOnlyCache.size >= USER_ONLY_CACHE_LIMIT) userOnlyCache.delete(userOnlyCache.keys().next().value!);
+    userOnlyCache.set(skillFile, { mtimeNs: stat.mtimeNs, size: stat.size, ino: stat.ino, value });
+  }
+  return value;
 }
 
 function discoverSkills(realHome: string, skillNames: readonly string[]) {
+  const roots = skillRoots(realHome);
   const found = new Map<string, string>();
   for (const name of new Set(skillNames)) {
     assertSegment(name, "Skill name");
-    for (const root of skillRoots(realHome)) {
+    for (const root of roots) {
       const candidate = path.join(root, name);
       if (existsSync(path.join(candidate, "SKILL.md"))) {
         found.set(name, candidate);
@@ -220,13 +251,18 @@ function discoverSkills(realHome: string, skillNames: readonly string[]) {
   // so every bot keeps them in its `/` menu. The first root that has a name wins,
   // as for selected skills.
   const shadowed = new Set(found.keys());
-  for (const root of skillRoots(realHome)) {
+  for (const root of roots) {
     for (const entry of readEntries(root)) {
       if (shadowed.has(entry.name) || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
       const candidate = path.join(root, entry.name);
-      if (!existsSync(path.join(candidate, "SKILL.md"))) continue;
+      const skillFile = path.join(candidate, "SKILL.md");
+      const info = lstatSync(skillFile, { throwIfNoEntry: false, bigint: true });
+      if (!info) continue;
+      // Only trust mtime/size cache when SKILL.md is a regular file (a symlink's target can change without changing the link stat).
+      const cacheKey = info.isFile() ? { mtimeNs: info.mtimeNs, size: info.size, ino: info.ino } : undefined;
+      if (!info.isFile() && !existsSync(skillFile)) continue;
       shadowed.add(entry.name);
-      if (isUserOnlySkill(path.join(candidate, "SKILL.md"))) found.set(entry.name, candidate);
+      if (isUserOnlySkill(skillFile, cacheKey)) found.set(entry.name, candidate);
     }
   }
   return found;

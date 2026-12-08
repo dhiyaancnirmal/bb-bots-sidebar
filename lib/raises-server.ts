@@ -5,7 +5,7 @@ import type { BotMetadata } from "../contract";
 import { sendFromThread, sendUserWords } from "./plugin-send";
 import { isTyped, userWordsPart } from "./message-lanes";
 import {
-  decisionCounts, decisionSubject, doneRefusal, formatDecisionAnswers, formatDecisionCard, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
+  decisionCounts, decisionSubject, doneRefusal, formatDecisionAnswers, formatDecisionCard, formatReviewBatch, normalizeTaskKey, raiseCounts, REVIEW_BATCH_CONTEXT, REVIEW_BATCH_CRON, REVIEW_BATCH_INTERVAL_MS, REVIEW_BOT_NAME, reviewBatchDue, reviewerBot, reviewItem, stuckRefusal, taskKeysIn,
   type Decision, type DecisionAnswer, type Raise, type RaiseKind, type TaskPullRequest,
 } from "./raises";
 
@@ -116,8 +116,22 @@ export function dispatchAuthor(ctx: Pick<MessageDispatchHookContext, "initiator"
 export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   const db = bb.storage.database();
   // bot_raises is created by the bot store's append-only migrations.
-  const all = () => db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises`).all() as Raise[];
-  const forTask = (taskKey: string) => db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE task_key = ?`).all(taskKey) as Raise[];
+  const selectAllRaises = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises`);
+  const selectRaisesForBot = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE bot_id = ?`);
+  const selectUnseenActiveRaises = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE seen_at IS NULL AND ((kind = 'done' AND reviewed_at IS NULL) OR (kind = 'stuck' AND cleared_at IS NULL))`);
+  const selectForTask = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE task_key = ?`);
+  const selectHasOpenDone = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'done' AND seen_at IS NULL AND reviewed_at IS NULL LIMIT 1");
+  const selectHasOpenStuck = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'stuck' AND cleared_at IS NULL LIMIT 1");
+  const selectHasOpenDecision = db.prepare("SELECT 1 FROM bot_decisions WHERE cleared_at IS NULL AND seen_at IS NULL LIMIT 1");
+  const selectAllDecisions = db.prepare(`SELECT ${DECISION_COLUMNS} FROM bot_decisions`);
+  const selectOpenDecisionsAll = db.prepare("SELECT id, bot_id AS botId, raised_at AS raisedAt, seen_at AS seenAt, cleared_at AS clearedAt FROM bot_decisions WHERE cleared_at IS NULL AND seen_at IS NULL");
+  const selectOpenDecisionsForBot = db.prepare(`SELECT ${DECISION_COLUMNS} FROM bot_decisions WHERE bot_id = ? AND cleared_at IS NULL AND seen_at IS NULL`);
+  const selectPendingReview = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`);
+  const selectUnnotifiedReview = db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL AND notified_at IS NULL ORDER BY raised_at, rowid`);
+  const selectLastNotified = db.prepare("SELECT MAX(notified_at) AS at FROM bot_raises WHERE kind = 'done'");
+  const all = () => selectAllRaises.all() as Raise[];
+  const forBot = (botId: string) => selectRaisesForBot.all(botId) as Raise[];
+  const forTask = (taskKey: string) => selectForTask.all(taskKey) as Raise[];
   const insert = db.prepare(`INSERT INTO bot_raises(id, bot_id, task_key, kind, thread_id, summary, proof, needed, out_of_scope, raised_at)
     VALUES (@id, @botId, @taskKey, @kind, @threadId, @summary, @proof, @needed, @outOfScope, @raisedAt)`);
   const botName = (botId: string) => deps.bots().find((bot) => bot.id === botId)?.name ?? "a deleted bot";
@@ -137,14 +151,21 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     db.transaction(() => { for (const id of ids) clear.run(now, now, id); })();
     for (const id of ids) delivered.delete(id);
   };
-  const decisions = () => {
+  const flushDelivered = () => {
     if (delivered.size) {
       try { for (const [id, at] of delivered) clearAnswered([id], at); } catch { /* Still pending; hidden below. */ }
     }
-    return (db.prepare(`SELECT ${DECISION_COLUMNS} FROM bot_decisions`).all() as (Omit<Decision, "options"> & { options: string })[]).map(readDecision)
+  };
+  const decisions = () => {
+    flushDelivered();
+    return (selectAllDecisions.all() as (Omit<Decision, "options"> & { options: string })[]).map(readDecision)
       .filter((row) => !delivered.has(row.id));
   };
-  const openDecisions = (botId: string) => decisions().filter((row) => row.botId === botId && row.clearedAt === null && row.seenAt === null);
+  const openDecisions = (botId: string) => {
+    flushDelivered();
+    return (selectOpenDecisionsForBot.all(botId) as (Omit<Decision, "options"> & { options: string })[]).map(readDecision)
+      .filter((row) => !delivered.has(row.id));
+  };
 
   /** A product call for Dhiyaan: one open card per bot and task (or lane), like stuck. */
   function decide(botId: string, threadId: string, input: z.infer<typeof raiseToolSchema>, now: number) {
@@ -240,8 +261,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   /** Opening or focusing a bot's conversation marks only its greens seen. Never throws into navigation. */
   async function conversationOpened(threadId: string, openedAt?: number, now = Date.now()) {
     try {
-      const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'done' AND seen_at IS NULL AND reviewed_at IS NULL LIMIT 1").get();
-      if (!open) return { cleared: 0 };
+      if (!selectHasOpenDone.get()) return { cleared: 0 };
       const botId = await deps.resolveOwner(threadId);
       if (!botId || !await deps.isConversation(botId, threadId)) return { cleared: 0 };
       return markGreensSeen(botId, Math.min(openedAt ?? now, now), now);
@@ -256,13 +276,12 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
    * open, each is marked answered and stays red until the bot resolves the ones he answered (bot_raise resolve),
    * so a reply about one card never clears another. Never throws into his send.
    */
-  async function userMessage(threadId: string, now = Date.now()) {
+  async function userMessage(threadId: string, now = Date.now(), known?: { botId: string; isConversation: boolean } | null) {
     try {
-      const open = db.prepare("SELECT 1 FROM bot_raises WHERE kind = 'stuck' AND cleared_at IS NULL LIMIT 1").get()
-        ?? db.prepare("SELECT 1 FROM bot_decisions WHERE cleared_at IS NULL AND seen_at IS NULL LIMIT 1").get();
+      const open = selectHasOpenStuck.get() ?? selectHasOpenDecision.get();
       if (!open) return;
-      const botId = await deps.resolveOwner(threadId);
-      if (!botId || !await deps.isConversation(botId, threadId)) return;
+      const botId = known !== undefined ? (known?.isConversation ? known.botId : null) : await conversationBot(threadId);
+      if (!botId) return;
       const cards = openDecisions(botId).filter((row) => row.raisedAt <= now);
       const changed = db.transaction(() => db.prepare("UPDATE bot_raises SET cleared_at = ? WHERE bot_id = ? AND kind = 'stuck' AND cleared_at IS NULL AND raised_at <= ?").run(now, botId, now).changes
         + (cards.length === 1
@@ -278,9 +297,9 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
    * His message sent straight into the thread. A message that queues first is handled when it actually goes
    * (message.dispatched, which also covers BB's Send now), never when it is only admitted.
    */
-  async function onDispatch(ctx: MessageDispatchHookContext, now = Date.now()) {
+  async function onDispatch(ctx: MessageDispatchHookContext, now = Date.now(), known?: { botId: string; isConversation: boolean } | null) {
     if (ctx.queuedMessages.length || !isHumanReply(dispatchAuthor(ctx), bb.pluginId)) return;
-    await userMessage(ctx.thread.id, now);
+    await userMessage(ctx.thread.id, now, known);
   }
   bb.events.on("message.dispatched", async ({ entry }) => {
     if (isHumanReply(entry, bb.pluginId)) await userMessage(entry.threadId);
@@ -308,7 +327,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   /** The Questions panel: the open decisions of the bot whose conversation this is, oldest first. */
   async function openForThread(threadId: string) {
     // Most threads open with no decision waiting anywhere: answer without resolving the owner.
-    if (!db.prepare("SELECT 1 FROM bot_decisions WHERE cleared_at IS NULL AND seen_at IS NULL LIMIT 1").get()) return { botId: null, decisions: [] };
+    if (!selectHasOpenDecision.get()) return { botId: null, decisions: [] };
     const botId = await conversationBot(threadId);
     if (!botId) return { botId: null, decisions: [] };
     return { botId, decisions: openDecisions(botId).sort((a, b) => a.raisedAt - b.raisedAt) };
@@ -358,7 +377,7 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
     return { sent: ids.length, remaining: openDecisions(botId).length };
   }
 
-  const pendingReview = () => (db.prepare(`SELECT ${RAISE_COLUMNS} FROM bot_raises WHERE kind = 'done' AND reviewed_at IS NULL ORDER BY raised_at, rowid`).all() as Raise[]);
+  const pendingReview = () => selectPendingReview.all() as Raise[];
 
   async function review(threadId: string, input: z.infer<typeof reviewToolSchema>, now = Date.now()) {
     const botId = await deps.resolveOwner(threadId);
@@ -394,19 +413,32 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   }
 
   let batching: Promise<{ sent: number }> | null = null;
+  let lastNoChiefWarning: string | null = null;
   /** The batch rule, run every 10 minutes. Items are stamped only after the send succeeds. */
   function batch(now = Date.now()): Promise<{ sent: number }> {
     // Clear the guard in a later microtask: a sweep with nothing to send finishes synchronously, and
     // clearing it inside the run would happen before the assignment and leave it set for good.
     batching ??= (async () => {
-      const pending = pendingReview().filter((item) => item.notifiedAt === null);
-      if (!pending.length) return { sent: 0 };
-      const last = (db.prepare("SELECT MAX(notified_at) AS at FROM bot_raises WHERE kind = 'done'").get() as { at: number | null }).at;
-      const due = reviewBatchDue({ pending, lastSentAt: last, agentsWorking: await deps.agentsRunning(), now });
+      const pending = selectUnnotifiedReview.all() as Raise[];
+      if (!pending.length) { lastNoChiefWarning = null; return { sent: 0 }; }
+      const last = (selectLastNotified.get() as { at: number | null }).at;
+      // Avoid listing live board threads while inside the 2-hour cooldown or once the oldest item already waited 2 hours.
+      if (last !== null && now - last < REVIEW_BATCH_INTERVAL_MS) return { sent: 0 };
+      const oldest = Math.min(...pending.map((item) => item.raisedAt));
+      const agentsWorking = now - oldest >= REVIEW_BATCH_INTERVAL_MS ? false : await deps.agentsRunning();
+      const due = reviewBatchDue({ pending, lastSentAt: last, agentsWorking, now });
       if (!due) return { sent: 0 };
       const chief = reviewer();
       const threadId = chief ? await deps.botConversation(chief.id).catch(() => null) : null;
-      if (!threadId) { bb.log.warn(`Raises: ${pending.length} finished tasks wait for review, but there is no ${REVIEW_BOT_NAME} conversation to tell.`); return { sent: 0 }; }
+      if (!threadId) {
+        const key = `${chief?.id ?? ""}:${pending.length}`;
+        if (lastNoChiefWarning !== key) {
+          lastNoChiefWarning = key;
+          bb.log.warn(`Raises: ${pending.length} finished tasks wait for review, but there is no ${REVIEW_BOT_NAME} conversation to tell.`);
+        }
+        return { sent: 0 };
+      }
+      lastNoChiefWarning = null;
       await sendReviewBatch(bb, threadId, pending, formatReviewBatch(pending, botName), deps.standInSender);
       const stamp = db.prepare("UPDATE bot_raises SET notified_at = ? WHERE id = ?");
       db.transaction(() => { for (const item of pending) stamp.run(now, item.id); })();
@@ -418,11 +450,14 @@ export function createRaises(bb: BbPluginApi, deps: RaiseDeps) {
   bb.background.schedule("review-batch", REVIEW_BATCH_CRON, async () => { await batch(); });
 
   return {
-    raise, review, recordMessage, markSeen, conversationOpened, onDispatch, batch, all, openForThread, answer,
-    /** Per-bot sidebar counts. */
+    raise, review, recordMessage, markSeen, conversationOpened, onDispatch, batch, all, forBot, openForThread, answer,
+    /** Per-bot sidebar counts (reads only unseen/open rows). */
     counts: () => {
-      const merged = new Map([...raiseCounts(all())].map(([botId, counts]) => [botId, { ...counts }]));
-      for (const [botId, { decide, decideAt }] of decisionCounts(decisions())) merged.set(botId, { ...merged.get(botId) ?? { done: 0, stuck: 0, doneAt: 0, stuckAt: 0 }, decide, decideAt });
+      flushDelivered();
+      const merged = new Map([...raiseCounts(selectUnseenActiveRaises.all() as Raise[])].map(([botId, counts]) => [botId, { ...counts }]));
+      const openDecs = (selectOpenDecisionsAll.all() as Pick<Decision, "id" | "botId" | "raisedAt" | "seenAt" | "clearedAt">[])
+        .filter((row) => !delivered.has(row.id));
+      for (const [botId, { decide, decideAt }] of decisionCounts(openDecs)) merged.set(botId, { ...merged.get(botId) ?? { done: 0, stuck: 0, doneAt: 0, stuckAt: 0 }, decide, decideAt });
       return [...merged].map(([botId, counts]) => ({ botId, ...counts }));
     },
     decisions,

@@ -230,8 +230,15 @@ it("drops a project-scoped explicit start after a lost spawn response, without d
   const host = await setup(); const owner = await host.create("Atlas"); const member = await host.create("Nova", []); await role(host, owner.id, "own");
   let blocks: ReturnType<typeof makeMessageDispatchHookContext>["input"]["blocks"] = [];
   const thread = fresh(host, "lost-response", { originPluginId: host.bb.pluginId });
-  host.harness.inspection.sdk.stub("threads.spawn", async (args: { input?: typeof blocks }) => { blocks = args.input ?? []; await host.harness.behavior.emitThreadEvent("thread.created", { thread }); throw new Error("Response lost"); });
+  let createdEvent: Promise<{ errors: unknown[] }> | null = null;
+  host.harness.inspection.sdk.stub("threads.spawn", async (args: { input?: typeof blocks }) => {
+    blocks = args.input ?? [];
+    // BB holds a thread's events until threads.spawn completes; awaiting inside the stub deadlocks the gate when spawn runs in <1ms.
+    createdEvent = host.harness.behavior.emitThreadEvent("thread.created", { thread });
+    throw new Error("Response lost");
+  });
   await expect(host.harness.behavior.callRpc("conversation_create", { botId: member.id, request: request() })).rejects.toThrow(/Response lost/);
+  expect((await createdEvent!).errors).toEqual([]);
   expect(host.store.owner(thread.id)).toBeNull();
   expect((host.bb.storage.database().prepare("SELECT COUNT(*) AS count FROM bot_starts").get() as { count: number }).count).toBe(0);
   await role(host, member.id, "leave"); await host.reload();
