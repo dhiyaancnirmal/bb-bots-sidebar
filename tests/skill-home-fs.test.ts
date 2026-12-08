@@ -134,6 +134,41 @@ it("builds a Claude Code config view with only the bot's skills that shares ever
   expect(existsSync(path.join(result.root, "codex"))).toBe(false);
 });
 
+it("keeps user-only slash skills in every bot view, and only those beyond the selection", async () => {
+  const w = world();
+  const frontmatter = (body: string) => `---\nname: x\n${body}\n---\n\n# x\n`;
+  const userOnly = (root: string, name: string, body: string) => {
+    const dir = w.skill(root, name);
+    writeFileSync(path.join(dir, "SKILL.md"), frontmatter(body));
+    return dir;
+  };
+  const alpha = w.skill(".agents", "alpha");
+  w.skill(".agents", "unselected");
+  const ambition = userOnly(".agents", "ambition", "description: d\ndisable-model-invocation: true");
+  const commented = userOnly(".claude", "commented", "disable-model-invocation: true # human only");
+  userOnly(".agents", "explicit-false", "disable-model-invocation: false");
+  userOnly(".agents", "quoted", "disable-model-invocation: \"true\"");
+  userOnly(".agents", "nested", "metadata:\n  disable-model-invocation: true");
+  userOnly(".agents", "misspelled", "disable-model-invocations: true");
+  w.write(path.join(w.realHome, ".agents", "skills", "in-body", "SKILL.md"), "# in-body\n\ndisable-model-invocation: true\n");
+  w.write(path.join(w.realHome, ".agents", "skills", "unclosed", "SKILL.md"), "---\ndisable-model-invocation: true\n");
+  // The first root that has a name wins: a model-invocable .agents skill hides a user-only namesake.
+  w.skill(".agents", "shadowed");
+  userOnly(".codex", "shadowed", "disable-model-invocation: true");
+  w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
+
+  const result = await prepare(w.baseDir, w.realHome, ["alpha"]);
+
+  const expected = ["alpha", "ambition", "commented"];
+  for (const dir of [path.join(result.home, ".agents", "skills"), path.join(result.root, "claude-config", "skills")]) {
+    expect(readdirSync(dir).sort(), dir).toEqual(expected);
+    expect(readlinkSync(path.join(dir, "alpha"))).toBe(alpha);
+    expect(readlinkSync(path.join(dir, "ambition"))).toBe(ambition);
+    expect(readlinkSync(path.join(dir, "commented"))).toBe(commented);
+  }
+  expect([...result.linkedSkills].sort()).toEqual(expected);
+});
+
 it("builds no Claude Code view where it could not keep the sign-in or the sessions", async () => {
   const none = world();
   none.skill(".agents", "alpha");
