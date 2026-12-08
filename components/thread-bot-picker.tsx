@@ -74,7 +74,7 @@ function ThreadBotSelect({ threadId, variant, compact = false }: { threadId: str
         aria-label={current ? `Bot: ${current.name}. Change bot` : "No bot. Assign to a bot"}
         title={current ? `${current.name}${value.explicit ? "" : " (inherited from the parent conversation)"}` : value.detached ? "Removed from its bot" : "Not assigned to a bot"}
         className={cn(
-          "thread-bot-trigger w-auto max-w-[14rem] gap-1.5 border-0 bg-transparent shadow-none focus:ring-0 focus-visible:ring-1 [&>svg:last-child]:size-3.5",
+          "thread-bot-trigger w-auto min-w-0 max-w-[min(14rem,100%)] gap-1.5 border-0 bg-transparent shadow-none focus:ring-0 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring [&>svg:last-child]:size-3.5",
           variant === "header" ? "h-7 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground" : "h-auto min-h-0 rounded-sm p-0 text-sm text-foreground hover:underline hover:underline-offset-2",
           !current && "text-muted-foreground",
         )}
@@ -200,7 +200,7 @@ function PromptBlock({ title, text }: { title: string; text: string }) {
   return (
     <div className="bot-prompt-block">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1.5 rounded-sm py-1 text-left text-xs text-muted-foreground hover:text-foreground">
+        className="flex w-full items-center gap-1.5 rounded-sm py-1 text-left text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring">
         <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className={cn("shrink-0 transition-transform", open && "rotate-90")}><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
         <span className="text-foreground">{title}</span>
         <span className="tabular-nums">{text.length.toLocaleString()} chars</span>
@@ -218,7 +218,7 @@ export function ThreadBotPromptSection({ threadId }: ExperimentalThreadInfoProps
     <InfoSection label="Bot prompt">
       <div className="flex flex-col">
         {value.sections.map((section) => <PromptBlock key={section.id} title={section.title} text={section.text} />)}
-        {value.agentOf ? <p className="text-xs text-muted-foreground">Agent of {value.agentOf}. It can read {value.agentOf}’s skills, and gets none of its instructions or memory.</p> : null}
+        {value.agentOf ? <p className="min-w-0 break-words text-xs text-muted-foreground">Agent of {value.agentOf}. It can read {value.agentOf}’s skills, and gets none of its instructions or memory.</p> : null}
         <p className="mt-1 min-w-0 break-words text-[11px] text-muted-foreground">Tools: {value.tools.join(", ")}{value.skills.length ? ` · Skill: ${value.skills.join(", ")}` : ""}</p>
       </div>
     </InfoSection>

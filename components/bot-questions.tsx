@@ -107,7 +107,7 @@ function QuestionCard({ decision, draft, disabled, onPick, onNote }: { decision:
   const answered = isAnswered(draft);
   return (
     <li className="bq-card" data-answered={answered || undefined}>
-      {subject ? <span className="bq-chip" data-kind={decision.taskKey ? "task" : "lane"}>{subject}</span> : null}
+      {subject ? <span className="bq-chip" data-kind={decision.taskKey ? "task" : "lane"} title={subject}>{subject}</span> : null}
       <p className="bq-question" id={`${name}-q`}>{decision.question}</p>
       {decision.context ? <Context text={decision.context} /> : null}
       <div className="bq-options" role="radiogroup" aria-labelledby={`${name}-q`}>
@@ -117,8 +117,10 @@ function QuestionCard({ decision, draft, disabled, onPick, onNote }: { decision:
               onChange={() => onPick(option)}
               // A second click on the picked option clears it, so "just a note" is always reachable.
               onClick={() => { if (draft.option === option) onPick(null); }} />
-            <span className="bq-option-text">{option}</span>
-            {index === recommended ? <span className="bq-recommended">Recommended</span> : null}
+            <span className="bq-option-body">
+              <span className="bq-option-text">{option}</span>
+              {index === recommended ? <span className="bq-recommended">Recommended</span> : null}
+            </span>
           </label>
         ))}
       </div>

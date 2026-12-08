@@ -218,8 +218,8 @@ function RoutineDialog({ bot, hostId, linked, view, defaults, hasConversation, o
           </div>
           <div className="obf-row-group">
             {form.target === "main" ? <div className="obf-settings-row">
-              <span className="obf-settings-row-label">Model</span>
-              <span className="obf-settings-row-value obf-hint">Runs with the conversation's current harness and model</span>
+              <span className="obf-check-label">Model</span>
+              <span className="obf-check-description">Runs with the conversation's current harness and model</span>
             </div> : <>
             <div className="obf-settings-row obf-settings-row-control">
               <span className="obf-settings-row-label">Model</span>

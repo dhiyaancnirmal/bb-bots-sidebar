@@ -111,23 +111,22 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
     || mode !== initialDraft.mode
     || JSON.stringify(linkedProjectIds) !== JSON.stringify(initialDraft.linkedProjectIds)
     || JSON.stringify(ownedProjectIds) !== JSON.stringify(initialDraft.ownedProjectIds);
-  const tabListRef = useRef<HTMLDivElement>(null);
+  const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
   const [tabPill, setTabPill] = useState({ left: 0, width: 0 });
   useEffect(() => { if (tab === "skills") setSkillsMounted(true); }, [tab]);
   useLayoutEffect(() => {
-    const list = tabListRef.current;
-    if (!list) return;
+    if (!tabList) return;
     const update = () => {
-      const active = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      const active = tabList.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       if (!active) return;
       const next = { left: active.offsetLeft, width: active.offsetWidth };
       setTabPill((current) => current.left === next.left && current.width === next.width ? current : next);
     };
     update();
-    const buttons = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const buttons = Array.from(tabList.querySelectorAll<HTMLElement>('[role="tab"]'));
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     if (observer) {
-      observer.observe(list);
+      observer.observe(tabList);
       buttons.forEach((button) => observer.observe(button));
     }
     window.addEventListener("resize", update);
@@ -135,7 +134,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
       observer?.disconnect();
       window.removeEventListener("resize", update);
     };
-  }, [tab, linkedProjectIds.length]);
+  }, [tabList, tab, linkedProjectIds.length]);
   function setProjectRole(projectId: string, next: ProjectRole) {
     const otherOwner = owners.find((owner) => owner.projectId === projectId && owner.botId !== botId);
     if (next === "owner" && otherOwner) return;
@@ -190,7 +189,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
             <DialogTitle>{editing ? "Edit bot" : "Create bot"}</DialogTitle>
             {pauseAction && onPause ? <div className="obf-editor-pause">
               {pausedBy ? <span className="obf-paused-badge">Paused</span> : null}
-              {pauseAction.disabled ? <span className="obf-hint">{pauseAction.label}</span>
+              {pauseAction.disabled ? <span className="obf-hint" title={pauseAction.label}>{pauseAction.label}</span>
                 : <Button type="button" size="sm" variant="outline" disabled={pausePending} onClick={() => void runPause(pauseAction)}>{pauseAction.paused ? "Pause bot" : "Resume bot"}</Button>}
             </div> : null}
           </div>
@@ -215,7 +214,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
             </div>
           </div>
           <div className="obf-editor-tabbar">
-            <div ref={tabListRef} role="tablist" aria-label="Bot settings" className="obf-tabs" onKeyDown={(event) => {
+            <div ref={setTabList} role="tablist" aria-label="Bot settings" className="obf-tabs" onKeyDown={(event) => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
               event.preventDefault(); event.stopPropagation();
               const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -267,7 +266,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
           </div>
         </div>
         {error ? <p role="alert" className="obf-editor-error obf-error">{error}</p> : null}
-        <DialogFooter className="obf-editor-footer"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={pending || projectPending || projectDraft || sectionDraft !== null || !name.trim() || (!editing && !hostId)}>{pending ? "Saving..." : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>
+        <DialogFooter className="obf-editor-footer"><Button type="button" variant="ghost" disabled={pending || projectPending} onClick={closeEditor}>Cancel</Button><Button type="button" onClick={() => void submit()} disabled={pending || projectPending || projectDraft || sectionDraft !== null || !name.trim() || (!editing && !hostId)}>{pending ? "Saving…" : editing ? "Save bot" : "Create bot"}</Button></DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;

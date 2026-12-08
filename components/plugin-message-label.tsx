@@ -57,5 +57,5 @@ export function PluginMessageLabelLine({ message }: ExperimentalMessageMetadataP
   }, [eligible, message.id, rpc]);
   const label = !eligible ? null : labels.has(message.id) ? labels.get(message.id)! : loaded?.id === message.id ? loaded.value : null;
   if (!eligible || !label) return null;
-  return <div className="ob-plugin-message-label" data-kind={label.kind} role="note">{label.label}</div>;
+  return <div className="ob-plugin-message-label" data-kind={label.kind} role="note" title={label.label}>{label.label}</div>;
 }

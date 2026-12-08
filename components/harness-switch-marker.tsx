@@ -19,7 +19,7 @@ export function HarnessSwitchMarker({ threadId }: ExperimentalThreadHeaderRowPro
   return <div className="ob-switch-marker-row">
     <div className="ob-switch-marker" data-reason="manual">
       <span className="ob-switch-marker-side" />
-      <span className="ob-switch-marker-center"><span className="ob-switch-marker-label">An earlier part of this conversation</span></span>
+      <span className="ob-switch-marker-center"><span className="ob-switch-marker-label" title="An earlier part of this conversation">An earlier part of this conversation</span></span>
       <span className="ob-switch-marker-side ob-switch-marker-side-end">
         <button type="button" className="ob-switch-marker-jump ob-switch-marker-continued" title="Open the latest part of this conversation"
           aria-label="This conversation continued in a newer thread. Open it" onClick={() => navigate.toThread(continued)}>Continued →</button>

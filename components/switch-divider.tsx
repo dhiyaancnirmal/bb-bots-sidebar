@@ -43,7 +43,7 @@ export function SwitchDivider({ message }: ExperimentalMessageMetadataProps) {
     <span className="bpr-divider-rule" aria-hidden />
     <span className="bpr-divider-text">
       {provider ? <span className="bpr-divider-glyph" aria-hidden><ProviderIcon providerKind="agent" provider={provider} className="bpr-glyph" /></span> : null}
-      <span className="bpr-divider-label">{record.text}</span>
+      <span className="bpr-divider-label" title={record.text}>{record.text}</span>
       <span aria-hidden>·</span>
       <time className="bpr-divider-time" dateTime={new Date(record.at).toISOString()}>{time}</time>
     </span>

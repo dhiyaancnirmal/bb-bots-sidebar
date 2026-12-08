@@ -19,9 +19,9 @@
   --ob-border-strong: light-dark(rgba(20, 20, 20, 0.1), rgba(255, 255, 255, 0.045));
   --ob-text-primary: light-dark(#141414, #ffffff);
   --ob-text-secondary: light-dark(#3a3a3c, #dcdcdc);
-  --ob-text-muted: light-dark(#66666a, #979797);
-  --ob-text-readable: light-dark(#606065, rgba(255, 255, 255, 0.52));
-  --ob-text-dim: light-dark(#8e8e93, #6a6a6a);
+  --ob-text-muted: light-dark(#57575c, #979797);
+  --ob-text-readable: light-dark(#525257, rgba(255, 255, 255, 0.6));
+  --ob-text-dim: light-dark(#626266, #8a8a8e);
   --ob-accent: #007cf7;
   --ob-accent-text: light-dark(#0064c8, #42a0ff);
   --ob-success: light-dark(#1fa85a, #31cf76);
@@ -107,6 +107,7 @@
   background: var(--ob-bg-control); color: var(--ob-text-primary); font-size: var(--ob-text-sm); transition: background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease;
 }
 .ob-small-button:hover:not(:disabled), .ob-small-button:focus-visible { background: var(--ob-bg-control-hover); }
+.ob-small-button:focus-visible { outline: 2px solid var(--ob-accent-text); outline-offset: -2px; }
 .ob-small-button:disabled { color: var(--ob-text-dim); }
 .ob-small-button-quiet { background: transparent; color: var(--ob-text-muted); }
 .ob-collapse { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows var(--ob-duration-normal) var(--ob-ease-out), opacity var(--ob-duration-fast) ease-out; }
@@ -193,8 +194,8 @@
 .agent-row-top > .agent-row { width: auto; min-width: 0; flex: 1 1 auto; }
 .ob .agent-row-top .agent-row, .ob .agent-row-top .agent-row:hover, .ob .agent-row-top .agent-row-active, .ob .agent-row-top .agent-row-active:hover { background: transparent; }
 .agent-row-toggle {
-  display: inline-flex; width: 22px; height: 22px; flex: 0 0 22px; align-items: center; justify-content: center;
-  margin-inline: 2px 6px; border-radius: var(--ob-radius-sm); color: var(--ob-text-muted); opacity: 0;
+  display: inline-flex; width: 24px; height: 24px; flex: 0 0 24px; align-items: center; justify-content: center;
+  margin-inline: 1px 4px; border-radius: var(--ob-radius-sm); color: var(--ob-text-muted); opacity: 0;
   transition: opacity var(--ob-duration-fast) var(--ob-ease-out), background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease;
 }
 .agent-row-toggle svg { width: 16px; height: 16px; }
@@ -208,14 +209,14 @@
 }
 /* The bot row's "…" menu button: hidden until the row is hovered or focused, like the disclosure beside it. */
 .agent-row-more {
-  display: inline-flex; width: 22px; height: 22px; flex: 0 0 22px; align-items: center; justify-content: center;
-  margin-inline: 2px 0; border-radius: var(--ob-radius-sm); color: var(--ob-text-muted); opacity: 0;
+  display: inline-flex; width: 24px; height: 24px; flex: 0 0 24px; align-items: center; justify-content: center;
+  margin-inline: 1px 0; border-radius: var(--ob-radius-sm); color: var(--ob-text-muted); opacity: 0;
   transition: opacity var(--ob-duration-fast) var(--ob-ease-out), background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease;
 }
 .agent-row-more:hover, .agent-row-more[data-state="open"] { background: var(--ob-hover); color: var(--ob-text-primary); }
-.agent-row-more:focus-visible { outline: 1px solid var(--ob-text-muted); outline-offset: -1px; }
+.agent-row-more:focus-visible { outline: 2px solid var(--ob-accent-text); outline-offset: -2px; }
 .ob-item:hover .agent-row-more, .agent-row-more:focus-visible, .agent-row-more[data-state="open"] { opacity: 1; }
-.agent-row-top > .agent-row-more:last-child { margin-inline-end: 6px; }
+.agent-row-top > .agent-row-more:last-child { margin-inline-end: 4px; }
 .ob-item:has(.agent-row-more):is(:hover, :has(.agent-row-more:focus-visible), :has(.agent-row-more[data-state="open"])) .agent-row-time { visibility: hidden; }
 @media (pointer: coarse) { .agent-row-more { opacity: 1; } }
 .ob-pinned-bots { margin-bottom: 4px; }
@@ -267,7 +268,7 @@
 .ob-thread-unread { display: inline-block; width: 8px; height: 8px; border-radius: var(--ob-radius-pill); background: var(--ob-unread-surface); }
 .ob-empty { padding: 6px 8px 10px 8px; color: var(--ob-text-muted); font-size: var(--ob-text-md); }
 .ob-note { padding: 6px 12px; color: var(--ob-text-muted); font-size: var(--ob-text-sm); }
-.ob-note[role="alert"] { color: var(--ob-danger); }
+.ob-note[role="alert"] { color: var(--ob-danger-text); }
 .ob-chat-row {
   display: flex; width: 100%; height: 30px; align-items: center; gap: 8px; border-radius: var(--ob-radius-md); padding: 0 8px;
   color: var(--ob-text-secondary); font-size: var(--ob-text-md); text-align: start;
@@ -321,7 +322,8 @@
 @keyframes ob-felt-in { from { opacity: 0; scale: 0.7; } }
 @media (prefers-reduced-motion: reduce) {
   .ob *, .ob *::before, .ob *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
-  .ob-bb-menu { animation: none; }
+  .ob-menu, .ob-bb-menu { animation: none; }
+  .ob-switch-marker-jump, .cb-cancel { transition: none; }
 }
 
 /* ---- Menus (OpenBot action menu) ---- */
@@ -347,7 +349,7 @@
 .ob-menu-sub-caret { margin-inline-start: auto; color: var(--ob-text-muted); font-size: 16px; line-height: 1; }
 .ob-menu-check-mark { display: inline-flex; width: 14px; flex: none; justify-content: center; color: var(--ob-text-secondary); font-size: 13px; }
 @keyframes ob-menu-in { from { opacity: 0; transform: scale(0.95); } }
-.ob-menu.ob-threads-card { width: 304px; max-width: 304px; overflow-y: auto; }
+.ob-menu.ob-threads-card { width: 304px; max-width: min(304px, calc(100vw - 16px)); overflow-y: auto; }
 
 /* ---- Harness switch marker (OpenBot ChatActionMarker anatomy) ---- */
 .ob-switch-marker-row {
@@ -363,8 +365,8 @@
   --ob-hover: light-dark(rgba(20, 20, 20, 0.05), rgba(255, 255, 255, 0.06));
   --ob-border: light-dark(rgba(20, 20, 20, 0.07), rgba(255, 255, 255, 0.035));
   --ob-text-primary: light-dark(#141414, #ffffff);
-  --ob-text-muted: light-dark(#66666a, #979797);
-  --ob-text-dim: light-dark(#8e8e93, #6a6a6a);
+  --ob-text-muted: light-dark(#57575c, #979797);
+  --ob-text-dim: light-dark(#626266, #8a8a8e);
   --ob-accent-text: light-dark(#0064c8, #42a0ff);
   display: grid;
   width: 100%;
@@ -410,7 +412,7 @@
 }
 .ob-switch-marker-jump {
   display: inline-flex;
-  height: 20px;
+  min-height: 24px;
   align-items: center;
   justify-content: center;
   border: 0;
@@ -431,20 +433,24 @@
   color: var(--ob-text-primary, var(--foreground));
 }
 .ob-switch-marker-jump:focus-visible {
-  outline: 0;
-  box-shadow: 0 0 0 1px var(--ob-text-muted, color-mix(in srgb, var(--foreground) 55%, transparent));
+  outline: 2px solid var(--ob-accent-text, var(--ring, currentColor));
+  outline-offset: -1px;
 }
 .ob-switch-marker-continued {
   color: var(--ob-accent-text, var(--ob-text-muted, color-mix(in srgb, var(--foreground) 62%, transparent)));
 }
 /* A message the plugin sent, labelled above BB's user bubble so it does not read as Dhiyaan's (BOT-39). */
 .ob-plugin-message-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding-inline: 4px;
-  color: light-dark(#66666a, #979797);
+  color: light-dark(#57575c, #979797);
   font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "Noto Sans Arabic", sans-serif;
   font-size: 12px;
   line-height: 16px;
   text-align: end;
+  text-overflow: ellipsis;
   white-space: nowrap;
   user-select: none;
 }
@@ -500,7 +506,7 @@
 .ob-group[data-hidden] { opacity: 0.62; }
 .ob-group-head { position: relative; }
 .ob-group-add {
-  width: 22px; height: 22px; margin-inline-end: 4px; border-radius: 7px; opacity: 0;
+  width: 24px; height: 24px; margin-inline-end: 2px; border-radius: 7px; opacity: 0;
   transition: opacity var(--ob-duration-fast) var(--ob-ease-out), background-color var(--ob-duration-hover) ease, color var(--ob-duration-hover) ease;
 }
 .ob-group-head:hover .ob-group-add, .ob-group-add:focus-visible, .ob-group-add[data-state="open"] { opacity: 1; }
@@ -576,14 +582,15 @@
   --cb-hover: light-dark(rgba(0, 100, 200, 0.08), rgba(66, 160, 255, 0.12));
   display: grid; gap: 2px; margin: 0 0 4px;
 }
-.cb-line { display: flex; min-width: 0; align-items: center; gap: 6px; margin: 0; color: var(--cb-muted); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.cb-line { display: flex; min-width: 0; align-items: flex-start; gap: 6px; margin: 0; color: var(--cb-muted); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .cb-line[data-status="failed"] { color: var(--cb-danger); }
-.cb-glyph { flex: none; opacity: 0.9; }
+.cb-glyph { flex: none; margin-top: 3px; opacity: 0.9; }
+.cb-body { display: flex; min-width: 0; flex: 1; flex-wrap: wrap; align-items: center; gap: 0 6px; }
 .cb-cancel {
-  margin: 0 -4px; border: 0; border-radius: 5px; padding: 0 4px; background: transparent; color: var(--cb-accent);
+  flex: none; margin: 0; border: 0; border-radius: 5px; padding: 0 4px; background: transparent; color: var(--cb-accent);
   font: inherit; font-weight: 500; cursor: pointer; transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .cb-cancel:hover:not(:disabled) { background: var(--cb-hover); }
 .cb-cancel:focus-visible { outline: 2px solid var(--cb-accent); outline-offset: 1px; }
 .cb-cancel:disabled { cursor: default; opacity: 0.7; }
-.cb-error { color: var(--cb-danger); }
+.cb-error { min-width: 0; overflow-wrap: anywhere; color: var(--cb-danger); }
