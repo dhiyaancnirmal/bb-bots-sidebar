@@ -106,10 +106,9 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
     const ids = rows.map((thread) => thread.id).filter((id) => !read.current.has(id));
     if (!ids.length) return;
     ids.forEach((id) => read.current.add(id));
-    const threads = sdk.threads as unknown as ContinueSdk["threads"];
     for (let at = 0; at < ids.length; at += 200) {
       void (async () => {
-        const { threads: found } = await threads.experimental_listPluginMetadata({ threadIds: ids.slice(at, at + 200) });
+        const { threads: found } = await sdk.threads.experimental_listPluginMetadata({ threadIds: ids.slice(at, at + 200) });
         for (const { threadId, metadata } of found) if (typeof metadata[RESTORE_FAILED] === "string") markFailed(threadId, metadata[RESTORE_FAILED]);
       })().catch(() => { /* no metadata to go on: rows show their plain action */ });
     }
@@ -120,7 +119,7 @@ function ArchivedList({ onOpen }: { onOpen: (threadId: string) => void }) {
     if (!personal) { setRun(thread.id, { thread, state: "failed" }); return; }
     setRun(thread.id, { thread, state: "continuing" });
     try {
-      const next = await continueInNewThread(sdk as unknown as ContinueSdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
+      const next = await continueInNewThread(sdk, thread.id, { projectId: personal, hostId: thread.host?.id ?? null });
       setRun(thread.id, null);
       onOpen(next);
     } catch {

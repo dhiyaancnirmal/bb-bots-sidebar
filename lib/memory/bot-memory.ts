@@ -22,11 +22,13 @@ export const memoryMarkerKey = (botId: string) => `memory-files:${botId}`;
 export interface MemoryMarker { migratedAt: number; rowSha256: string; fileSha256: string }
 const MIGRATION_ROW = "This row moved the bot's memory out of the database into MEMORY.md. Undoing it would empty the bot's memory; the database copy is kept.";
 
+import { errorText } from "../boundary";
+
 export interface MemoryWho { actor: MemoryActor; via: string; threadId?: string }
 export interface BotMemoryDeps {
   folder: (botId: string) => string;
   rows: MemoryJournalRows;
-  state: <T>(key: string) => T | null;
+  state: (key: string) => unknown;
   setState: (key: string, value: unknown) => void;
   log?: (line: string) => void;
   now?: () => Date;
@@ -55,7 +57,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
   const journal = createMemoryJournal(deps.rows, deps.log);
   const now = () => deps.now?.() ?? new Date();
   const folder = (botId: string): MemoryFolder => ({ botId, dir: deps.folder(botId) });
-  const migrated = (botId: string) => deps.state<MemoryMarker>(memoryMarkerKey(botId)) !== null;
+  const migrated = (botId: string) => deps.state(memoryMarkerKey(botId)) !== null;
 
   function requireMigrated(botId: string) {
     if (!migrated(botId)) throw new MemoryStoreError("not-ready", "This bot's memory has not moved to its files yet. Try again in a moment.");
@@ -133,7 +135,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
       const doc = readMemoryDoc(where, path);
       const edit = editMemoryText(doc.text, change, opts);
       if (!edit.ok) throw new MemoryStoreError(edit.code === "conflict" ? "conflict" : "path", edit.error);
-      try { validateThreadNote(edit.next); } catch (error) { throw new MemoryStoreError("too-large", (error as Error).message); }
+      try { validateThreadNote(edit.next); } catch (error) { throw new MemoryStoreError("too-large", errorText(error)); }
       const written = journal.write(where, path, edit.next, { ...base, expectedHash: doc.hash });
       return { path, ...(edit.entry ? { entry: edit.entry } : {}), moved: [], truncated: false, journal: [written.entry] };
     }
@@ -261,7 +263,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
     try {
       if (ref.kind === "index") validateMemory(text);
       if (ref.kind === "thread") validateThreadNote(text);
-    } catch (error) { throw new MemoryStoreError("too-large", (error as Error).message); }
+    } catch (error) { throw new MemoryStoreError("too-large", errorText(error)); }
     return ref;
   }
 
@@ -335,7 +337,7 @@ export function createBotMemory(deps: BotMemoryDeps) {
           if (ref.kind === "log") return { ok: false as const, error: "Work logs are the bot's record of what it did; their changes are not undone from the Memory panel." };
           // What the undo would leave: nothing for a created topic or note, empty for a created MEMORY.md, else the text before.
           const next = entry.kind === "created" ? "" : entry.before ?? "";
-          try { assertEditable(entry.path, next); } catch (error) { return { ok: false as const, error: (error as Error).message }; }
+          try { assertEditable(entry.path, next); } catch (error) { return { ok: false as const, error: errorText(error) }; }
         }
       }
       return journal.revert(folder(botId), entryId, rest);

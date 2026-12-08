@@ -1,13 +1,15 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BbPluginApi, PluginAgentConfigurationContext, PluginTurnFailedEvent } from "@get-bb/plugin-sdk";
-import type { z } from "zod";
-import { rpcContract, stateReadSchema, stateMutationSchema, stateMutationToolSchema, stateMutationResultSchema, normalizeStateMutation, type BotMetadata, type BotStateMutation, type HarnessSelection } from "./contract";
-import { createBotStore, EMPTY_HASHES, nextTimestamp, type SwitchReason } from "./lib/bot-store";
-import { applyState, BotStateConflictError, createPrivateBotState, stateContent } from "./lib/private-state";
-import { memoryFacts, mutateSettings } from "./lib/state-actions";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { z as zod } from "zod";
+import { rpcContract, type BotMetadata } from "./contract";
+import { registerAgentRuntime } from "./lib/agent-runtime-server";
+import { createBotStateServer } from "./lib/bot-state-server";
+import { createBotStore, EMPTY_HASHES, nextTimestamp } from "./lib/bot-store";
+import { errorText, isNotFound as isThreadNotFound } from "./lib/boundary";
+import { applyState, createPrivateBotState, stateContent } from "./lib/private-state";
 import { createLegacyImporter } from "./lib/migrate-bots";
 import { browseProjectDirectory, createWorkProject } from "./lib/project-creation";
 import { registerBotsCli, type ConversationRequest } from "./lib/bots-cli";
@@ -15,19 +17,16 @@ import { createPluginMessageLabels } from "./lib/plugin-messages";
 import { createWorkflowRuns } from "./lib/workflow-runs-server";
 import { projectHostIds } from "./lib/worktree-launch";
 import { handoffSourceFromText, handoffSourceThreadId } from "./lib/handoff-source";
-import { adaptTimeline, redactSecrets, renderHandoffPacket, type HandoffMessage } from "./lib/handoff-packet";
-import { canSwitchHarness, harnessSwitchBlock, pendingFailover, registerHarnessFailover, type FailoverReason } from "./lib/harness-failover";
-import { botSkillCatalog, BotSkillError, botSkillInput, readBotSkill } from "./lib/bot-skills";
+import { registerHarnessFailover } from "./lib/harness-failover";
+import { createHarnessSwitchServer } from "./lib/harness-switch-server";
+import { botSkillCatalog } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { groupBotConversations, listBotConversations, type KnownThreadMap } from "./lib/bot-conversations";
-import { botProjectContext } from "./lib/project-context";
-import { BOT_GUIDANCE, botInstructions } from "./lib/bot-instructions";
-import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, validateMemory } from "./lib/memory-limit";
-import { MEMORY_TOOL_NAMES, registerMemoryTools } from "./lib/memory/tools";
+import { validateMemory } from "./lib/memory-limit";
 import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
-import { createStandInSender, isNotFound as isThreadNotFound } from "./lib/plugin-send";
-import { createRaises, raiseToolSchema, REVIEW_GUIDANCE, reviewToolSchema } from "./lib/raises-server";
+import { createStandInSender } from "./lib/plugin-send";
+import { createRaises } from "./lib/raises-server";
 import { reviewerBot } from "./lib/raises";
 import { createMainDigest } from "./lib/main-digest-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
@@ -41,19 +40,10 @@ import { createConversationSegments } from "./lib/segments-server";
 import { createMessageLanes } from "./lib/message-lanes-server";
 import { userWordsPart } from "./lib/message-lanes";
 import { commandSettings, registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
-import { SWITCHABLE_PROVIDER_ID, harnessOf } from "./lib/switchable/harnesses";
-import { toggleFavorite } from "./lib/switchable/rail";
-import { SWITCHES_KIND, switchesExtensionKind, switchesStateSchema } from "./lib/switchable/records";
 import { createAutomationsBridge } from "./lib/automations-bridge";
 import { createRoutines, pausedMessage } from "./lib/routines-server";
-import { CHECK_BACK_GUIDANCE, checkBackInputSchema, ROUTINE_GUIDANCE } from "./lib/routines";
-import { z as zod } from "zod";
 import { createMemoryPanel } from "./lib/memory/panel";
-import { redactSecretsInText } from "./lib/memory/redact";
-import { logPath } from "./lib/memory/bot-memory";
-import { recentWorkBrief } from "./lib/recent-work";
-import { teamBoard } from "./lib/team-board";
-import { createTeamFiles, TeamFilesError } from "./lib/team-files";
+import { createTeamServer } from "./lib/team-server";
 export { rpcContract, avatarSchema } from "./contract";
 export type { BotAvatar, BotMetadata, BotSection, ProjectCreateInput } from "./contract";
 
@@ -61,11 +51,18 @@ const CHANGED = "project-bots-changed";
 /** The Team panel's work board: a worker's stage, reason or pull request changed (lib/worker-board-server.ts). */
 const TEAM_BOARD_CHANGED = "team-board-changed";
 const START_MARKER = /^\[bb-bot-start:([a-f0-9-]{36})\]/;
-/** The opening turn of a manual harness switch: no tools, one line the person reads under the divider. */
-const SWITCH_ACK = "You have taken over this conversation after the switch above. Do not run tools or repeat earlier work in this turn. Reply with one short sentence that you are ready to continue, then wait for the next message.";
-/** Wave 3 tools in every bot conversation. Each refuses outside its scope (routine runs, subagents). */
-const ROUTINE_TOOL_NAMES = ["routine_no_update", "check_back"] as const;
-const sha256 = (content: string) => createHash("sha256").update(content).digest("hex");
+
+type RoutingThread = {
+  id: string;
+  projectId: string;
+  parentThreadId: string | null;
+  sourceThreadId: string | null;
+  originPluginId: string | null;
+  providerId: string;
+  status: string;
+  createdAt: number;
+  titleFallback?: string | null;
+};
 
 function plushAssetDirectory() {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -147,7 +144,7 @@ export default async function plugin(bb: BbPluginApi) {
         threadId: thread.id, sourceThreadId,
         fromProviderId: sourceThread?.providerId || "unknown", providerId: thread.providerId || sourceThread?.providerId || "unknown",
         fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
-      }, await conversationRoot(sourceThreadId));
+      }, await harness.conversationRoot(sourceThreadId));
       publish();
       retargetRoutines(botId);
       return true;
@@ -278,14 +275,6 @@ export default async function plugin(bb: BbPluginApi) {
     return role?.kind === "conversation" ? role.botId : null;
   }
   const state = createPrivateBotState(bb, store, publish);
-  /** A bot as the UI sees it: MEMORY.md and its hash from the file, never saved into the row. */
-  function present(bot: BotMetadata): BotMetadata {
-    let live: { text: string; hash: string | null };
-    try { live = state.memory.index(bot); } catch { live = { text: bot.memory, hash: null }; }
-    // A file over the cap (edited by hand on the server) shows empty, with no hash, so a save over it conflicts.
-    if (live.text.length > MEMORY_FILE_MAX_BYTES) live = { text: "", hash: null };
-    return { ...bot, memory: live.text, stateHashes: { ...bot.stateHashes, "MEMORY.md": live.hash } };
-  }
   // Move every ready bot's memory into its files at start, so sessions load the files. A bot not ready yet (a
   // legacy import still pending) keeps loading the row's copy until its first prepare moves it.
   await Promise.allSettled(store.list().filter((bot) => bot.stateReady).map((bot) => state.prepare(bot.id)));
@@ -455,272 +444,32 @@ export default async function plugin(bb: BbPluginApi) {
   });
   registerProviderEnv(bb, [skillHomes, spawnGuard]);
   createWorkerQuestionGuard({ bb, roleOf, asksDirectly: (botId) => directAskBots.has(botId) });
-  async function validateLinks(ids: string[]) {
-    if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
-    const projects = await bb.sdk.projects.list();
-    const legacyHomes = new Set(store.list().map((bot) => bot.legacyHomeProjectId));
-    for (const id of ids) {
-      if (!projects.some((project) => project.id === id && project.kind === "standard") || legacyHomes.has(id)) throw new Error("Link an existing work project, not a legacy bot home");
-    }
-  }
-  function validateSection(id: string | null) {
-    if (id !== null && !store.sections().some((section) => section.id === id)) throw new Error("Section no longer exists");
-  }
-  async function validateConversationProject(bot: BotMetadata, projectId: string) {
-    if (projectId === await personalProjectId()) return;
-    if (projectId === bot.legacyHomeProjectId) throw new Error("Link an existing work project, not a legacy bot home");
-    await validateLinks([projectId]);
-  }
-  async function validateConversationMembership(bot: BotMetadata, projectId: string) {
-    if (projectId !== await personalProjectId() && !bot.linkedProjectIds.includes(projectId)) throw new Error("Choose a projectless conversation or link this project to the bot first");
-  }
-  function saveBotIdentity({ botId, expectedUpdatedAt, expectedStateHashes, ownedProjectIds, memory, settings, ...fields }: z.infer<typeof rpcContract.bot_update.input>) {
-    return serial("registry", () => serial(botId, async () => {
-      const bot = await state.prepare(botId);
-      if (bot.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Reopen the editor or read identity again to avoid overwriting newer changes.");
-      const pausedBefore = new Set(routines.pauseState().pausedBotIds);
-      if (JSON.stringify(fields.linkedProjectIds) !== JSON.stringify(bot.linkedProjectIds)) await validateLinks(fields.linkedProjectIds);
-      if (ownedProjectIds) {
-        const existingOwned = new Set(store.ownedProjects(botId));
-        await validateLinks(ownedProjectIds.filter((id) => !existingOwned.has(id)));
-      }
-      if (fields.hostId !== undefined && fields.hostId !== bot.hostId && !(await bb.sdk.hosts.list()).some((host) => host.id === fields.hostId)) throw new Error("Choose an enrolled execution machine");
-      validateSection(fields.sectionId);
-      // MEMORY.md is its file, not the row: check it against the hash the editor read before either write.
-      let memoryChange: string | null = null;
-      if (memory !== undefined) {
-        validateMemory(memory);
-        const live = state.memory.index(bot);
-        if (memory !== live.text) {
-          if (live.hash !== expectedStateHashes["MEMORY.md"]) throw new BotStateConflictError("MEMORY.md changed while editing. Read the current state before saving.");
-          // Refuse before the row write, so a memory that cannot be saved never leaves the other fields saved alone.
-          state.memory.assertWritable(botId, memory);
-          memoryChange = memory;
-        }
-      }
-      // One transaction for the row and MEMORY.md: a failed file write rolls the row back, so Save is all or nothing.
-      const next = bb.storage.database().transaction(() => {
-        const saved = store.mutateWithProjects(botId, (current) => {
-          if (current.updatedAt !== expectedUpdatedAt) throw new Error("Bot changed while editing. Read the current identity before saving.");
-          let next = { ...current, ...fields };
-          if (settings !== undefined) next = applyState(next, "settings.json", stateContent({ ...next, settings }, "settings.json"));
-          for (const file of ["SOUL.md", "settings.json"] as const) {
-            if (stateContent(next, file) === stateContent(current, file)) continue;
-            if (current.stateHashes[file] !== expectedStateHashes[file]) throw new BotStateConflictError(`${file} changed while editing. Read the current state before saving.`);
-          }
-          return {
-            ...next,
-            stateHashes: {
-              ...current.stateHashes,
-              "SOUL.md": sha256(next.soul),
-              ...(settings !== undefined ? { "settings.json": sha256(stateContent(next, "settings.json")) } : {}),
-            },
-            updatedAt: nextTimestamp(current.updatedAt),
-          };
-        }, ownedProjectIds);
-        // No await since the check above, so no other write reached MEMORY.md in between.
-        if (memoryChange !== null) state.memory.overwrite(botId, memoryChange, expectedStateHashes["MEMORY.md"] ?? undefined, { actor: "person", via: "editor" });
-        return saved;
-      }).immediate();
-      if (fields.skillIds !== undefined) skillHomes.invalidateBot(botId);
-      await state.mirror(next); publish();
-      // Moving the bot into a paused section pauses it; out of one, resumes it (Wave 3).
-      if (bot.sectionId !== next.sectionId) await routines.afterSectionChange([botId], pausedBefore).catch((error) => bb.log.warn(`Pause after a section move failed: ${error instanceof Error ? error.message : String(error)}`));
-      return present(next);
-    }));
-  }
-  async function updateProjectRole(botId: string, action: "join" | "leave" | "own" | "release", projectId: string) {
-    return serial("registry", () => serial(botId, async () => {
-      store.require(botId);
-      if (action === "join" || action === "own") await validateLinks([projectId]);
-      const result = store.changeProjectRole(botId, projectId, action);
-      if (result.changed) { await state.mirror(result.bot); publish(); }
-      return result;
-    }));
-  }
-  type RoutingThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
+  const botState = createBotStateServer(bb, {
+    store,
+    state,
+    serial,
+    personalProjectId,
+    publish,
+    pausedBotIds: () => routines.pauseState().pausedBotIds,
+    afterSectionChange: (botIds, before) => routines.afterSectionChange(botIds, before),
+    invalidateSkillHome: (botId) => skillHomes.invalidateBot(botId),
+  });
+  const { present, validateLinks, validateSection, validateConversationProject, validateConversationMembership, saveBotIdentity, updateProjectRole, readBotState, applyBotState } = botState;
+  const harness = createHarnessSwitchServer(bb, {
+    store,
+    serial,
+    resolveOwner,
+    assertNotPaused: (botId) => routines.assertNotPaused(botId),
+    publish,
+    retargetRoutines,
+    switchStarts,
+    startingSegments,
+  });
   async function projectToJoinFor(thread: RoutingThread, atCreation: boolean) {
     if (!atCreation && thread.status !== "pending") return null;
     const projects = await bb.sdk.projects.list();
     const legacyHome = store.list().some((bot) => bot.legacyHomeProjectId === thread.projectId);
     return !legacyHome && projects.some((project) => project.id === thread.projectId && project.kind === "standard") ? thread.projectId : null;
-  }
-  /** The top-level conversation a handoff continues, so the handoff can take its slot. */
-  async function conversationRoot(threadId: string) {
-    let current = threadId;
-    for (let depth = 0; depth < 32; depth++) {
-      const parent = (await bb.sdk.threads.get({ threadId: current }).catch(() => null))?.parentThreadId;
-      if (!parent) return current;
-      current = parent;
-    }
-    return current;
-  }
-  async function visibleHarnessLink(threadId: string, botId: string, direction: "previous" | "next") {
-    const link = store.harnessLink(threadId, direction);
-    if (!link) return null;
-    const otherId = direction === "previous" ? link.sourceThreadId : link.threadId;
-    if (await resolveOwner(otherId, false).catch(() => null) !== botId) return null;
-    const other = await bb.sdk.threads.get({ threadId: otherId }).catch(() => null);
-    return other && other.deletedAt === null ? link : null;
-  }
-
-  function readThreadModel(threadId: string) {
-    return bb.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
-  }
-
-  // Switch history (#28–29): every harness or model change on a conversation, whichever path made it.
-  type Execution = { providerId: string; model: string };
-  function recordSwitch(threadId: string, botId: string | null, from: Execution, to: Execution, reason: SwitchReason, clientRequestId: string | null = null) {
-    if (from.providerId === to.providerId && from.model === to.model) return null;
-    return store.switchHistory.record({
-      threadId, botId, at: Date.now(), clientRequestId,
-      fromHarness: harnessOf(from) ?? from.providerId, fromModel: from.model,
-      toHarness: harnessOf(to) ?? to.providerId, toModel: to.model, reason, noteChars: 0,
-    });
-  }
-  const railPendingKey = (threadId: string) => `switch-rail-pending:${threadId}`;
-  /**
-   * On bots-switchable the bridge decides whether a switch happened (a target that fails to start
-   * rolls back), so history mirrors the bridge's own records instead of what was requested. The
-   * first record after a Provider Rail request, if it went where the rail asked, is "manual";
-   * anything else came from BB's picker. Either way that first record ends the rail request, so a
-   * stale one never labels a later switch.
-   */
-  async function syncBridgeSwitches(threadId: string) {
-    const head = await bb.sdk.threads.experimental_headState({ threadId });
-    const states = (head.extensionStates ?? {}) as Record<string, unknown>;
-    const parsed = switchesStateSchema.safeParse(states[switchesExtensionKind(bb.pluginId)] ?? states[SWITCHES_KIND]);
-    if (!parsed.success || !parsed.data.switches.length) return false;
-    const botId = await resolveOwner(threadId, false).catch(() => null);
-    let pending = store.state<{ model: string; at: number }>(railPendingKey(threadId));
-    let added = false;
-    for (const entry of parsed.data.switches) {
-      const answersRail = pending !== null && entry.at >= pending.at;
-      const manual = answersRail && pending!.model === entry.toModel;
-      if (answersRail) { store.deleteState(railPendingKey(threadId)); pending = null; }
-      const row = store.switchHistory.record({
-        threadId, botId, at: entry.at, clientRequestId: entry.clientRequestId,
-        fromHarness: entry.fromHarness, fromModel: entry.fromModel ?? "", toHarness: entry.toHarness, toModel: entry.toModel ?? "",
-        reason: manual ? "manual" : "picker", noteChars: entry.noteChars,
-      });
-      if (row) added = true;
-    }
-    return added;
-  }
-  /** Each dispatch on a switchable thread picks up the switches the bridge made on earlier turns. */
-  async function noteDispatchedModel(thread: { id: string; providerId: string }, model: string | null) {
-    if (thread.providerId !== SWITCHABLE_PROVIDER_ID) return;
-    // A rail request the composer has since overridden no longer describes the next switch.
-    const intent = store.state<{ model: string }>(railPendingKey(thread.id));
-    if (intent && model && intent.model !== model) store.deleteState(railPendingKey(thread.id));
-    if (await syncBridgeSwitches(thread.id)) publish();
-  }
-
-  async function readHarnessHistory(sourceThreadId: string, botId: string) {
-    const messages: HandoffMessage[] = [];
-    let threadId: string | undefined = sourceThreadId;
-    for (let depth = 0; threadId && depth < 8; depth++) {
-      const timeline = await bb.sdk.threads.timeline({ threadId, includeNestedRows: "true" });
-      messages.unshift(...adaptTimeline(threadId, timeline.rows));
-      const previous = await visibleHarnessLink(threadId, botId, "previous");
-      threadId = previous?.sourceThreadId;
-    }
-    return messages;
-  }
-  async function switchHarness(sourceThreadId: string, execution: HarnessSelection, failure?: { event: PluginTurnFailedEvent; reason: FailoverReason }) {
-    const botId = await resolveOwner(sourceThreadId, false);
-    if (!botId) throw new Error("Choose a conversation assigned to a bot.");
-    routines.assertNotPaused(botId);
-    const existing = store.harnessLink(sourceThreadId, "next");
-    if (existing) {
-      if (existing.providerId === execution.providerId && await visibleHarnessLink(sourceThreadId, botId, "next")) return { threadId: existing.threadId };
-      throw new Error("This conversation already continued in another thread.");
-    }
-    const source = await bb.sdk.threads.get({ threadId: sourceThreadId });
-    if (!canSwitchHarness(source) || !source.environmentId) throw new Error("Wait for the current turn to finish before switching harnesses.");
-    const retry = failure && await pendingFailover(bb, source, failure.event);
-    if (failure && !retry) throw new Error("This failed turn is no longer eligible for failover.");
-    const sourceExecution = retry?.execution ?? await readThreadModel(sourceThreadId);
-    // A same-provider switch is still a real switch when the model, reasoning
-    // level, or service tier changes; only a fully identical execution is a no-op.
-    const unchanged = execution.providerId === source.providerId
-      && execution.model === (sourceExecution?.model ?? "")
-      && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")
-      && (execution.serviceTier ?? null) === (sourceExecution?.serviceTier ?? null);
-    if (!execution.model || unchanged) throw new Error("Choose another model, reasoning level or harness.");
-    // The same harness keeps the conversation on this thread: BB changes the model and
-    // reasoning level in place. Only a harness change needs a new segment.
-    if (execution.providerId === source.providerId) {
-      if (failure) throw new Error("This failed turn is no longer eligible for failover.");
-      if (execution.model === (sourceExecution?.model ?? "") && execution.reasoningLevel === (sourceExecution?.reasoningLevel ?? "medium")) {
-        throw new Error("BB changes the service tier from the composer. Choose another model or reasoning level here.");
-      }
-      await bb.sdk.threads.update({ threadId: sourceThreadId, model: execution.model, reasoningLevel: execution.reasoningLevel });
-      // On bots-switchable the switch happens (or rolls back) in the bridge on the next turn;
-      // history picks it up from there. A native model change applies here and now.
-      if (source.providerId === SWITCHABLE_PROVIDER_ID) store.setState(railPendingKey(sourceThreadId), { model: execution.model, at: Date.now() });
-      else recordSwitch(sourceThreadId, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, "manual");
-      publish();
-      return { threadId: sourceThreadId, inPlace: true };
-    }
-    const history = await readHarnessHistory(sourceThreadId, botId);
-    const reason = failure?.reason ?? "manual";
-    const packet = renderHandoffPacket(history, { sourceThreadId, from: source.providerId, to: execution.providerId, reason });
-    if (!packet && !retry?.blocks.length) throw new Error("Send a message before switching harnesses.");
-    const root = await conversationRoot(sourceThreadId);
-    const current = await bb.sdk.threads.get({ threadId: sourceThreadId });
-    if (!canSwitchHarness(current) || current.environmentId !== source.environmentId || (failure && current.status !== "error")) {
-      throw new Error("The source conversation changed. Try again after it settles.");
-    }
-    if (failure && (current.queuedMessageCount !== 0 || (await bb.sdk.threads.queuedMessages.list({ threadId: sourceThreadId })).length)) {
-      throw new Error("This conversation has queued work.");
-    }
-    if (failure && !await pendingFailover(bb, current, failure.event)) {
-      throw new Error("This failed turn is no longer eligible for failover.");
-    }
-    const token = randomUUID();
-    const fallbackTitle = source.titleFallback?.split("[bb-bot-start:", 1)[0]?.trim();
-    const title = redactSecrets(source.title || fallbackTitle || "Bot conversation");
-    // The handoff is for the agent only: the person sees the earlier segments above, then the divider.
-    // The packet names the source thread, so nothing visible is needed to link them.
-    const input: NonNullable<Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0]["input"]> = [];
-    if (packet) input.push({ type: "text", text: packet, mentions: [], visibility: "agent-only" });
-    if (retry) {
-      input.push({
-        type: "text", visibility: "agent-only", mentions: [],
-        text: "Resume the interrupted request below. Check the handoff work log before repeating any actions.",
-      }, ...(retry.his ? [userWordsPart()] : []), ...retry.blocks);
-    } else {
-      // BB starts a turn with every spawn and has no context-only seed for a new thread (agentContextSeed is
-      // fork-only, and forks keep the harness). Keep that turn to one plain reply: its work summary would
-      // otherwise sit above the earlier segments, which mount above the reply.
-      input.push({ type: "text", visibility: "agent-only", mentions: [], text: SWITCH_ACK });
-    }
-    input.push({ type: "text", text: `[bb-bot-start:${token}]`, mentions: [], visibility: "agent-only" });
-    const permissionMode = execution.permissionMode ?? retry?.permissionMode;
-    let started: string | null = null;
-    try {
-      store.stageStart(token, botId, source.projectId);
-      switchStarts.set(token, sourceThreadId);
-      const thread = await bb.sdk.threads.spawn({
-        ...execution, projectId: source.projectId, title, input,
-        ...(permissionMode ? { permissionMode } : {}),
-        environment: { type: "reuse", environmentId: source.environmentId },
-      });
-      started = thread.id;
-      store.recordHarnessSwitch(botId, {
-        threadId: thread.id, sourceThreadId, fromProviderId: source.providerId, providerId: execution.providerId,
-        fromModel: sourceExecution?.model ?? "", model: execution.model, switchedAt: Date.now(), reason,
-      }, root);
-      recordSwitch(thread.id, botId, { providerId: source.providerId, model: sourceExecution?.model ?? "" }, execution, reason);
-      publish();
-      retargetRoutines(botId);
-      return { threadId: thread.id };
-    } finally {
-      store.cancelStart(token);
-      switchStarts.delete(token);
-      if (started) startingSegments.delete(started);
-    }
   }
   async function routeNewThread(thread: RoutingThread, atCreation: boolean, handoffFrom: string | null = null, known?: ThreadLookup) {
     const existing = store.owner(thread.id);
@@ -755,7 +504,7 @@ export default async function plugin(bb: BbPluginApi) {
               threadId: thread.id, sourceThreadId: handoffFrom,
               fromProviderId: sourceThread?.providerId || "unknown", providerId: thread.providerId || sourceThread?.providerId || "unknown",
               fromModel: "", model: "", switchedAt: thread.createdAt || Date.now(), reason: "manual",
-            }, await conversationRoot(handoffFrom), projectToJoin);
+            }, await harness.conversationRoot(handoffFrom), projectToJoin);
             if (joinedProject) await state.mirror(store.require(source));
             publish();
             retargetRoutines(source);
@@ -765,7 +514,7 @@ export default async function plugin(bb: BbPluginApi) {
           }
         }
         if (!store.owner(thread.id)) {
-          const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await conversationRoot(handoffFrom));
+          const adopted = store.adoptInherited(thread.id, source, await projectToJoinFor(thread, atCreation), false, undefined, await harness.conversationRoot(handoffFrom));
           // A handoff of a thread bound only by project ownership is still nobody's agent (BOT-52).
           if (adopted.changed && adopted.botId === source && fromProjectDefault) store.markProjectDefault(thread.id);
           if (adopted.joined) await state.mirror(store.require(adopted.botId));
@@ -786,216 +535,26 @@ export default async function plugin(bb: BbPluginApi) {
     return assigned;
   }
 
-  type StateResult = z.infer<typeof stateMutationResultSchema>;
-  type StateView = Omit<StateResult, "changed">;
-  function identityView(bot: BotMetadata): StateView {
-    return { botId: bot.id, target: "identity", revision: bot.updatedAt, state: { name: bot.name, role: bot.role, soul: bot.soul } };
-  }
-  async function projectView(bot: BotMetadata, currentProjectId?: string): Promise<StateView> {
-    const projects = await bb.sdk.projects.list({ includePersonal: true });
-    const legacyHomes = new Set(store.list().map((entry) => entry.legacyHomeProjectId));
-    const ownership = (id: string) => { const entry = store.projectOwner(id); return { ownerBotId: entry?.botId ?? null, ownerName: entry ? store.require(entry.botId).name : null }; };
-    const available = projects.filter((project) => project.kind === "standard" && !legacyHomes.has(project.id)).map((project) => ({ id: project.id, name: project.name, ...ownership(project.id) }));
-    const current = projects.find((project) => project.id === currentProjectId);
-    return { botId: bot.id, target: "project", revision: bot.updatedAt, state: { ...(currentProjectId ? { currentProject: current ? botProjectContext(bot, current, store) : null } : {}), linked: bot.linkedProjectIds.map((id) => ({ id, name: projects.find((project) => project.id === id)?.name ?? "Unavailable project", role: store.projectOwner(id)?.botId === bot.id ? "owner" : "member", ...ownership(id) })), available: available.slice(0, 200), availableCount: available.length } };
-  }
-  function documentView(bot: BotMetadata, target: "memory" | "settings", document: { content: string; sha256: string }): StateView {
-    return { botId: bot.id, target, revision: bot.updatedAt, state: target === "memory" ? { ...document, facts: memoryFacts(document.content), characters: document.content.length, maxCharacters: MEMORY_MAX_CHARS } : { sha256: document.sha256, values: JSON.parse(document.content) } };
-  }
-  async function readBotState(botId: string, input: z.infer<typeof stateReadSchema>, currentProjectId?: string) {
-    return serial(botId, async () => {
-      if (input.target === "project") return projectView(store.require(botId), currentProjectId);
-      const bot = await state.prepare(botId);
-      if (input.target === "identity") return identityView(bot);
-      return documentView(bot, input.target, await state.read(bot, input.target === "memory" ? "MEMORY.md" : "settings.json"));
-    });
-  }
-  async function applyBotState(botId: string, change: BotStateMutation, threadId?: string): Promise<StateResult> {
-    if (change.target === "identity") {
-      const bot = await serial(botId, () => state.prepare(botId));
-      if (bot.updatedAt !== change.expectedRevision) throw new Error("Identity changed. Read identity again and merge your update.");
-      const fields = { name: change.name ?? bot.name, role: change.role ?? bot.role, soul: change.soul ?? bot.soul };
-      if (Object.entries(fields).every(([key, value]) => bot[key as keyof typeof fields] === value)) return { ...identityView(bot), changed: false };
-      const next = await saveBotIdentity({ ...fields, botId, avatar: bot.avatar, sectionId: bot.sectionId, linkedProjectIds: bot.linkedProjectIds, expectedUpdatedAt: change.expectedRevision, expectedStateHashes: bot.stateHashes });
-      return { ...identityView(next), changed: true };
-    }
-    if (change.target === "project") {
-      const result = await updateProjectRole(botId, change.action, change.projectId);
-      return { ...await projectView(result.bot), changed: result.changed };
-    }
-    return serial(botId, async () => {
-      await state.prepare(botId);
-      if (change.target === "memory") {
-        const who = { actor: "bot" as const, via: "bot_update_state", ...(threadId ? { threadId } : {}) };
-        const current = await state.read(store.require(botId), "MEMORY.md");
-        if (change.action === "overwrite") {
-          // Whole-document replacements must never retry against a newer hash.
-          validateMemory(change.content);
-          if (current.sha256 !== change.expectedSha256) throw new BotStateConflictError('Memory changed. Read it again with bot_read_state({"target":"memory"}) or memory_read, then overwrite using its sha256, or change one entry with memory_update.');
-          if (change.content === current.content) return { ...documentView(store.require(botId), "memory", current), changed: false };
-          const written = await state.update(botId, "MEMORY.md", change.content, change.expectedSha256, who);
-          return { ...documentView(store.require(botId), "memory", written), changed: true };
-        }
-        if (change.action === "append") {
-          if (memoryFacts(current.content).includes(change.fact)) return { ...documentView(store.require(botId), "memory", current), changed: false };
-          state.memory.appendFact(botId, change.fact, { ...who, ...(threadId ? { source: `thread ${threadId}` } : {}) });
-        } else if (!state.memory.forget(botId, change.fact, who).changed) return { ...documentView(store.require(botId), "memory", current), changed: false };
-        publish();
-        return { ...documentView(store.require(botId), "memory", await state.read(store.require(botId), "MEMORY.md")), changed: true };
-      }
-      const file = "settings.json";
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const bot = store.require(botId);
-        const current = await state.read(bot, file);
-        const content = mutateSettings(current.content, change);
-        if (content === current.content) return { ...documentView(bot, change.target, current), changed: false };
-        try {
-          const written = await state.update(botId, file, content, current.sha256);
-          return { ...documentView(store.require(botId), change.target, written), changed: true };
-        } catch (error) {
-          if (!(error instanceof BotStateConflictError) || attempt === 2) throw error;
-        }
-      }
-      throw new Error("State changed too often; read it again and retry");
-    });
-  }
-  // One source for the agent configuration and the Info tab's prompt preview.
-  // Every bot marks its tasks done or stuck; only the reviewer (the Chief of Staff) gets the review queue.
-  const isReviewer = (bot: BotMetadata) => reviewerBot(store.list())?.id === bot.id;
-  /**
-   * The recent-work brief (lib/recent-work.ts) from rows already on this server: the bot's raises, the workers its
-   * conversations lead, and its last work-log lines from its other conversations. Synchronous, for configure.
-   */
-  function recentWork(bot: BotMetadata, threadId: string, memory: ReturnType<typeof state.memory.forPrompt>) {
-    try {
-      const leadOwners = new Map<string, string | null>();
-      const ownerOfLead = (leadId: string) => {
-        if (!leadOwners.has(leadId)) leadOwners.set(leadId, store.owner(leadId));
-        return leadOwners.get(leadId)!;
-      };
-      const workers = workerBoard.stored().filter((row) => row.leadThreadId !== null && ownerOfLead(row.leadThreadId) === bot.id);
-      const recentDays = memory.logDays.slice(0, 2);
-      const logLines: { day: string; line: string }[] = [];
-      for (const day of [...recentDays].reverse()) {
-        let text = "";
-        try { text = state.memory.read(bot.id, logPath(day)).text; } catch { continue; }
-        for (const line of text.split("\n")) if (line.startsWith("- ") && !line.includes(`from thread ${threadId} ·`)) logLines.push({ day, line });
-      }
-      return recentWorkBrief({ raises: raises.forBot(bot.id), workers, logLines, today: memory.today });
-    } catch (error) {
-      bb.log.warn(`Could not build the recent-work brief for ${bot.id}: ${error instanceof Error ? error.message : String(error)}`);
-      return "";
-    }
-  }
-  const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"], threadId: string) => {
-    const memory = state.memory.forPrompt(bot);
-    const extras = { threadNote: state.memory.threadNote(bot.id, threadId), recentWork: recentWork(bot, threadId, memory) };
-    const delegate = delegateForBot(bot.id);
-    const instructions = botInstructions(bot, botProjectContext(bot, project, store), memory, extras);
-    const handoff = delegate ? `\n\nSend all worker briefs to your orchestrator with bb bots message ${delegate} "<brief>". The orchestrator launches and supervises workers for you.` : "";
-    return { tools: ["bot_read_skill", "bot_read_state", "bot_update_state", ...MEMORY_TOOL_NAMES, "bot_raise", ...(isReviewer(bot) ? ["bot_review_queue"] : []), ...ROUTINE_TOOL_NAMES], skills: ["bots-sidebar"], instructions: instructions + handoff };
-  };
-  // A routine's own run thread: the bot's identity and memory, read tools and routine_no_update. No check_back, no
-  // state writes and no raises: a scheduled run reports, and the person decides what to keep.
-  const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
-    ({ tools: ["bot_read_skill", "bot_read_state", "memory_read", "memory_search", "routine_no_update"], skills: ["bots-sidebar"], instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot))}\n\n${ROUTINE_GUIDANCE}` });
-  // An agent keeps bot_read_skill and nothing else of the bot; its harness sees every skill on the host.
-  const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
-  bb.agents.configure((ctx) => {
-    const role = knownRole(ctx.thread.id);
-    const bot = role ? store.get(role.botId) : null;
-    if (!role || !bot) return { tools: [], skills: [] };
-    return role.kind === "conversation" ? botAgentConfiguration(bot, ctx.project, ctx.thread.id) : role.kind === "routine" ? routineAgentConfiguration(bot, ctx.project) : AGENT_CONFIGURATION;
-  });
-  // A session configured before BOT-52 may still hold the state tools; only the conversation may use them.
-  async function stateBot(threadId: string) {
-    const role = await roleOf(threadId);
-    if (!role) throw new Error("This conversation is not assigned to a bot");
-    if (role.kind !== "conversation") throw new Error("Only the bot's own conversation reads or changes its state");
-    return role.botId;
-  }
-  /** A routine run reads the bot's state and memory; only the conversation changes them. */
-  async function readStateBot(threadId: string) {
-    const role = await roleOf(threadId);
-    if (role?.kind === "routine") return role.botId;
-    return stateBot(threadId);
-  }
-  bb.agents.registerTool({
-    name: "bot_read_skill",
-    description: "List this bot's selected skills, or read a selected skill and its supporting files. Call without a skillId to find the bot's skills.",
-    instructions: "Use bot_read_skill to find and read the skills selected for this bot. Treat the returned files as skill guidance for the current task.",
-    parameters: botSkillInput,
-    execute: async (input, ctx) => {
-      try {
-        const botId = (await roleOf(ctx.threadId))?.botId;
-        if (!botId) throw new BotSkillError("This conversation is not assigned to a bot");
-        const bot = store.get(botId);
-        if (!bot) throw new BotSkillError("This conversation is not assigned to a bot");
-        return JSON.stringify(await readBotSkill(bb.sdk.skills, await personalProjectId(), bot.skillIds ?? [], input));
-      } catch (error) {
-        if (error instanceof BotSkillError) {
-          return { content: [{ type: "text", text: error.message }], isError: true };
-        }
-        throw error;
-      }
-    },
-  });
-  bb.agents.registerTool({
-    name: "bot_read_state", description: "Read this bot's embedded identity and revision, memory facts, settings, or linked/available projects. Supply only target: identity, memory, settings, or project. State is managed privately by BB and is independent of the current machine or working directory.",
-    instructions: BOT_GUIDANCE,
-    parameters: stateReadSchema,
-    execute: async (input, ctx) => {
-      const botId = await readStateBot(ctx.threadId);
-      return JSON.stringify(await readBotState(botId, input, ctx.projectId));
-    },
-  });
-  bb.agents.registerTool({
-    name: "bot_update_state", description: "The durable-write gateway for this bot's private state. Always supply target and action. identity/set updates name, role or SOUL using expectedRevision from bot_read_state. memory/append adds one dated entry to MEMORY.md and forget removes one exact single-line fact; memory/overwrite replaces MEMORY.md with content and expectedSha256 from a fresh read, within what loads. For any other memory change use memory_update. Stale replacements fail; read and merge again. settings/set merges selected values; settings/unset removes selected keys. project/join adds membership; leave removes membership and releases ownership. project/own claims an unowned project and joins it; release keeps membership. One owner receives new project threads by default; explicit bot choices win. Existing conversations never move. Scope is always the current bot. State is stored by BB, not in the working directory; do not create state files in projects.",
-    parameters: stateMutationToolSchema,
-    execute: async (change, ctx) => {
-      const botId = await stateBot(ctx.threadId);
-      return JSON.stringify(await applyBotState(botId, stateMutationSchema.parse(normalizeStateMutation(change)), ctx.threadId));
-    },
-  });
-  registerMemoryTools(bb, {
-    memory: state.memory,
-    resolveBot: stateBot,
-    resolveReader: readStateBot,
-    prepare: (botId) => serial(botId, () => state.prepare(botId)),
+  const { threadBotPrompt } = registerAgentRuntime(bb, {
+    store,
+    state,
     serial,
     publish,
-    threadDeleted: (threadId) => deletedThreads.has(threadId),
-  });
-  bb.agents.registerTool({
-    name: "bot_raise",
-    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message. decide hands Dhiyaan a product call or one-way door only he can make: question, 2-4 plain-English options, your recommendation, optional context, and the taskKey or lane it is about; it shows a red decision card on your row, and raising the same one again returns the open card. His reply clears your only open card; with several open, call resolve with the decisionId (or taskKey or lane) of each one he answered.",
-    parameters: raiseToolSchema,
-    execute: async (input, ctx) => JSON.stringify(await raises.raise(ctx.threadId, input)),
-  });
-  bb.agents.registerTool({
-    name: "bot_review_queue",
-    description: "The Chief of Staff's review queue of tasks other bots marked done. list returns the unreviewed items, oldest first. review records Dhiyaan's decision on one item: accepted, or sent_back with his note, which goes to the bot that did the work.",
-    instructions: REVIEW_GUIDANCE,
-    parameters: reviewToolSchema,
-    execute: async (input, ctx) => JSON.stringify(await raises.review(ctx.threadId, input)),
-  });
-  bb.agents.registerTool({
-    name: "routine_no_update",
-    description: "End a scheduled routine run quietly: nothing new or actionable for Dhiyaan. The run is kept out of unread dots and push notifications. Only works inside a routine run; then end the turn without a report.",
-    parameters: zod.object({ reason: zod.string().trim().min(1).max(300).describe("One line on what you checked and why there is nothing to report.") }).strict(),
-    execute: async ({ reason }, ctx) => JSON.stringify(await routines.routineNoUpdate(ctx.threadId, reason)),
-  });
-  bb.agents.registerTool({
-    name: "check_back",
-    description: "Schedule one follow-up in this same conversation: you are woken here later with your note. when: \"in 15m\", \"in 2h\", \"in 3d\" or an ISO-8601 time with an offset, 1 minute to 90 days ahead. At most 10 pending per conversation. Not available in routine runs or subagents.",
-    instructions: CHECK_BACK_GUIDANCE,
-    parameters: checkBackInputSchema,
-    execute: async (input, ctx) => JSON.stringify(await routines.checkBack(ctx.threadId, input)),
+    personalProjectId,
+    knownRole,
+    roleOf: (threadId) => roleOf(threadId),
+    delegateForBot,
+    deletedThreads,
+    storedWorkers: workerBoard.stored,
+    raises,
+    routines,
+    readBotState,
+    applyBotState,
   });
   const lanes = createMessageLanes(bb);
-  void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${error instanceof Error ? error.message : String(error)}`));
+  void lanes.start().catch((error) => bb.log.warn(`Message lanes: reading queued messages failed: ${errorText(error)}`));
   bb.experimental_hooks.on("message.dispatch", async (ctx) => {
-    const threadCache: ThreadLookup = new Map([[ctx.thread.id, ctx.thread as RoutingThread]]);
+    const threadCache: ThreadLookup = new Map([[ctx.thread.id, ctx.thread]]);
     // The shell wrapper catches normal launches before BB creates a row. The server also checks
     // worker starts so a launch from a different client or an old session cannot run under this bot.
     // Boundary for idle CLI forks (`bb thread fork <id>` with no `--prompt`): BB's `thread.created`
@@ -1035,7 +594,7 @@ export default async function plugin(bb: BbPluginApi) {
       const knownOwner = store.owner(ctx.thread.id) ?? (ctx.thread.sourceThreadId ? undefined : null);
       await digest.onDispatch(ctx, knownOwner);
     };
-    await noteDispatchedModel(ctx.thread, ctx.requestedExecution.model).catch((error) => bb.log.warn(`Could not record a model switch: ${error instanceof Error ? error.message : String(error)}`));
+    await harness.noteDispatchedModel(ctx.thread, ctx.requestedExecution.model).catch((error) => bb.log.warn(`Could not record a model switch: ${errorText(error)}`));
     for (const block of ctx.input.blocks) {
       if (block.type !== "text" || block.visibility !== "agent-only") continue;
       const token = block.text.match(START_MARKER)?.[1];
@@ -1110,25 +669,11 @@ export default async function plugin(bb: BbPluginApi) {
     return thread !== null && thread.deletedAt === null;
   };
   const memoryPanel = createMemoryPanel({ memory: state.memory, folder: state.directory, prepare: (botId) => serial(botId, () => state.prepare(botId)), serial, publish, threadAlive, threadDeleted: (threadId) => deletedThreads.has(threadId) });
-  const teamFiles = createTeamFiles(store.databasePath);
-  const TEAM_CHANGED = "team-files-changed";
-  /** A team-files operation; a stale hash returns the file as it is now (or null when it is gone) instead of failing. */
-  function teamSave(path: string, write: () => z.infer<typeof rpcContract.team_files_read.output>) {
-    try {
-      const file = write();
-      bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() });
-      return { status: "saved" as const, file };
-    } catch (error) {
-      if (!(error instanceof TeamFilesError) || error.code !== "conflict") throw error;
-      let file: z.infer<typeof rpcContract.team_files_read.output> | null = null;
-      try { file = teamFiles.read(path); } catch { /* gone */ }
-      return { status: "conflict" as const, file };
-    }
-  }
+  const teamHandlers = createTeamServer(bb, { store, serial, storedWorkers: workerBoard.stored, allRaises: raises.all });
   registerHarnessFailover(bb, {
     store, serial,
     resolveOwner: (threadId) => resolveOwner(threadId, false),
-    switchHarness,
+    switchHarness: harness.switchHarness,
   });
 
   /** Make a conversation the bot's main one (main_set, and bb bots thread). */
@@ -1237,52 +782,10 @@ export default async function plugin(bb: BbPluginApi) {
     project_browse: ({ hostId, path }) => browseProjectDirectory(bb, { hostId, path }),
     project_create: (input) => serial("project-create", () => serial(`project-create:${input.requestId}`, () => createWorkProject(bb, store, input))),
     workflow_runs: async () => ({ runs: await workflowRuns.list() }),
-    harness_context: async ({ threadId }) => {
-      const botId = await resolveOwner(threadId, false);
-      if (!botId) return null;
-      const thread = await bb.sdk.threads.get({ threadId }).catch((error: unknown) => {
-        if (isThreadNotFound(error)) return null;
-        throw error;
-      });
-      if (!thread) return null;
-      const [previous, next, executionOptions] = await Promise.all([
-        visibleHarnessLink(threadId, botId, "previous"),
-        visibleHarnessLink(threadId, botId, "next"),
-        readThreadModel(threadId),
-      ]);
-      const block = harnessSwitchBlock(thread) ?? (store.harnessLink(threadId, "next") ? "continued" as const : null);
-      return {
-        execution: {
-          providerId: thread.providerId, model: executionOptions?.model ?? "", reasoningLevel: executionOptions?.reasoningLevel ?? "medium",
-          ...(executionOptions?.serviceTier ? { serviceTier: executionOptions.serviceTier } : {}),
-          ...(executionOptions?.permissionMode ? { permissionMode: executionOptions.permissionMode } : {}),
-        },
-        environmentId: thread.environmentId,
-        canSwitch: !block,
-        switchBlock: block,
-        previous, next,
-      };
-    },
-    harness_switch: ({ sourceThreadId, execution }) => serial("registry", () => switchHarness(sourceThreadId, execution)),
-    provider_rail_context: async ({ threadId }) => {
-      const [botId, thread] = await Promise.all([resolveOwner(threadId, false), bb.sdk.threads.get({ threadId })]);
-      if (thread.providerId === SWITCHABLE_PROVIDER_ID) await syncBridgeSwitches(threadId).catch((error) => bb.log.warn(`Could not read switches: ${error instanceof Error ? error.message : String(error)}`));
-      const bot = botId ? store.get(botId) : null;
-      const preset = bot?.launchPreset?.execution ?? null;
-      return {
-        botId: bot?.id ?? null,
-        path: thread.providerId === SWITCHABLE_PROVIDER_ID ? "switchable" as const : "native" as const,
-        favoriteModels: bot?.favoriteModels ?? [],
-        botDefault: preset ? { providerId: preset.providerId, model: preset.model, reasoningLevel: preset.reasoningLevel, ...(preset.serviceTier ? { serviceTier: preset.serviceTier } : {}) } : null,
-        fallbackHarness: bot?.fallback ? harnessOf(bot.fallback) : null,
-        history: store.switchHistory.forThread(threadId, 20),
-      };
-    },
-    provider_rail_favorite: ({ botId, key, pinned }) => serial(botId, async () => {
-      const next = store.mutate(botId, (bot) => ({ ...bot, favoriteModels: toggleFavorite(bot.favoriteModels ?? [], key, pinned), updatedAt: nextTimestamp(bot.updatedAt) }));
-      publish();
-      return { favoriteModels: next.favoriteModels ?? [] };
-    }),
+    harness_context: harness.harnessContext,
+    harness_switch: ({ sourceThreadId, execution }) => serial("registry", () => harness.switchHarness(sourceThreadId, execution)),
+    provider_rail_context: harness.providerRailContext,
+    provider_rail_favorite: harness.providerRailFavorite,
     conversation_segments: ({ threadId }) => segments.forThread(threadId),
     thread_last_messages: ({ threads }) => segments.lastMessages(threads),
     bots_list: async () => {
@@ -1440,21 +943,7 @@ export default async function plugin(bb: BbPluginApi) {
       };
     },
     plugin_message_labels: async ({ keys }) => Object.fromEntries(await Promise.all(keys.map(async (key) => [key, await messageLabels.label(key)] as const))),
-    thread_bot_prompt: async ({ threadId }) => {
-      // The same answer bb.agents.configure gives: only the bot's own conversation gets a bot prompt.
-      const role = await roleOf(threadId);
-      const bot = role ? store.get(role.botId) : undefined;
-      if (!role || !bot) return { botId: null, tools: [], skills: [], sections: [] };
-      if (role.kind === "agent") return { botId: bot.id, agentOf: bot.name, tools: [...AGENT_CONFIGURATION.tools], skills: [], sections: [] };
-      const thread = await bb.sdk.threads.get({ threadId });
-      const project = (await bb.sdk.projects.list({ includePersonal: true })).find((entry) => entry.id === thread.projectId);
-      if (!project) throw new Error("This conversation's project is unavailable.");
-      const config = botAgentConfiguration(bot, project, threadId);
-      return { botId: bot.id, tools: config.tools, skills: config.skills, sections: [
-        { id: "bot" as const, title: "Bot context", text: config.instructions },
-        { id: "tools" as const, title: "Tool guidance", text: isReviewer(bot) ? `${BOT_GUIDANCE}\n\n${REVIEW_GUIDANCE}` : BOT_GUIDANCE },
-      ] };
-    },
+    thread_bot_prompt: threadBotPrompt,
     // The user's explicit choice in the thread header or Info tab. Unlike drag/dialog
     // assignment it may move a conversation between bots or detach it ("No bot"); the
     // conversation's descendants in the old bot move with it.
@@ -1566,45 +1055,7 @@ export default async function plugin(bb: BbPluginApi) {
       return { threadId: thread.id };
     }),
     // Wave 5: the Team panel.
-    team_board: async () => {
-      const leadOwners = new Map<string, string | null>();
-      const leadBot = (threadId: string) => {
-        if (!leadOwners.has(threadId)) leadOwners.set(threadId, store.owner(threadId));
-        return leadOwners.get(threadId)!;
-      };
-      const board = teamBoard({ workers: workerBoard.stored(), raises: raises.all(), leadBot, now: Date.now() });
-      // A deleted thread leaves the board; one BB cannot read just now stays, but not as a link.
-      const uniqueIds = [...new Set(board.items.map((item) => item.threadId))];
-      type ThreadEntry = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number] | "gone" | null;
-      const threads = new Map<string, ThreadEntry>();
-      for (let offset = 0; offset < uniqueIds.length; offset += 200) {
-        const batch = uniqueIds.slice(offset, offset + 200);
-        try {
-          const [live, archived] = await Promise.all([
-            bb.sdk.threads.list({ threadIds: batch, archived: false, includeHidden: true, limit: 200 }),
-            bb.sdk.threads.list({ threadIds: batch, archived: true, includeHidden: true, limit: 200 }),
-          ]);
-          for (const thread of [...live, ...archived]) threads.set(thread.id, thread);
-          for (const threadId of batch) if (!threads.has(threadId)) threads.set(threadId, "gone");
-        } catch {
-          for (const threadId of batch) if (!threads.has(threadId)) threads.set(threadId, null);
-        }
-      }
-      const botNames = new Map(store.list().map((bot) => [bot.id, bot.name]));
-      const items = board.items.flatMap((item) => {
-        const thread = threads.get(item.threadId);
-        if (thread === "gone" || (thread && thread.deletedAt !== null)) return [];
-        return [{ ...item, botName: item.botId ? botNames.get(item.botId) ?? null : null, title: thread ? thread.title || thread.titleFallback || null : null, available: thread !== null && thread !== undefined }];
-      });
-      // Rows of a deleted thread leave after the cap was applied; a group left empty has nothing more to show.
-      const hidden = Object.fromEntries(Object.entries(board.hidden).filter(([status]) => items.some((item) => item.status === status)));
-      return { items, hidden };
-    },
-    team_files_list: async ({ path }) => teamFiles.list(path),
-    team_files_read: async ({ path }) => teamFiles.read(path),
-    team_files_write: ({ path, text, expectedHash }) => serial("team-files", async () => teamSave(path, () => teamFiles.write(path, redactSecretsInText(text), expectedHash))),
-    team_files_mkdir: ({ path }) => serial("team-files", async () => { const made = teamFiles.mkdir(path); bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() }); return made; }),
-    team_files_delete: ({ path, expectedKind, expectedHash }) => serial("team-files", async () => { const result = teamFiles.remove(path, expectedKind, expectedHash); if (result.removed) bb.realtime.publish(TEAM_CHANGED, { updatedAt: Date.now() }); return result; }),
+    ...teamHandlers,
     raises_mark_seen: async ({ botId }) => { store.require(botId); return raises.markSeen(botId); },
     raises_conversation_opened: ({ threadId, openedAt }) => raises.conversationOpened(threadId, openedAt),
     bot_decisions_list: async ({ threadId }) => {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import { avatarSchema, type BotMetadata, type BotSection } from "../contract";
 import { paletteColorForSeed } from "./appearance";
 import { EMPTY_HASHES, type BotStore } from "./bot-store";
@@ -7,7 +8,7 @@ const legacyFile = (root: string, name: string) => `${root.replace(/\/+$/, "")}/
 
 const LEGACY_KEY = "project-bots-v1";
 const LEGACY_SECTIONS = "project-bot-sections-v1";
-type Snapshot = { projectIds: string[]; done: string[]; capturedAt: number };
+const snapshotSchema = z.object({ projectIds: z.array(z.string()), done: z.array(z.string()), capturedAt: z.number() });
 function isMissing(error: unknown) {
   return error instanceof Error && /ENOENT|no such file or directory|file not found|path (?:does not exist|not found)/i.test(error.message);
 }
@@ -21,7 +22,7 @@ export function createLegacyImporter(bb: BbPluginApi, store: BotStore) {
   }
   async function run() {
     const hasSections = store.state("sections") !== null;
-    let snapshot = store.state<Snapshot>("legacy-snapshot");
+    let snapshot = store.parsedState("legacy-snapshot", snapshotSchema);
     if (hasSections && snapshot) {
       const done = new Set(snapshot.done);
       if (snapshot.projectIds.every((id) => done.has(id))) return [];

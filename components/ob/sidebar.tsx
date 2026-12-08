@@ -16,7 +16,8 @@ import { useBotData } from "../../hooks/use-bot-data";
 import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
 import { useLastMessages } from "../../hooks/use-last-messages";
-import { botSubtitle, buildGroupedView, countsLabel, hasCounts, isBusy, orderGroupedView, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type GroupItem, type ThreadStatus, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view";
+import { botSubtitle, countsLabel, hasCounts, isBusy, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type ThreadStatus } from "../../lib/bot-view";
+import { buildGroupedView, orderGroupedView, type GroupItem, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view-groups";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
 import { allPaused, botPauseActions, everyBotAction, pauseReason, sectionPauseAction, sectionPaused, type PauseAction } from "../../lib/pause-view";
@@ -257,6 +258,14 @@ function ThreadTreeRow({ thread, childrenByParent, activeThreadId, depth, childO
   </li>;
 }
 
+type SidebarOverlay =
+  | { kind: "conversation"; target: ConversationTarget }
+  | { kind: "chat"; target: ChatTarget }
+  | { kind: "project" }
+  | { kind: "assign"; thread: PluginSidebarThread }
+  | { kind: "delete"; bot: BotMetadata }
+  | { kind: "memory"; bot: BotMetadata };
+
 /**
  * The bot list: OpenBot's sidebar adapted to BB's Home thread list. The View menu
  * chooses the grouping (Agent keeps bots, then chats; Project, Machine, Status and
@@ -275,15 +284,13 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const [prefs, updatePrefs] = useViewPrefs();
   const { hiddenGroups, refresh: refreshHidden } = useHiddenGroups();
   const [actionError, setActionError] = useState<string | null>(null);
-  const [conversation, setConversation] = useState<ConversationTarget | null>(null);
-  const [chat, setChat] = useState<ChatTarget | null>(null);
-  const [creatingProject, setCreatingProject] = useState(false);
+  const [overlay, setOverlay] = useState<SidebarOverlay | null>(null);
+  const launchSeq = useRef(0);
+  const openOverlay = useCallback((next: SidebarOverlay) => { launchSeq.current += 1; setOverlay(next); }, []);
+  const closeOverlay = useCallback(() => setOverlay(null), []);
   const [sectionDraft, setSectionDraft] = useState<string | null>(null);
   const [sectionPending, setSectionPending] = useState(false);
   const sectionInput = useRef<HTMLInputElement | null>(null);
-  const [assigning, setAssigning] = useState<PluginSidebarThread | null>(null);
-  const [deleting, setDeleting] = useState<BotMetadata | null>(null);
-  const [memoryBot, setMemoryBot] = useState<BotMetadata | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [openBots, setOpenBots] = useState<Set<string>>(() => new Set());
   const [showFlatCompleted, setShowFlatCompleted] = useState(false);
@@ -314,10 +321,17 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   const start = useStartConversation(data, primaryOf);
   // Only a bot with no conversation yet starts one; after that the bot has its one conversation.
   const newConversation = async (bot: BotMetadata, preferredProjectId?: string | null) => {
+    const seq = ++launchSeq.current;
     setActionError(null);
-    try { setConversation(await start.prepare(bot, { preferredProjectId })); } catch (cause) { reportError(cause); }
+    try {
+      const target = await start.prepare(bot, { preferredProjectId });
+      // Preparing only reads, so a dialog or newer launch opened meanwhile (and its unsaved input) wins over the late composer.
+      if (launchSeq.current !== seq) return;
+      setOverlay((current) => current ?? { kind: "conversation", target });
+    } catch (cause) { reportError(cause); }
   };
   const editor = useBotEditor(data, { onError: reportError, onCreated: (created) => { void newConversation(created); } });
+  const createBot = () => { launchSeq.current += 1; editor.create(); };
 
   // Viewing a bot's background thread selects that bot.
   const activeOwner = activeThreadId ? grouped.agent.owners.get(activeThreadId) ?? grouped.agent.anchors.get(activeThreadId)?.botId ?? null : null;
@@ -350,7 +364,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     setChatChildOverrides((current) => new Map([...current, [thread.id, !open]]));
   }, []);
 
-  const chatItems = useCallback((thread: PluginSidebarThread) => [{ label: "Assign to bot…", run: () => setAssigning(thread) }], []);
+  const chatItems = useCallback((thread: PluginSidebarThread) => [{ label: "Assign to bot…", run: () => openOverlay({ kind: "assign", thread }) }], [openOverlay]);
   const completeConversation = (thread: PluginSidebarThread, completed: boolean) => {
     setActionError(null);
     data.rpc.call("conversation_complete", { threadId: thread.id, completed }).then(() => data.refresh(), reportError);
@@ -422,25 +436,25 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     if (!group) {
       const projectId = activeProjectId ?? data.personalProjectId ?? undefined;
       const environment = preferredEnvironment(projectId);
-      setChat({ where: "", projectId, ...(environment ? { environment } : {}) });
+      openOverlay({ kind: "chat", target: { where: "", projectId, ...(environment ? { environment } : {}) } });
       return;
     }
     if (group.kind === "project") {
       const projectId = group.id ?? data.personalProjectId ?? undefined;
       const environment = preferredEnvironment(projectId);
-      setChat({ where: group.label, projectId, ...(environment ? { environment } : {}) });
+      openOverlay({ kind: "chat", target: { where: group.label, projectId, ...(environment ? { environment } : {}) } });
       return;
     }
     // A machine: the personal project runs anywhere, so seed its host.
-    setChat({ where: group.label, projectId: data.personalProjectId ?? undefined, environment: group.id ? { type: "host", hostId: group.id, workspace: { type: "personal" } } : undefined });
+    openOverlay({ kind: "chat", target: { where: group.label, projectId: data.personalProjectId ?? undefined, environment: group.id ? { type: "host", hostId: group.id, workspace: { type: "personal" } } : undefined } });
   };
 
   // The bot menu's actions (bot-menu.tsx). Each reports its own failure; none blocks the list.
   const pinnedIds = data.pinnedBotIds;
   const botActions: BotMenuContext["actions"] = {
-    edit: (bot, tab) => void editor.edit(bot, tab),
-    memory: setMemoryBot,
-    delete: setDeleting,
+    edit: (bot, tab) => { launchSeq.current += 1; void editor.edit(bot, tab); },
+    memory: (bot) => openOverlay({ kind: "memory", bot }),
+    delete: (bot) => openOverlay({ kind: "delete", bot }),
     markSeen,
     pause: setPause,
     // Pinning moves the row to another list, which unmounts the menu's trigger: keyboard focus follows the row to
@@ -507,7 +521,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
   };
   const flatList = (items: readonly Extract<GroupItem, { type: "thread" }>[], prefix: string) => <ul>{items.map((item) => <FlatThreadRow key={`${prefix}:${item.key}`} flipKey={`${prefix}:${item.key}`} item={item} activeThreadId={activeThreadId} onOpen={openThread} itemsFor={flatItems} counts={countsFor(item)} />)}</ul>;
 
-  const newBot = <button type="button" className="ob-icon-button" aria-label="New bot" title="New bot" onClick={editor.create}><Plus /></button>;
+  const newBot = <button type="button" className="ob-icon-button" aria-label="New bot" title="New bot" onClick={createBot}><Plus /></button>;
   const sectionForm = sectionDraft !== null ? <div className="ob-section-create">
     <input ref={sectionInput} className="ob-input" aria-label="New section name" placeholder="Section name" value={sectionDraft} maxLength={80} autoFocus disabled={sectionPending}
       onChange={(event) => setSectionDraft(event.target.value)}
@@ -545,8 +559,8 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     onPointerEnter={(event) => { if (event.pointerType !== "touch") setPointerInside(true); }} onPointerLeave={() => setPointerInside(false)}>
     <div className="ob-view-bar">
       <ViewRow prefs={prefs} onChange={updatePrefs} onOpenChange={(open) => { setMenuOpen(open); if (open) refreshHidden(); }}
-        onCreateSection={() => { setSectionDraft(""); sectionInput.current?.focus(); }} onCreateProject={() => setCreatingProject(true)}
-        trailing={agentMode ? null : <ViewRowButton label="New bot" onClick={editor.create}><Plus /></ViewRowButton>} />
+        onCreateSection={() => { setSectionDraft(""); sectionInput.current?.focus(); }} onCreateProject={() => openOverlay({ kind: "project" })}
+        trailing={agentMode ? null : <ViewRowButton label="New bot" onClick={createBot}><Plus /></ViewRowButton>} />
     </div>
     <nav ref={listRef} className="ob-scroll" aria-label="Bots and threads" onKeyDown={onKeyDown}>
       {loading ? <p className="ob-note">Loading…</p> : null}
@@ -638,25 +652,25 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
       </>}
       <ArchivedSection onOpen={(threadId) => { navigate.toThread(threadId); onNavigate(); }} />
     </nav>
-    {conversation ? <ConversationDialog target={conversation} onClose={() => setConversation(null)} onCreate={async (request) => {
-      const threadId = await start.create(conversation, request);
-      setConversation(null); navigate.toThread(threadId); onNavigate();
+    {overlay?.kind === "conversation" ? <ConversationDialog target={overlay.target} onClose={closeOverlay} onCreate={async (request) => {
+      const threadId = await start.create(overlay.target, request);
+      closeOverlay(); navigate.toThread(threadId); onNavigate();
     }} /> : null}
-    {chat ? <ChatDialog target={chat} onClose={() => setChat(null)} onCreate={async (request) => {
+    {overlay?.kind === "chat" ? <ChatDialog target={overlay.target} onClose={closeOverlay} onCreate={async (request) => {
       const created = await sdk.threads.spawn(request);
-      setChat(null); navigate.toThread(created.id); onNavigate();
+      closeOverlay(); navigate.toThread(created.id); onNavigate();
     }} /> : null}
-    {creatingProject ? <ProjectCreateDialog hosts={data.hosts} onCreateProject={async (input) => { const project = await data.rpc.call("project_create", input); void data.refresh(); return project; }} onBrowseProjects={(input) => data.rpc.call("project_browse", input)} onClose={() => setCreatingProject(false)} onCreated={(project) => { setCreatingProject(false); navigate.toProject(project.id); onNavigate(); }} /> : null}
-    {assigning ? <AssignConversationDialog bots={bots} title={assigning.displayTitle} onClose={() => setAssigning(null)} onAssign={async (botId) => {
-      if (grouped.agent.owners.has(assigning.id)) throw new Error("This conversation has already been assigned. Refresh and try again.");
-      await data.rpc.call("conversation_assign", { botId, threadId: assigning.id });
+    {overlay?.kind === "project" ? <ProjectCreateDialog hosts={data.hosts} onCreateProject={async (input) => { const project = await data.rpc.call("project_create", input); void data.refresh(); return project; }} onBrowseProjects={(input) => data.rpc.call("project_browse", input)} onClose={closeOverlay} onCreated={(project) => { closeOverlay(); navigate.toProject(project.id); onNavigate(); }} /> : null}
+    {overlay?.kind === "assign" ? <AssignConversationDialog bots={bots} title={overlay.thread.displayTitle} onClose={closeOverlay} onAssign={async (botId) => {
+      if (grouped.agent.owners.has(overlay.thread.id)) throw new Error("This conversation has already been assigned. Refresh and try again.");
+      await data.rpc.call("conversation_assign", { botId, threadId: overlay.thread.id });
       await data.refresh();
     }} /> : null}
-    {deleting ? <DeleteBotDialog bot={deleting} onClose={() => setDeleting(null)} onDelete={async (botId) => {
+    {overlay?.kind === "delete" ? <DeleteBotDialog bot={overlay.bot} onClose={closeOverlay} onDelete={async (botId) => {
       await data.rpc.call("bot_delete", { botId });
       await data.refresh();
     }} /> : null}
-    {memoryBot ? <BotMemoryDialog bot={memoryBot} onClose={() => setMemoryBot(null)} onOpenThread={(threadId) => { setMemoryBot(null); navigate.toThread(threadId); onNavigate(); }} /> : null}
+    {overlay?.kind === "memory" ? <BotMemoryDialog bot={overlay.bot} onClose={closeOverlay} onOpenThread={(threadId) => { closeOverlay(); navigate.toThread(threadId); onNavigate(); }} /> : null}
     {editor.element}
   </div></TooltipProvider>;
 }

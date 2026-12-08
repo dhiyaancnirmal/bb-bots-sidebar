@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
+import { errorCode, isRecord } from "../boundary";
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES } from "../memory-limit";
 import { writeFileAtomic } from "./atomic";
 import { redactSecretsInText } from "./redact";
@@ -124,7 +125,7 @@ export function resolveMemoryPath(folder: MemoryFolder, path: string): string {
     const last = index === segments.length - 1;
     let info;
     try { info = lstatSync(current); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      if (errorCode(error) === "ENOENT") break;
       throw error;
     }
     if (info.isSymbolicLink()) throw new MemoryStoreError("path", last ? `memory file is a link, not a file: ${JSON.stringify(path)}` : `memory folder is a link, not a folder: ${JSON.stringify(segments.slice(0, index + 1).join("/"))}`);
@@ -166,7 +167,7 @@ function ownedFolder(folder: MemoryFolder): boolean {
     const info = lstatSync(markerPath);
     if (!info.isFile() || info.nlink !== 1 || info.size > 1024 * 1024) return false;
     const marker: unknown = JSON.parse(readFileSync(markerPath, "utf8"));
-    return typeof marker === "object" && marker !== null && (marker as { version?: unknown }).version === 3 && (marker as { id?: unknown }).id === folder.botId;
+    return isRecord(marker) && marker.version === 3 && marker.id === folder.botId;
   } catch {
     return false;
   }
@@ -177,7 +178,7 @@ export function ensureMemoryFolder(folder: MemoryFolder): void {
   assertFolder(folder);
   if (!ownedFolder(folder)) throw new MemoryStoreError("not-ready", "this bot's private folder is not ready or not safe to write; memory was not changed");
   for (const dir of [join(folder.dir, "memory"), join(folder.dir, "memory", MEMORY_LOG_DIR)]) {
-    try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
     if (!lstatSync(dir).isDirectory()) throw new MemoryStoreError("path", "memory folder is a link, not a folder");
   }
 }
@@ -185,7 +186,7 @@ export function ensureMemoryFolder(folder: MemoryFolder): void {
 function ensureSubfolder(folder: MemoryFolder, dir: string): void {
   // memory/ itself first: never create a folder under a memory/ that is a link.
   if (!lstatSync(join(folder.dir, "memory")).isDirectory()) throw new MemoryStoreError("path", "memory folder is a link, not a folder");
-  try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
   if (!lstatSync(dir).isDirectory()) throw new MemoryStoreError("path", "memory folder is a link, not a folder");
   assertInsideFolder(realpathSync(folder.dir), dir, dir.slice(folder.dir.length + 1));
 }
@@ -304,8 +305,8 @@ export function readMemoryDoc(folder: MemoryFolder, path: string): MemoryDoc {
     return { path, text, hash: hashMemoryText(text), exists: true };
   } catch (error) {
     if (error instanceof MemoryStoreError) throw error;
-    if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new MemoryStoreError("path", `memory file is a link, not a file: ${JSON.stringify(path)}`);
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (errorCode(error) === "ELOOP") throw new MemoryStoreError("path", `memory file is a link, not a file: ${JSON.stringify(path)}`);
+    if (errorCode(error) !== "ENOENT") throw error;
     return { path, text: "", hash: hashMemoryText(""), exists: false };
   }
 }

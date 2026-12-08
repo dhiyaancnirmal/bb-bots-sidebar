@@ -175,9 +175,12 @@ describe("marking a task stuck", () => {
     expect(outcome).toEqual(expect.stringMatching(/ask Chief of Staff about GRAIL-713 first/));
   });
 
-  it("lets the Chief mark stuck without asking anyone", async () => {
-    const { raise, chief } = await setup();
+  it("lets the Chief mark stuck without asking anyone or querying task work start", async () => {
+    const { host, raise, chief } = await setup();
+    const listAllTasks = vi.fn(() => { throw new Error("Chief stuck should not look up task start time"); });
+    host.pluginRpcHandlers.set("tasks/listAllTasks", listAllTasks);
     expect(await raise(chief.id, { action: "stuck", taskKey: "OPS-1", tried: "Asked every lead", needed: "A decision on the budget" })).toMatchObject({ marked: "stuck" });
+    expect(listAllTasks).not.toHaveBeenCalled();
   });
 });
 

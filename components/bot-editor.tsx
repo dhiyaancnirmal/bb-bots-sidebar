@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePortalScopeProps } from "../lib/portal-scope";
-import type { BotAvatar, BotMetadata, BotSection, HarnessSelection, PauseState, ProjectOwner } from "../contract";
+import { strictSettingsRecordSchema, type BotAvatar, type BotMetadata, type BotSection, type HarnessSelection, type PauseState, type ProjectOwner } from "../contract";
 import { RoutinesPanel } from "./routines-panel";
 import { botPauseActions, EMPTY_PAUSE, pauseReason, type PauseAction } from "../lib/pause-view";
 import { Button } from "@/components/ui/button";
@@ -173,7 +173,9 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
       if (`${JSON.stringify(parsed, null, 2)}\n`.length > 16384) { setTab("context"); setStateFile("settings.json"); throw new Error("settings.json is too large (maximum 16384 characters). Your draft is kept."); }
       const memoryChanged = !editing || memory !== target.metadata.memory;
       if (memoryChanged && memory.length > MEMORY_MAX_CHARS) { setTab("context"); setStateFile("MEMORY.md"); throw new Error(`MEMORY.md must be at most ${MEMORY_MAX_CHARS.toLocaleString("en-US")} characters. Shorten your draft before saving; it has been kept.`); }
-      const fields = { hostId, name: name.trim(), role: role.trim(), avatar, sectionId, soul, ...(memoryChanged ? { memory } : {}), settings: parsed as BotMetadata["settings"], linkedProjectIds, ownedProjectIds, launchPreset: preset.data.execution || preset.data.initialPrompt || preset.data.workspace !== "checkout" ? preset.data : null };
+      const validatedSettings = strictSettingsRecordSchema.safeParse(parsed);
+      if (!validatedSettings.success) { setTab("context"); setStateFile("settings.json"); throw new Error("settings.json must contain a JSON object. Your draft is kept."); }
+      const fields = { hostId, name: name.trim(), role: role.trim(), avatar, sectionId, soul, ...(memoryChanged ? { memory } : {}), settings: validatedSettings.data, linkedProjectIds, ownedProjectIds, launchPreset: preset.data.execution || preset.data.initialPrompt || preset.data.workspace !== "checkout" ? preset.data : null };
       const options = { ...(changedFallback ? { fallback } : {}), ...(changedSkills ? { skillIds } : {}), ...(mode !== initialMode ? { preferSwitchableProvider: mode === "switchable" } : {}) };
       if (target.kind === "edit") await onUpdate({ ...fields, ...options });
       else await onCreate({ ...fields, ...options, hostId });

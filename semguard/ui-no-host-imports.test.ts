@@ -35,15 +35,17 @@ it("flags UI files that reach Node builtins, directly or through a shared module
     ["components/legacy-bare.tsx", "fs", "ui-no-host-imports"],
     ["components/transitive.tsx", "lib/semguard-pilot-bridge.ts", "ui-no-host-imports"],
   ]);
-  // Report-only: a warning, so the check still exits 0 and agent plugins never ask for a fix.
-  expect(report.violations.every((v) => v.severity === "warning")).toBe(true);
-  expect(status).toBe(0);
+  // Blocking rule (`deny` in semguard.toml): violations are errors and fail the check.
+  expect(report.violations.every((v) => v.severity === "error")).toBe(true);
+  expect(report.passed).toBe(false);
+  expect(status).toBe(1);
 });
 
 it("finds no host-only import in this repo's UI", () => {
   const { status, report } = check(ROOT);
-  expect(report.rules).toEqual([expect.objectContaining({ name: "ui-no-host-imports", severity: "warning" })]);
+  expect(report.rules).toEqual([expect.objectContaining({ name: "ui-no-host-imports", severity: "error" })]);
   expect(report.files.total).toBeGreaterThan(100);
   expect(report.violations).toEqual([]);
+  expect(report.passed).toBe(true);
   expect(status).toBe(0);
 });

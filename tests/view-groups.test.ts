@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BotMetadata } from "../contract";
-import { applyOrder, buildGroupedView, DEFAULT_VIEW_PREFS, flipDeltas, orderGroupedView, parseViewPrefs, type GroupedView, type GroupedViewInput, type ViewGroupBy, type ViewPrefs } from "../lib/bot-view";
+import { applyOrder, buildGroupedView, DEFAULT_VIEW_PREFS, flipDeltas, orderGroupedView, parseViewPrefs, type GroupedView, type GroupedViewInput, type ViewGroupBy, type ViewPrefs } from "../lib/bot-view-groups";
 
 function thread(id: string, patch: Partial<PluginSidebarThread> = {}): PluginSidebarThread {
   return {

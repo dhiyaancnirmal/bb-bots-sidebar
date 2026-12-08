@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import { countsLabel, hasCounts, sidebarTime, type BotCounts, type FlatItem } from "../../lib/bot-view";
+import { countsLabel, hasCounts, sidebarTime, type BotCounts } from "../../lib/bot-view";
+import type { FlatItem } from "../../lib/bot-view-groups";
 import { CountMarkers } from "./count-markers";
 import { BotIcon } from "../bot-icon";
 import { ThreadMenu } from "./thread-menu";

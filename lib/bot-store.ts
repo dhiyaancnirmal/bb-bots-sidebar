@@ -5,6 +5,78 @@ import { metadataSchema, sectionSchema, type BotMetadata, type BotSection, type 
 import type { SegmentRule } from "./segments";
 import type { MemoryActor, MemoryJournalEntry } from "./memory/journal";
 import { createRoutineStore } from "./routine-store";
+import { safeJsonParse } from "./boundary";
+import { createStatementCache } from "./sql-store";
+
+const dataRowSchema = z.object({ data: z.string() });
+const botWithPrefsRowSchema = z.object({
+  id: z.string(),
+  data: z.string(),
+  favorite_models: z.string().nullable(),
+  prefer_switchable: z.number().nullable(),
+});
+type BotWithPrefsRow = z.infer<typeof botWithPrefsRowSchema>;
+const botIdSnakeRowSchema = z.object({ bot_id: z.string() });
+const botIdRowSchema = z.object({ botId: z.string() });
+const idRowSchema = z.object({ id: z.string() });
+const threadIdRowSchema = z.object({ threadId: z.string() });
+const bindingRowSchema = z.object({ threadId: z.string(), botId: z.string() });
+const boundAtRowSchema = z.object({ boundAt: z.number() });
+const projectOwnershipRowSchema = z.object({ projectId: z.string(), botId: z.string(), assignedAt: z.number() });
+const prevOwnerRowSchema = z.object({ projectId: z.string(), assignedAt: z.number() });
+const skillHomePinRowSchema = z.object({
+  threadId: z.string(), botId: z.string(), hostId: z.string(), providerId: z.string(), homePath: z.string(), createdAt: z.number(),
+});
+const keyDataRowSchema = z.object({ key: z.string(), data: z.string() });
+const harnessLinkRowSchema = z.object({
+  threadId: z.string(),
+  sourceThreadId: z.string(),
+  fromProviderId: z.string(),
+  providerId: z.string(),
+  fromModel: z.string(),
+  model: z.string(),
+  switchedAt: z.number(),
+  reason: z.enum(["manual", "usage-limit", "provider-error", "model-removed"]).optional(),
+});
+const pendingStartRowSchema = z.object({ botId: z.string(), projectId: z.string().nullable() });
+const journalSizeRowSchema = z.object({ seq: z.number(), size: z.number() });
+const journalRowSchema = z.object({
+  id: z.string(),
+  bot_id: z.string(),
+  at: z.number(),
+  path: z.string(),
+  actor: z.enum(["bot", "person", "import"]),
+  via: z.string(),
+  thread_id: z.string().nullable(),
+  kind: z.enum(["created", "edited", "deleted"]),
+  before_hash: z.string().nullable(),
+  after_hash: z.string().nullable(),
+  before_text: z.string().nullable(),
+  after_text: z.string().nullable(),
+  diff: z.string(),
+  added: z.number(),
+  removed: z.number(),
+  can_revert: z.number(),
+  revert_reason: z.string().nullable(),
+});
+const switchReasonSchema = z.enum(["manual", "usage-limit", "provider-error", "model-removed", "picker"]);
+const switchRowSchema = z.object({
+  id: z.string(),
+  thread_id: z.string(),
+  bot_id: z.string().nullable(),
+  at: z.number(),
+  client_request_id: z.string().nullable(),
+  from_harness: z.string(),
+  from_model: z.string(),
+  to_harness: z.string(),
+  to_model: z.string(),
+  reason: switchReasonSchema,
+  note_chars: z.number(),
+});
+const branchStateSchema = z.object({ botId: z.string(), sourceThreadId: z.string(), at: z.number() });
+const branchBotIdSchema = z.object({ botId: z.string() });
+const legacySnapshotSchema = z.object({ projectIds: z.array(z.string()), done: z.array(z.string()), capturedAt: z.number() });
+const legacySourceSchema = z.object({ hostId: z.string(), path: z.string(), homeProjectId: z.string().nullable() });
 
 export function createBotStore(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -80,19 +152,11 @@ export function createBotStore(bb: BbPluginApi) {
     "CREATE TABLE IF NOT EXISTS board_alert_acks (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, alerted_at INTEGER NOT NULL)",
   ]);
   const routineRecords = createRoutineStore(db);
-  type CachedStatement = { run(...params: unknown[]): { changes: number }; get(...params: unknown[]): unknown; all(...params: unknown[]): unknown[] };
-  const statements = new Map<string, CachedStatement>();
-  const stmt = (sql: string): CachedStatement => {
-    let cached = statements.get(sql);
-    if (!cached) {
-      cached = db.prepare(sql) as unknown as CachedStatement;
-      statements.set(sql, cached);
-    }
-    return cached;
-  };
+  const sql = createStatementCache(db);
+  const stmt = sql.prepare;
   const harnessLinkColumns = "thread_id AS threadId, source_thread_id AS sourceThreadId, from_provider_id AS fromProviderId, provider_id AS providerId, from_model AS fromModel, model, switched_at AS switchedAt, reason";
   const legacySchema = metadataSchema.omit({ stateReady: true, legacyHomeProjectId: true }).extend({ homePath: z.string(), homeProjectId: z.string().nullable() }).strict();
-  const raw = (id: string) => stmt("SELECT data FROM bots WHERE id = ?").get(id) as { data: string } | undefined;
+  const raw = (id: string) => sql.get("SELECT data FROM bots WHERE id = ?", dataRowSchema, id);
   function decode(data: string): BotMetadata {
     const parsed: unknown = JSON.parse(data);
     const current = metadataSchema.safeParse(parsed);
@@ -100,7 +164,6 @@ export function createBotStore(bb: BbPluginApi) {
     const { homePath: _path, homeProjectId, ...legacy } = legacySchema.parse(parsed);
     return { ...legacy, legacyHomeProjectId: homeProjectId, stateReady: false };
   }
-  type BotWithPrefsRow = { id: string; data: string; favorite_models: string | null; prefer_switchable: number | null };
   const botSelectWithPrefs = "SELECT b.id, b.data, p.favorite_models, p.prefer_switchable FROM bots b LEFT JOIN bot_switchable_prefs p ON p.bot_id = b.id";
   const decodedCache = new Map<string, { data: string; fav: string | null; pref: number; bot: BotMetadata }>();
   const corruptLogged = new Map<string, string>();
@@ -127,12 +190,12 @@ export function createBotStore(bb: BbPluginApi) {
     return { ...out };
   }
   const get = (id: string): BotMetadata | null => {
-    const row = stmt(`${botSelectWithPrefs} WHERE b.id = ?`).get(id) as BotWithPrefsRow | undefined;
+    const row = sql.get(`${botSelectWithPrefs} WHERE b.id = ?`, botWithPrefsRowSchema, id);
     if (!row) { decodedCache.delete(id); return null; }
     return decodeRow(row);
   };
   const list = (): BotMetadata[] => {
-    const rows = stmt(botSelectWithPrefs).all() as BotWithPrefsRow[];
+    const rows = sql.all(botSelectWithPrefs, botWithPrefsRowSchema);
     const liveIds = new Set<string>();
     const bots: BotMetadata[] = [];
     for (const row of rows) {
@@ -169,25 +232,29 @@ export function createBotStore(bb: BbPluginApi) {
     decodedCache.delete(value.id);
     return value;
   }).immediate();
-  const state = <T>(key: string): T | null => {
-    const row = stmt("SELECT data FROM bot_state WHERE key = ?").get(key) as { data: string } | undefined;
-    return row ? JSON.parse(row.data) as T : null;
+  const state = (key: string): unknown => {
+    const row = sql.get("SELECT data FROM bot_state WHERE key = ?", dataRowSchema, key);
+    return row ? JSON.parse(row.data) : null;
+  };
+  const parsedState = <T>(key: string, schema: z.ZodType<T>): T | null => {
+    const value = state(key);
+    return value === null ? null : schema.parse(value);
   };
   const setState = (key: string, value: unknown) => { stmt("INSERT INTO bot_state(key,data) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(key, JSON.stringify(value)); };
   const skillHomesEnabledKey = "skill_homes_enabled_at";
-  if (state<number>(skillHomesEnabledKey) === null) setState(skillHomesEnabledKey, Date.now());
+  if (parsedState(skillHomesEnabledKey, z.number()) === null) setState(skillHomesEnabledKey, Date.now());
   // Bot threads created before this moment are conversation history (earlier segments); after it, only
   // harness switches add segments. Set once, at the first start of a version that knows segments.
   const segmentsSinceKey = "segments_since";
-  if (state<number>(segmentsSinceKey) === null) setState(segmentsSinceKey, Date.now());
+  if (parsedState(segmentsSinceKey, z.number()) === null) setState(segmentsSinceKey, Date.now());
   const projectDefaultsSinceKey = "project_defaults_since";
-  if (state<number>(projectDefaultsSinceKey) === null) setState(projectDefaultsSinceKey, Date.now());
+  if (parsedState(projectDefaultsSinceKey, z.number()) === null) setState(projectDefaultsSinceKey, Date.now());
   // Pinned bots (Wave 5): an ordered list in bot_state, never in bots.data, so a code-only rollback reads every row.
   const pins = (): string[] => {
-    const value = state<unknown>(PINS_KEY);
+    const value = state(PINS_KEY);
     return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
   };
-  const owner = (threadId: string): string | null => (stmt("SELECT bot_id FROM bot_threads WHERE thread_id = ?").get(threadId) as { bot_id: string } | undefined)?.bot_id ?? null;
+  const owner = (threadId: string): string | null => sql.get("SELECT bot_id FROM bot_threads WHERE thread_id = ?", botIdSnakeRowSchema, threadId)?.bot_id ?? null;
   const bind = (threadId: string, botId: string) => {
     if (!get(botId)) throw new Error("Bot no longer exists");
     const existing = owner(threadId);
@@ -201,11 +268,11 @@ export function createBotStore(bb: BbPluginApi) {
   };
   const detached = (threadId: string) => stmt("SELECT 1 FROM thread_detached WHERE thread_id = ?").get(threadId) !== undefined;
   const ownerQuery = "SELECT p.project_id AS projectId, p.bot_id AS botId, p.assigned_at AS assignedAt FROM bot_project_owners p JOIN bots b ON b.id = p.bot_id WHERE EXISTS (SELECT 1 FROM json_each(b.data, '$.linkedProjectIds') j WHERE j.value = p.project_id)";
-  const rawProjectOwner = (projectId: string) => stmt("SELECT bot_id AS botId FROM bot_project_owners WHERE project_id = ?").get(projectId) as { botId: string } | undefined;
-  const projectOwner = (projectId: string) => stmt(`${ownerQuery} AND p.project_id = ?`).get(projectId) as ProjectOwnership | undefined;
-  const projectOwners = () => stmt(`${ownerQuery} ORDER BY p.project_id`).all() as ProjectOwnership[];
-  const ownedProjects = (botId: string) => (stmt(`${ownerQuery} AND p.bot_id = ? ORDER BY p.project_id`).all(botId) as ProjectOwnership[]).map((entry) => entry.projectId);
-  const skillHomePin = (threadId: string): ThreadSkillHomePin | null => (stmt("SELECT thread_id AS threadId, bot_id AS botId, host_id AS hostId, provider_id AS providerId, home_path AS homePath, created_at AS createdAt FROM thread_skill_homes WHERE thread_id = ?").get(threadId) as ThreadSkillHomePin | undefined) ?? null;
+  const rawProjectOwner = (projectId: string) => sql.get("SELECT bot_id AS botId FROM bot_project_owners WHERE project_id = ?", botIdRowSchema, projectId);
+  const projectOwner = (projectId: string) => sql.get(`${ownerQuery} AND p.project_id = ?`, projectOwnershipRowSchema, projectId);
+  const projectOwners = () => sql.all(`${ownerQuery} ORDER BY p.project_id`, projectOwnershipRowSchema);
+  const ownedProjects = (botId: string) => sql.all(`${ownerQuery} AND p.bot_id = ? ORDER BY p.project_id`, projectOwnershipRowSchema, botId).map((entry) => entry.projectId);
+  const skillHomePin = (threadId: string): ThreadSkillHomePin | null => sql.get("SELECT thread_id AS threadId, bot_id AS botId, host_id AS hostId, provider_id AS providerId, home_path AS homePath, created_at AS createdAt FROM thread_skill_homes WHERE thread_id = ?", skillHomePinRowSchema, threadId) ?? null;
   const pinSkillHome = (pin: Omit<ThreadSkillHomePin, "createdAt"> & { createdAt?: number }): ThreadSkillHomePin => {
     stmt("INSERT OR IGNORE INTO thread_skill_homes(thread_id,bot_id,host_id,provider_id,home_path,created_at) VALUES (?,?,?,?,?,?)")
       .run(pin.threadId, pin.botId, pin.hostId, pin.providerId, pin.homePath, pin.createdAt ?? Date.now());
@@ -216,7 +283,7 @@ export function createBotStore(bb: BbPluginApi) {
   };
   function saveWithProjects(bot: BotMetadata, desiredOwners?: string[]) {
     return db.transaction(() => {
-      const previous = db.prepare("SELECT project_id AS projectId, assigned_at AS assignedAt FROM bot_project_owners WHERE bot_id = ?").all(bot.id) as { projectId: string; assignedAt: number }[];
+      const previous = sql.all("SELECT project_id AS projectId, assigned_at AS assignedAt FROM bot_project_owners WHERE bot_id = ?", prevOwnerRowSchema, bot.id);
       const validPrevious = new Set(ownedProjects(bot.id));
       const desired = desiredOwners ?? [...validPrevious].filter((id) => bot.linkedProjectIds.includes(id));
       if (new Set(desired).size !== desired.length || desired.some((id) => !bot.linkedProjectIds.includes(id))) throw new Error("Every owned project must be linked exactly once");
@@ -232,26 +299,24 @@ export function createBotStore(bb: BbPluginApi) {
     }).immediate();
   }
   return {
-    get, list, save, state, setState, owner, bind, detached, projectOwner,
+    get, list, save, state, parsedState, setState, owner, bind, detached, projectOwner,
     /** A conversation branched from one of the bot's (bot menu → Branch conversation), kept in bot_state: never in
      * bots.data, and an unknown key to old code. Counts only while the thread is still bound to that bot. */
     branchOf(threadId: string): { botId: string; sourceThreadId: string; at: number } | null {
-      const branch = state<{ botId: string; sourceThreadId: string; at: number }>(`${BRANCH_KEY}${threadId}`);
+      const branch = parsedState(`${BRANCH_KEY}${threadId}`, branchStateSchema);
       return branch && owner(threadId) === branch.botId ? branch : null;
     },
     /** Thread ids of branched conversations still bound to their bot (optionally filtered to one bot). */
     branchThreadIds(botId?: string): string[] {
-      const rows = db.prepare("SELECT key, data FROM bot_state WHERE substr(key, 1, ?) = ?").all(BRANCH_KEY.length, BRANCH_KEY) as { key: string; data: string }[];
+      const rows = sql.all("SELECT key, data FROM bot_state WHERE substr(key, 1, ?) = ?", keyDataRowSchema, BRANCH_KEY.length, BRANCH_KEY);
       const ids: string[] = [];
       for (const row of rows) {
         const threadId = row.key.slice(BRANCH_KEY.length);
         if (!threadId) continue;
-        try {
-          const branch = JSON.parse(row.data) as { botId?: unknown };
-          if (typeof branch?.botId !== "string") continue;
-          if (botId !== undefined && branch.botId !== botId) continue;
-          if (owner(threadId) === branch.botId) ids.push(threadId);
-        } catch { /* ignore a corrupt bot_state entry */ }
+        const parsed = branchBotIdSchema.safeParse(safeJsonParse(row.data));
+        if (!parsed.success) continue;
+        if (botId !== undefined && parsed.data.botId !== botId) continue;
+        if (owner(threadId) === parsed.data.botId) ids.push(threadId);
       }
       return ids;
     },
@@ -261,7 +326,7 @@ export function createBotStore(bb: BbPluginApi) {
     pins: () => {
       const current = pins();
       if (!current.length) return [];
-      const known = new Set((stmt("SELECT id FROM bots").all() as { id: string }[]).map((row) => row.id));
+      const known = new Set(sql.all("SELECT id FROM bots", idRowSchema).map((row) => row.id));
       return current.filter((id) => known.has(id));
     },
     setPinned(botId: string, pinned: boolean) {
@@ -278,35 +343,35 @@ export function createBotStore(bb: BbPluginApi) {
       else db.prepare("DELETE FROM thread_detached WHERE thread_id = ?").run(threadId);
     },
     skillHomePin, pinSkillHome, moveSkillHome,
-    skillHomesEnabledAt: () => state<number>(skillHomesEnabledKey) ?? 0,
-    segmentsSince: () => state<number>(segmentsSinceKey) ?? 0,
+    skillHomesEnabledAt: () => parsedState(skillHomesEnabledKey, z.number()) ?? 0,
+    segmentsSince: () => parsedState(segmentsSinceKey, z.number()) ?? 0,
     /** The hidden thread `bb bots message` names as sender when run from a bare command line (lib/plugin-send.ts). */
-    standInSender: { get: () => state<string>("cli_sender_thread"), set: (threadId: string) => setState("cli_sender_thread", threadId) },
+    standInSender: { get: () => parsedState("cli_sender_thread", z.string()), set: (threadId: string) => setState("cli_sender_thread", threadId) },
     /**
      * Whether the thread's binding is only its project owner's default: true or false when recorded,
      * null for a binding from before project_defaults_since (the caller infers it).
      */
     boundByProjectDefault(threadId: string): boolean | null {
       if (stmt("SELECT 1 FROM thread_project_default WHERE thread_id = ?").get(threadId)) return true;
-      const boundAt = (stmt("SELECT bound_at AS boundAt FROM thread_bound_at WHERE thread_id = ?").get(threadId) as { boundAt: number } | undefined)?.boundAt;
-      return boundAt !== undefined && boundAt >= (state<number>(projectDefaultsSinceKey) ?? 0) ? false : null;
+      const boundAt = sql.get("SELECT bound_at AS boundAt FROM thread_bound_at WHERE thread_id = ?", boundAtRowSchema, threadId)?.boundAt;
+      return boundAt !== undefined && boundAt >= (parsedState(projectDefaultsSinceKey, z.number()) ?? 0) ? false : null;
     },
     /** Threads that joined their bot at or after segments_since. */
-    lateBoundIds: (): string[] => (stmt("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?").all(state<number>(segmentsSinceKey) ?? 0) as { id: string }[]).map((row) => row.id),
+    lateBoundIds: (): string[] => sql.all("SELECT thread_id AS id FROM thread_bound_at WHERE bound_at >= ?", idRowSchema, parsedState(segmentsSinceKey, z.number()) ?? 0).map((row) => row.id),
     /** The inputs of conversationSegments for this store (lib/segments.ts). */
     segmentRule(): SegmentRule { return { links: this.harnessLinks(), since: this.segmentsSince(), lateJoins: this.lateBoundIds(), projectDefaults: this.projectDefaultIds() }; },
-    projectDefaultIds: (): string[] => (stmt("SELECT thread_id AS id FROM thread_project_default").all() as { id: string }[]).map((row) => row.id),
+    projectDefaultIds: (): string[] => sql.all("SELECT thread_id AS id FROM thread_project_default", idRowSchema).map((row) => row.id),
     /** A thread continuing a project-default thread (a handoff of it) is one too. */
     markProjectDefault(threadId: string) { stmt("INSERT OR REPLACE INTO thread_project_default(thread_id,bound_at) VALUES (?,?)").run(threadId, Date.now()); },
-    harnessLink(threadId: string, direction: "previous" | "next") {
+    harnessLink(threadId: string, direction: "previous" | "next"): HarnessLink | null {
       const column = direction === "previous" ? "thread_id" : "source_thread_id";
-      return (stmt(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`).get(threadId) as HarnessLink | undefined) ?? null;
+      return sql.get(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE ${column} = ?`, harnessLinkRowSchema, threadId) ?? null;
     },
-    harnessLinkBySource(sourceThreadId: string) {
-      return (stmt(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE source_thread_id = ?`).get(sourceThreadId) as HarnessLink | undefined) ?? null;
+    harnessLinkBySource(sourceThreadId: string): HarnessLink | null {
+      return sql.get(`SELECT ${harnessLinkColumns} FROM harness_switches WHERE source_thread_id = ?`, harnessLinkRowSchema, sourceThreadId) ?? null;
     },
-    harnessLinks() {
-      return stmt(`SELECT ${harnessLinkColumns} FROM harness_switches ORDER BY rowid`).all() as HarnessLink[];
+    harnessLinks(): HarnessLink[] {
+      return sql.all(`SELECT ${harnessLinkColumns} FROM harness_switches ORDER BY rowid`, harnessLinkRowSchema);
     },
     recordHarnessSwitch(botId: string, link: HarnessLink, placeBefore: string, projectId: string | null = null) {
       db.transaction(() => {
@@ -329,7 +394,7 @@ export function createBotStore(bb: BbPluginApi) {
     deleteBot(id: string, pendingCleanup: ReadonlySet<string> = new Set()) {
       return db.transaction(() => {
         const bot = get(id); if (!bot) throw new Error("Bot no longer exists");
-        const threadIds = (db.prepare("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ?").all(id) as { threadId: string }[]).map((row) => row.threadId);
+        const threadIds = sql.all("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ?", threadIdRowSchema, id).map((row) => row.threadId);
         const clear = db.prepare("DELETE FROM thread_completion WHERE thread_id = ?");
         for (const threadId of threadIds) clear.run(threadId);
         db.prepare("DELETE FROM bot_threads WHERE bot_id = ?").run(id);
@@ -338,7 +403,7 @@ export function createBotStore(bb: BbPluginApi) {
         db.prepare("DELETE FROM memory_journal WHERE bot_id = ?").run(id);
         for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`, `memory-files:${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
         // The legacy importer must not bring back a bot the user deleted.
-        const snapshot = state<{ projectIds: string[]; done: string[]; capturedAt: number }>("legacy-snapshot");
+        const snapshot = parsedState("legacy-snapshot", legacySnapshotSchema);
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
         db.prepare("DELETE FROM bot_switchable_prefs WHERE bot_id = ?").run(id);
         routineRecords.forgetBot(id, pendingCleanup);
@@ -358,7 +423,7 @@ export function createBotStore(bb: BbPluginApi) {
         return { threadIds };
       }).immediate();
     },
-    detachedIds: () => (stmt("SELECT thread_id AS threadId FROM thread_detached ORDER BY thread_id").all() as { threadId: string }[]).map((row) => row.threadId),
+    detachedIds: () => sql.all("SELECT thread_id AS threadId FROM thread_detached ORDER BY thread_id", threadIdRowSchema).map((row) => row.threadId),
     /**
      * The user's explicit choice of bot for a conversation (and the descendants that
      * moved with it). Moving or detaching is only ever this deliberate action; routing
@@ -454,19 +519,19 @@ export function createBotStore(bb: BbPluginApi) {
           db.prepare("INSERT INTO memory_journal(id,bot_id,at,path,actor,via,thread_id,kind,before_hash,after_hash,before_text,after_text,diff,added,removed,can_revert,revert_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
             .run(entry.id, entry.botId, entry.at, entry.path, entry.actor, entry.via, entry.threadId ?? null, entry.kind, entry.beforeHash, entry.afterHash, entry.before, entry.after, entry.diff, entry.added, entry.removed, entry.canRevert ? 1 : 0, entry.revertUnavailableReason ?? null);
           // Bounded per bot: the newest MEMORY_JOURNAL_MAX_ROWS rows, within MEMORY_JOURNAL_MAX_CHARS of kept text.
-          const sizes = db.prepare("SELECT rowid AS seq, COALESCE(length(before_text),0) + COALESCE(length(after_text),0) + length(diff) AS size FROM memory_journal WHERE bot_id = ? ORDER BY rowid DESC").all(entry.botId) as { seq: number; size: number }[];
+          const sizes = sql.all("SELECT rowid AS seq, COALESCE(length(before_text),0) + COALESCE(length(after_text),0) + length(diff) AS size FROM memory_journal WHERE bot_id = ? ORDER BY rowid DESC", journalSizeRowSchema, entry.botId);
           let total = 0;
           const cut = sizes.findIndex((row, index) => (total += row.size) > MEMORY_JOURNAL_MAX_CHARS && index > 0 || index >= MEMORY_JOURNAL_MAX_ROWS);
           if (cut > 0) db.prepare("DELETE FROM memory_journal WHERE bot_id = ? AND rowid <= ?").run(entry.botId, sizes[cut]!.seq);
         }).immediate();
       },
-      list: (botId: string, limit: number) => (db.prepare(`${journalSelect} WHERE bot_id = ? ORDER BY rowid DESC LIMIT ?`).all(botId, Math.max(1, Math.min(limit, MEMORY_JOURNAL_MAX_ROWS))) as JournalRow[]).map(journalEntry),
-      get: (botId: string, id: string) => { const row = db.prepare(`${journalSelect} WHERE bot_id = ? AND id = ?`).get(botId, id) as JournalRow | undefined; return row ? journalEntry(row) : null; },
-      last: (botId: string, path: string) => { const row = db.prepare(`${journalSelect} WHERE bot_id = ? AND path = ? ORDER BY rowid DESC LIMIT 1`).get(botId, path) as JournalRow | undefined; return row ? journalEntry(row) : null; },
+      list: (botId: string, limit: number) => sql.all(`${journalSelect} WHERE bot_id = ? ORDER BY rowid DESC LIMIT ?`, journalRowSchema, botId, Math.max(1, Math.min(limit, MEMORY_JOURNAL_MAX_ROWS))).map(journalEntry),
+      get: (botId: string, id: string) => { const row = sql.get(`${journalSelect} WHERE bot_id = ? AND id = ?`, journalRowSchema, botId, id); return row ? journalEntry(row) : null; },
+      last: (botId: string, path: string) => { const row = sql.get(`${journalSelect} WHERE bot_id = ? AND path = ? ORDER BY rowid DESC LIMIT 1`, journalRowSchema, botId, path); return row ? journalEntry(row) : null; },
       purge: (botId: string, path: string) => { db.prepare("DELETE FROM memory_journal WHERE bot_id = ? AND path = ?").run(botId, path); },
     },
     legacySource(id: string): LegacyBotStateSource | null {
-      const stored = state<LegacyBotStateSource>(`legacy-state:${id}`);
+      const stored = parsedState(`legacy-state:${id}`, legacySourceSchema);
       if (stored) return stored;
       const row = raw(id);
       if (!row) return null;
@@ -487,16 +552,16 @@ export function createBotStore(bb: BbPluginApi) {
       if (visible) stmt("INSERT INTO subagent_visible(thread_id,shown_at) VALUES (?,?) ON CONFLICT(thread_id) DO NOTHING").run(threadId, Date.now());
       else stmt("DELETE FROM subagent_visible WHERE thread_id = ?").run(threadId);
     },
-    visibleSubagentIds: () => (stmt("SELECT thread_id AS threadId FROM subagent_visible ORDER BY thread_id").all() as { threadId: string }[]).map((row) => row.threadId),
+    visibleSubagentIds: () => sql.all("SELECT thread_id AS threadId FROM subagent_visible ORDER BY thread_id", threadIdRowSchema).map((row) => row.threadId),
     /** Removes one binding and nothing else: no detach, no membership or order change. */
     unbind(threadId: string) { return stmt("DELETE FROM bot_threads WHERE thread_id = ?").run(threadId).changes > 0; },
-    bindings(): { threadId: string; botId: string }[] { return stmt("SELECT thread_id AS threadId, bot_id AS botId FROM bot_threads ORDER BY thread_id").all() as { threadId: string; botId: string }[]; },
-    bindingsForBot(botId: string): string[] { return (stmt("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ? ORDER BY thread_id").all(botId) as { threadId: string }[]).map((row) => row.threadId); },
-    sections(): BotSection[] { return (state<unknown[]>("sections") ?? []).map((value) => sectionSchema.parse(value)).sort((a, b) => a.order - b.order); },
+    bindings(): { threadId: string; botId: string }[] { return sql.all("SELECT thread_id AS threadId, bot_id AS botId FROM bot_threads ORDER BY thread_id", bindingRowSchema); },
+    bindingsForBot(botId: string): string[] { return sql.all("SELECT thread_id AS threadId FROM bot_threads WHERE bot_id = ? ORDER BY thread_id", threadIdRowSchema, botId).map((row) => row.threadId); },
+    sections(): BotSection[] { return (parsedState("sections", z.array(sectionSchema)) ?? []).sort((a, b) => a.order - b.order); },
     saveSections(sections: BotSection[]) { setState("sections", sections.map((value) => sectionSchema.parse(value))); },
     stageStart(token: string, botId: string, projectId: string) { stmt("INSERT INTO bot_starts(token,bot_id,created_at,project_id) VALUES (?,?,?,?)").run(token, botId, Date.now(), projectId); },
-    pendingStartContext(token: string): { botId: string; projectId: string | null } | null { return stmt("SELECT bot_id AS botId, project_id AS projectId FROM bot_starts WHERE token = ?").get(token) as { botId: string; projectId: string | null } | undefined ?? null; },
-    pendingStart(token: string): string | null { return (stmt("SELECT bot_id FROM bot_starts WHERE token = ?").get(token) as { bot_id: string } | undefined)?.bot_id ?? null; },
+    pendingStartContext(token: string): { botId: string; projectId: string | null } | null { return sql.get("SELECT bot_id AS botId, project_id AS projectId FROM bot_starts WHERE token = ?", pendingStartRowSchema, token) ?? null; },
+    pendingStart(token: string): string | null { return sql.get("SELECT bot_id FROM bot_starts WHERE token = ?", botIdSnakeRowSchema, token)?.bot_id ?? null; },
     finishStart(token: string, threadId: string) { db.transaction(() => { const botId = this.pendingStart(token); if (!botId) throw new Error("Unknown bot conversation start"); bind(threadId, botId); stmt("DELETE FROM bot_starts WHERE token = ?").run(token); })(); },
     cancelStart(token: string) { stmt("DELETE FROM bot_starts WHERE token = ?").run(token); },
     switchHistory: {
@@ -513,10 +578,10 @@ export function createBotStore(bb: BbPluginApi) {
         }).immediate();
       },
       forThread(threadId: string, limit = SWITCH_HISTORY_MAX_PER_THREAD): SwitchHistoryEntry[] {
-        return (db.prepare(`${switchSelect} WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT ?`).all(threadId, Math.max(1, Math.min(limit, SWITCH_HISTORY_MAX_PER_THREAD))) as SwitchRow[]).map(switchEntry);
+        return sql.all(`${switchSelect} WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT ?`, switchRowSchema, threadId, Math.max(1, Math.min(limit, SWITCH_HISTORY_MAX_PER_THREAD))).map(switchEntry);
       },
       last(threadId: string): SwitchHistoryEntry | null {
-        const row = db.prepare(`${switchSelect} WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT 1`).get(threadId) as SwitchRow | undefined;
+        const row = sql.get(`${switchSelect} WHERE thread_id = ? ORDER BY at DESC, rowid DESC LIMIT 1`, switchRowSchema, threadId);
         return row ? switchEntry(row) : null;
       },
     },

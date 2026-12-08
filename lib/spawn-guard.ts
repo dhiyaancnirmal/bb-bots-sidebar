@@ -58,7 +58,7 @@ export function createSpawnGuard({
   deadlineMs?: number;
   hostClient?: HostClient;
 }) {
-  const host = hostClient ?? bb.hosts.experimental_client({ contract: hostContract }) as HostClient;
+  const host: HostClient = hostClient ?? bb.hosts.experimental_client({ contract: hostContract });
   const prepared = new Map<string, { at: number; result: PrepareSpawnGuardOutput }>();
   const inflight = new Map<string, Promise<PrepareSpawnGuardOutput>>();
 

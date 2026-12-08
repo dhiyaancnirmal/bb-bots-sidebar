@@ -50,6 +50,8 @@ describe("check_back times", () => {
     expect(() => resolveCheckBackTime("in 13w", NOW)).toThrow(/at most 90 days/);
     expect(() => resolveCheckBackTime("2026-12-11T09:00:00", NOW)).toThrow(/offset/);
     expect(() => resolveCheckBackTime("in 3 fortnights", NOW)).toThrow(/Unknown unit/);
+    expect(() => resolveCheckBackTime("in 5 constructor", NOW)).toThrow(/Unknown unit/);
+    expect(() => resolveCheckBackTime("in 5 toString", NOW)).toThrow(/Unknown unit/);
     expect(() => resolveCheckBackTime("next tuesday", NOW)).toThrow(/Could not read/);
   });
   it("bounds the tool input", () => {

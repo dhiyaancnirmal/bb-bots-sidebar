@@ -67,7 +67,7 @@ export async function readBotSkill(
   const args = { projectId, environmentId: null, skillId: skill.id };
   const [{ content }, { files }] = await Promise.all([
     skills.getContent({ ...args, path }),
-    path === "SKILL.md" ? skills.listFiles(args) : Promise.resolve({ files: [] as string[] }),
+    path === "SKILL.md" ? skills.listFiles(args) : Promise.resolve<{ files: string[] }>({ files: [] }),
   ]);
   const maxCharacters = 32_000;
   return { skill: skill.name, path, content: content.slice(0, maxCharacters), truncated: content.length > maxCharacters, files: files.slice(0, 100) };

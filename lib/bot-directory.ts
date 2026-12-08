@@ -1,3 +1,5 @@
+import { errorName, isRecord } from "./boundary";
+
 export const BOT_DIRECTORY_URL = "https://grok-bot.directory/";
 export const BOT_DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 export const BOT_DIRECTORY_TIMEOUT_MS = 10_000;
@@ -20,10 +22,6 @@ export type BotDirectorySearcher = { search(input: BotDirectorySearchInput): Pro
 
 type FetchLike = typeof fetch;
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function text(value: unknown, maxLength: number) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -43,7 +41,8 @@ function decodeFlightChunks(html: string) {
   const pattern = /self\.__next_f\.push\(\[\s*\d+\s*,\s*"((?:\\.|[^"\\])*)"\]\s*\)/g;
   for (const match of html.matchAll(pattern)) {
     try {
-      chunks.push(JSON.parse(`"${match[1]}"`) as string);
+      const parsed: unknown = JSON.parse(`"${match[1]}"`);
+      if (typeof parsed === "string") chunks.push(parsed);
     } catch {
     }
   }
@@ -74,13 +73,13 @@ function jsonContainerEnd(textValue: string, start: number) {
 }
 
 function directoryEntry(raw: unknown): BotDirectoryEntry | null {
-  if (!isObject(raw)) return null;
+  if (!isRecord(raw)) return null;
   if (raw.status !== undefined && raw.status !== "listed") return null;
   if (raw.removedByOwner === true) return null;
   const slug = text(raw.slug, 200);
   const name = text(raw.name, 200);
   if (!slug || !name || /[\s/?#]/.test(slug)) return null;
-  const creator = isObject(raw.creator) ? raw.creator : {};
+  const creator = isRecord(raw.creator) ? raw.creator : {};
   const author = text(creator.name, 160) ?? text(raw.submitter, 160) ?? text(creator.profile, 160) ?? "Unknown";
   const rawCategory = text(raw.category, 80) ?? "uncategorized";
   const category = normalizeDirectoryCategory(rawCategory) || "uncategorized";
@@ -99,7 +98,7 @@ function parseArrays(textValue: string) {
     const end = jsonContainerEnd(textValue, start);
     if (end !== -1) {
       try {
-        const parsed = JSON.parse(textValue.slice(start, end)) as unknown;
+        const parsed: unknown = JSON.parse(textValue.slice(start, end));
         if (Array.isArray(parsed)) arrays.push(parsed);
       } catch {
       }
@@ -143,7 +142,8 @@ export function filterBotDirectoryEntries(entries: readonly BotDirectoryEntry[],
 }
 
 function timeoutError(error: unknown, timeoutMs: number) {
-  if (typeof error === "object" && error !== null && "name" in error && ["TimeoutError", "AbortError"].includes(String((error as { name?: unknown }).name))) {
+  const name = errorName(error);
+  if (name === "TimeoutError" || name === "AbortError") {
     return new Error(`Community bot directory timed out after ${timeoutMs} ms.`);
   }
   return error;

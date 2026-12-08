@@ -94,7 +94,7 @@ export interface PrepareSkillHomeFsResult {
 }
 
 function code(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
 }
 
 function assertSegment(value: string, label: string) {

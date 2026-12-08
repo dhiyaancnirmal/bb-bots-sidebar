@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { DEFAULT_VIEW_PREFS, parseViewPrefs, type ViewPrefs } from "../lib/bot-view";
+import { DEFAULT_VIEW_PREFS, parseViewPrefs, type ViewPrefs } from "../lib/bot-view-groups";
 
 // A client preference, like the chats height: stored on this device, never in the plugin database.
 export const VIEW_PREFS_KEY = "bots:view-prefs";

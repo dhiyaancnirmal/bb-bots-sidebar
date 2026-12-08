@@ -66,7 +66,8 @@ export function triggerOf(form: RoutineForm, now = Date.now()): RoutineTrigger {
     if (runAt <= now + 60_000) throw new Error("A one-time routine has to be at least a minute from now.");
     return { triggerType: "once", runAt };
   }
-  const cadence = cadenceOf(form) as Exclude<Cadence, { kind: "once" }>;
+  const cadence = cadenceOf(form);
+  if (cadence.kind === "once") throw new Error("Choose a date and time.");
   const cron = cadenceCron(cadence);
   if (!isTimezone(form.timezone)) throw new Error("Choose a timezone like America/New_York.");
   const trigger = { triggerType: "schedule" as const, cron, timezone: form.timezone };
