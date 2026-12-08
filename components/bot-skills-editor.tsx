@@ -42,7 +42,7 @@ export function BotSkillsEditor({ selected, onChange, disabled }: {
         const active = selected.includes(skill.id);
         return <label key={skill.id} className="obf-check-row obf-skill-row">
           <div>
-            <span className="obf-skill-title"><span className="obf-skill-name">{skill.name}</span>{skill.provider ? <span className="obf-skill-provider">{skill.provider}</span> : null}</span>
+            <span className="obf-skill-title"><span className="obf-skill-name">{skill.name}</span>{skill.provider ? <span className="obf-skill-provider" title={skill.provider}>{skill.provider}</span> : null}</span>
             {skill.description ? <span className="obf-check-description" title={skill.description}>{skill.description}</span> : null}
           </div>
           <input type="checkbox" aria-label={`Use ${skill.name}`} checked={active} disabled={!active && selected.length >= MAX_SELECTED_SKILLS}
@@ -51,7 +51,7 @@ export function BotSkillsEditor({ selected, onChange, disabled }: {
       })}
       {missing.map((id) => <div className="obf-skill-missing" key={id}>
         <span className="obf-skill-missing-copy" title={id}>Unavailable skill</span>
-        <Button type="button" size="sm" variant="ghost" onClick={() => onChange(selected.filter((value) => value !== id))}>Remove</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label={`Remove unavailable skill ${id}`} onClick={() => onChange(selected.filter((value) => value !== id))}>Remove</Button>
       </div>)}
     </div> : null}
   </fieldset>;

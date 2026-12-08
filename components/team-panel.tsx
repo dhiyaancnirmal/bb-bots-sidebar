@@ -52,7 +52,12 @@ export function TeamPanel(_props: PluginNavPanelProps) {
       <h1 className="tp-title">Team</h1>
       <div role="tablist" aria-label="Team" className="tp-tabs">
         {(["board", "files"] as const).map((id) => <button key={id} id={`${tabsId}-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`${tabsId}-panel`} tabIndex={tab === id ? 0 : -1} className="tp-tab"
-          onClick={() => choose(id)} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); const next = tab === "board" ? "files" : "board"; if (choose(next)) document.getElementById(`${tabsId}-${next}`)?.focus(); } }}>
+          onClick={() => choose(id)} onKeyDown={(event) => {
+            if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === "Home" ? "board" : event.key === "End" ? "files" : tab === "board" ? "files" : "board";
+            if (choose(next)) document.getElementById(`${tabsId}-${next}`)?.focus();
+          }}>
           {id === "board" ? "Work board" : "Team files"}
         </button>)}
       </div>
@@ -89,10 +94,10 @@ function WorkBoard() {
         {rows.length ? <ul className="tp-list">{rows.map((item) => <li key={item.id}>
           <TeamRow item={item} onOpen={() => navigate.toThread(item.threadId)}>
             <span className="tp-row-main">
-              <span className="tp-row-title"><span className="tp-key">{item.taskKey}</span>{item.title ? <span className="tp-thread" dir="auto">{item.title}</span> : null}</span>
-              <span className="tp-row-detail" dir="auto">{item.label}{item.detail ? ` · ${item.detail}` : ""}{item.prNumber ? ` · PR #${item.prNumber}` : ""}{item.available === false ? " · conversation unavailable" : ""}</span>
+              <span className="tp-row-title"><span className="tp-key">{item.taskKey}</span>{item.title ? <span className="tp-thread" dir="auto" title={item.title}>{item.title}</span> : null}</span>
+              <span className="tp-row-detail" dir="auto" title={`${item.label}${item.detail ? ` · ${item.detail}` : ""}${item.prNumber ? ` · PR #${item.prNumber}` : ""}${item.available === false ? " · conversation unavailable" : ""}`}>{item.label}{item.detail ? ` · ${item.detail}` : ""}{item.prNumber ? ` · PR #${item.prNumber}` : ""}{item.available === false ? " · conversation unavailable" : ""}</span>
             </span>
-            {item.botName ? <span className="tp-bot" dir="auto">{item.botName}</span> : null}
+            {item.botName ? <span className="tp-bot" dir="auto" title={item.botName}>{item.botName}</span> : null}
             <time className="tp-time" dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()}>{ago(item.at)}</time>
           </TeamRow>
         </li>)}</ul> : <p className="tp-note tp-quiet">{status.empty}</p>}
@@ -165,7 +170,7 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
       <nav aria-label="Folder" className="tp-crumbs">
         <button type="button" className="tp-crumb" onClick={() => openFolder("")} aria-current={!folder ? "page" : undefined}>Team files</button>
         {crumbs.map((name, index) => <span key={index} className="tp-crumb-wrap"><span aria-hidden="true" className="tp-crumb-sep">/</span>
-          <button type="button" className="tp-crumb" aria-current={index === crumbs.length - 1 ? "page" : undefined} onClick={() => openFolder(crumbs.slice(0, index + 1).join("/"))}>{name}</button></span>)}
+          <button type="button" className="tp-crumb" title={name} aria-current={index === crumbs.length - 1 ? "page" : undefined} onClick={() => openFolder(crumbs.slice(0, index + 1).join("/"))}>{name}</button></span>)}
       </nav>
       <div className="tp-files-actions">
         <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setCreating({ kind: "folder", name: "" })}>New folder</Button>
@@ -186,7 +191,7 @@ function TeamFiles({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
           : entries.map((entry) => <li key={entry.path}>
             <button type="button" className="tp-entry" aria-current={file?.path === entry.path ? "true" : undefined} onClick={() => entry.kind === "folder" ? openFolder(entry.path) : void openFile(entry.path)}>
               <span className="tp-entry-icon" aria-hidden="true">{entry.kind === "folder" ? "▸" : ""}</span>
-              <span className="tp-entry-name" dir="auto">{entry.name}{entry.kind === "folder" ? "/" : ""}</span>
+              <span className="tp-entry-name" dir="auto" title={entry.name}>{entry.name}{entry.kind === "folder" ? "/" : ""}</span>
               <span className="tp-entry-meta">{entry.kind === "file" ? `${size(entry.bytes)} · ` : ""}{ago(entry.modifiedAt)}</span>
             </button>
           </li>)}

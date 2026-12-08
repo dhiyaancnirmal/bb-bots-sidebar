@@ -3,9 +3,11 @@
 .obf-editor.obf-dialog.bmp-dialog { width: min(740px, calc(100vw - 48px)) !important; max-width: min(740px, calc(100vw - 48px)) !important; }
 @media (max-width: 680px) { .bmp-split { grid-template-columns: minmax(0, 1fr); } .bmp-journal-head { flex-wrap: wrap; } }
 .bmp { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
-.bmp .obf-editor-tabbar { padding: 0 24px; }
-.bmp-tabs { width: max-content; }
-.bmp-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; overflow-y: auto; padding: 16px 24px 20px; }
+.bmp .obf-editor-tabbar { justify-content: flex-start; padding: 0 24px; }
+.obf-editor .obf-tabs.bmp-tabs, .bmp-tabs { width: max-content; }
+.bmp-tabs .obf-tab { flex: none; padding-inline: 12px; }
+.bmp-tabs .obf-tab[aria-selected="true"] { background: var(--obf-tabs-pill-bg); box-shadow: 0 0 0 1px var(--obf-border); }
+.bmp-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 16px 24px 20px; }
 .bmp-error { margin: 0 0 12px; }
 .bmp-split { display: grid; grid-template-columns: minmax(176px, 220px) minmax(0, 1fr); gap: 20px; min-height: 0; }
 
@@ -16,12 +18,12 @@
 .bmp-group-row { display: flex; align-items: center; justify-content: space-between; }
 .bmp-link { border: 0; background: none; padding: 0; color: var(--obf-text-secondary); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--obf-border); text-underline-offset: 3px; }
 .bmp-link:hover { color: var(--obf-text-primary); }
-.bmp-link:focus-visible { outline: 1px solid var(--obf-border-focus); outline-offset: 2px; border-radius: 2px; }
+.bmp-link:focus-visible { outline: 2px solid var(--obf-focus-ring); outline-offset: 2px; border-radius: 2px; }
 .bmp-title .bmp-link { margin-inline-start: 10px; font-weight: 400; }
 .bmp-file { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-width: 0; border: 0; border-radius: var(--obf-radius-md); background: transparent; padding: 6px 8px; color: var(--obf-text-secondary); text-align: start; font: inherit; cursor: pointer; }
 .bmp-file:hover { background: var(--obf-hover); color: var(--obf-text-primary); }
 .bmp-file[aria-current="true"] { background: var(--obf-bg-control-active); color: var(--obf-text-primary); }
-.bmp-file:focus-visible { outline: 1px solid var(--obf-border-focus); outline-offset: -1px; }
+.bmp-file:focus-visible { outline: 2px solid var(--obf-focus-ring); outline-offset: -2px; }
 .bmp-file-label { max-width: 100%; overflow: hidden; font-size: 13.5px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .bmp-file-detail { max-width: 100%; overflow: hidden; color: var(--obf-text-muted); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .bmp-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
@@ -34,13 +36,14 @@
 .bmp-editor-head { display: flex; flex-direction: column; gap: 10px; }
 .bmp-title { margin: 0; color: var(--obf-text-primary); font-size: 15px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .bmp-textarea { width: 100%; min-height: 320px !important; border: 1px solid var(--obf-border); border-radius: var(--obf-radius-md); background: var(--obf-bg-control); padding: 10px 12px; color: var(--obf-text-primary); }
-.bmp-textarea:focus-visible { outline: none; border-color: var(--obf-border-focus); }
+.bmp-textarea:focus-visible { outline: none; border-color: var(--obf-focus-ring) !important; box-shadow: 0 0 0 1px var(--obf-focus-ring) !important; }
 .bmp-textarea[readonly] { background: var(--obf-bg-surface); color: var(--obf-text-secondary); }
 .bmp-editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .bmp-editor-foot .obf-hint { margin: 0; flex: 1 1 220px; }
 .bmp-actions { display: flex; gap: 6px; margin-inline-start: auto; }
 .bmp-danger { color: var(--obf-danger-text) !important; }
-.bmp-kept summary { color: var(--obf-text-muted); font-size: 12.5px; cursor: pointer; }
+.bmp-kept summary { color: var(--obf-text-muted); font-size: 12.5px; cursor: pointer; border-radius: 4px; }
+.bmp-kept summary:focus-visible { outline: 2px solid var(--obf-focus-ring); outline-offset: 2px; }
 .bmp-kept .bmp-textarea { min-height: 140px !important; margin-top: 8px; }
 
 /* Budget gauge: a thin bar, calm until 80%, amber to 100%, red past it. */
@@ -57,7 +60,7 @@
 .bmp-conflict { display: grid; gap: 10px; border-radius: var(--obf-radius-md); background: light-dark(rgba(240, 138, 0, 0.12), rgba(255, 148, 18, 0.14)); padding: 10px 12px; }
 .bmp-conflict-text { margin: 0; color: light-dark(#7a4100, #ffd6a8); font-size: 13px; line-height: 18px; }
 .bmp-conflict-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-.bmp-diff { max-height: 360px; overflow: auto; border-radius: var(--obf-radius-sm); background: var(--obf-bg-surface); font-size: 12px; }
+.bmp-diff { max-height: 360px; overflow: auto; overscroll-behavior: contain; border-radius: var(--obf-radius-sm); background: var(--obf-bg-surface); font-size: 12px; }
 
 /* Journal. */
 .bmp-journal { display: grid; gap: 12px; }
@@ -70,7 +73,7 @@
 .bmp-entry-row { display: flex; align-items: center; gap: 4px; }
 .bmp-entry-main { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 10px; border: 0; border-radius: var(--obf-radius-md); background: transparent; padding: 7px 8px; color: var(--obf-text-secondary); text-align: start; font: inherit; font-size: 13px; cursor: pointer; }
 .bmp-entry-main:hover { background: var(--obf-hover); }
-.bmp-entry-main:focus-visible { outline: 1px solid var(--obf-border-focus); outline-offset: -1px; }
+.bmp-entry-main:focus-visible { outline: 2px solid var(--obf-focus-ring); outline-offset: -2px; }
 .bmp-chip { flex: none; border-radius: var(--obf-radius-pill); background: var(--obf-hover); padding: 0 7px; color: var(--obf-text-secondary); font-size: 11.5px; line-height: 18px; }
 .bmp-chip[data-actor="person"] { background: light-dark(rgba(0, 124, 247, 0.1), rgba(66, 160, 255, 0.16)); color: light-dark(#0064c8, #9ccbff); }
 .bmp-entry-file { min-width: 0; overflow: hidden; color: var(--obf-text-primary); text-overflow: ellipsis; white-space: nowrap; }

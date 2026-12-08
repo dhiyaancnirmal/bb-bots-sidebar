@@ -281,8 +281,8 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
           <div className="bmp-entry-row">
             <button type="button" className="bmp-entry-main" aria-expanded={expanded === entry.id} onClick={() => setExpanded(expanded === entry.id ? null : entry.id)}>
               <span className="bmp-chip" data-actor={entry.actor}>{ACTOR[entry.actor]}</span>
-              <span className="bmp-entry-file">{fileLabel(entry.path)}</span>
-              <span className="bmp-entry-meta">{entry.kind === "created" ? "created" : entry.kind === "deleted" ? "deleted" : "edited"} · {VIA[entry.via] ?? entry.via}</span>
+              <span className="bmp-entry-file" title={fileLabel(entry.path)}>{fileLabel(entry.path)}</span>
+              <span className="bmp-entry-meta" title={`${entry.kind === "created" ? "created" : entry.kind === "deleted" ? "deleted" : "edited"} · ${VIA[entry.via] ?? entry.via}`}>{entry.kind === "created" ? "created" : entry.kind === "deleted" ? "deleted" : "edited"} · {VIA[entry.via] ?? entry.via}</span>
               <span className="bmp-entry-counts"><span className="bmp-added">+{entry.added}</span> <span className="bmp-removed">−{entry.removed}</span></span>
               <time className="bmp-entry-time" dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>{when(entry.at)}</time>
             </button>
@@ -302,7 +302,13 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
     <div className="obf-editor-tabbar">
       <div role="tablist" aria-label="Memory" className="obf-tabs bmp-tabs">
         {(["files", "journal"] as const).map((id) => <button key={id} id={`${tabsId}-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`${tabsId}-panel`} tabIndex={tab === id ? 0 : -1} className="obf-tab"
-          onClick={() => setTab(id)} onKeyDown={(event) => { if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); setTab(tab === "files" ? "journal" : "files"); } }}>{id === "files" ? "Files" : "Journal"}</button>)}
+          onClick={() => setTab(id)} onKeyDown={(event) => {
+            if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === "Home" ? "files" : event.key === "End" ? "journal" : tab === "files" ? "journal" : "files";
+            setTab(next);
+            document.getElementById(`${tabsId}-${next}`)?.focus();
+          }}>{id === "files" ? "Files" : "Journal"}</button>)}
       </div>
     </div>
     <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="bmp-body">
@@ -314,8 +320,8 @@ export function BotMemoryPanel({ botId, onDirtyChange, onOpenThread }: { botId: 
 
 function FileButton({ current, path, label, detail, pills, onChoose }: { current: string; path: string; label: string; detail?: string; pills?: string[]; onChoose: (path: string) => void }) {
   return <button type="button" className="bmp-file" aria-current={current === path ? "true" : undefined} onClick={() => onChoose(path)}>
-    <span className="bmp-file-label" dir="auto">{label}</span>
-    {detail ? <span className="bmp-file-detail" dir="auto">{detail}</span> : null}
+    <span className="bmp-file-label" dir="auto" title={label}>{label}</span>
+    {detail ? <span className="bmp-file-detail" dir="auto" title={detail}>{detail}</span> : null}
     {pills?.length ? <span className="bmp-pills">{pills.slice(0, 4).map((pill) => <span key={pill} className="bmp-pill">{pill}</span>)}</span> : null}
   </button>;
 }

@@ -54,19 +54,21 @@ export function CheckBackLine({ message }: ExperimentalMessageMetadataProps) {
       const time = <time dateTime={new Date(row.dueAt).toISOString()}>{when(row.dueAt)}</time>;
       return <p key={row.id} className="cb-line" data-status={row.status} title={row.note}>
         <ClockGlyph />
-        {row.status === "pending" ? <>
-          <span>Will check back {time}</span>
-          <span aria-hidden="true">·</span>
-          <button type="button" className="cb-cancel" disabled={cancelling === row.id} aria-label={`Cancel the check-back at ${when(row.dueAt)}: ${row.note}`}
-            onClick={() => {
-              setCancelling(row.id); setError(null);
-              rpc.call("check_back_cancel", { id: row.id }).then(() => load(rpc, threadId), (cause) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setCancelling(null));
-            }}>{cancelling === row.id ? "Cancelling…" : "Cancel"}</button>
-        </> : row.status === "firing" ? <span>Checking back now</span>
-          : row.status === "done" ? <span>Checked back {time}</span>
-          : row.status === "cancelled" ? <span>Check-back for {time} cancelled</span>
-          : <span>Check-back at {time} failed</span>}
-        {error && cancelling === null ? <span role="alert" className="cb-error">{error}</span> : null}
+        <span className="cb-body">
+          {row.status === "pending" ? <>
+            <span>Will check back {time}</span>
+            <span aria-hidden="true">·</span>
+            <button type="button" className="cb-cancel" disabled={cancelling === row.id} aria-label={`Cancel the check-back at ${when(row.dueAt)}: ${row.note}`}
+              onClick={() => {
+                setCancelling(row.id); setError(null);
+                rpc.call("check_back_cancel", { id: row.id }).then(() => load(rpc, threadId), (cause) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setCancelling(null));
+              }}>{cancelling === row.id ? "Cancelling…" : "Cancel"}</button>
+          </> : row.status === "firing" ? <span>Checking back now</span>
+            : row.status === "done" ? <span>Checked back {time}</span>
+            : row.status === "cancelled" ? <span>Check-back for {time} cancelled</span>
+            : <span>Check-back at {time} failed</span>}
+          {error && cancelling === null ? <span role="alert" className="cb-error">{error}</span> : null}
+        </span>
       </p>;
     })}
   </div>;

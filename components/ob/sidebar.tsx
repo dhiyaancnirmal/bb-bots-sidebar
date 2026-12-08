@@ -17,6 +17,7 @@ import { useBotEditor } from "../../hooks/use-bot-editor";
 import { useStartConversation } from "../../hooks/use-start-conversation";
 import { useLastMessages } from "../../hooks/use-last-messages";
 import { botSubtitle, countsLabel, hasCounts, isBusy, ownedProjectNames, scopedBotSubtitle, sidebarTime, type BotViewRow, type ThreadStatus } from "../../lib/bot-view";
+import { isWorking } from "../../lib/conversations";
 import { buildGroupedView, orderGroupedView, type GroupItem, type OrderSnapshot, type ViewGroup } from "../../lib/bot-view-groups";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { SidebarBotIcon } from "../sidebar-bot-icon";
@@ -62,7 +63,7 @@ function CardThreadRow({ thread, current, onOpen, items }: { thread: PluginSideb
     <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-thread-card-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-card-icon"><OpenBotThreadStatus thread={thread} /></span>
-        <span className="ob-thread-card-title">{thread.displayTitle}</span>
+        <span className="ob-thread-card-title" dir="auto" title={thread.displayTitle}>{thread.displayTitle}</span>
         <span className="ob-thread-card-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>
@@ -166,7 +167,7 @@ function BotItem({ row, subtitle, showCompleted, open, selected, activeThreadId,
           onClick={() => onOpenBot(bot)} onPointerEnter={armCard} onPointerLeave={leaveCard} onPointerDown={closeCard}>
           <span className="agent-row-avatar">
             <SidebarBotIcon botId={bot.id} avatar={bot.avatar} threads={row.background.length ? [...row.all, ...row.background] : row.all} idleVariant={0} selected={false} size={compact ? 48 : 46} paused={paused} />
-            <StatusBadge status={row.status} unread={row.unread} />
+            <StatusBadge status={row.status} unread={row.unread} thread={row.status === "working" ? (row.all.find(isWorking) ?? row.background.find(isWorking) ?? row.primary ?? undefined) : undefined} />
           </span>
           <span className="agent-row-copy">
             <span className="agent-row-heading">
@@ -227,7 +228,7 @@ function ThreadTreeRowContent({ thread, current, depth, expanded, childCount, on
     <ThreadMenu thread={thread} items={items}>
       <button type="button" className="ob-chat-row" aria-current={current ? "page" : undefined} onClick={() => onOpen(thread)}>
         <span className="ob-thread-icon"><OpenBotThreadStatus thread={thread} /></span>
-        <span className="ob-thread-title" dir="auto">{thread.displayTitle}</span>
+        <span className="ob-thread-title" dir="auto" title={thread.displayTitle}>{thread.displayTitle}</span>
         <span className="ob-thread-time">{sidebarTime(Math.max(thread.updatedAt, thread.latestAttentionAt))}</span>
       </button>
     </ThreadMenu>
@@ -502,7 +503,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
     const isCollapsed = collapsed.has(key);
     return <div className="ob-section-head ob-group-head" data-flip-key={options.flipKey}>
       <button type="button" className="ob-section-toggle" aria-expanded={!isCollapsed} onClick={() => toggleSection(key)}>
-        <span className="ob-section-name">{label}</span>
+        <span className="ob-section-name" title={label}>{label}</span>
         {options.dot === "waiting" || options.dot === "error" ? <span className="ob-group-dot" data-kind={options.dot} role="img" aria-label={options.dot === "waiting" ? "Something here is waiting for you" : "Something here failed"} /> : null}
         {options.alwaysCount ? <span className="ob-section-count ob-section-count-live" aria-label={`${count} ${noun}`}>{count}</span> : <SectionCount count={count} collapsed={isCollapsed} noun={noun} />}
         <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={isCollapsed ? "" : undefined} /></span>
@@ -607,7 +608,7 @@ export function BotsList({ activeThreadId, activeProjectId, compact, onNavigate 
               <div className="ob-section-head">
                 <ContextMenu.Root><ContextMenu.Trigger asChild>
                 <button type="button" className="ob-section-toggle" aria-expanded={!sectionCollapsed} onClick={() => toggleSection(key)}>
-                  <span className="ob-section-name">{section.name}</span>
+                  <span className="ob-section-name" title={section.name}>{section.name}</span>
                   {sectionPaused(data.pause, section.id) ? <span className="ob-section-paused">Paused</span> : null}
                   <SectionCount count={sectionRows.length} collapsed={sectionCollapsed} noun="bots" />
                   <span className="ob-section-end"><ChevronDown className="ob-section-chevron" data-collapsed={sectionCollapsed ? "" : undefined} /></span>

@@ -230,8 +230,8 @@ export function ProviderRail({ threadId, context, onClose, onSwitched, onMoreOpt
                   data-unavailable={!row.available || undefined} onMouseMove={() => setActive(rowIndex)} onClick={() => { void choose(row); }}>
                   <span className="bpr-row-glyph" aria-hidden><HarnessGlyph harness={row.harness} providers={providers} /></span>
                   <span className="bpr-row-text">
-                    <span className="bpr-row-name">{row.name}{row.current ? <span className="bpr-row-current"> · Current</span> : null}</span>
-                    <span className="bpr-row-meta">{row.reason ?? (section.id === "defaults" || section.id === "results" || section.id === "pinned" || section.id === "bot-default" ? HARNESS_SPECS[row.harness].label : null)}</span>
+                    <span className="bpr-row-name" title={row.name}>{row.name}{row.current ? <span className="bpr-row-current"> · Current</span> : null}</span>
+                    <span className="bpr-row-meta" title={row.reason ?? undefined}>{row.reason ?? (section.id === "defaults" || section.id === "results" || section.id === "pinned" || section.id === "bot-default" ? HARNESS_SPECS[row.harness].label : null)}</span>
                   </span>
                   {row.available && row.efforts.length > 1 ? <span className="bpr-efforts" role="group" aria-label={`${row.name} reasoning effort`}>
                     {row.efforts.map((effort) => <button key={effort} type="button" className="bpr-effort" aria-pressed={effort === row.effort}

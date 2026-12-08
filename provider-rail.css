@@ -7,8 +7,8 @@
   --bpr-active: light-dark(rgba(20, 20, 20, 0.08), rgba(255, 255, 255, 0.09));
   --bpr-border: light-dark(rgba(20, 20, 20, 0.08), rgba(255, 255, 255, 0.07));
   --bpr-text: light-dark(#141414, #f5f5f5);
-  --bpr-muted: light-dark(#66666a, #a1a1a1);
-  --bpr-dim: light-dark(#8e8e93, #6f6f6f);
+  --bpr-muted: light-dark(#57575c, #a1a1a1);
+  --bpr-dim: light-dark(#626266, #8a8a8e);
   --bpr-accent: light-dark(#0064c8, #42a0ff);
   --bpr-ok: light-dark(#1fa85a, #31cf76);
   --bpr-danger: light-dark(#c4320a, #ff7a59);
@@ -223,14 +223,18 @@
 .bpr-divider-glyph { display: inline-grid; place-items: center; }
 .bpr-divider-glyph .bpr-glyph { width: 14px; height: 14px; }
 .bpr-divider-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.bpr-divider-time { color: var(--bpr-dim); font-variant-numeric: tabular-nums; }
+.bpr-divider-time { color: var(--bpr-muted); font-variant-numeric: tabular-nums; }
 @keyframes bpr-divider-in { from { opacity: 0; transform: translateY(2px); } }
 
 @media (max-width: 520px) {
   .bpr-root { grid-template-columns: 46px minmax(0, 1fr); }
   .bpr-rail { padding: 10px 5px; }
-  .bpr-efforts .bpr-effort { padding: 0 5px; }
+  .bpr-row { flex-wrap: wrap; row-gap: 4px; padding-block: 6px; }
+  .bpr-row-text { flex: 1 1 120px; }
+  .bpr-efforts { max-width: 100%; flex-wrap: wrap; margin-inline-start: 30px; }
+  .bpr-efforts .bpr-effort { padding: 0 6px; }
   .bpr-footer { flex-direction: column; align-items: flex-start; }
+  .bpr-footer-actions { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
