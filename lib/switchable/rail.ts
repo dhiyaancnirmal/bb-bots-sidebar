@@ -66,7 +66,10 @@ export const FAVORITES_MAX = 12;
 export const favoriteKey = (providerId: string, model: string) => `${providerId}|${model}`;
 export function parseFavoriteKey(key: string): { providerId: string; model: string } | null {
   const at = key.indexOf("|");
-  return at > 0 && at < key.length - 1 ? { providerId: key.slice(0, at), model: key.slice(at + 1) } : null;
+  if (at <= 0 || at >= key.length - 1) return null;
+  const providerId = key.slice(0, at).trim();
+  const model = key.slice(at + 1).trim();
+  return providerId && model ? { providerId, model } : null;
 }
 export function toggleFavorite(current: readonly string[], key: string, pinned: boolean): string[] {
   if (!parseFavoriteKey(key)) throw new Error("Choose a model to pin.");

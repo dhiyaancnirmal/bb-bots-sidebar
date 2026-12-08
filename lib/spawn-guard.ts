@@ -128,7 +128,8 @@ export function createSpawnGuard({
 
   function providerIds() {
     const ids = new Set(SPAWN_GUARD_PROVIDERS);
-    if (process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) ids.add(process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER);
+    const testProvider = process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER?.trim();
+    if (testProvider) ids.add(testProvider);
     return [...ids];
   }
 

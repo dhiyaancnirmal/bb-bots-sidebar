@@ -284,3 +284,43 @@ it("registers the scripted test provider only when its environment variable is s
   ]);
   expect(host.harness.inspection.registrations.providerEnvResolvers.has("acp-scripted-test")).toBe(true);
 });
+
+it("drops unsafe fallback skill names and non-user-scope skills instead of disabling skill-home isolation", async () => {
+  const { host, hostCalls, createBot, createConversation, resolve } = await scope();
+  host.harness.inspection.sdk.stub("skills.list", async () => ({
+    skills: [
+      catalogSkill("skill-alpha", "alpha"),
+      { ...catalogSkill("project:beta", "beta"), scope: "project" as const },
+      { ...catalogSkill("hidden:gamma", "gamma"), filePath: "/home/user/.codex/skills/.system/gamma/SKILL.md" },
+    ],
+  }));
+  const bot = await createBot([
+    "skill-alpha",
+    "user:..",
+    "user:.dot",
+    `user:${"a".repeat(260)}`,
+    "project:beta",
+    "hidden:gamma",
+  ]);
+  const threadId = await createConversation(bot.id);
+
+  const entries = await resolve("acp-devin", threadId);
+  expect(entries).toEqual([expect.objectContaining({ name: "HOME", value: `/remote-skill-homes/${bot.id}/home` })]);
+  expect(hostCalls).toHaveLength(1);
+  expect((hostCalls[0]!.input as { skillNames: string[] }).skillNames).toEqual(["alpha"]);
+  expect(host.harness.inspection.logEntries.some((entry) => entry.level === "warn" && entry.message.includes("unsafe selected skill name"))).toBe(true);
+});
+
+it("never lets BB_BOTS_TEST_SKILL_ENV_PROVIDER override a built-in provider or register blank strings", async () => {
+  vi.stubEnv("BB_BOTS_TEST_SKILL_ENV_PROVIDER", "claude-code");
+  const s1 = await scope();
+  const bot1 = await s1.createBot(["skill-alpha"]);
+  const thread1 = await s1.createConversation(bot1.id);
+  const env1 = await s1.resolve("claude-code", thread1);
+  expect(env1.map((entry) => entry.name)).toEqual(["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]);
+
+  vi.stubEnv("BB_BOTS_TEST_SKILL_ENV_PROVIDER", "   ");
+  const s2 = await scope();
+  expect(s2.host.harness.inspection.registrations.providerEnvResolvers.has("   ")).toBe(false);
+  expect(s2.host.harness.inspection.registrations.providerEnvResolvers.has("")).toBe(false);
+});

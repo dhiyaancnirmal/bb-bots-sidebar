@@ -5,26 +5,33 @@ import { newThreadRequestSchema } from "./lib/new-thread-request";
 import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
+import { parseFavoriteKey } from "./lib/switchable/rail";
 
-const id = z.string().min(1);
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const noControl = (value: string) => value.trim().length > 0 && !CONTROL_CHARS.test(value);
+const id = z.string().min(1).max(256).refine(noControl, "Invalid identifier.");
 export const harnessSelectionSchema = z.object({
-  providerId: id.max(160), model: z.string().max(240),
+  providerId: id.max(160), model: z.string().max(240).refine((value) => !CONTROL_CHARS.test(value), "Invalid model identifier."),
   reasoningLevel: id.max(80), serviceTier: id.max(80).optional(),
   permissionMode: z.enum(["accept-edits", "auto", "full"]).optional(),
 }).strict();
 export type HarnessSelection = z.infer<typeof harnessSelectionSchema>;
 const fallbackSchema = harnessSelectionSchema.refine((value) => Boolean(value.model.trim()), "Choose a fallback model.").nullable().optional();
-const skillIdsSchema = z.array(id.max(512)).max(50).refine((ids) => new Set(ids).size === ids.length, "Select each skill once.").optional();
+const skillIdItem = z.string().min(1).max(512).refine(noControl, "Invalid skill identifier.");
+const skillIdsSchema = z.array(skillIdItem).max(50).refine((ids) => new Set(ids).size === ids.length, "Select each skill once.").optional();
 export const FAVORITE_MODELS_MAX = 12;
 /**
  * Pinned rail entries, `<providerId>|<model>`. Part of the bot's API shape, but stored in
  * bot_switchable_prefs (#30), never in bots.data, so main's strict decoder reads every row after a rollback.
  */
 const favoriteModelsSchema = z.array(z.string().min(3).max(400)).max(FAVORITE_MODELS_MAX, `Pin at most ${FAVORITE_MODELS_MAX} models.`).refine((ids) => new Set(ids).size === ids.length, "Pin each model once.").optional();
+const favoriteModelsInputSchema = z.array(
+  z.string().min(3).max(400).refine((value) => !CONTROL_CHARS.test(value) && parseFavoriteKey(value) !== null, "Favorite models must use <providerId>|<model>."),
+).max(FAVORITE_MODELS_MAX, `Pin at most ${FAVORITE_MODELS_MAX} models.`).refine((ids) => new Set(ids).size === ids.length, "Pin each model once.").optional();
 /** New conversations launch on bots-switchable (one thread across harnesses). Absent means false: live bots never change provider silently. */
 const preferSwitchableSchema = z.boolean().optional();
 const botOptions = { fallback: fallbackSchema, skillIds: skillIdsSchema, favoriteModels: favoriteModelsSchema, preferSwitchableProvider: preferSwitchableSchema };
-const skillCatalogItem = z.object({ id, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
+const skillCatalogItem = z.object({ id: skillIdItem, name: z.string(), description: z.string().nullable(), provider: z.string().nullable() }).strict();
 export type BotSkill = z.infer<typeof skillCatalogItem>;
 const botDirectoryEntry = z.object({
   slug: z.string().min(1).max(200), name: z.string().min(1).max(200), author: z.string().min(1).max(160),
@@ -110,9 +117,28 @@ export const projectBrowseOutputSchema = z.object({
 }).strict();
 export const projectOwnerSchema = z.object({ projectId: id, botId: id }).strict();
 export type ProjectOwner = z.infer<typeof projectOwnerSchema>;
-const settingsObjectSchema = z.record(z.string(), z.json()).refine((value) => `${JSON.stringify(value, null, 2)}\n`.length <= 16384, "settings.json is too large");
+const RESERVED_SETTING_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+export const settingKeySchema = z.string().min(1).max(120).refine((key) => !RESERVED_SETTING_KEYS.has(key) && !CONTROL_CHARS.test(key), "Reserved setting key");
+function hasReservedOwnKey(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  for (const key of RESERVED_SETTING_KEYS) {
+    if (Object.hasOwn(value, key)) return true;
+  }
+  return false;
+}
+// Zod v4's z.record() silently strips own "__proto__" keys instead of passing them to the key schema.
+// Rewrite objects carrying any reserved own key before z.record() rather than using z.custom(), because
+// BB exports registered tool schemas with z.toJSONSchema(schema, { io: "input" }) (rejecting z.custom()).
+function strictSettingsRecord<V extends z.ZodType>(valueSchema: V) {
+  return z.preprocess(
+    (value) => (hasReservedOwnKey(value) ? { constructor: null } : value),
+    z.record(settingKeySchema, valueSchema),
+  );
+}
+export const strictSettingsRecordSchema = strictSettingsRecord(z.json());
+const settingsObjectSchema = strictSettingsRecordSchema.refine((value) => `${JSON.stringify(value, null, 2)}\n`.length <= 16384, "settings.json is too large");
 const memoryInputSchema = z.string().max(MEMORY_MAX_CHARS, MEMORY_LIMIT_ERROR);
-const editFields = { ...botOptions, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(SOUL_MAX_CHARS), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
+const editFields = { ...botOptions, favoriteModels: favoriteModelsInputSchema, name: z.string().trim().min(1).max(120), role: z.string().trim().max(80), avatar: avatarSchema, sectionId: id.nullable(), linkedProjectIds: z.array(id).max(100), ownedProjectIds: z.array(id).max(100).optional(), soul: z.string().max(SOUL_MAX_CHARS), memory: memoryInputSchema.optional(), settings: settingsObjectSchema.optional() };
 const stateOutput = z.object({ botId: id, file: stateFileSchema, content: z.string(), sha256: z.string() }).strict();
 export const stateUpdateSchema = z.object({ file: stateFileSchema, content: z.string(), expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().superRefine((value, ctx) => {
   const limit = value.file === "MEMORY.md" ? MEMORY_MAX_CHARS : value.file === "SOUL.md" ? SOUL_MAX_CHARS : 16384;
@@ -120,12 +146,12 @@ export const stateUpdateSchema = z.object({ file: stateFileSchema, content: z.st
 });
 export const stateTargetSchema = z.enum(["identity", "memory", "settings", "project"]);
 export const stateReadSchema = z.object({ target: stateTargetSchema }).strict();
-const settingKey = z.string().min(1).max(120).refine((key) => !["__proto__", "prototype", "constructor"].includes(key), "Reserved setting key");
+const settingKey = settingKeySchema;
 export const stateMutationSchema = z.union([
   z.object({ target: z.literal("identity"), action: z.literal("set"), expectedRevision: z.number().int().nonnegative(), name: z.string().trim().min(1).max(120).optional(), role: z.string().trim().max(80).optional(), soul: z.string().max(SOUL_MAX_CHARS).optional() }).strict().refine((value) => [value.name, value.role, value.soul].some((field) => field !== undefined), "Provide at least one identity field"),
   z.object({ target: z.literal("memory"), action: z.literal("overwrite"), content: memoryInputSchema, expectedSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
   z.object({ target: z.literal("memory"), action: z.enum(["append", "forget"]), fact: z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "A fact must be a single line") }).strict(),
-  z.object({ target: z.literal("settings"), action: z.literal("set"), values: z.record(settingKey, z.json()).refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 100, "Provide 1–100 settings") }).strict(),
+  z.object({ target: z.literal("settings"), action: z.literal("set"), values: strictSettingsRecordSchema.refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 100, "Provide 1–100 settings") }).strict(),
   z.object({ target: z.literal("settings"), action: z.literal("unset"), keys: z.array(settingKey).min(1).max(100) }).strict(),
   z.object({ target: z.literal("project"), action: z.enum(["join", "leave", "own", "release"]), projectId: id }).strict(),
 ]);
@@ -143,7 +169,9 @@ export const stateMutationToolSchema = z.object({
   content: memoryInputSchema.nullish().describe(`Complete replacement MEMORY.md for memory/overwrite; at most ${MEMORY_MAX_LINES} lines and ${MEMORY_MAX_CHARS} characters. Prefer memory_update for one entry. Otherwise omit or null.`),
   expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).nullish().describe("Required for memory/overwrite; use sha256 from a fresh memory read. Otherwise omit or null."),
   fact: z.string().trim().min(1).max(2000).nullish().describe("Required for memory append/forget. Otherwise omit or null."),
-  values: z.record(settingKey, z.unknown()).nullish().describe("Required for settings/set. Otherwise omit or null."), keys: z.array(settingKey).min(1).max(100).nullish().describe("Required for settings/unset. Otherwise omit or null."), projectId: id.nullish().describe("Required for project join/leave/own/release. Otherwise omit or null."),
+  // Keep valueSchema z.unknown() so tool JSON Schema stays free of recursive z.json() $refs;
+  // stateMutationSchema in superRefine still enforces z.json() values after reserved-key checks.
+  values: strictSettingsRecord(z.unknown()).nullish().describe("Required for settings/set. Otherwise omit or null."), keys: z.array(settingKey).min(1).max(100).nullish().describe("Required for settings/unset. Otherwise omit or null."), projectId: id.nullish().describe("Required for project join/leave/own/release. Otherwise omit or null."),
 }).strict().superRefine((value, ctx) => {
   const result = stateMutationSchema.safeParse(normalizeStateMutation(value));
   if (!result.success) ctx.addIssue({ code: "custom", message: result.error.issues.some((issue) => issue.message === MEMORY_LIMIT_ERROR) ? MEMORY_LIMIT_ERROR : "Invalid target/action fields. Use identity/set with expectedRevision and fields; memory/append|forget with fact or memory/overwrite with content and expectedSha256 from bot_read_state; settings/set with values or unset with keys; project/join|leave|own|release with projectId." });
@@ -210,7 +238,7 @@ export type PauseState = z.infer<typeof pauseStateSchema>;
 const availabilitySchema = { available: z.boolean(), reason: z.string().nullable() };
 // Wave 5: the Memory panel, the bot menu and the Team panel.
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
-const memoryPath = z.string().min(1).max(260);
+const memoryPath = z.string().min(1).max(260).refine((value) => !CONTROL_CHARS.test(value), "Path must not contain control characters.");
 const memoryKind = z.enum(["index", "topic", "log", "thread"]);
 const memoryFileInfo = z.object({ path: z.string(), name: z.string(), bytes: z.number().int().nonnegative(), modifiedAt: z.number() }).strict();
 export const memoryOverviewSchema = z.object({
@@ -317,7 +345,7 @@ export const rpcContract = defineRpcContract({
   },
   /** Pins or unpins one rail entry on the thread's bot. */
   provider_rail_favorite: {
-    input: z.object({ botId: id, key: z.string().min(3).max(400), pinned: z.boolean() }).strict(),
+    input: z.object({ botId: id, key: z.string().min(3).max(400).refine((value) => !CONTROL_CHARS.test(value), "Invalid model key."), pinned: z.boolean() }).strict(),
     output: z.object({ favoriteModels: z.array(z.string()) }).strict(),
   },
   /**
@@ -347,7 +375,7 @@ export const rpcContract = defineRpcContract({
   },
   /** The last assistant message of each thread, for the bot row's subtitle. `updatedAt` keys the cache. */
   thread_last_messages: {
-    input: z.object({ threads: z.array(z.object({ threadId: id, updatedAt: z.number() }).strict()).max(200) }).strict(),
+    input: z.object({ threads: z.array(z.object({ threadId: id, updatedAt: z.number().finite() }).strict()).max(200) }).strict(),
     output: z.array(z.object({ threadId: id, text: z.string() }).strict()),
   },
   thread_bot: { input: z.object({ threadId: id }).strict(), output: threadBotSchema },
@@ -372,7 +400,7 @@ export const rpcContract = defineRpcContract({
   project_browse: { input: projectBrowseInputSchema, output: projectBrowseOutputSchema },
   project_create: { input: projectCreateInputSchema, output: projectSchema },
   bot_create: { input: z.object({ ...editFields, hostId: id, launchPreset: launchPresetSchema.nullable().optional() }).strict(), output: metadataSchema },
-  bot_update: { input: z.object({ ...editFields, hostId: id.optional(), launchPreset: launchPresetSchema.nullable().optional(), botId: id, expectedUpdatedAt: z.number(), expectedStateHashes: stateHashesSchema }).strict(), output: metadataSchema },
+  bot_update: { input: z.object({ ...editFields, hostId: id.optional(), launchPreset: launchPresetSchema.nullable().optional(), botId: id, expectedUpdatedAt: z.number().finite(), expectedStateHashes: stateHashesSchema }).strict(), output: metadataSchema },
   bot_prepare: { input: z.object({ botId: id }).strict(), output: metadataSchema },
   bots_reorder: { input: z.object({ bots: z.array(z.object({ botId: id, sectionId: id.nullable() }).strict()).max(500) }).strict(), output: z.object({ ok: z.literal(true) }).strict() },
   section_create: { input: z.object({ name: z.string().trim().min(1).max(80) }).strict(), output: sectionSchema },
@@ -393,7 +421,7 @@ export const rpcContract = defineRpcContract({
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
   routines_list: { input: z.object({ botId: id }).strict(), output: z.object({ ...availabilitySchema, routines: z.array(routineViewSchema), mainThreadId: id.nullable(), defaults: routineExecutionSchema.nullable() }).strict() },
   routine_create: { input: z.object(routineFields).strict(), output: routineViewSchema },
-  routine_update: { input: z.object({ ...routineFields, automationId: id, expectedRevision: z.number() }).strict(), output: routineViewSchema },
+  routine_update: { input: z.object({ ...routineFields, automationId: id, expectedRevision: z.number().finite() }).strict(), output: routineViewSchema },
   routine_delete: { input: z.object(routineRef).strict(), output: z.object({ ok: z.literal(true) }).strict() },
   routine_set_quiet: { input: z.object({ ...routineRef, quietEnabled: z.boolean() }).strict(), output: routineViewSchema },
   routine_set_enabled: { input: z.object({ ...routineRef, enabled: z.boolean() }).strict(), output: routineViewSchema },

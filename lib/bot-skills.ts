@@ -1,24 +1,29 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
+
 export const botSkillInput = z.object({
-  skillId: z.string().min(1).max(512).nullish().describe("A skill ID from this bot's list. Omit to list the bot's skills."),
-  path: z.string().min(1).max(512).nullish().describe("Relative file in the skill. Defaults to SKILL.md."),
+  skillId: z.string().min(1).max(512).refine((value) => value.trim().length > 0 && !CONTROL_CHARS.test(value), "Invalid skill ID.").nullish().describe("A skill ID from this bot's list. Omit to list the bot's skills."),
+  path: z.string().min(1).max(512).refine((value) => value.trim().length > 0 && !CONTROL_CHARS.test(value), "Invalid relative skill path.").nullish().describe("Relative file in the skill. Defaults to SKILL.md."),
 }).strict();
 
-const userScopes = new Set(["bb-user", "shared-user", "provider-user"]);
+export const USER_SKILL_SCOPES = new Set(["bb-user", "shared-user", "provider-user"]);
 
-function hiddenSkillEntry(entry: { id: string; name: string; filePath: string }) {
+export function isHiddenSkillEntry(entry: { id: string; name: string; filePath: string }) {
   const parts = entry.filePath.split(/[\\/]+/).filter(Boolean);
   const leaf = parts.at(-1);
   const directory = leaf?.toLowerCase() === "skill.md" ? parts.at(-2) : leaf;
+  const skillsRootIndex = parts.lastIndexOf("skills");
+  const underSkillsRoot = skillsRootIndex >= 0 ? parts.slice(skillsRootIndex + 1, leaf?.toLowerCase() === "skill.md" ? -1 : undefined) : [];
   const idLeaf = entry.id.split(/[:/\\]/).filter(Boolean).at(-1) ?? entry.id;
-  return [directory, idLeaf, entry.name.trim()].some((value) => value?.startsWith("."));
+  return [directory, idLeaf, entry.name.trim(), ...underSkillsRoot].some((value) => value?.startsWith("."));
 }
 
 export async function botSkillCatalog(skills: BbPluginApi["sdk"]["skills"], projectId: string) {
   const { skills: entries } = await skills.list({ projectId, environmentId: null });
-  return entries.filter((entry) => userScopes.has(entry.scope) && !hiddenSkillEntry(entry))
+  return entries.filter((entry) => USER_SKILL_SCOPES.has(entry.scope) && !isHiddenSkillEntry(entry))
     .map(({ id, name, description, providers }) => ({ id, name, description, provider: providers.length ? providers.join(", ") : null }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
@@ -50,7 +55,13 @@ export async function readBotSkill(
   }
   if (!skill) throw new BotSkillError("The selected skill is no longer installed.");
   const path = input.path ?? "SKILL.md";
-  if (path.includes("\\") || path.includes("\0") || path.split("/").some((part) => !part || part === "." || part === "..")) {
+  if (
+    !path.trim()
+    || CONTROL_CHARS.test(path)
+    || path.includes("\\")
+    || WINDOWS_DRIVE_PREFIX.test(path)
+    || path.split("/").some((part) => !part || part === "." || part === "..")
+  ) {
     throw new BotSkillError("Use a relative skill file path.");
   }
   const args = { projectId, environmentId: null, skillId: skill.id };

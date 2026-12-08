@@ -228,6 +228,8 @@ export interface ThreadCliAccess {
   /** `keepOtherBots` refuses, atomically, a thread another bot holds (bound to it or a background thread under it). */
   setBot: (threadId: string, botId: string, options: { keepOtherBots: boolean }) => Promise<{ threadIds: string[]; from: string | null }>;
   setMain: (botId: string, threadId: string) => Promise<void>;
+  /** Server-side delegation guard: returns orchestrator bot ID when `threadId` may not start threads directly. */
+  delegateForThread?: (threadId: string) => Promise<string | null>;
 }
 
 const PROMPT_MAX_CHARS = 100_000;
@@ -630,6 +632,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
    */
   async function readPromptFile(path: string, ctx: PluginCliContext) {
     const inline = "Pass the text instead: --prompt \"$(cat <file>)\".";
+    if (path.includes("\0")) throw new Error("Invalid --prompt-file path.");
     if (path === "-") throw new Error(`bb does not pass stdin to plugin commands. ${inline}`);
     if (!ctx.threadId) throw new Error(`--prompt-file works from an agent's thread, where its machine is known; from a terminal it is not. ${inline}`);
     const absolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
@@ -661,6 +664,12 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
   }
 
   async function threadNew(options: ThreadOptions, access: ThreadCliAccess, ctx: PluginCliContext) {
+    if (ctx.threadId && access.delegateForThread) {
+      const delegate = await access.delegateForThread(ctx.threadId);
+      if (delegate) {
+        throw new Error(`This bot delegates worker launches. Send the work with bb bots message ${delegate} "<brief>".`);
+      }
+    }
     const bot = await access.prepare(recipient(store.list(), options.positional[0]!).id);
     if (!bot.stateReady) throw new Error("The bot's private state could not be prepared. Try again.");
     ctx.signal?.throwIfAborted();

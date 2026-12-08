@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse } from "node:path";
 import { z } from "zod";
-import { stateFileSchema, type BotMetadata, type BotStateFile } from "../contract";
+import { stateFileSchema, strictSettingsRecordSchema, type BotMetadata, type BotStateFile } from "../contract";
 import { SOUL_MAX_CHARS, validateMemory } from "./memory-limit";
 import { nextTimestamp, type BotStore, type LegacyBotStateSource } from "./bot-store";
 import { createBotMemory, type MemoryWho } from "./memory/bot-memory";
@@ -31,7 +31,8 @@ export function applyState(bot: BotMetadata, file: StoredStateFile, content: str
   if (file === "SOUL.md") return { ...bot, soul: content };
   if (file === "AGENTS.md") return { ...bot, agents: content };
   if (file === "MEMORY.md") return { ...bot, memory: content };
-  const next = { ...bot, settings: settingsSchema.parse(JSON.parse(content)) };
+  const parsed: unknown = JSON.parse(content);
+  const next = { ...bot, settings: (legacyImport ? settingsSchema : strictSettingsRecordSchema).parse(parsed) };
   if (stateContent(next, file).length > 16384) throw new Error(`${file} is too large`);
   return next;
 }

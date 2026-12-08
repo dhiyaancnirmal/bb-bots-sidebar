@@ -1,3 +1,5 @@
+import { BOTS_THREAD_NEW_VALUE_FLAGS, SPAWN_VALUE_FLAGS } from "./skills-guard-script";
+
 // The model check in the `bb` wrapper bot threads run (lib/spawn-guard-script.ts). A guarded
 // `bb thread spawn|create|new` or `bb bots thread new` that names both --provider and --model asks the
 // real CLI for that provider's catalog (`bb provider models <provider> --json`, with the launch's
@@ -112,8 +114,9 @@ END {
   }
   # Switchable (harness::model) catalogs are best effort: a harness whose discovery failed, or that lists
   # only aliases on a machine, is missing from them. So an ID not listed there is only checked for age.
-  if (!found && index(m, "::") && (count == 0 || !newer(bestver, mver))) { print "ok"; exit }
-  if (found || index(m, "::")) {
+  is_switchable = (p == "bots-switchable" && index(m, "::") > 0)
+  if (!found && is_switchable && (count == 0 || !newer(bestver, mver))) { print "ok"; exit }
+  if (found || is_switchable) {
     if (mver == "" || m == ENVIRON["mg_allow"] || !newer(bestver, mver)) print "ok"
     else print "refuse bb: " m " is an older " p " release. The newest in its family is " best ": use --model " best ". Only if Dhiyaan explicitly asked for " m ", rerun with BB_SPAWN_ALLOW_MODEL=" m "."
     exit
@@ -131,15 +134,24 @@ END {
 }
 `;
 
+const CAPTURED_MODEL_FLAGS = new Set([
+  "--provider", "--model", "--machine", "--host", "--environment", "--project", "--parent-thread",
+]);
+const SKIPPED_MODEL_FLAGS = [...new Set([...SPAWN_VALUE_FLAGS, ...BOTS_THREAD_NEW_VALUE_FLAGS])]
+  .filter((flag) => !CAPTURED_MODEL_FLAGS.has(flag));
+
 /**
  * The shell function `model_guard "$@"`: returns 2 after printing the refusal, else 0. It needs $real
- * (the real CLI). Its variables are prefixed mg_ so they never clobber the wrapper's own.
+ * (the real CLI), $cmd_skip, $bots_new, and `guard_trim`. Its variables are prefixed mg_ so they never
+ * clobber the wrapper's own.
  */
 export function modelGuardShell(): string {
   return `model_guard() {
-  mg_provider= mg_model= mg_machine= mg_host= mg_env= mg_project= mg_want= mg_parent=
-  mg_cmd="\${1:-} \${2:-} \${3:-}"
+  mg_provider= mg_model= mg_machine= mg_host= mg_env= mg_project= mg_want= mg_parent= mg_parent_self=
+  mg_idx=0
   for mg_arg do
+    mg_idx=$((mg_idx + 1))
+    [ "$mg_idx" -le "\${cmd_skip:-0}" ] && continue
     if [ -n "$mg_want" ]; then
       case $mg_want in
         provider) mg_provider=$mg_arg ;;
@@ -157,7 +169,7 @@ export function modelGuardShell(): string {
       --) break ;;
       -h|--help) return 0 ;;
       --provider|--model|--machine|--host|--environment|--project|--parent-thread) mg_want=\${mg_arg#--} ;;
-      --prompt|--prompt-file|--title|--base-branch|--reasoning-level|--service-tier|--option|--permission-mode|--file|--image|--section|--lifecycle-owner-thread|--new-environment|--new-machine|--machine-inputs|--environment-provider|--environment-inputs) mg_want=skip ;;
+      ${SKIPPED_MODEL_FLAGS.join("|")}) mg_want=skip ;;
       --provider=*) mg_provider=\${mg_arg#*=} ;;
       --model=*) mg_model=\${mg_arg#*=} ;;
       --machine=*) mg_machine=\${mg_arg#*=} ;;
@@ -165,9 +177,18 @@ export function modelGuardShell(): string {
       --environment=*) mg_env=\${mg_arg#*=} ;;
       --project=*) mg_project=\${mg_arg#*=} ;;
       --parent-thread=*) mg_parent=\${mg_arg#*=} ;;
-      --parent-self) mg_parent=\${BB_THREAD_ID:-} ;;
+      --parent-self) mg_parent_self=1 ;;
     esac
   done
+  guard_trim "$mg_provider"; mg_provider=$gt_v
+  guard_trim "$mg_machine"; mg_machine=$gt_v
+  guard_trim "$mg_host"; mg_host=$gt_v
+  guard_trim "$mg_env"; mg_env=$gt_v
+  guard_trim "$mg_project"; mg_project=$gt_v
+  guard_trim "$mg_parent"; mg_parent=$gt_v
+  if [ -z "$mg_parent" ] && [ -n "$mg_parent_self" ]; then
+    mg_parent=$guard_thread_id
+  fi
   [ -n "$mg_provider" ] && [ -n "$mg_model" ] || return 0
   # Read the catalog of the machine the launch will run on. An existing environment selects it (and the
   # catalog command refuses --project next to it). A spawn with no machine, in the caller's own project
@@ -175,9 +196,9 @@ export function modelGuardShell(): string {
   # the caller's environment then. Anything else keeps BB's default lookup.
   if [ -n "$mg_env" ]; then
     mg_project=
-  elif [ -z "$mg_machine$mg_host" ] && [ "$mg_cmd" != "bots thread new" ] && [ -n "\${BB_ENVIRONMENT_ID:-}" ] \\
+  elif [ -z "$mg_machine$mg_host" ] && [ -z "\${bots_new:-}" ] && [ -n "\${BB_ENVIRONMENT_ID:-}" ] \\
     && { [ -z "$mg_project" ] || [ "$mg_project" = "\${BB_PROJECT_ID:-}" ]; } \\
-    && { [ "$mg_parent" = "\${BB_THREAD_ID:-}" ] || { [ -z "$mg_parent" ] && [ "\${BB_ALLOW_UNPARENTED:-}" != 1 ]; }; }; then
+    && { [ "$mg_parent" = "$guard_thread_id" ] || { [ -z "$mg_parent" ] && [ "\${BB_ALLOW_UNPARENTED:-}" != 1 ]; }; }; then
     mg_env=$BB_ENVIRONMENT_ID mg_project=
   fi
   set -- provider models "$mg_provider"

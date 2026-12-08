@@ -171,7 +171,16 @@ export default async function plugin(bb: BbPluginApi) {
     const role = roles.get(threadId);
     if (!role) return null;
     const bound = store.owner(threadId);
+    if (bound !== null && store.boundByProjectDefault(threadId) === true) return null;
     return bound === role.botId || (role.kind === "agent" && bound === null && !store.detached(threadId)) ? role : null;
+  }
+  /** Drop cached roles for unbound agents (and optionally one bot's threads) after a move, detach, nest, or delete. */
+  function clearUnboundRoles(botId?: string) {
+    for (const [threadId, role] of roles) {
+      if ((botId !== undefined && role.botId === botId) || (role.kind === "agent" && store.owner(threadId) === null)) {
+        roles.delete(threadId);
+      }
+    }
   }
   async function isSegment(threadId: string, botId: string) {
     if (startingSegments.has(threadId)) return true;
@@ -208,7 +217,7 @@ export default async function plugin(bb: BbPluginApi) {
     return thread !== null && await inferredProjectDefault(thread, botId, new Set(), known);
   }
   async function readRole(threadId: string, seen: Set<string>, known?: ThreadLookup): Promise<BotRole | null> {
-    if (seen.has(threadId) || seen.size > 16) return null;
+    if (seen.has(threadId) || seen.size > 64) return null;
     seen.add(threadId);
     const botId = store.owner(threadId);
     if (!botId && store.detached(threadId)) return null;
@@ -232,8 +241,8 @@ export default async function plugin(bb: BbPluginApi) {
       return { botId, kind: "agent" };
     }
     if (!thread) return null;
-    // Unbound: a subagent or an unrouted fork is an agent of the bot above it.
-    for (const above of [thread.sourceThreadId, thread.parentThreadId]) {
+    // Unbound: prefer current parentThreadId over historical sourceThreadId so a reparented fork tracks its new parent.
+    for (const above of [thread.parentThreadId, thread.sourceThreadId]) {
       if (!above) continue;
       const role = await readRole(above, seen, known);
       if (role) return { botId: role.botId, kind: "agent" };
@@ -415,6 +424,7 @@ export default async function plugin(bb: BbPluginApi) {
   }
   /** The bot whose conversation this thread was spawned or adopted under, when it is not the bot's own. */
   async function subagentOf(thread: { id: string; parentThreadId: string | null; sourceThreadId?: string | null }, known?: ThreadLookup): Promise<string | null> {
+    if (store.detached(thread.id)) return null;
     const knownSource: KnownThreadMap | undefined = known
       ? new Map([...known].flatMap(([id, value]) => value ? [[id, value] as const] : []))
       : thread.sourceThreadId !== undefined ? new Map([[thread.id, { id: thread.id, sourceThreadId: thread.sourceThreadId }]]) : undefined;
@@ -919,7 +929,9 @@ export default async function plugin(bb: BbPluginApi) {
       try {
         const botId = (await roleOf(ctx.threadId))?.botId;
         if (!botId) throw new BotSkillError("This conversation is not assigned to a bot");
-        return JSON.stringify(await readBotSkill(bb.sdk.skills, await personalProjectId(), store.require(botId).skillIds ?? [], input));
+        const bot = store.get(botId);
+        if (!bot) throw new BotSkillError("This conversation is not assigned to a bot");
+        return JSON.stringify(await readBotSkill(bb.sdk.skills, await personalProjectId(), bot.skillIds ?? [], input));
       } catch (error) {
         if (error instanceof BotSkillError) {
           return { content: [{ type: "text", text: error.message }], isError: true };
@@ -986,10 +998,34 @@ export default async function plugin(bb: BbPluginApi) {
     const threadCache: ThreadLookup = new Map([[ctx.thread.id, ctx.thread as RoutingThread]]);
     // The shell wrapper catches normal launches before BB creates a row. The server also checks
     // worker starts so a launch from a different client or an old session cannot run under this bot.
-    if (workerDelegation.size > 0 && ctx.thread.parentThreadId) {
-      const delegate = delegateForBot((await roleOf(ctx.thread.parentThreadId, threadCache))?.botId);
-      if (delegate) {
-        return { action: "reject", message: `This bot delegates worker launches. Send the work with bb bots message ${delegate} "<brief>".` };
+    // Boundary for idle CLI forks (`bb thread fork <id>` with no `--prompt`): BB's `thread.created`
+    // event exposes no origin or senderThreadId, and a follow-up `bb thread tell` arrives with
+    // `status: "idle"` and `origin: null`, indistinguishable from a legitimate agent reply to a
+    // human-created fork. Keep `status === "pending"` here so idle forks rely on the shell wrapper.
+    if (workerDelegation.size > 0) {
+      const candidates: string[] = [];
+      if (ctx.thread.parentThreadId) candidates.push(ctx.thread.parentThreadId);
+      const isPendingAgentCli =
+        ctx.thread.status === "pending"
+        && ctx.origin === "cli"
+        && ctx.initiator === "agent"
+        && ctx.thread.originPluginId !== bb.pluginId
+        && !store.branchOf(ctx.thread.id)
+        && !store.harnessLink(ctx.thread.id, "previous");
+      if (isPendingAgentCli) {
+        if (ctx.senderThreadId && ctx.senderThreadId !== "mixed") {
+          if (!candidates.includes(ctx.senderThreadId)) candidates.push(ctx.senderThreadId);
+        } else if (ctx.senderThreadId == null && ctx.thread.sourceThreadId && !ctx.thread.parentThreadId) {
+          // `bb thread fork` omits senderThreadId; only fall back to sourceThreadId when no caller
+          // thread ID was reported so an orchestrator CLI-forking a delegating bot is allowed.
+          candidates.push(ctx.thread.sourceThreadId);
+        }
+      }
+      for (const upstream of candidates) {
+        const delegate = delegateForBot((await roleOf(upstream, threadCache))?.botId);
+        if (delegate) {
+          return { action: "reject", message: `This bot delegates worker launches. Send the work with bb bots message ${delegate} "<brief>".` };
+        }
       }
     }
     // His reply clears open decisions and schedules the digest, but only for a message that is accepted:
@@ -1168,6 +1204,8 @@ export default async function plugin(bb: BbPluginApi) {
           }
         }
         const result = store.reassign(threadId, descendants, botId, projectToJoin);
+        for (const movedId of [threadId, ...descendants]) roles.delete(movedId);
+        clearUnboundRoles();
         if (result.joined && target) await state.mirror(store.require(target.id));
         publish();
         return { ok: true as const, threadIds: [threadId, ...descendants], from };
@@ -1184,6 +1222,7 @@ export default async function plugin(bb: BbPluginApi) {
       create: (botId, request, options) => createConversation(botId, request, options),
       setBot: (threadId, botId, options) => setConversationBot(threadId, botId, options),
       setMain: async (botId, threadId) => { await setMain(botId, threadId); },
+      delegateForThread: async (threadId) => delegateForBot((await roleOf(threadId))?.botId),
     });
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
@@ -1318,6 +1357,8 @@ export default async function plugin(bb: BbPluginApi) {
       // One BB could not delete (Automations off) stays recorded as an orphan until a later sweep deletes it.
       const { failed } = await routines.forgetBot(botId);
       const { threadIds } = store.deleteBot(botId, new Set(failed));
+      skillHomes.invalidateBot(botId);
+      clearUnboundRoles(botId);
       state.remove(botId);
       publish();
       return { unassignedConversations: threadIds.length };
@@ -1375,6 +1416,8 @@ export default async function plugin(bb: BbPluginApi) {
         current = ancestor.parentThreadId;
       }
       await bb.sdk.threads.update({ threadId, parentThreadId });
+      roles.delete(threadId);
+      clearUnboundRoles();
       // Nesting a chat under a bot conversation is a deliberate placement: keep it listed.
       if (await subagentOf({ id: threadId, parentThreadId })) store.setSubagentVisible(threadId, true);
       publish();
@@ -1432,7 +1475,11 @@ export default async function plugin(bb: BbPluginApi) {
       const assigned = store.adoptInherited(threadId, botId, needsLink ? thread.projectId : null, placeFirst, appendAfter);
       if (assigned.botId !== botId) throw new Error("Conversation already belongs to another bot");
       if (assigned.joined) await state.mirror(store.require(botId));
-      if (assigned.changed) publish();
+      if (assigned.changed) {
+        roles.delete(threadId);
+        clearUnboundRoles();
+        publish();
+      }
       return { ok: true } as const;
     })),
     state_read: ({ botId, file }) => serial(botId, async () => state.read(await state.prepare(botId), file)),
