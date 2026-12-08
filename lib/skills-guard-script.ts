@@ -89,7 +89,7 @@ function shellQuote(value: string) {
 export function skillsGuardShell(): string {
   return `skills_stdin=
 skills_brief=
-if [ -n "$spawning" ] && [ -n "\${BB_THREAD_ID:-}" ]; then
+if [ -n "$spawning" ]; then
   skills_help=
   skills_kind=
   skills_value=

@@ -239,7 +239,14 @@ export default async function plugin(bb: BbPluginApi) {
     else roles.delete(threadId);
     return role;
   }
-  const roleOf = async (threadId: string) => knownRole(threadId) ?? await refreshRole(threadId);
+  // An unbound agent's bot is read from the threads above it, and BB moves a thread under another parent
+  // (`bb thread update --parent-thread`) without telling plugins. So that answer, for the thread and for
+  // everything below it, is read again on every lookup; only a bound thread's remembered role is reused.
+  // (2026-12-07: a worker moved from Flint to Cinder kept Flint's role, and its own spawns were refused as Flint's.)
+  const roleOf = async (threadId: string) => {
+    const known = knownRole(threadId);
+    return known && store.owner(threadId) !== null ? known : await refreshRole(threadId);
+  };
   async function conversationBot(threadId: string): Promise<string | null> {
     const role = await refreshRole(threadId);
     return role?.kind === "conversation" ? role.botId : null;
