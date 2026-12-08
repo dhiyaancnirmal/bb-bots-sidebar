@@ -590,9 +590,6 @@ export default async function plugin(bb: BbPluginApi) {
     // His reply clears open decisions and schedules the digest, but only for a message that is accepted:
     // the Pause refusal below runs first, so a refused message to a paused bot clears and flushes nothing.
     const onAccepted = async (resolvedRole: BotRole | null) => {
-      if (ctx.thread.status === "pending" && (!resolvedRole || resolvedRole.kind === "agent")) {
-        skillHomes.noteDispatch(ctx.thread.id, ctx.input);
-      }
       await raises.onDispatch(ctx, undefined, resolvedRole ? { botId: resolvedRole.botId, isConversation: resolvedRole.kind === "conversation" } : null);
       const knownOwner = store.owner(ctx.thread.id) ?? (ctx.thread.sourceThreadId ? undefined : null);
       await digest.onDispatch(ctx, knownOwner);
@@ -624,9 +621,10 @@ export default async function plugin(bb: BbPluginApi) {
       if (scheduled.reconcileQueue?.length) lanes.scheduleOrder(ctx.thread.id, scheduled.reconcileQueue);
       return scheduled.decision;
     }
+    let role: BotRole | null = null;
     try {
       await routeNewThread(ctx.thread, false, handoffSourceThreadId(ctx.input.blocks, ctx.thread.originPluginId), threadCache);
-      const role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine"
+      role = scheduled.run?.kind === "routine" && knownRole(ctx.thread.id)?.kind === "routine"
         ? knownRole(ctx.thread.id)
         : await refreshRole(ctx.thread.id, scheduled.revertCheckBacks ? undefined : threadCache);
       // Pause is enforced here, for every sender: the person, other bots (bb bots message), and stray triggers.
@@ -641,11 +639,21 @@ export default async function plugin(bb: BbPluginApi) {
       throw error;
     }
     // Cold caches are the prompt-cache plugin's job (CONF-40); this hook never holds a turn for them.
-    return scheduled.laneDecision ?? lanes.decide(ctx);
+    const decision = scheduled.laneDecision ?? await lanes.decide(ctx);
+    if (decision.action === "proceed" && ctx.thread.status === "pending" && (!role || role.kind === "agent")) {
+      skillHomes.noteDispatch(ctx.thread.id, ctx.input);
+    }
+    return decision;
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
-  bb.events.on("thread.archived", () => { segments.invalidate(); });
-  bb.events.on("thread.unarchived", () => { segments.invalidate(); });
+  bb.events.on("thread.archived", ({ thread }) => {
+    segments.invalidate();
+    skillHomes.noteArchived(thread.id);
+  });
+  bb.events.on("thread.unarchived", ({ thread }) => {
+    segments.invalidate();
+    skillHomes.noteUnarchived(thread.id);
+  });
   bb.events.on("message.queued", ({ entry }) => routines.onMessageQueued(entry));
   bb.events.on("experimental_thread.settled", (event) => routines.onSettled(event));
   // Pause also holds turns that skip message.dispatch (BB's Send now on a queued message): they are stopped as they start.

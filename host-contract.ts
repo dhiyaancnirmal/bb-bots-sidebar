@@ -16,11 +16,16 @@ export function isSafeSkillName(value: string): boolean {
     && trimmed !== "..";
 }
 
-const botIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "Bot IDs may contain only letters, numbers, underscores, and hyphens");
-const presetNameSchema = z.string().min(1).max(160).regex(/^[a-z0-9][a-z0-9_-]*$/, "Preset names may contain only lowercase letters, numbers, underscores, and hyphens");
-const skillNameSchema = z.string().min(1).max(240).refine(isSafeSkillName, "Skill names must be single path segments");
-
+export const PRESET_NAME_MAX_LENGTH = 160;
 export const WORKER_SKILL_HOME_MAX_SKILLS = 50;
+export const WORKER_SKILL_HOME_MAX_KEEP_HASHES = 512;
+
+const botIdSchema = z.string().min(1).max(160)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "Bot IDs may contain only letters, numbers, underscores, and hyphens")
+  .refine((value) => value !== "workers", "Bot ID 'workers' is reserved");
+const presetNameSchema = z.string().min(1).max(PRESET_NAME_MAX_LENGTH).regex(/^[a-z0-9][a-z0-9_-]*$/, "Preset names may contain only lowercase letters, numbers, underscores, and hyphens");
+const workerHashSchema = z.string().regex(/^[0-9a-f]{32}$/, "Worker skill-home hashes must be 32 lowercase hex characters");
+const skillNameSchema = z.string().min(1).max(240).refine(isSafeSkillName, "Skill names must be single path segments");
 
 export const prepareSkillHomeInputSchema = z.object({
   botId: botIdSchema,
@@ -39,16 +44,18 @@ export const prepareWorkerSkillHomeInputSchema = z.object({
   skillNames: z.array(skillNameSchema).max(WORKER_SKILL_HOME_MAX_SKILLS),
   presetName: presetNameSchema.optional(),
   requireMatch: z.boolean().optional(),
+  keepHashes: z.array(workerHashSchema).max(WORKER_SKILL_HOME_MAX_KEEP_HASHES).optional(),
 }).strict().refine(
   (input) => input.skillNames.length > 0 || input.presetName !== undefined || input.requireMatch === false,
   "Provide at least one skill name or a preset name",
 );
 
 export const prepareWorkerSkillHomeOutputSchema = prepareSkillHomeOutputSchema.extend({
-  contentHash: z.string().regex(/^[0-9a-f]{32}$/),
+  contentHash: workerHashSchema,
   matchedRequested: z.array(z.string()),
   userOnlySkills: z.array(z.string()),
   cacheHit: z.boolean(),
+  evictedHashes: z.array(workerHashSchema),
 }).strict().nullable();
 
 export const adoptSessionsInputSchema = z.object({

@@ -35,11 +35,13 @@ const MAX_PRESET_DEPTH = 16;
 const MAX_READY_MARKER_BYTES = 4 * 1024;
 const WORKER_HOMES_SUBDIR = "workers";
 const WORKER_HOME_PREFIX = "w_";
+const WORKER_HASH_RE = /^[0-9a-f]{32}$/;
 const WORKER_HOME_DIR_RE = /^w_[0-9a-f]{32}$/;
 const WORKER_TMP_PREFIX = ".tmp-";
 const WORKER_READY_MARKER = ".ready";
 const PRESET_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
 export const DEFAULT_WORKER_CACHE_MAX_ENTRIES = 64;
+export const DEFAULT_WORKER_CACHE_FRESH_MS = 10 * 60 * 1000;
 export const DEFAULT_WORKER_CACHE_MIN_AGE_MS = 60 * 60 * 1000;
 export const DEFAULT_WORKER_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_WORKER_TMP_MAX_AGE_MS = 10 * 60 * 1000;
@@ -116,6 +118,8 @@ export interface PrepareWorkerSkillHomeFsInput {
   presetName?: string;
   /** When true, return null without creating a cache directory if zero requested skills exist on disk. */
   requireMatch?: boolean;
+  /** Content hashes currently pinned by active/unarchived worker threads; never evicted by pruning. */
+  keepHashes?: readonly string[];
   /** The host's own provider environment, for where the real Claude Code and Codex stores are. */
   env?: Readonly<Record<string, string | undefined>>;
   /** Defaults to this process's platform. */
@@ -126,6 +130,8 @@ export interface PrepareWorkerSkillHomeFsInput {
 
 export interface WorkerSkillHomeCacheOptions {
   maxEntries?: number;
+  /** Minimum age before even `hardMaxEntries` burst eviction may remove an unprotected home. */
+  freshMs?: number;
   minAgeMs?: number;
   maxAgeMs?: number;
   tmpMaxAgeMs?: number;
@@ -141,12 +147,16 @@ export interface PrepareWorkerSkillHomeFsResult extends PrepareSkillHomeFsResult
   userOnlySkills: string[];
   /** True when the content-hashed worker shadow home already existed with a valid `.ready` marker. */
   cacheHit: boolean;
+  /** 32-char content hashes deleted from `<baseDir>/workers` during this publish's prune pass. */
+  evictedHashes: string[];
 }
 
 export interface PruneWorkerSkillHomesInput extends WorkerSkillHomeCacheOptions {
   baseDir: string;
   /** Directory basename inside `<baseDir>/workers` to protect from eviction (e.g. `w_<hash>`). */
   keep?: string;
+  /** Additional 32-char content hashes currently in use; never evicted even past `maxAgeMs` or `hardMaxEntries`. */
+  keepHashes?: readonly string[];
 }
 
 export interface PruneWorkerSkillHomesResult {
@@ -995,11 +1005,16 @@ function touchMtimeBestEffort(dir: string, nowMs: number) {
   }
 }
 
+function finiteNonNeg(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? Math.max(0, value) : fallback;
+}
+
 /**
  * Bound cached worker shadow skill homes under `<baseDir>/workers` without ever touching per-bot
- * homes or following symlinks. Deletes orphaned `.tmp-*` staging directories older than `tmpMaxAgeMs`,
- * expired `w_*` homes older than `maxAgeMs`, LRU entries beyond `maxEntries` older than `minAgeMs`,
- * and entries beyond a hard ceiling (`maxEntries * 4`).
+ * homes, following symlinks, or removing protected (`keep` / `keepHashes`) live worker homes.
+ * Deletes orphaned `.tmp-*` staging directories older than `tmpMaxAgeMs`, expired `w_*` homes
+ * older than `maxAgeMs`, LRU entries beyond `maxEntries` older than `minAgeMs`, and entries beyond
+ * a hard ceiling (`maxEntries * 4`) only once older than `freshMs`.
  */
 export function pruneWorkerSkillHomesFs(input: PruneWorkerSkillHomesInput): PruneWorkerSkillHomesResult {
   const baseDir = path.resolve(input.baseDir);
@@ -1013,12 +1028,23 @@ export function pruneWorkerSkillHomesFs(input: PruneWorkerSkillHomesInput): Prun
     return { removed: [], kept: 0 };
   }
   const realPrefix = realWorkersDir.endsWith(path.sep) ? realWorkersDir : realWorkersDir + path.sep;
-  const maxEntries = Math.max(1, Math.floor(input.maxEntries ?? DEFAULT_WORKER_CACHE_MAX_ENTRIES));
+  const rawMaxEntries = input.maxEntries !== undefined && Number.isFinite(input.maxEntries)
+    ? input.maxEntries
+    : DEFAULT_WORKER_CACHE_MAX_ENTRIES;
+  const maxEntries = Math.max(1, Math.floor(rawMaxEntries));
   const hardMaxEntries = Math.max(maxEntries * 4, maxEntries);
-  const minAgeMs = Math.max(0, input.minAgeMs ?? DEFAULT_WORKER_CACHE_MIN_AGE_MS);
-  const maxAgeMs = Math.max(minAgeMs, input.maxAgeMs ?? DEFAULT_WORKER_CACHE_MAX_AGE_MS);
-  const tmpMaxAgeMs = Math.max(0, input.tmpMaxAgeMs ?? DEFAULT_WORKER_TMP_MAX_AGE_MS);
-  const nowMs = input.nowMs ?? Date.now();
+  const minAgeMs = finiteNonNeg(input.minAgeMs, DEFAULT_WORKER_CACHE_MIN_AGE_MS);
+  const freshMs = input.freshMs !== undefined
+    ? finiteNonNeg(input.freshMs, DEFAULT_WORKER_CACHE_FRESH_MS)
+    : Math.min(DEFAULT_WORKER_CACHE_FRESH_MS, minAgeMs);
+  const maxAgeMs = Math.max(minAgeMs, finiteNonNeg(input.maxAgeMs, DEFAULT_WORKER_CACHE_MAX_AGE_MS));
+  const tmpMaxAgeMs = finiteNonNeg(input.tmpMaxAgeMs, DEFAULT_WORKER_TMP_MAX_AGE_MS);
+  const nowMs = input.nowMs !== undefined && Number.isFinite(input.nowMs) ? input.nowMs : Date.now();
+  const protectedDirs = new Set<string>();
+  if (input.keep !== undefined) protectedDirs.add(input.keep);
+  for (const hash of input.keepHashes ?? []) {
+    if (WORKER_HASH_RE.test(hash)) protectedDirs.add(`${WORKER_HOME_PREFIX}${hash}`);
+  }
   const removed: string[] = [];
   const cached: Array<{ name: string; full: string; mtimeMs: number }> = [];
 
@@ -1050,20 +1076,20 @@ export function pruneWorkerSkillHomesFs(input: PruneWorkerSkillHomesInput): Prun
   }
 
   cached.sort((a, b) => b.mtimeMs - a.mtimeMs || byteCompare(a.name, b.name));
-  const hasKeep = input.keep !== undefined && cached.some((item) => item.name === input.keep);
-  const nonKeepMax = hasKeep ? Math.max(0, maxEntries - 1) : maxEntries;
-  const nonKeepHardMax = hasKeep ? Math.max(0, hardMaxEntries - 1) : hardMaxEntries;
-  let keptNonKeep = 0;
+  const protectedCount = cached.reduce((count, item) => count + (protectedDirs.has(item.name) ? 1 : 0), 0);
+  const nonProtectedMax = Math.max(0, maxEntries - protectedCount);
+  const nonProtectedHardMax = Math.max(0, hardMaxEntries - protectedCount);
+  let keptNonProtected = 0;
   for (const item of cached) {
-    if (item.name === input.keep) continue;
+    if (protectedDirs.has(item.name)) continue;
     const ageMs = nowMs - item.mtimeMs;
     const shouldRemove = ageMs >= maxAgeMs
-      || (keptNonKeep >= nonKeepMax && ageMs >= minAgeMs)
-      || keptNonKeep >= nonKeepHardMax;
+      || (keptNonProtected >= nonProtectedMax && ageMs >= minAgeMs)
+      || (keptNonProtected >= nonProtectedHardMax && ageMs >= freshMs);
     if (shouldRemove) removeConfinedDir(item.name, item.full);
-    else keptNonKeep += 1;
+    else keptNonProtected += 1;
   }
-  return { removed, kept: keptNonKeep + (hasKeep ? 1 : 0) };
+  return { removed, kept: keptNonProtected + protectedCount };
 }
 
 function populateExistingWorkerHome(
@@ -1101,6 +1127,7 @@ function populateExistingWorkerHome(
     matchedRequested,
     userOnlySkills,
     cacheHit,
+    evictedHashes: [],
   };
 }
 
@@ -1163,8 +1190,18 @@ function prepareWorkerSkillHomeFsUnsafe(
       }
       throw error;
     }
+    let evictedHashes: string[] = [];
     try {
-      pruneWorkerSkillHomesFs({ baseDir, keep: dirName, ...input.cache, nowMs });
+      const pruned = pruneWorkerSkillHomesFs({
+        ...input.cache,
+        baseDir,
+        keep: dirName,
+        keepHashes: input.keepHashes,
+        nowMs,
+      });
+      evictedHashes = pruned.removed
+        .filter((name) => WORKER_HOME_DIR_RE.test(name))
+        .map((name) => name.slice(WORKER_HOME_PREFIX.length));
     } catch {
       // Cache pruning is best-effort and must never fail a worker launch.
     }
@@ -1178,6 +1215,7 @@ function prepareWorkerSkillHomeFsUnsafe(
       matchedRequested,
       userOnlySkills,
       cacheHit: false,
+      evictedHashes,
     };
   } finally {
     if (!published) {
@@ -1188,6 +1226,9 @@ function prepareWorkerSkillHomeFsUnsafe(
 
 function prepareSkillHomeFsUnsafe(input: PrepareSkillHomeFsInput): PrepareSkillHomeFsResult {
   assertSegment(input.botId, "Bot ID");
+  if (input.botId === WORKER_HOMES_SUBDIR) {
+    throw new Error("Bot ID 'workers' is reserved");
+  }
   const baseDir = path.resolve(input.baseDir);
   const realHome = path.resolve(input.realHome);
   const env = input.env ?? {};

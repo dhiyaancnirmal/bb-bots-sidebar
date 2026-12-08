@@ -34,12 +34,14 @@ export const BOTS_THREAD_NEW_VALUE_FLAGS: readonly string[] = [
   "--reasoning-level", "--prompt", "--prompt-file",
 ];
 
+import { PRESET_NAME_MAX_LENGTH } from "../host-contract";
+
 export interface ParsedPromptSkills {
   hasSkillsDeclaration: boolean;
   skills: string[];
 }
 
-const OPEN_FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const OPEN_FENCE_RE = /^[ \t]*(`{3,}|~{3,})/;
 const CLOSE_FENCE_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
 const SKILLS_HEADING_RE = /^ {0,3}#+[ \t]*(?:required[ \t]+)?skills[ \t]*:?[ \t]*$/;
 const ANY_HEADING_RE = /^ {0,3}#/;
@@ -58,7 +60,7 @@ function stepFence(line: string, state: { char: string; length: number } | null)
     const open = OPEN_FENCE_RE.exec(line);
     if (open) {
       const seq = open[1]!;
-      const rest = open[2]!;
+      const rest = line.slice(open[0].length);
       const ch = seq[0]!;
       if (ch !== "`" || !rest.includes("`")) {
         return { next: { char: ch, length: seq.length }, skip: true };
@@ -76,13 +78,40 @@ function stepFence(line: string, state: { char: string; length: number } | null)
   return { next: state, skip: true };
 }
 
+/** Linear-time equivalent of awk `gsub(/\([^)]*\)/, " ", text)` (avoids O(n^2) backtracking on unclosed `(`). */
+function stripParentheticals(text: string): string {
+  let open = text.indexOf("(");
+  if (open === -1) return text;
+  let out = "";
+  let cursor = 0;
+  while (open !== -1) {
+    const close = text.indexOf(")", open + 1);
+    if (close === -1) break;
+    out += `${text.slice(cursor, open)} `;
+    cursor = close + 1;
+    open = text.indexOf("(", cursor);
+  }
+  return out + text.slice(cursor);
+}
+
+/** Linear-time equivalent of awk `sub(/[.:]+$/, "", name)`. */
+function trimTrailingDotsAndColons(value: string): string {
+  let end = value.length;
+  while (end > 0) {
+    const ch = value.charCodeAt(end - 1);
+    if (ch !== 46 && ch !== 58) break; // '.' or ':'
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function parseSkillItems(text: string, seen: Set<string>, out: string[]): void {
-  const cleaned = text.replace(/\([^)]*\)/g, " ").replace(/[ \t]and[ \t]/g, ",");
+  const cleaned = stripParentheticals(text).replace(/[ \t]and[ \t]/g, ",");
   for (const part of cleaned.split(/[,;/+]/)) {
     const item = asciiLower(part.replace(/[*`]/g, "").replace(ITEM_LIST_PREFIX_RE, ""));
     const match = ITEM_TOKEN_RE.exec(item);
     if (!match) continue;
-    const name = match[0].replace(/[.:]+$/, "");
+    const name = trimTrailingDotsAndColons(match[0]);
     if (name && !seen.has(name)) {
       seen.add(name);
       out.push(name);
@@ -164,7 +193,7 @@ export function extractPromptPreset(prompt: string): string | null {
     if (stepped.skip) continue;
     const match = INLINE_PRESET_RE.exec(asciiLower(line));
     const name = match?.[1] ?? match?.[2];
-    if (name) return name;
+    if (name && name.length <= PRESET_NAME_MAX_LENGTH) return name;
   }
   return null;
 }

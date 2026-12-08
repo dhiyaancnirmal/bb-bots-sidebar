@@ -3,9 +3,11 @@ import type {
   ExperimentalPluginProviderEnvContext,
   ExperimentalPluginProviderEnvEntry,
 } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import {
   hostContract,
   isSafeSkillName,
+  WORKER_SKILL_HOME_MAX_KEEP_HASHES,
   WORKER_SKILL_HOME_MAX_SKILLS,
   type AdoptSessionsInput,
   type AdoptSessionsOutput,
@@ -17,6 +19,7 @@ import {
 import { isHiddenSkillEntry, USER_SKILL_SCOPES } from "./bot-skills";
 import type { BotStore } from "./bot-store";
 import { isRecord } from "./boundary";
+import { DEFAULT_WORKER_CACHE_MAX_ENTRIES } from "./skill-home-fs";
 import { extractPromptPreset, parsePromptSkills } from "./skills-guard-script";
 import type { BotMetadata } from "../contract";
 
@@ -33,11 +36,36 @@ export type WorkerSkillSpec =
   | { kind: "preset"; presetName: string };
 
 const WORKER_PIN_PREFIX = "worker_";
+const WORKER_HASH_RE = /^[0-9a-f]{32}$/;
+const ACTIVE_WORKER_PINS_KEY = "worker_active_skill_home_pins";
 const MAX_THREAD_SPEC_CACHE = 2_000;
+const MAX_ACTIVE_WORKER_PINS = 2_000;
+const MAX_WORKER_ENV_CACHE_PER_HOST = DEFAULT_WORKER_CACHE_MAX_ENTRIES;
 const MAX_WORKER_ENV_CACHE = 512;
+// Cap unawaited SWR serving strictly below disk `DEFAULT_WORKER_CACHE_FRESH_MS` (10m) and
+// `DEFAULT_WORKER_CACHE_MIN_AGE_MS` (60m) so a pruned `w_<hash>` is never handed out stale.
+const DEFAULT_WORKER_MAX_SAFE_AGE_MS = 5 * 60 * 1000;
+const HARD_WORKER_MAX_SAFE_AGE_MS = 30 * 60 * 1000;
+
+const activeWorkerPinsSchema = z.record(
+  z.string().min(1),
+  z.object({ hostId: z.string().min(1), hash: z.string().regex(WORKER_HASH_RE) }).strict(),
+);
 
 export function isWorkerSkillHomeId(id: string): boolean {
   return id.startsWith(WORKER_PIN_PREFIX) && id.length > WORKER_PIN_PREFIX.length;
+}
+
+function workerHashFromPinId(botId: string): string | null {
+  if (!botId.startsWith(WORKER_PIN_PREFIX)) return null;
+  const hash = botId.slice(WORKER_PIN_PREFIX.length);
+  return WORKER_HASH_RE.test(hash) ? hash : null;
+}
+
+function addBoundedSet<T>(set: Set<T>, value: T, limit: number) {
+  if (set.has(value)) set.delete(value);
+  else if (set.size >= limit) set.delete(set.values().next().value!);
+  set.add(value);
 }
 
 function byteCompare(a: string, b: string): number {
@@ -234,6 +262,7 @@ export function createProviderSkillHomes({
   skillBot,
   now = () => Date.now(),
   refreshMs = REFRESH_MS,
+  maxSafeAgeMs,
   deadlineMs = DEADLINE_MS,
   hostClient,
 }: {
@@ -243,26 +272,150 @@ export function createProviderSkillHomes({
   skillBot: (threadId: string) => Promise<string | null>;
   now?: () => number;
   refreshMs?: number;
+  /** Maximum age for returning a cached worker shadow home without awaiting a host refresh. */
+  maxSafeAgeMs?: number;
   deadlineMs?: number;
   hostClient?: HostClient;
 }) {
   const host: HostClient = hostClient ?? bb.hosts.experimental_client({ contract: hostContract });
+  const safeWorkerAgeMs = Math.min(
+    maxSafeAgeMs !== undefined && Number.isFinite(maxSafeAgeMs)
+      ? Math.max(0, maxSafeAgeMs)
+      : Math.min(refreshMs * 5, DEFAULT_WORKER_MAX_SAFE_AGE_MS),
+    HARD_WORKER_MAX_SAFE_AGE_MS,
+  );
   const refreshed = new Map<string, { at: number; result: PrepareSkillHomeOutput }>();
   const inflight = new Map<string, Promise<PrepareSkillHomeOutput>>();
-  const workerRefreshed = new Map<string, { at: number; result: PrepareWorkerSkillHomeOutput }>();
+  const workerRefreshed = new Map<string, { hostId: string; at: number; result: PrepareWorkerSkillHomeOutput }>();
   const workerInflight = new Map<string, Promise<PrepareWorkerSkillHomeOutput>>();
   const threadSpecs = new Map<string, WorkerSkillSpec | null>();
+  const ambiguousThreads = new Set<string>();
+  const activeWorkerPins = new Map<string, { hostId: string; hash: string }>();
   const generations = new Map<string, number>();
   const adopted = new Set<string>();
 
-  /** Record a non-bot thread's initial brief from `message.dispatch` so turn 1 skips `events.list`. */
+  // Hydrate persisted active worker pins from `bot_state` (no raw SQL / schema changes).
+  if (typeof store.parsedState === "function") {
+    try {
+      const saved = store.parsedState(ACTIVE_WORKER_PINS_KEY, activeWorkerPinsSchema);
+      if (saved) {
+        for (const [threadId, pin] of Object.entries(saved)) {
+          const storedPin = store.skillHomePin(threadId);
+          if (!storedPin || !storedPin.homePath || storedPin.hostId !== pin.hostId || workerHashFromPinId(storedPin.botId) !== pin.hash) continue;
+          setBounded(activeWorkerPins, threadId, pin, MAX_ACTIVE_WORKER_PINS);
+        }
+      }
+    } catch {
+      // Corrupt state falls back cleanly to live in-memory tracking.
+    }
+  }
+
+  function persistActiveWorkerPins() {
+    if (typeof store.setState !== "function") return;
+    try {
+      const snapshot: Record<string, { hostId: string; hash: string }> = {};
+      for (const [threadId, pin] of activeWorkerPins) snapshot[threadId] = pin;
+      store.setState(ACTIVE_WORKER_PINS_KEY, snapshot);
+    } catch {
+      // Non-fatal: in-memory tracking still protects active workers in this process.
+    }
+  }
+
+  function trackActiveWorkerPin(threadId: string, hostId: string, hash: string) {
+    if (!WORKER_HASH_RE.test(hash)) return;
+    const prev = activeWorkerPins.get(threadId);
+    if (prev && prev.hostId === hostId && prev.hash === hash) {
+      // Keep MRU order in memory without issuing an extra SQLite write.
+      activeWorkerPins.delete(threadId);
+      activeWorkerPins.set(threadId, prev);
+      return;
+    }
+    setBounded(activeWorkerPins, threadId, { hostId, hash }, MAX_ACTIVE_WORKER_PINS);
+    persistActiveWorkerPins();
+  }
+
+  function untrackActiveWorkerPin(threadId: string) {
+    if (!activeWorkerPins.delete(threadId)) return;
+    persistActiveWorkerPins();
+  }
+
+  function activeHashesForHost(hostId: string): string[] {
+    const entries = [...activeWorkerPins.values()];
+    const seen = new Set<string>();
+    const hashes: string[] = [];
+    for (let i = entries.length - 1; i >= 0 && hashes.length < WORKER_SKILL_HOME_MAX_KEEP_HASHES; i -= 1) {
+      const entry = entries[i]!;
+      if (entry.hostId !== hostId || seen.has(entry.hash)) continue;
+      seen.add(entry.hash);
+      hashes.push(entry.hash);
+    }
+    return hashes;
+  }
+
+  function evictWorkerHashes(hostId: string, evictedHashes: readonly string[]) {
+    if (evictedHashes.length === 0) return;
+    const evicted = new Set(evictedHashes);
+    for (const [key, entry] of [...workerRefreshed.entries()]) {
+      if (entry.hostId === hostId && entry.result && evicted.has(entry.result.contentHash)) {
+        workerRefreshed.delete(key);
+      }
+    }
+  }
+
+  function setWorkerCached(hostId: string, key: string, result: PrepareWorkerSkillHomeOutput) {
+    workerRefreshed.delete(key);
+    let hostCount = 0;
+    let oldestForHost: string | undefined;
+    for (const [existingKey, entry] of workerRefreshed) {
+      if (entry.hostId === hostId) {
+        if (oldestForHost === undefined) oldestForHost = existingKey;
+        hostCount += 1;
+      }
+    }
+    if (hostCount >= MAX_WORKER_ENV_CACHE_PER_HOST && oldestForHost !== undefined) {
+      workerRefreshed.delete(oldestForHost);
+    }
+    if (workerRefreshed.size >= MAX_WORKER_ENV_CACHE) {
+      workerRefreshed.delete(workerRefreshed.keys().next().value!);
+    }
+    workerRefreshed.set(key, { hostId, at: now(), result });
+  }
+
+  /**
+   * Record a non-bot thread's initial brief after `message.dispatch` decides `proceed` so turn 1
+   * skips `events.list`. If a second pending dispatch proceeds before status leaves `"pending"`,
+   * drop the speculative entry and defer to authoritative `client/turn/requested` seq 1.
+   */
   function noteDispatch(threadId: string, input: { blocks?: readonly unknown[]; text?: unknown }) {
+    if (ambiguousThreads.has(threadId)) {
+      threadSpecs.delete(threadId);
+      return;
+    }
+    if (threadSpecs.has(threadId)) {
+      threadSpecs.delete(threadId);
+      addBoundedSet(ambiguousThreads, threadId, MAX_THREAD_SPEC_CACHE);
+      return;
+    }
     setBounded(threadSpecs, threadId, parseWorkerSkillSpec(extractVisiblePromptText(input)), MAX_THREAD_SPEC_CACHE);
   }
 
-  /** Drop cached worker skill-spec state when a thread is deleted. */
+  /** Allow an archived worker thread's shadow skill home to be reclaimed once no live thread pins it. */
+  function noteArchived(threadId: string) {
+    untrackActiveWorkerPin(threadId);
+  }
+
+  /** Re-protect an unarchived worker thread's pinned shadow skill home from LRU/TTL pruning. */
+  function noteUnarchived(threadId: string) {
+    const pin = store.skillHomePin(threadId);
+    const hash = pin?.homePath ? workerHashFromPinId(pin.botId) : null;
+    if (pin && hash) trackActiveWorkerPin(threadId, pin.hostId, hash);
+  }
+
+  /** Drop cached worker skill-spec state and active-pin protection when a thread is deleted. */
   function forgetThread(threadId: string) {
     threadSpecs.delete(threadId);
+    ambiguousThreads.delete(threadId);
+    untrackActiveWorkerPin(threadId);
   }
 
   async function readWorkerSpec(threadId: string): Promise<WorkerSkillSpec | null> {
@@ -278,6 +431,7 @@ export function createProviderSkillHomes({
     const spec = first?.type === "client/turn/requested" && Array.isArray(first.data?.input)
       ? parseWorkerSkillSpec(extractVisiblePromptText({ blocks: first.data.input }))
       : null;
+    ambiguousThreads.delete(threadId);
     setBounded(threadSpecs, threadId, spec, MAX_THREAD_SPEC_CACHE);
     return spec;
   }
@@ -292,13 +446,18 @@ export function createProviderSkillHomes({
     const running = workerInflight.get(key);
     if (running) return running;
     const call = (async () => {
-      const input: PrepareWorkerSkillHomeInput | null = spec.kind === "preset"
+      const baseInput: PrepareWorkerSkillHomeInput | null = spec.kind === "preset"
         ? { skillNames: [], presetName: spec.presetName }
         : await resolveWorkerSkillInput(bb, spec.skills, projectId);
+      const keepHashes = baseInput ? activeHashesForHost(hostId) : [];
+      const input: PrepareWorkerSkillHomeInput | null = baseInput
+        ? { ...baseInput, ...(keepHashes.length > 0 ? { keepHashes } : {}) }
+        : null;
       const result = input
         ? await host.call("prepareWorkerSkillHome", input, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS })
         : null;
-      setBounded(workerRefreshed, key, { at: now(), result }, MAX_WORKER_ENV_CACHE);
+      if (result?.evictedHashes?.length) evictWorkerHashes(hostId, result.evictedHashes);
+      setWorkerCached(hostId, key, result);
       return result;
     })();
     workerInflight.set(key, call);
@@ -312,7 +471,12 @@ export function createProviderSkillHomes({
     const key = workerCacheKey(hostId, projectId, spec);
     const cached = workerRefreshed.get(key);
     if (!cached) return refreshWorker(hostId, projectId, spec, key);
-    if (now() - cached.at >= refreshMs) {
+    const ageMs = now() - cached.at;
+    if (ageMs >= safeWorkerAgeMs) return refreshWorker(hostId, projectId, spec, key);
+    // Maintain true LRU order for active cache entries on the host.
+    workerRefreshed.delete(key);
+    workerRefreshed.set(key, cached);
+    if (ageMs >= refreshMs) {
       refreshWorker(hostId, projectId, spec, key).catch((error: unknown) => {
         bb.log.warn(`Worker skill-home refresh on host ${hostId} failed; keeping its last view: ${error instanceof Error ? error.message : String(error)}`);
       });
@@ -423,6 +587,7 @@ export function createProviderSkillHomes({
       const pinned = store.pinSkillHome({ threadId, botId: workerId, hostId: ctx.hostId, providerId, homePath });
       if (pinned.hostId !== ctx.hostId || pinned.providerId !== providerId || !pinned.homePath) return [];
     }
+    trackActiveWorkerPin(threadId, ctx.hostId, prepared.contentHash);
     return entries(env, `Bots Sidebar: only worker's declared skills (${workerId})`);
   }
 
@@ -443,6 +608,7 @@ export function createProviderSkillHomes({
     // (plus user-only `/` skills), or falls back to the normal host setup when none is declared.
     const botId = await skillBot(threadId);
     if (!botId) return resolveWorker(providerId, ctx, view, threadId, existing, Boolean(ours));
+    untrackActiveWorkerPin(threadId);
     const bot = store.get(botId);
     let thread: Awaited<ReturnType<typeof bb.sdk.threads.get>> | null = null;
     if (existing) {
@@ -501,5 +667,5 @@ export function createProviderSkillHomes({
     return [...ids];
   }
 
-  return { providerIds, resolve, invalidateBot, noteDispatch, forgetThread };
+  return { providerIds, resolve, invalidateBot, noteDispatch, noteArchived, noteUnarchived, forgetThread };
 }

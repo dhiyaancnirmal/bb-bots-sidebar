@@ -19,6 +19,9 @@ import { makeMessageDispatchHookContext, makeThreadResponse, type ExperimentalFa
 import type { BotMetadata } from "../contract";
 import {
   computeSkillSetHash,
+  DEFAULT_WORKER_CACHE_MAX_AGE_MS,
+  DEFAULT_WORKER_CACHE_MAX_ENTRIES,
+  DEFAULT_WORKER_CACHE_MIN_AGE_MS,
   extractSkillFrontmatter,
   isUserOnlySkillText,
   prepareSkillHomeFs,
@@ -26,6 +29,7 @@ import {
   pruneWorkerSkillHomesFs,
   resolveWorkerPresetSkillsFs,
 } from "../lib/skill-home-fs";
+import { createProviderSkillHomes } from "../lib/provider-skill-homes";
 import { extractPromptPreset, extractPromptSkills, parsePromptSkills, SKILL_LINE_AWK } from "../lib/skills-guard-script";
 import { SPAWN_GUARD_ENV_NAMES } from "../lib/spawn-guard";
 import { avatar, backend, project, request } from "./backend-fixture";
@@ -120,6 +124,13 @@ describe("CommonMark Skills: parser parity with SKILL_LINE_AWK", () => {
     ["non-ASCII text before skills line keeps offsets exact", "İstanbul note\nSkills: worker, test-audit\n"],
     ["only fenced Skills line produces no declaration", "Repro:\n```txt\nSkills: worker\n```\n"],
     ["trailing dots and colons trimmed", "Skills: worker., test-audit:, foo.bar.."],
+    ["u2028 in backtick fence info opens fence", "```md\u2028note\nSkills: spoofed\n```\n"],
+    ["u2029 in tilde fence info opens fence", "~~~txt\u2029note\nSkills: spoofed\n~~~\n"],
+    ["embedded CR in backtick fence info opens fence", "```md\rinfo\nSkills: spoofed\n```\n"],
+    ["u2028 after tilde fence opens fence", "~~~\u2028\nSkills: spoofed\n"],
+    ["backtick inside fence info after u2028 does not open fence", "```a\u2028`b\nSkills: real\n"],
+    ["nested parens match awk first-open-to-first-close", "Skills: a (b (c) d), e\n"],
+    ["unclosed paren stays intact", "Skills: worker (note without close, test-audit\n"],
   ];
 
   it.each(corpus)("matches awk oracle for %s", (_label, prompt) => {
@@ -129,13 +140,24 @@ describe("CommonMark Skills: parser parity with SKILL_LINE_AWK", () => {
     expect(extractPromptSkills(prompt)).toEqual(expected.skills);
   });
 
-  it("extracts explicit unfenced Preset: headers and ignores fenced or prose lines", () => {
+  it("extracts explicit unfenced Preset: headers, respects Unicode fence info, and enforces the 160-char cap", () => {
     expect(extractPromptPreset("Preset: code\nDo work")).toBe("code");
     expect(extractPromptPreset("- **Worker preset:** `UI-Web`  \nBody")).toBe("ui-web");
     expect(extractPromptPreset("```md\nPreset: fake\n```\nPreset: perf")).toBe("perf");
+    expect(extractPromptPreset("```md\u2028x\nPreset: code\n```\n")).toBeNull();
+    expect(extractPromptPreset(`Preset: ${"a".repeat(160)}`)).toBe("a".repeat(160));
+    expect(extractPromptPreset(`Preset: ${"a".repeat(161)}`)).toBeNull();
     expect(extractPromptPreset("Preset: `mismatched\nDo work")).toBeNull();
     expect(extractPromptPreset("Preset: dark mode please\nDo work")).toBeNull();
     expect(extractPromptPreset("```\nPreset: code\n```")).toBeNull();
+  });
+
+  it("parses pathological 50 KB paren and dot/colon inputs in linear time", () => {
+    const t0 = performance.now();
+    expect(parsePromptSkills(`Skills: ${"(".repeat(50_000)}`)).toEqual({ hasSkillsDeclaration: true, skills: [] });
+    expect(parsePromptSkills(`Skills: a${".".repeat(50_000)}b`)).toEqual({ hasSkillsDeclaration: true, skills: [`a${".".repeat(50_000)}b`] });
+    expect(parsePromptSkills(`Skills: a${":.".repeat(25_000)}`)).toEqual({ hasSkillsDeclaration: true, skills: ["a"] });
+    expect(performance.now() - t0).toBeLessThan(250);
   });
 });
 
@@ -455,6 +477,161 @@ describe("prepareWorkerSkillHomeFs", () => {
     expect(readFileSync(path.join(externalDir, "precious.txt"), "utf8")).toBe("intact");
     expect(readFileSync(path.join(s1, "SKILL.md"), "utf8")).toContain("# s1");
   });
+
+  it("rejects reserved botId 'workers' in prepareSkillHomeFs and protects keepHashes + fresh dirs during pruning", async () => {
+    const w = createWorld();
+    for (let i = 1; i <= 6; i += 1) w.writeSkill(".agents", `k${i}`);
+    await expect(prepareSkillHomeFs({ baseDir: w.baseDir, realHome: w.realHome, botId: "workers", skillNames: ["k1"] }))
+      .rejects.toThrow(/reserved/);
+
+    const t0 = 1_700_000_000_000;
+    const pinned = (await prepareWorkerSkillHomeFs({ baseDir: w.baseDir, realHome: w.realHome, skillNames: ["k1"], cache: { nowMs: t0 } }))!;
+    const stale = (await prepareWorkerSkillHomeFs({ baseDir: w.baseDir, realHome: w.realHome, skillNames: ["k3"], cache: { nowMs: t0 } }))!;
+    const fresh = (await prepareWorkerSkillHomeFs({
+      baseDir: w.baseDir,
+      realHome: w.realHome,
+      skillNames: ["k2"],
+      keepHashes: [pinned.contentHash, stale.contentHash],
+      cache: { nowMs: t0 + DEFAULT_WORKER_CACHE_MAX_AGE_MS },
+    }))!;
+
+    // Even past maxAgeMs and with maxEntries=1 (hardMax=4), keepHashes and freshMs protect pinned and fresh homes.
+    const pub = (await prepareWorkerSkillHomeFs({
+      baseDir: w.baseDir,
+      realHome: w.realHome,
+      skillNames: ["k4"],
+      keepHashes: [pinned.contentHash],
+      cache: { maxEntries: 1, minAgeMs: 60 * 60 * 1000, freshMs: 10 * 60 * 1000, maxAgeMs: DEFAULT_WORKER_CACHE_MAX_AGE_MS, nowMs: t0 + DEFAULT_WORKER_CACHE_MAX_AGE_MS + 5_000 },
+    }))!;
+    expect(existsSync(pinned.root)).toBe(true);
+    expect(existsSync(fresh.root)).toBe(true);
+    expect(existsSync(stale.root)).toBe(false);
+    expect(pub.evictedHashes).toEqual([stale.contentHash]);
+  });
+
+  it("never serves deleted w_<hash> paths after 7d maxAgeMs, 64-entry LRU, or 256-entry burst eviction (P0 + P1.1)", async () => {
+    const w = createWorld();
+    w.write(path.join(w.realHome, ".claude", "settings.json"), "{}");
+    w.write(path.join(w.realHome, ".claude", "projects", "keep.jsonl"), "{}\n");
+    w.write(path.join(w.realHome, "Library", "Keychains", "login.keychain-db"), "kc");
+    for (let i = 0; i <= DEFAULT_WORKER_CACHE_MAX_ENTRIES; i += 1) w.writeSkill(".agents", `sk-${i}`);
+    for (let i = 0; i < 9; i += 1) w.writeSkill(".agents", `b${i}`);
+
+    let clock = 1_700_000_000_000;
+    let ipcDelayMs = 0;
+    const pins = new Map<string, { threadId: string; botId: string; hostId: string; providerId: string; homePath: string; createdAt: number }>();
+    const miniStore = {
+      skillHomePin: (tid: string) => pins.get(tid) ?? null,
+      pinSkillHome: (p: { threadId: string; botId: string; hostId: string; providerId: string; homePath: string }) => {
+        if (!pins.has(p.threadId)) pins.set(p.threadId, { ...p, createdAt: clock });
+        return pins.get(p.threadId)!;
+      },
+      moveSkillHome: (tid: string, botId: string, homePath: string) => {
+        const cur = pins.get(tid);
+        if (cur) pins.set(tid, { ...cur, botId, homePath });
+      },
+      skillHomesEnabledAt: () => 0,
+      get: () => null,
+    };
+    const fakeBb = {
+      log: { warn: () => {}, debug: () => {}, info: () => {} },
+      sdk: {
+        skills: { list: async () => ({ skills: [] }) },
+        threads: {
+          events: { list: async () => [] },
+          get: async () => ({ projectId: "p1", parentThreadId: null, sourceThreadId: null, createdAt: clock }),
+        },
+      },
+    };
+    let forceBurstEvict = false;
+    const sh = createProviderSkillHomes({
+      bb: fakeBb as never,
+      store: miniStore as never,
+      skillBot: async () => null,
+      now: () => clock,
+      hostClient: {
+        async call(method: string, input: { skillNames: string[]; presetName?: string; requireMatch?: boolean; keepHashes?: string[] }) {
+          if (ipcDelayMs > 0) await new Promise((r) => setTimeout(r, ipcDelayMs));
+          if (method !== "prepareWorkerSkillHome") throw new Error(method);
+          return prepareWorkerSkillHomeFs({
+            baseDir: w.baseDir,
+            realHome: w.realHome,
+            skillNames: input.skillNames,
+            presetName: input.presetName,
+            requireMatch: input.requireMatch,
+            keepHashes: input.keepHashes,
+            platform: "darwin",
+            cache: { nowMs: clock, ...(forceBurstEvict ? { freshMs: 0 } : {}) },
+          });
+        },
+      } as never,
+    });
+
+    // 1) Active worker home survives past 7d maxAgeMs while unarchived (keepHashes protection).
+    sh.noteDispatch("t-live", { text: "Skills: sk-0\nRun" });
+    const liveEnv = await sh.resolve("claude-code", { threadId: "t-live", projectId: "p1", hostId: "h1" });
+    const liveConfigDir = String(liveEnv.find((e) => e.name === "CLAUDE_CONFIG_DIR")!.value);
+    const liveRoot = path.dirname(liveConfigDir);
+    expect(existsSync(liveConfigDir)).toBe(true);
+
+    clock += DEFAULT_WORKER_CACHE_MAX_AGE_MS + 1_000;
+    sh.noteDispatch("t-other", { text: "Skills: sk-1\nRun" });
+    await sh.resolve("claude-code", { threadId: "t-other", projectId: "p1", hostId: "h1" });
+    expect(existsSync(liveRoot)).toBe(true);
+
+    // 2) Once archived, t-live's dir is evicted past 7d, evictedHashes + maxSafeAgeMs force sync refresh (even with 15ms IPC delay).
+    sh.noteArchived("t-live");
+    sh.noteDispatch("t-trigger", { text: "Skills: sk-2\nRun" });
+    await sh.resolve("claude-code", { threadId: "t-trigger", projectId: "p1", hostId: "h1" });
+    expect(existsSync(liveRoot)).toBe(false);
+
+    ipcDelayMs = 15;
+    sh.noteDispatch("t-live-recreated", { text: "Skills: sk-0\nRun" });
+    const recreated = await sh.resolve("claude-code", { threadId: "t-live-recreated", projectId: "p1", hostId: "h1" });
+    const recreatedDir = String(recreated.find((e) => e.name === "CLAUDE_CONFIG_DIR")!.value);
+    expect(existsSync(recreatedDir)).toBe(true);
+    expect(lstatSync(path.join(recreatedDir, "projects")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(path.dirname(recreatedDir), "home", "Library")).isSymbolicLink()).toBe(true);
+    ipcDelayMs = 0;
+
+    // 3) 64-entry LRU eviction after 61m for an archived thread still returns an existing recreated HOME synchronously.
+    sh.noteArchived("t-live-recreated");
+    clock += DEFAULT_WORKER_CACHE_MIN_AGE_MS + 1_000;
+    for (let i = 3; i <= DEFAULT_WORKER_CACHE_MAX_ENTRIES; i += 1) {
+      sh.noteDispatch(`lru-${i}`, { text: `Skills: sk-${i}\nRun` });
+      await sh.resolve("acp-devin", { threadId: `lru-${i}`, projectId: "p1", hostId: "h1" });
+      sh.noteArchived(`lru-${i}`);
+    }
+    ipcDelayMs = 10;
+    sh.noteDispatch("lru-again", { text: "Skills: sk-0\nRun" });
+    const lruEnv = await sh.resolve("acp-devin", { threadId: "lru-again", projectId: "p1", hostId: "h1" });
+    expect(existsSync(String(lruEnv[0]!.value))).toBe(true);
+    ipcDelayMs = 0;
+
+    // 4) 256-entry burst at +5s (inside 60s SWR): freshMs keeps unprotected entry alive, and even with freshMs=0
+    // evictedHashes + per-host cache cap guarantee the next resolve returns an existing HOME.
+    const combo = (mask: number) => Array.from({ length: 9 }, (_, b) => ((mask >> b) & 1 ? `b${b}` : null)).filter(Boolean).join(", ");
+    sh.noteDispatch("burst-1", { text: `Skills: ${combo(1)}\nRun` });
+    const burstEnv = await sh.resolve("acp-antigravity", { threadId: "burst-1", projectId: "p1", hostId: "h1" });
+    const burstHome = String(burstEnv[0]!.value);
+    sh.noteArchived("burst-1");
+    clock += 5_000;
+    for (let m = 2; m <= 258; m += 1) {
+      sh.noteDispatch(`burst-${m}`, { text: `Skills: ${combo(m)}\nRun` });
+      await sh.resolve("acp-antigravity", { threadId: `burst-${m}`, projectId: "p1", hostId: "h1" });
+      sh.noteArchived(`burst-${m}`);
+    }
+    expect(existsSync(burstHome)).toBe(true);
+
+    // Even when freshMs is forced to 0 so hardMax evicts burst-1 inside the 60s SWR window, resolve recreates it.
+    forceBurstEvict = true;
+    sh.noteDispatch("burst-evictor", { text: `Skills: ${combo(259)}\nRun` });
+    await sh.resolve("acp-antigravity", { threadId: "burst-evictor", projectId: "p1", hostId: "h1" });
+    expect(existsSync(burstHome)).toBe(false);
+    sh.noteDispatch("burst-1-again", { text: `Skills: ${combo(1)}\nRun` });
+    const burstRecreated = await sh.resolve("acp-antigravity", { threadId: "burst-1-again", projectId: "p1", hostId: "h1" });
+    expect(existsSync(String(burstRecreated[0]!.value))).toBe(true);
+  });
 });
 
 describe("end-to-end provider env integration for worker shadow skill homes", () => {
@@ -496,13 +673,14 @@ describe("end-to-end provider env integration for worker shadow skill homes", ()
         }
         if (call.method === "prepareWorkerSkillHome") {
           if (failWorkerHost) throw new Error("host offline");
-          const input = call.input as { skillNames: string[]; presetName?: string; requireMatch?: boolean };
+          const input = call.input as { skillNames: string[]; presetName?: string; requireMatch?: boolean; keepHashes?: string[] };
           return prepareWorkerSkillHomeFs({
             baseDir: w.baseDir,
             realHome: w.realHome,
             skillNames: input.skillNames,
             ...(input.presetName !== undefined ? { presetName: input.presetName } : {}),
             ...(input.requireMatch !== undefined ? { requireMatch: input.requireMatch } : {}),
+            ...(input.keepHashes !== undefined ? { keepHashes: input.keepHashes } : {}),
           });
         }
         throw new Error(`unexpected method ${call.method}`);
@@ -665,6 +843,67 @@ describe("end-to-end provider env integration for worker shadow skill homes", ()
     expect(String(botEnv[0]!.value)).toContain(path.join(bot.id, "home"));
     expect(readdirSync(path.join(String(botEnv[0]!.value), ".agents", "skills")).sort()).toEqual(["coord-only", "user-slash"]);
     expect(calls.some((c) => c.method === "prepareSkillHome")).toBe(true);
+  });
+
+  it("preserves turn-1 Skills: isolation across held or multiple pending dispatches (P1.2)", async () => {
+    const { host, resolveEnv } = await setupIntegration();
+    const thread = makeThreadResponse({ id: "thr_pending_multi", projectId: "project", status: "pending", createdAt: Date.now() });
+    host.threads.set(thread.id, thread);
+    const brief = "Skills: worker, ui-smells\nBuild the screen.";
+    host.turnEvents.set(thread.id, [{ type: "client/turn/requested", seq: 1, data: { input: [{ type: "text", text: brief }] } }]);
+
+    const hook = host.harness.inspection.registrations.hooks["message.dispatch"]!;
+    await hook(makeMessageDispatchHookContext({ thread, project: { id: "project" }, input: { blocks: [{ type: "text", text: brief, mentions: [] }], text: brief } }));
+    // Second and third pending messages without Skills: must not poison threadSpecs with null.
+    await hook(makeMessageDispatchHookContext({ thread, project: { id: "project" }, input: { blocks: [{ type: "text", text: "Follow-up note 1.", mentions: [] }], text: "Follow-up note 1." } }));
+    await hook(makeMessageDispatchHookContext({ thread, project: { id: "project" }, input: { blocks: [{ type: "text", text: "Follow-up note 2.", mentions: [] }], text: "Follow-up note 2." } }));
+    // Held (`wait`) agent message on a single-dispatch pending thread must not even drop the initial cache entry.
+    const heldThread = makeThreadResponse({ id: "thr_pending_held", projectId: "project", status: "pending", createdAt: Date.now() });
+    host.threads.set(heldThread.id, heldThread);
+    await hook(makeMessageDispatchHookContext({ thread: heldThread, project: { id: "project" }, input: { blocks: [{ type: "text", text: brief, mentions: [] }], text: brief } }));
+    const heldDecision = await hook(makeMessageDispatchHookContext({
+      thread: heldThread,
+      project: { id: "project" },
+      attempt: "join-turn",
+      initiator: "agent",
+      senderThreadId: "thr_other",
+      input: { blocks: [{ type: "text", text: "No skills held note.", mentions: [] }], text: "No skills held note." },
+    }));
+    expect(heldDecision.action).toBe("wait");
+
+    for (const tid of [thread.id, heldThread.id]) {
+      const env = await resolveEnv("acp-devin", tid);
+      expect(env, tid).toHaveLength(1);
+      expect(readdirSync(path.join(String(env[0]!.value), ".agents", "skills")).sort(), tid).toEqual(["ui-smells", "user-slash", "worker"]);
+    }
+  });
+
+  it("persists active worker keepHashes across reload and updates on archive/unarchive (P1.1)", async () => {
+    const { host, calls, dispatchPending, resolveEnv } = await setupIntegration();
+    await dispatchPending("w-active", "Skills: worker\nLong task.");
+    const env = await resolveEnv("acp-devin", "w-active");
+    expect(env).toHaveLength(1);
+    const activeHash = host.store.skillHomePin("w-active")!.botId.replace(/^worker_/, "");
+
+    await host.reload();
+    host.harness.inspection.sdk.stub("skills.list", async () => ({ skills: [] }));
+    await dispatchPending("w-second", "Skills: animate\nSecond task.");
+    await resolveEnv("acp-devin", "w-second");
+    const lastCall = [...calls].reverse().find((c) => c.method === "prepareWorkerSkillHome")!.input as { keepHashes?: string[] };
+    expect(lastCall.keepHashes).toContain(activeHash);
+
+    // Archiving removes w-active's hash from keepHashes; unarchiving restores it.
+    await host.harness.behavior.emitThreadEvent("thread.archived", { thread: { ...host.threads.get("w-active")!, archivedAt: Date.now() } });
+    await dispatchPending("w-third", "Skills: ui-smells\nThird task.");
+    await resolveEnv("acp-devin", "w-third");
+    const afterArchive = [...calls].reverse().find((c) => c.method === "prepareWorkerSkillHome")!.input as { keepHashes?: string[] };
+    expect(afterArchive.keepHashes ?? []).not.toContain(activeHash);
+
+    await host.harness.behavior.emitThreadEvent("thread.unarchived", { thread: { ...host.threads.get("w-active")!, archivedAt: null } });
+    await dispatchPending("w-fourth", "Skills: test-audit\nFourth task.");
+    await resolveEnv("acp-devin", "w-fourth");
+    const afterUnarchive = [...calls].reverse().find((c) => c.method === "prepareWorkerSkillHome")!.input as { keepHashes?: string[] };
+    expect(afterUnarchive.keepHashes).toContain(activeHash);
   });
 
   it("degrades safely to normal host skill home when prepareWorkerSkillHome fails", async () => {

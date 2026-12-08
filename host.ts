@@ -25,6 +25,7 @@ export default experimental_defineHostEntry({
       skillNames: input.skillNames,
       ...(input.presetName !== undefined ? { presetName: input.presetName } : {}),
       ...(input.requireMatch !== undefined ? { requireMatch: input.requireMatch } : {}),
+      ...(input.keepHashes !== undefined ? { keepHashes: input.keepHashes } : {}),
       env: process.env,
     }),
     adoptSessions: (input, context) => adoptProviderSessionsFs({
