@@ -32,6 +32,8 @@ import { reviewerBot } from "./lib/raises";
 import { createMainDigest } from "./lib/main-digest-server";
 import { createProviderSkillHomes } from "./lib/provider-skill-homes";
 import { registerProviderEnv } from "./lib/provider-env";
+import { createWorkerQuestionGuard } from "./lib/worker-questions-server";
+import { parseDirectAskBots } from "./lib/worker-questions";
 import { createSpawnGuard } from "./lib/spawn-guard";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
@@ -100,6 +102,7 @@ export default async function plugin(bb: BbPluginApi) {
   const pluginSettings = bb.settings.define({
     newChatMachine: { type: "string", label: "New chat machine", description: "Machine name or host ID preselected for projectless new chats. Empty uses BB's default machine.", default: "" },
     workerDelegation: { type: "string", label: "Worker delegation", description: "JSON object mapping each dispatch-only bot ID to its orchestrator bot ID. Use {} to allow every bot to launch workers directly.", default: "{}" },
+    workerQuestionsDirect: { type: "string", label: "Worker questions", description: "JSON array of bot IDs whose workers may still open question dialogs to you. A worker under any other bot is answered for you: its question goes to its parent thread. Use [] to route every bot's workers.", default: "[]" },
     ...switchableSettings(),
   });
   // Model discovery and health use the declaration's launches, so they follow the command settings
@@ -119,9 +122,17 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
   readDelegation(initialSettings.workerDelegation);
+  let directAskBots = new Set<string>();
+  function readDirectAsk(raw: unknown) {
+    try { directAskBots = parseDirectAskBots(raw); } catch (error) {
+      bb.log.warn(`Worker questions: ${error instanceof Error ? error.message : String(error)} Keeping the last valid setting.`);
+    }
+  }
+  readDirectAsk(initialSettings.workerQuestionsDirect);
   let switchableProvider = registerSwitchableProvider(bb, initialSettings);
   pluginSettings.onChange((next, prev) => {
     if (next.workerDelegation !== prev.workerDelegation) readDelegation(next.workerDelegation);
+    if (next.workerQuestionsDirect !== prev.workerQuestionsDirect) readDirectAsk(next.workerQuestionsDirect);
     if (commandSettings(next) === commandSettings(prev)) return;
     switchableProvider.dispose();
     switchableProvider = registerSwitchableProvider(bb, next);
@@ -378,7 +389,13 @@ export default async function plugin(bb: BbPluginApi) {
     }
     return null;
   }
-  const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => (await roleOf(threadId))?.botId ?? null });
+  // Only the bot itself (its conversation and routine runs) is narrowed to its selected skills. Its agents run
+  // with the host's whole skill set: a worker needs the skills its task names, which are rarely the bot's own
+  // (2026-12-07: Kyber's workers could load 11 skills and never one of the design or pstack skills).
+  const skillHomes = createProviderSkillHomes({ bb, store, skillBot: async (threadId) => {
+    const role = await roleOf(threadId);
+    return role && role.kind !== "agent" ? role.botId : null;
+  } });
   const delegateForBot = (botId: string | undefined) => botId ? workerDelegation.get(botId) ?? null : null;
   const spawnGuard = createSpawnGuard({
     bb,
@@ -386,6 +403,7 @@ export default async function plugin(bb: BbPluginApi) {
     delegateForThread: async (threadId) => delegateForBot((await roleOf(threadId))?.botId),
   });
   registerProviderEnv(bb, [skillHomes, spawnGuard]);
+  createWorkerQuestionGuard({ bb, roleOf, asksDirectly: (botId) => directAskBots.has(botId) });
   async function validateLinks(ids: string[]) {
     if (new Set(ids).size !== ids.length) throw new Error("A project can only be linked once");
     const projects = await bb.sdk.projects.list();
@@ -825,7 +843,7 @@ export default async function plugin(bb: BbPluginApi) {
   // state writes and no raises: a scheduled run reports, and the person decides what to keep.
   const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) =>
     ({ tools: ["bot_read_skill", "bot_read_state", "memory_read", "memory_search", "routine_no_update"], skills: ["bots-sidebar"], instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot))}\n\n${ROUTINE_GUIDANCE}` });
-  // An agent keeps the bot's skills (bot_read_skill and the harness skill view) and nothing else of it.
+  // An agent keeps bot_read_skill and nothing else of the bot; its harness sees every skill on the host.
   const AGENT_CONFIGURATION = { tools: ["bot_read_skill"], skills: [] };
   bb.agents.configure((ctx) => {
     const role = knownRole(ctx.thread.id);
