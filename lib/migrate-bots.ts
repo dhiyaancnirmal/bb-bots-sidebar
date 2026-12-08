@@ -20,16 +20,23 @@ export function createLegacyImporter(bb: BbPluginApi, store: BotStore) {
     } catch (error) { if (isMissing(error)) return null; throw error; }
   }
   async function run() {
-    const projects = await bb.sdk.projects.list();
-    if (store.state("sections") === null) store.saveSections((await bb.storage.kv.get<BotSection[]>(LEGACY_SECTIONS)) ?? []);
+    const hasSections = store.state("sections") !== null;
     let snapshot = store.state<Snapshot>("legacy-snapshot");
+    if (hasSections && snapshot) {
+      const done = new Set(snapshot.done);
+      if (snapshot.projectIds.every((id) => done.has(id))) return [];
+    }
+    const projects = await bb.sdk.projects.list();
+    if (!hasSections) store.saveSections((await bb.storage.kv.get<BotSection[]>(LEGACY_SECTIONS)) ?? []);
     if (!snapshot) {
       snapshot = { projectIds: projects.filter((project) => project.kind === "standard").map((project) => project.id), done: [], capturedAt: Date.now() };
       store.setState("legacy-snapshot", snapshot);
     }
+    const pendingIds = snapshot.projectIds.filter((id) => !snapshot.done.includes(id));
+    if (!pendingIds.length) return [];
     const legacy = (await bb.storage.kv.get<Record<string, Partial<BotMetadata>>>(LEGACY_KEY)) ?? {};
     const warnings: string[] = [];
-    for (const projectId of snapshot.projectIds.filter((id) => !snapshot.done.includes(id))) {
+    for (const projectId of pendingIds) {
       const project = projects.find((project) => project.id === projectId);
       if (!project) { snapshot.done.push(projectId); store.setState("legacy-snapshot", snapshot); continue; }
       try {

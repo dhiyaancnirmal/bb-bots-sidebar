@@ -48,29 +48,33 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
   // No send survives a restart: a claim still set now was left by one that died before BB answered.
   db.prepare("UPDATE bot_digest_items SET claimed_at = NULL WHERE flushed_at IS NULL AND claimed_at IS NOT NULL").run();
 
-  /** Every relay not yet delivered, claimed or not: what `bb bots digest` lists. */
-  const pending = (toBotId?: string) => (toBotId
-    ? db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items WHERE flushed_at IS NULL AND to_bot_id = ? ORDER BY queued_at, rowid`).all(toBotId)
-    : db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items WHERE flushed_at IS NULL ORDER BY queued_at, rowid`).all()) as DigestItem[];
-  /** Relays for one conversation that no live send holds. */
-  const available = (toBotId: string, threadId: string, now: number) => db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items
-    WHERE flushed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY queued_at, rowid`).all(toBotId, threadId, now - DIGEST_CLAIM_LEASE_MS) as DigestItem[];
+  const selectHasPending = db.prepare("SELECT 1 FROM bot_digest_items WHERE flushed_at IS NULL LIMIT 1");
+  const selectPendingAll = db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items WHERE flushed_at IS NULL ORDER BY queued_at, rowid`);
+  const selectPendingForBot = db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items WHERE flushed_at IS NULL AND to_bot_id = ? ORDER BY queued_at, rowid`);
+  const selectAvailable = db.prepare(`SELECT ${COLUMNS} FROM bot_digest_items
+    WHERE flushed_at IS NULL AND to_bot_id = ? AND thread_id = ? AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY queued_at, rowid`);
+  const markClaimed = db.prepare("UPDATE bot_digest_items SET claimed_at = ? WHERE id = ? AND flushed_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)");
+  const unmarkClaimed = db.prepare("UPDATE bot_digest_items SET claimed_at = NULL WHERE id = ? AND claimed_at = ? AND flushed_at IS NULL");
+  const markFlushed = db.prepare("UPDATE bot_digest_items SET flushed_at = ?, claimed_at = NULL, outcome = ? WHERE id = ? AND flushed_at IS NULL");
+  const pruneDelivered = db.prepare("DELETE FROM bot_digest_items WHERE flushed_at IS NOT NULL AND flushed_at < ?");
 
-  const claim = (items: readonly DigestItem[], now: number) => db.transaction(() => {
-    const mark = db.prepare("UPDATE bot_digest_items SET claimed_at = ? WHERE id = ? AND flushed_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)");
-    return items.filter((item) => mark.run(now, item.id, now - DIGEST_CLAIM_LEASE_MS).changes > 0);
-  }).immediate();
+  /** Every relay not yet delivered, claimed or not: what `bb bots digest` lists. */
+  const pending = (toBotId?: string) => (toBotId ? selectPendingForBot.all(toBotId) : selectPendingAll.all()) as DigestItem[];
+  /** Relays for one conversation that no live send holds. */
+  const available = (toBotId: string, threadId: string, now: number) => selectAvailable.all(toBotId, threadId, now - DIGEST_CLAIM_LEASE_MS) as DigestItem[];
+
+  const claim = (items: readonly DigestItem[], now: number) => db.transaction(() =>
+    items.filter((item) => markClaimed.run(now, item.id, now - DIGEST_CLAIM_LEASE_MS).changes > 0),
+  ).immediate();
   const release = (items: readonly DigestItem[], claimedAt: number) => {
-    const unmark = db.prepare("UPDATE bot_digest_items SET claimed_at = NULL WHERE id = ? AND claimed_at = ? AND flushed_at IS NULL");
-    db.transaction(() => { for (const item of items) unmark.run(item.id, claimedAt); })();
+    db.transaction(() => { for (const item of items) unmarkClaimed.run(item.id, claimedAt); })();
   };
   /** After BB accepted the send (or the target is gone for good). Failures here are logged, never undone. */
   const settle = (items: readonly DigestItem[], now: number, outcome: string) => {
     try {
-      const done = db.prepare("UPDATE bot_digest_items SET flushed_at = ?, claimed_at = NULL, outcome = ? WHERE id = ? AND flushed_at IS NULL");
-      db.transaction(() => { for (const item of items) done.run(now, outcome, item.id); })();
+      db.transaction(() => { for (const item of items) markFlushed.run(now, outcome, item.id); })();
     } catch (error) { bb.log.warn(`Main digest: ${items.length} relays were ${outcome} but could not be recorded (${errorText(error)}); they may be delivered again.`); }
-    try { db.prepare("DELETE FROM bot_digest_items WHERE flushed_at IS NOT NULL AND flushed_at < ?").run(now - KEEP_DELIVERED_MS); }
+    try { pruneDelivered.run(now - KEEP_DELIVERED_MS); }
     catch (error) { bb.log.warn(`Main digest: could not prune delivered relays: ${errorText(error)}`); }
   };
 
@@ -215,10 +219,12 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
    * Dhiyaan's own message reached one of Main's conversations: what is held for that conversation follows his
    * turn, queued behind it. Sent shortly after, never from inside the dispatch.
    */
-  async function userMessage(threadId: string) {
-    const botId = await deps.resolveOwner(threadId);
+  async function userMessage(threadId: string, knownBotId?: string | null) {
+    if (!selectHasPending.get()) return;
+    const botId = knownBotId !== undefined ? knownBotId : await deps.resolveOwner(threadId);
     if (!botId) return;
     const stored = [...new Set(pending(botId).map((item) => item.threadId))];
+    if (!stored.length) return;
     const matching: string[] = [];
     for (const id of stored) if (id === threadId || await target(botId, id) === threadId) matching.push(id);
     if (!matching.length) return;
@@ -231,10 +237,10 @@ export function createMainDigest(bb: BbPluginApi, deps: MainDigestDeps) {
   const his = (author: Author) => isHumanReply(author, bb.pluginId);
 
   /** A message he sent straight into a thread (no queue row): flush now. A queued one waits for message.dispatched. */
-  async function onDispatch(ctx: MessageDispatchHookContext) {
+  async function onDispatch(ctx: MessageDispatchHookContext, knownBotId?: string | null) {
     try {
       if (ctx.queuedMessages.length || !his(dispatchAuthor(ctx))) return;
-      await userMessage(ctx.thread.id);
+      await userMessage(ctx.thread.id, knownBotId);
     } catch (error) { bb.log.warn(`Main digest: ${errorText(error)}`); }
   }
   // A queued message of his that actually went, including one sent with BB's Send now.

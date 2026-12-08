@@ -112,15 +112,16 @@ it("REPRO: an in-flight open must leave a new green unseen after switching threa
   const sdkStarted = withResolvers<void>();
   const releaseSdk = withResolvers<void>();
   const reply = withResolvers<unknown>();
-  let holdNextList = false;
-  f.host.harness.inspection.sdk.stub("threads.list", async (input: { threadIds?: string[]; archived?: boolean } = {}) => {
-    if (holdNextList && input.threadIds?.includes("orion-chat")) {
-      holdNextList = false;
+  let holdNextGet = false;
+  f.host.harness.inspection.sdk.stub("threads.get", async (input: { threadId: string }) => {
+    if (holdNextGet && input.threadId === "orion-chat") {
+      holdNextGet = false;
       sdkStarted.resolve();
       await releaseSdk.promise;
     }
-    return [...f.host.threads.values()].filter((row) =>
-      Boolean(row.archivedAt) === (input.archived ?? false) && (!input.threadIds || input.threadIds.includes(row.id)));
+    const found = f.host.threads.get(input.threadId);
+    if (!found) throw new Error("HTTP 404: Thread not found");
+    return found;
   });
   const view = f.mount("vega-chat", async (input) => {
     const result = await f.rpc("raises_conversation_opened", input);
@@ -128,7 +129,7 @@ it("REPRO: an in-flight open must leave a new green unseen after switching threa
     return result;
   });
   await view.slot.findByRole("region", { name: "Needs you" });
-  holdNextList = true;
+  holdNextGet = true;
   view.select("orion-chat");
   await sdkStarted.promise;
   try {

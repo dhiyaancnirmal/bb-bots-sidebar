@@ -44,8 +44,11 @@ const PROVIDERS: Record<string, ProviderView> = {
 // folders with their own session stores (…/<bot>/claude, …/<bot>/codex). Such a
 // thread's transcripts are copied into the real store before it moves to its view.
 const LEGACY_LEAF: Record<string, string> = { "claude-code": "claude", codex: "codex" };
-const REFRESH_MS = 10_000;
+const REFRESH_MS = 60_000;
 const HOST_CALL_TIMEOUT_MS = 4_000;
+// BB drops a plugin's whole provider environment after 5s, so degrade cleanly well under 2s.
+// A late prepare call still populates the cache for the next turn.
+const DEADLINE_MS = 1_500;
 
 function providerView(providerId: string): ProviderView | null {
   if (providerId === process.env.BB_BOTS_TEST_SKILL_ENV_PROVIDER) return (prepared) => [{ name: "BB_BOT_SKILL_HOME", value: prepared.home }];
@@ -84,6 +87,7 @@ export function createProviderSkillHomes({
   skillBot,
   now = () => Date.now(),
   refreshMs = REFRESH_MS,
+  deadlineMs = DEADLINE_MS,
   hostClient,
 }: {
   bb: BbPluginApi;
@@ -92,6 +96,7 @@ export function createProviderSkillHomes({
   skillBot: (threadId: string) => Promise<string | null>;
   now?: () => number;
   refreshMs?: number;
+  deadlineMs?: number;
   hostClient?: HostClient;
 }) {
   const host = hostClient ?? bb.hosts.experimental_client({ contract: hostContract }) as HostClient;
@@ -110,24 +115,38 @@ export function createProviderSkillHomes({
     }
   }
 
-  async function prepare(hostId: string, botId: string, skillNames: readonly string[]) {
-    const generation = generations.get(botId) ?? 0;
-    const key = `${hostId}\0${botId}\0${generation}`;
-    const cached = refreshed.get(key);
-    if (cached && now() - cached.at < refreshMs) return cached.result;
+  function refresh(hostId: string, bot: BotMetadata, projectId: string, generation: number, key: string) {
     const running = inflight.get(key);
     if (running) return running;
     const call = (async () => {
-      const result = await host.call("prepareSkillHome", { botId, skillNames: [...skillNames] }, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
-      if ((generations.get(botId) ?? 0) === generation) refreshed.set(key, { at: now(), result });
+      const skillNames = await selectedSkillNames(bb, bot, projectId);
+      const result = await host.call("prepareSkillHome", { botId: bot.id, skillNames }, { hostId, timeoutMs: HOST_CALL_TIMEOUT_MS });
+      if ((generations.get(bot.id) ?? 0) === generation) refreshed.set(key, { at: now(), result });
       return result;
     })();
     inflight.set(key, call);
-    try {
-      return await call;
-    } finally {
+    void call.finally(() => {
       if (inflight.get(key) === call) inflight.delete(key);
+    }).catch(() => {});
+    return call;
+  }
+
+  /**
+   * Serve a warm (host, bot, generation) skill home immediately without calling skills.list on the
+   * hot path; when stale, refresh in the background so a slow host never stalls or drops a turn's env.
+   * Only the first call (or after bot_update edits skillIds) waits.
+   */
+  async function prepare(hostId: string, bot: BotMetadata, projectId: string) {
+    const generation = generations.get(bot.id) ?? 0;
+    const key = `${hostId}\0${bot.id}\0${generation}`;
+    const cached = refreshed.get(key);
+    if (!cached) return refresh(hostId, bot, projectId, generation, key);
+    if (now() - cached.at >= refreshMs) {
+      refresh(hostId, bot, projectId, generation, key).catch((error: unknown) => {
+        bb.log.warn(`Skill-home refresh for ${bot.id} on host ${hostId} failed; keeping its last view: ${error instanceof Error ? error.message : String(error)}`);
+      });
     }
+    return cached.result;
   }
 
   /** Copy a legacy pin's transcripts into the real store. False: not yet, keep the thread in its normal home. */
@@ -201,7 +220,7 @@ export function createProviderSkillHomes({
 
     const projectId = ctx.projectId ?? (thread ?? await bb.sdk.threads.get({ threadId })).projectId;
     if (!projectId) return [];
-    const prepared = await prepare(ctx.hostId, botId, await selectedSkillNames(bb, bot, projectId));
+    const prepared = await prepare(ctx.hostId, bot, projectId);
     const env = view(prepared);
     if (!env?.length) return [];
     const homePath = env[0]!.value;
@@ -216,11 +235,17 @@ export function createProviderSkillHomes({
   }
 
   async function resolve(providerId: string, ctx: ExperimentalPluginProviderEnvContext): Promise<readonly ExperimentalPluginProviderEnvEntry[]> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await resolveUnsafe(providerId, ctx);
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer within ${deadlineMs}ms`)), deadlineMs);
+      });
+      return await Promise.race([resolveUnsafe(providerId, ctx), deadline]);
     } catch (error) {
       bb.log.warn(`Skill-home environment for ${providerId} thread ${ctx.threadId ?? "model-listing"} unavailable: ${error instanceof Error ? error.message : String(error)}`);
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   }
 

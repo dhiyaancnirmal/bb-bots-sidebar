@@ -23,24 +23,41 @@ export async function botSkillCatalog(skills: BbPluginApi["sdk"]["skills"], proj
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+export class BotSkillError extends Error {
+  override name = "BotSkillError";
+}
+
 export async function readBotSkill(
   skills: BbPluginApi["sdk"]["skills"],
   projectId: string,
   selected: readonly string[],
   input: z.infer<typeof botSkillInput>,
 ) {
-  if (input.skillId && !selected.includes(input.skillId)) throw new Error("This skill is outside the bot's selection.");
+  if (input.skillId && !selected.length) {
+    throw new BotSkillError("This skill is outside the bot's selection. Call bot_read_skill with no arguments to list selected skills (workers can read host skills directly from ~/.agents/skills/<name>/SKILL.md).");
+  }
   const catalog = await botSkillCatalog(skills, projectId);
-  if (!input.skillId) return { skills: catalog.filter((entry) => selected.includes(entry.id)) };
-  const skill = catalog.find((entry) => entry.id === input.skillId);
-  if (!skill) throw new Error("The selected skill is no longer installed.");
+  const selectedSet = new Set(selected);
+  if (!input.skillId) return { skills: catalog.filter((entry) => selectedSet.has(entry.id)) };
+  let skill = selectedSet.has(input.skillId) ? catalog.find((entry) => entry.id === input.skillId) : undefined;
+  if (!skill && !selectedSet.has(input.skillId)) {
+    // Live BB skill IDs are opaque hashes (`skill_<sha256>`), so accept a selected skill's exact name when unique.
+    const byName = catalog.filter((entry) => selectedSet.has(entry.id) && entry.name === input.skillId);
+    if (byName.length === 1) skill = byName[0];
+    else {
+      throw new BotSkillError("This skill is outside the bot's selection. Call bot_read_skill with no arguments to list selected skills (workers can read host skills directly from ~/.agents/skills/<name>/SKILL.md).");
+    }
+  }
+  if (!skill) throw new BotSkillError("The selected skill is no longer installed.");
   const path = input.path ?? "SKILL.md";
   if (path.includes("\\") || path.includes("\0") || path.split("/").some((part) => !part || part === "." || part === "..")) {
-    throw new Error("Use a relative skill file path.");
+    throw new BotSkillError("Use a relative skill file path.");
   }
   const args = { projectId, environmentId: null, skillId: skill.id };
-  const { content } = await skills.getContent({ ...args, path });
-  const { files } = path === "SKILL.md" ? await skills.listFiles(args) : { files: [] };
+  const [{ content }, { files }] = await Promise.all([
+    skills.getContent({ ...args, path }),
+    path === "SKILL.md" ? skills.listFiles(args) : Promise.resolve({ files: [] as string[] }),
+  ]);
   const maxCharacters = 32_000;
   return { skill: skill.name, path, content: content.slice(0, maxCharacters), truncated: content.length > maxCharacters, files: files.slice(0, 100) };
 }

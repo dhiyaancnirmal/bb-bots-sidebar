@@ -35,15 +35,24 @@ export function toCompletionThread(thread: SdkThread): CompletionThread {
 export function ownersByThread(threads: readonly { id: string; parentThreadId: string | null }[], owner: (threadId: string) => string | null) {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const owners = new Map<string, string>();
+  const unowned = new Set<string>();
   for (const thread of threads) {
+    if (owners.has(thread.id) || unowned.has(thread.id)) continue;
     let id: string | null = thread.id;
+    const trail: string[] = [];
     const seen = new Set<string>();
+    let found: string | null = null;
     while (id && !seen.has(id)) {
+      if (owners.has(id)) { found = owners.get(id)!; break; }
+      if (unowned.has(id)) break;
       seen.add(id);
       const bound = owner(id);
-      if (bound) { owners.set(thread.id, bound); break; }
+      if (bound) { found = bound; trail.push(id); break; }
+      trail.push(id);
       id = byId.get(id)?.parentThreadId ?? null;
     }
+    if (found) for (const node of trail) owners.set(node, found);
+    else for (const node of trail) unowned.add(node);
   }
   return owners;
 }
@@ -69,7 +78,12 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
   });
   const readSettings = async (): Promise<CompletionSettings> => normalizeCompletionSettings(await settingsHandle.get());
 
-  const rows = () => (db.prepare("SELECT thread_id AS threadId, completed_at AS completedAt, reopened_at AS reopenedAt FROM thread_completion").all() as CompletionRecord[]);
+  const selectRows = db.prepare("SELECT thread_id AS threadId, completed_at AS completedAt, reopened_at AS reopenedAt FROM thread_completion");
+  const selectCompleted = db.prepare("SELECT 1 FROM thread_completion WHERE thread_id = ? AND completed_at IS NOT NULL");
+  const selectOpenCompletions = db.prepare("SELECT thread_id AS threadId, completed_at AS completedAt FROM thread_completion WHERE completed_at IS NOT NULL");
+  const reopenStmt = db.prepare("UPDATE thread_completion SET completed_at = NULL, reopened_at = ? WHERE thread_id = ? AND completed_at IS NOT NULL");
+  const deleteStmt = db.prepare("DELETE FROM thread_completion WHERE thread_id = ?");
+  const rows = () => selectRows.all() as CompletionRecord[];
   const records = () => new Map(rows().map((row) => [row.threadId, row]));
   const upsert = db.prepare("INSERT INTO thread_completion(thread_id, completed_at, reopened_at) VALUES (?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET completed_at = excluded.completed_at, reopened_at = excluded.reopened_at");
   const markCompleted = db.transaction((ids: readonly string[], at: number) => {
@@ -77,9 +91,9 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
   });
   /** Explicit un-complete: always restart the idle clock. */
   const reopen = (threadId: string, at = Date.now()) => { upsert.run(threadId, null, at); };
-  /** Activity only touches conversations that are currently completed. */
+  /** Activity only touches conversations that are currently completed (read-first skips write locks on active threads). */
   const reopenCompleted = (threadId: string, at = Date.now()): boolean =>
-    db.prepare("UPDATE thread_completion SET completed_at = NULL, reopened_at = ? WHERE thread_id = ? AND completed_at IS NOT NULL").run(at, threadId).changes > 0;
+    selectCompleted.get(threadId) !== undefined && reopenStmt.run(at, threadId).changes > 0;
 
   async function listThreads(): Promise<SdkThread[]> {
     const result: SdkThread[] = [];
@@ -92,7 +106,8 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
   }
 
   function botThreads(threads: readonly SdkThread[]) {
-    const owners = ownersByThread(threads, store.owner);
+    const direct = new Map(store.bindings().map((entry) => [entry.threadId, entry.botId]));
+    const owners = ownersByThread(threads, (id) => direct.get(id) ?? null);
     const byBot = new Map<string, SdkThread[]>();
     for (const thread of threads) {
       const botId = owners.get(thread.id);
@@ -117,19 +132,22 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
         const completed: string[] = [];
         const archived: string[] = [];
         const exempt = boardThreads();
+        const rule = store.segmentRule();
+        const knownBots = new Set(store.list().map((bot) => bot.id));
         for (const [botId, list] of byBot) {
-          const bot = store.get(botId);
-          if (!bot) continue;
+          if (!knownBots.has(botId)) continue;
           // A running BB workflow keeps the conversation that started it open.
           const view = list.map((thread) => { const row = toCompletionThread(thread); return workflowOwners.has(row.id) ? { ...row, busy: true } : row; });
-          const rule = store.segmentRule();
-          const mainId = mainConversationId(view, rule);
+          const ids = new Set(view.map((thread) => thread.id));
+          const orderedSegments = conversationSegments(view, (id) => ids.has(id) ? "bot" : null, "bot", rule);
+          const mainId = orderedSegments.at(-1)?.id ?? null;
           const decision = decideCompletion({ threads: view, records: current, mainId, now, settings, exempt });
           completed.push(...decision.complete);
           // Earlier segments are the conversation's history: never archive them, so retention never deletes it.
-          const ids = new Set(view.map((thread) => thread.id));
-          const segments = new Set(conversationSegments(view, (id) => ids.has(id) ? "bot" : null, "bot", rule).map((thread) => thread.id));
-          archived.push(...decision.archive.filter((threadId) => !segments.has(threadId)));
+          if (decision.archive.length) {
+            const segments = new Set(orderedSegments.map((thread) => thread.id));
+            archived.push(...decision.archive.filter((threadId) => !segments.has(threadId)));
+          }
         }
         if (completed.length) { markCompleted(completed, now); publish(); }
         for (const threadId of archived) {
@@ -163,7 +181,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
   bb.events.on("interaction.pending", ({ thread }) => { if (reopenCompleted(thread.id)) publish(); });
   bb.events.on("thread.unarchived", ({ thread }) => { if (reopenCompleted(thread.id)) publish(); });
   bb.events.on("thread.deleted", ({ thread }) => {
-    if (db.prepare("DELETE FROM thread_completion WHERE thread_id = ?").run(thread.id).changes) publish();
+    if (deleteStmt.run(thread.id).changes) publish();
   });
 
   return {
@@ -172,7 +190,7 @@ export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () =
     records,
     evaluate,
     setCompleted,
-    completions: () => rows().filter((row) => row.completedAt !== null).map(({ threadId, completedAt }) => ({ threadId, completedAt: completedAt! })),
+    completions: () => selectOpenCompletions.all() as { threadId: string; completedAt: number }[],
     readSettings,
   };
 }

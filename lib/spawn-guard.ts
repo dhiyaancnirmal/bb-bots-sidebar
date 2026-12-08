@@ -39,6 +39,8 @@ export function createSpawnGuard({
   bb,
   isBotThread,
   delegateForThread,
+  botForThread,
+  delegateForBot,
   now = () => Date.now(),
   refreshMs = REFRESH_MS,
   deadlineMs = DEADLINE_MS,
@@ -46,8 +48,11 @@ export function createSpawnGuard({
 }: {
   bb: BbPluginApi;
   /** A bot's own conversation, a routine run, or an agent below a bot. */
-  isBotThread: (threadId: string) => Promise<boolean>;
+  isBotThread?: (threadId: string) => Promise<boolean>;
   delegateForThread?: (threadId: string) => Promise<string | null>;
+  /** Single lookup returning the thread's bot id (or null), avoiding redundant ancestor walks. */
+  botForThread?: (threadId: string) => Promise<string | null>;
+  delegateForBot?: (botId: string) => string | null;
   now?: () => number;
   refreshMs?: number;
   deadlineMs?: number;
@@ -89,12 +94,18 @@ export function createSpawnGuard({
   }
 
   async function resolveUnsafe(threadId: string, hostId: string): Promise<ExperimentalPluginProviderEnvEntry[]> {
-    if (!await isBotThread(threadId)) return [];
+    let botId: string | null = null;
+    if (botForThread) {
+      botId = await botForThread(threadId);
+      if (!botId) return [];
+    } else if (!await isBotThread?.(threadId)) {
+      return [];
+    }
     const guard = await prepare(hostId);
     if (!guard) return [];
     const entries: ExperimentalPluginProviderEnvEntry[] = [{ name: "BB_CLI", value: guard.wrapper, reason: REASON }];
     if (guard.realCli) entries.push({ name: REAL_CLI_ENV, value: guard.realCli, reason: REASON });
-    const delegate = await delegateForThread?.(threadId);
+    const delegate = botId && delegateForBot ? delegateForBot(botId) : await delegateForThread?.(threadId);
     if (delegate) entries.push({ name: DELEGATE_WORKERS_ENV, value: delegate, reason: "Bots Sidebar: worker delegation" });
     return entries;
   }

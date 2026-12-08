@@ -4,7 +4,8 @@ import type { BotStore } from "./bot-store";
 import { BOT_MESSAGE_MARKER } from "./plugin-messages";
 import { createStandInSender, isNotFound, sendFromThread } from "./plugin-send";
 import { parseUrgentReason, sendMode, URGENT_REASONS, urgentLine, type UrgentReason } from "./message-lanes";
-import { listBotConversations } from "./bot-conversations";
+import { listBotConversations, type OwnerResolver } from "./bot-conversations";
+import { mapConcurrent } from "./concurrency";
 import type { CompletionRecord } from "./completion";
 import { mainConversationId, toCompletionThread } from "./completion-server";
 import { formatBoard } from "./worker-board";
@@ -232,7 +233,7 @@ export interface ThreadCliAccess {
 const PROMPT_MAX_CHARS = 100_000;
 const PROMPT_FILE_MAX_BYTES = 400_000;
 
-export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: (threadId: string, persist?: boolean) => Promise<string | null>, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, pauseAccess?: PauseCliAccess, digest?: MainDigest, threadAccess?: ThreadCliAccess) {
+export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: OwnerResolver, completionRecords: () => ReadonlyMap<string, CompletionRecord>, directory: BotDirectorySearcher, publish: () => void = () => {}, segmentsForBot: (botId: string) => Promise<SegmentListingRow[]> = async () => [], board: () => Promise<SweepRow[]> = async () => [], memoryAccess?: MemoryCliAccess, standInSender = createStandInSender(bb, store.standInSender), onSent: (sent: { fromBotId: string | null; fromThreadId: string | null; toBotId: string; message: string }) => void = () => {}, pauseAccess?: PauseCliAccess, digest?: MainDigest, threadAccess?: ThreadCliAccess) {
   bb.cli.register({
     name: "bots", summary: "List bots, search community bots, and send attributed asynchronous messages to their conversations",
     commands: [
@@ -264,17 +265,24 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         if (!options) return { exitCode: 0, stdout: USAGE };
         if (options.command === "list") {
           const all = store.list();
-          const { activity, firstThreads } = await listActivity(ctx);
-          const projects = new Map((await bb.sdk.projects.list()).map(project => [project.id, project.name]));
+          const [{ activity, firstThreads }, projectRows] = await Promise.all([listActivity(ctx, all), bb.sdk.projects.list()]);
+          const projects = new Map(projectRows.map((project) => [project.id, project.name]));
+          const ownedByBot = new Map<string, string[]>();
+          for (const entry of store.projectOwners()) {
+            const list = ownedByBot.get(entry.botId);
+            if (list) list.push(entry.projectId);
+            else ownedByBot.set(entry.botId, [entry.projectId]);
+          }
           const bots = all.slice(options.offset, options.offset + options.limit).map((bot) => {
-            const owned = new Set(store.ownedProjects(bot.id));
+            const ownedList = ownedByBot.get(bot.id) ?? [];
+            const owned = new Set(ownedList);
             const project = (id: string) => ({ id, name: projects.get(id) ?? "Unavailable project" });
             return ({
             id: bot.id, name: bot.name, role: bot.role, mainThreadId: firstThreads.get(bot.id) ?? null,
-            linkedProjectCount: bot.linkedProjectIds.length, ownedProjectCount: store.ownedProjects(bot.id).length,
+            linkedProjectCount: bot.linkedProjectIds.length, ownedProjectCount: ownedList.length,
             hidden: bot.hiddenUntilActivity, visibility: bot.hiddenUntilActivity ? "hidden" : "visible",
             status: activity.get(bot.id) ?? "idle",
-            ownedProjects: [...owned].map(project),
+            ownedProjects: ownedList.map(project),
             joinedProjects: bot.linkedProjectIds.filter(id => !owned.has(id)).map(project),
           }); });
           const nextOffset = options.offset + bots.length < all.length ? options.offset + bots.length : null;
@@ -369,12 +377,11 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
          ].join("\n") };
         }
         if (options.command === "segments") {
-          const bots: SegmentListingBot[] = [];
-          for (const bot of store.list()) {
+          const bots = await mapConcurrent(store.list(), 6, async (bot): Promise<SegmentListingBot> => {
             ctx.signal?.throwIfAborted();
             const segments = await segmentsForBot(bot.id);
-            bots.push({ id: bot.id, name: bot.name, conversationThreadId: segments.at(-1)?.threadId ?? null, segments });
-          }
+            return { id: bot.id, name: bot.name, conversationThreadId: segments.at(-1)?.threadId ?? null, segments };
+          });
           const value = { bots, writes: 0 };
           return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : formatSegmentListing(bots) };
         }
@@ -512,21 +519,27 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       } catch (error) { return { exitCode: 1, stderr: error instanceof Error ? error.message : String(error) }; }
     },
   });
-  async function listActivity(ctx: PluginCliContext) {
-    await Promise.all(store.list().map((bot) => segmentsForBot(bot.id)));
+  async function listActivity(ctx: PluginCliContext, allBots: readonly BotMetadata[] = store.list()) {
+    const [, threads] = await Promise.all([
+      mapConcurrent(allBots, 6, (bot) => segmentsForBot(bot.id)),
+      (async () => {
+        const list: Awaited<ReturnType<typeof bb.sdk.threads.list>> = [];
+        for (let offset = 0; ; offset += 100) {
+          ctx.signal?.throwIfAborted();
+          const page = await bb.sdk.threads.list({ archived: false, includeHidden: true, offset, limit: 100, signal: ctx.signal });
+          list.push(...page);
+          if (page.length < 100) break;
+        }
+        return list;
+      })(),
+    ]);
     ctx.signal?.throwIfAborted();
     type Status = "idle" | "working" | "waiting" | "error";
     const rank = { idle: 0, error: 1, working: 2, waiting: 3 };
     const result = new Map<string, Status>();
-    const threads: Awaited<ReturnType<typeof bb.sdk.threads.list>> = [];
-    for (let offset = 0; ; offset += 100) {
-      ctx.signal?.throwIfAborted();
-      const page = await bb.sdk.threads.list({ archived: false, includeHidden: true, offset, limit: 100, signal: ctx.signal });
-      threads.push(...page);
-      if (page.length < 100) break;
-    }
     const byId = new Map(threads.map(thread => [thread.id, thread]));
     const direct = new Map(store.bindings().map(binding => [binding.threadId, binding.botId]));
+    const detachedSet = new Set(store.detachedIds());
     const botRows = new Map<string, typeof threads>();
     for (const thread of threads) {
       if (thread.archivedAt || thread.deletedAt) continue;
@@ -538,9 +551,9 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       while (id && !visited.has(id)) {
         visited.add(id);
         owner = direct.get(id);
-        if (owner || store.detached(id)) break;
+        if (owner || detachedSet.has(id)) break;
         const ancestor = byId.get(id);
-        if (!ancestor) { owner = await resolveOwner(id, false) ?? undefined; break; }
+        if (!ancestor) { owner = await resolveOwner(id, false, byId) ?? undefined; break; }
         if (ancestor.sourceThreadId) id = ancestor.sourceThreadId;
         else { id = ancestor.parentThreadId; subagent = true; }
       }
@@ -555,7 +568,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
       if (rank[status] > rank[result.get(owner) ?? "idle"]) result.set(owner, status);
     }
     const rule = store.segmentRule();
-    const firstThreads = new Map(store.list().map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), rule) ?? undefined]));
+    const firstThreads = new Map(allBots.map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), rule) ?? undefined]));
     return { activity: result, firstThreads };
   }
   /**
