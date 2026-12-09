@@ -8,7 +8,7 @@ vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof impo
 
 const HOUR = 60 * 60 * 1000;
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
-afterEach(async () => { await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
+afterEach(async () => { vi.mocked(readGithubPullRequest).mockReset(); await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
 
 type Sent = { threadId: string; mode: string; senderThreadId?: string; visible: string; agentOnly: string };
 
