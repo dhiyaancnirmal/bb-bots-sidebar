@@ -43,7 +43,7 @@ it("tells a bot with no memory, topics or logs how to start, and that the block 
   expect(result).toContain("MEMORY.md is empty.");
   expect(result).toContain("## Memory topics\nNone yet.");
   expect(result).toContain("No log days yet.");
-  expect(result).toContain("snapshot taken when this session started; memory_read gives the current text");
+  expect(result).toContain("snapshot from when this session started; memory_read gives the current text");
 });
 
 it("keeps the static tool guidance under BB's 4096-character snippet limit", () => {

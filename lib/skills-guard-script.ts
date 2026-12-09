@@ -419,9 +419,9 @@ if [ -n "$spawning" ] && [ -z "$help" ]; then
       @*) ;;
       *)
         {
-          echo "bb: this worker brief names no skills. Add a line such as"
+          echo "bb: this worker brief has no Skills line, so the launch was refused. The worker's harness shows only the skills"
+          echo "that line names, so add one with exact names from \\\`bb skill list\\\`, such as"
           echo "  Skills: worker, principle-prove-it-works"
-          echo "naming each skill the worker must load before the work it governs, with exact names from \\\`bb skill list\\\`."
           if [ -r "\${HOME:-}/.agents/skill-routing.md" ]; then
             echo "~/.agents/skill-routing.md maps kinds of work to skills; ~/.agents/bin/skill-route <kind>... prints the line."
           fi

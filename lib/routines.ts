@@ -69,12 +69,11 @@ export function stripQuietFooter(prompt: string): string {
 }
 
 export const ROUTINE_GUIDANCE = [
-  "This turn is one of your scheduled routines, run by BB Automations. Do the routine's task with your usual tools.",
-  "If there is nothing new or actionable for Dhiyaan, call routine_no_update({ reason }) with a one-line reason and end the turn with no other text. Any text you write, anywhere in the turn, is treated as a report and notifies him. Otherwise reply with a short report of what changed and what needs him.",
-  "check_back is not available inside a routine run.",
+  "This turn is one of your scheduled routines, run by BB Automations.",
+  "Any text you write, anywhere in the turn, counts as a report and notifies Dhiyaan. So when nothing is new or actionable for him, call routine_no_update({ reason }) and end the turn with no other text; otherwise reply with a short report of what changed and what needs him.",
 ].join("\n");
 
-export const CHECK_BACK_GUIDANCE = "Use check_back({ when, note, condition? }) to follow up later in this same conversation (\"in 15m\", \"in 2h\", \"in 3d\", or an ISO-8601 time; 1 minute to 90 days ahead). Say in your reply that you will check back. When it fires you are woken here with your note.";
+export const CHECK_BACK_GUIDANCE = "When something you are waiting on settles later (CI, a reply, a deploy, a date), schedule check_back and end the turn instead of waiting or polling in this one.";
 
 // ── check_back ──
 export const CHECK_BACK_MIN_MS = 60_000;

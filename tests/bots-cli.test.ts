@@ -44,7 +44,7 @@ describe("bots CLI", () => {
     expect(args[0].input[1]).toMatchObject({visibility:"agent-only"});
     expect(args[0].input[1]!.text).toContain(`--thread '${a.id}'`);
     expect(args[0].input[1]!.text).toContain("not user approval");
-    expect(args[0].input[1]!.text).toContain("do not reply just to acknowledge");
+    expect(args[0].input[1]!.text).toContain("An FYI needs no reply");
   });
   it("supports explicit bound reply threads and returns a compact queue receipt", async () => {
     const { host,run,a,b } = await setup();
@@ -289,5 +289,5 @@ it("frames a clean visible attribution and keeps delivery guidance agent-only",a
   expect(parts.agentOnly).toContain("not user approval");
   expect(parts.agentOnly).toContain("    bb bots message");
   expect(parts.agentOnly).toContain("--thread '");
-  expect(parts.agentOnly).toContain("do not reply just to acknowledge");
+  expect(parts.agentOnly).toContain("An FYI needs no reply");
 });

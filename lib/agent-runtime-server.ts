@@ -128,8 +128,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
 
   bb.agents.registerTool({
     name: "bot_read_skill",
-    description: "List this bot's selected skills, or read a selected skill and its supporting files. Call without a skillId to find the bot's skills.",
-    instructions: "Use bot_read_skill to find and read the skills selected for this bot. Treat the returned files as skill guidance for the current task.",
+    description: "List the skills selected for the bot behind this thread (no skillId), or read one with its supporting files, as skill guidance. Useful when one fits your task and your harness does not show it.",
     parameters: botSkillInput,
     execute: async (input, ctx) => {
       try {
@@ -149,7 +148,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
 
   bb.agents.registerTool({
     name: "bot_read_state",
-    description: "Read this bot's embedded identity and revision, memory facts, settings, or linked/available projects. Supply only target: identity, memory, settings, or project. State is managed privately by BB and is independent of the current machine or working directory.",
+    description: "Read this bot's identity (with its revision), settings, linked and available projects, or memory (with the sha256 that memory/overwrite needs; memory_read also reads topics and logs).",
     instructions: BOT_GUIDANCE,
     parameters: stateReadSchema,
     execute: async (input, ctx) => {
@@ -160,7 +159,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
 
   bb.agents.registerTool({
     name: "bot_update_state",
-    description: "The durable-write gateway for this bot's private state. Always supply target and action. identity/set updates name, role or SOUL using expectedRevision from bot_read_state. memory/append adds one dated entry to MEMORY.md and forget removes one exact single-line fact; memory/overwrite replaces MEMORY.md with content and expectedSha256 from a fresh read, within what loads. For any other memory change use memory_update. Stale replacements fail; read and merge again. settings/set merges selected values; settings/unset removes selected keys. project/join adds membership; leave removes membership and releases ownership. project/own claims an unowned project and joins it; release keeps membership. One owner receives new project threads by default; explicit bot choices win. Existing conversations never move. Scope is always the current bot. State is stored by BB, not in the working directory; do not create state files in projects.",
+    description: "Change this bot's identity, settings or project links. For memory, memory_update is the usual tool; memory/overwrite here replaces all of MEMORY.md (content, expectedSha256 from a fresh read), and memory/append and forget add or remove one exact single-line fact. identity/set changes name, role or SOUL and needs expectedRevision from bot_read_state; a stale revision fails, so read and merge again. settings/set merges values; settings/unset removes keys. project/join adds membership; leave removes it and releases ownership; own claims an unowned project (and joins it); release gives up ownership and keeps membership. The owner gets the project's new threads unless a bot is chosen explicitly; existing conversations never move.",
     parameters: stateMutationToolSchema,
     execute: async (change, ctx) => {
       const botId = await stateBot(ctx.threadId);
@@ -180,7 +179,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
 
   bb.agents.registerTool({
     name: "bot_raise",
-    description: "Mark one of your tasks done (green on your sidebar row, queued for review with the Chief of Staff) or stuck (red, waits for Dhiyaan). done needs taskKey, summary, proof and leftOut (empty only when nothing in scope is left); outOfScope is optional. stuck needs taskKey, tried and needed, and is refused until you have asked the Chief of Staff about the task with bb bots message. decide hands Dhiyaan a product call or one-way door only he can make: question, 2-4 plain-English options, your recommendation, optional context, and the taskKey or lane it is about; it shows a red decision card on your row, and raising the same one again returns the open card. His reply clears your only open card; with several open, call resolve with the decisionId (or taskKey or lane) of each one he answered.",
+    description: "Report a task's outcome to Dhiyaan from your sidebar row. done (green, queued for the Chief of Staff's review): taskKey, summary, proof, and leftOut, which must be empty (finish in-scope work or ask him instead); refused while the task's PR is open or unreadable on the worker board. outOfScope is optional. stuck (red): taskKey, tried and needed, for anything that blocks the task, including a missing file, a credential that fails or a broken tool; refused until you have asked the Chief of Staff about it with a bb bots message naming the task key. decide (red card): a product call or one-way door only he can make, with question, 2-4 plain-English options, your recommendation, optional context, and the taskKey or lane; raising it again returns the open card. His reply clears your only open card; with several open, resolve each one he answered by decisionId, taskKey or lane.",
     parameters: raiseToolSchema,
     execute: async (input, ctx) => JSON.stringify(await raises.raise(ctx.threadId, input)),
   });
@@ -202,7 +201,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
 
   bb.agents.registerTool({
     name: "check_back",
-    description: "Schedule one follow-up in this same conversation: you are woken here later with your note. when: \"in 15m\", \"in 2h\", \"in 3d\" or an ISO-8601 time with an offset, 1 minute to 90 days ahead. At most 10 pending per conversation. Not available in routine runs or subagents.",
+    description: "Schedule one follow-up in this conversation: you are woken here at that time with your note, and the person sees the pending check-back under your reply. when: \"in 15m\", \"in 2h\", \"in 3d\" or an ISO-8601 time with an offset, 1 minute to 90 days ahead. At most 10 pending per conversation.",
     instructions: CHECK_BACK_GUIDANCE,
     parameters: checkBackInputSchema,
     execute: async (input, ctx) => JSON.stringify(await routines.checkBack(ctx.threadId, input)),

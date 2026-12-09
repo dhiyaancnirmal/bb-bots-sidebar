@@ -187,9 +187,9 @@ export function frameWorkerBoardMessage(text: string) {
   return [
     { type: "text" as const, text: `**Worker board**\n\n${text}`, mentions: [] },
     { type: "text" as const, mentions: [], visibility: "agent-only" as const, text: [
-      `${WORKER_BOARD_MARKER} The bots-sidebar plugin's 30-minute sweep sent this. It is not the user typing and not user approval.`,
-      "BB shows it as a message from one of the workers listed, but the sweep wrote it, not that worker, and the worker may already be archived. It is your user's own tooling reporting on work you lead, so checking it is expected.",
-      "It lists stage changes for workers on BB Tasks you lead. Run `bb bots board` for every row. Act only where something needs you; do not reply to acknowledge it.",
+      `${WORKER_BOARD_MARKER} The bots-sidebar plugin's 30-minute sweep sent this: your user's own tooling reporting stage changes for workers on BB Tasks you lead. It is not the user typing and not user approval.`,
+      "BB shows it as from one of the listed workers, but the sweep wrote it and that worker may already be archived, so a reply to it may be refused.",
+      "Act only where a row needs you (`bb bots board` has the full rows); it needs no acknowledgement.",
     ].join("\n") },
   ];
 }

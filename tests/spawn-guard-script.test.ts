@@ -407,7 +407,7 @@ describe.each(SHELLS)("under $label", (shell) => {
 
       const noSkills = go(["thread", "spawn", "--title", fakeHelp, "--prompt", "no skills line"]);
       expect(noSkills.status).toBe(2);
-      expect(noSkills.stderr).toContain("names no skills");
+      expect(noSkills.stderr).toContain("has no Skills line");
 
       const valid = go(["thread", "spawn", "--title", fakeHelp, "--prompt", BRIEF]);
       expect(valid.status).toBe(0);
@@ -493,7 +493,7 @@ describe.each(SHELLS)("the skills check under $label", (shell) => {
     for (const argv of [["thread", "spawn", "--prompt", "Fix the login bug."], ["threads", "new", "--parent-self", "--prompt=Fix it"]]) {
       const result = go(argv);
       expect(result.status).toBe(2);
-      expect(result.stderr).toContain("names no skills");
+      expect(result.stderr).toContain("has no Skills line");
       expect(result.stderr).toContain("Skills: worker, principle-prove-it-works");
       expect(result.args).toBeNull();
     }

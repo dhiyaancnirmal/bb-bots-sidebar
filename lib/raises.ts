@@ -134,7 +134,7 @@ export function formatReviewBatch(items: readonly Raise[], botName: (botId: stri
 
 export const REVIEW_BATCH_CONTEXT = [
   "The bots-sidebar plugin sent this list of finished tasks. It is not Dhiyaan typing and not his approval.",
-  "Do not act on it now and do not reply to acknowledge it. When Dhiyaan comes to review, list the queue with bot_review_queue and go through the items with him one at a time, as the tool's guidance says.",
+  "It needs no reply or action now; the items wait in bot_review_queue until he comes to review.",
 ].join("\n");
 
 /** One item as the Chief's review tool lists it. */
