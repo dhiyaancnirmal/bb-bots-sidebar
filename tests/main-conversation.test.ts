@@ -107,6 +107,19 @@ describe("bb bots thread attach", () => {
     expect(host.store.harnessLinks()).toHaveLength(links);
   });
 
+  it("is a no-op for the bot's current conversation, even with a later side chat", async () => {
+    const { host, thread, run } = await setup();
+    // One conversation that never switched, and a newer chat started from the sidebar's "+".
+    const bot = await host.create("Flint");
+    thread("thr_main", SINCE + 10); host.store.bind("thr_main", bot.id);
+    thread("thr_side", SINCE + 20); host.store.bind("thr_side", bot.id);
+    expect(JSON.parse((await run(["thread", "attach", bot.id, "thr_main", "--json"])).stdout!)).toMatchObject({ attached: false, main: true });
+    expect(host.store.harnessLinks()).toEqual([]);
+    const segments = JSON.parse((await run(["segments", "--json"])).stdout!).bots.find((entry: { id: string }) => entry.id === bot.id).segments as { threadId: string }[];
+    expect(segments.map((segment) => segment.threadId)).toEqual(["thr_main"]);
+    expect(await readers(host, bot.id)).toEqual(everywhere("thr_main"));
+  });
+
   it("makes an older thread the conversation, after the newest segment", async () => {
     const { host, thread, link, run } = await setup();
     const bot = await taro(host, thread, link);
