@@ -646,9 +646,15 @@ export default async function plugin(bb: BbPluginApi) {
     return decision;
   });
   bb.events.on("thread.created", async ({ thread }) => { await routeNewThread(thread, true, handoffSourceFromText(thread.titleFallback)); });
+  // An archived or deleted conversation keeps no pending check-backs: their BB automations are deleted too.
+  // Not awaited, so a slow automations call never holds BB's event delivery; firing ones settle as archived.
+  const cancelCheckBacks = (threadId: string, why: "archived" | "deleted") => {
+    void routines.cancelForClosedThread(threadId, why).catch((error) => bb.log.warn(`Could not cancel check-backs on ${why} thread ${threadId}: ${error instanceof Error ? error.message : String(error)}`));
+  };
   bb.events.on("thread.archived", ({ thread }) => {
     segments.invalidate();
     skillHomes.noteArchived(thread.id);
+    cancelCheckBacks(thread.id, "archived");
   });
   bb.events.on("thread.unarchived", ({ thread }) => {
     segments.invalidate();
@@ -667,6 +673,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.events.on("thread.deleted", async ({ thread }) => {
     deletedThreads.add(thread.id);
     if (deletedThreads.size > 10_000) deletedThreads.delete(deletedThreads.values().next().value!);
+    cancelCheckBacks(thread.id, "deleted");
     segments.invalidate();
     roles.delete(thread.id);
     skillHomes.forgetThread(thread.id);
