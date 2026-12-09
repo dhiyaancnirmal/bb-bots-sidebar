@@ -14,6 +14,8 @@ const GUARD = [
   expect.objectContaining({ name: "BB_CLI", value: "/host-data/bot-bin/bb" }),
   expect.objectContaining({ name: "BB_BOT_REAL_CLI", value: "/opt/bb/host-daemon/dist/bb" }),
 ];
+/** An agent below a bot (a worker) also gets BB_BOT_AGENT, so the wrapper keeps its plugin changes off the live server (BOT-124). */
+const AGENT_GUARD = [...GUARD, expect.objectContaining({ name: "BB_BOT_AGENT", value: "1" })];
 
 async function setup({ guard = { wrapper: "/host-data/bot-bin/bb", realCli: "/opt/bb/host-daemon/dist/bb" } as { wrapper: string; realCli: string | null } | null, failGuard = false, skillIds = [] as string[] } = {}) {
   const calls: ExperimentalFakeHostRpcCall[] = [];
@@ -66,7 +68,7 @@ it("guards every agent below the bot: children, grandchildren, forks and threads
   ];
   await host.harness.behavior.callRpc("conversation_set_bot", { threadId: "picked", botId: bot.id });
   for (const threadId of ids) {
-    for (const providerId of ["claude-code", "codex", "acp-antigravity", "acp-devin"]) expect(await env(providerId, threadId)).toEqual(GUARD);
+    for (const providerId of ["claude-code", "codex", "acp-antigravity", "acp-devin"]) expect(await env(providerId, threadId), threadId).toEqual(AGENT_GUARD);
   }
 });
 
@@ -137,7 +139,7 @@ it("reads a moved worker's bot, and its helpers' bot, from its new parent", asyn
   // `bb thread update worker --parent-thread <Cinder>`: BB tells plugins nothing.
   host.threads.set(worker.id, { ...worker, parentThreadId: cinderThread });
   for (const parent of [worker.id, helper.id]) expect(await dispatch(child(parent))).toMatchObject({ action: "proceed" });
-  for (const thread of [worker.id, helper.id]) expect(await env("acp-devin", thread)).toEqual(GUARD);
+  for (const thread of [worker.id, helper.id]) expect(await env("acp-devin", thread)).toEqual(AGENT_GUARD);
 
   // And back under Flint: refused again.
   host.threads.set(worker.id, worker);
@@ -169,7 +171,7 @@ it("keeps deep worker chains guarded, follows new parent on reparented unbound f
   // 2. Unbound fork of Flint explicitly reparented under Cinder follows its new parentThreadId.
   const movedFork = makeThreadResponse({ id: "moved-fork", projectId: "project", status: "idle", sourceThreadId: conversation, parentThreadId: cinderThread });
   host.threads.set(movedFork.id, movedFork);
-  expect(await env("acp-devin", movedFork.id)).toEqual(GUARD);
+  expect(await env("acp-devin", movedFork.id)).toEqual(AGENT_GUARD);
   const forkChild = makeThreadResponse({ id: "moved-fork-child", projectId: "project", status: "pending", parentThreadId: movedFork.id });
   host.threads.set(forkChild.id, forkChild);
   expect(await dispatch(forkChild)).toMatchObject({ action: "proceed" });

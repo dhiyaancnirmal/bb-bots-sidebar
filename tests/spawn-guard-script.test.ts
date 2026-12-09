@@ -472,6 +472,31 @@ describe.each(SHELLS)("under $label", (shell) => {
     }
   });
 
+  // BOT-124 (2026-12-09): workers verifying plugin UI changed Dhiyaan's live BB. A worker changes plugins
+  // only on the bb-sandbox server; the bot's own conversation keeps live installs and reloads.
+  it("refuses a worker's plugin changes on the live server, naming bb-sandbox, and lets them through on the sandbox", () => {
+    const worker = { BB_BOT_AGENT: "1", BB_SERVER_URL: "http://127.0.0.1:38886" };
+    const sandbox = { BB_BOT_AGENT: "1", BB_SERVER_URL: "http://127.0.0.1:37886", BB_SANDBOX_URL: "http://127.0.0.1:37886" };
+    const changes = [
+      ...["install", "reload", "remove", "uninstall", "enable", "disable", "update", "dev", "cancel-install", "prune"].map((sub) => ["plugin", sub, "x"]),
+      ["plugins", "install", "/tmp/x"], ["plugin", "config", "x", "set", "k", "v"], ["plugin", "config", "x", "unset", "k"], ["plugin", "safe-mode", "on"],
+    ];
+    for (const argv of changes) {
+      const refused = go(argv, { env: worker });
+      expect(refused.status, argv.join(" ")).toBe(2);
+      expect(refused.count).toBe(0);
+      expect(refused.stderr).toContain("bb-sandbox install-plugin");
+      expect(go(argv, { env: sandbox }).status, argv.join(" ")).toBe(0);
+      // The bot itself (no BB_BOT_AGENT) is not affected.
+      expect(go(argv, { env: { BB_SERVER_URL: worker.BB_SERVER_URL } }).status).toBe(0);
+    }
+    // A sandbox URL that is not the target does not unlock the live server.
+    expect(go(["plugin", "install", "x"], { env: { ...worker, BB_SANDBOX_URL: "http://127.0.0.1:37886" } }).status).toBe(2);
+    for (const argv of [["plugin", "list"], ["plugin", "config", "x"], ["plugin", "safe-mode"], ["plugin", "logs", "x"], ["plugin", "install", "--help"], ["plugin", "run", "x", "install"]]) {
+      expect(go(argv, { env: worker }).status, argv.join(" ")).toBe(0);
+    }
+  });
+
   it("runs the real CLI as itself with BB_CLI_REEXEC=1, so it never re-execs back to the wrapper", () => {
     const direct = go(["thread", "spawn", "--prompt", BRIEF]);
     expect(direct.bbCli).toBe(s.realCli);

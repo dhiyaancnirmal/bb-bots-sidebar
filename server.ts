@@ -439,7 +439,10 @@ export default async function plugin(bb: BbPluginApi) {
   const delegateForBot = (botId: string | undefined) => botId ? workerDelegation.get(botId) ?? null : null;
   const spawnGuard = createSpawnGuard({
     bb,
-    botForThread: async (threadId) => (await roleOf(threadId))?.botId ?? null,
+    botForThread: async (threadId) => {
+      const role = await roleOf(threadId);
+      return role ? { botId: role.botId, kind: role.kind } : null;
+    },
     delegateForBot: (botId) => delegateForBot(botId),
   });
   registerProviderEnv(bb, [skillHomes, spawnGuard]);
