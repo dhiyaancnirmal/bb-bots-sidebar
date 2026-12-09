@@ -15,11 +15,13 @@ export type ConversationRequest = Omit<SpawnArgs, "input" | "prompt"> & { input:
 export interface ThreadCliAccess {
   prepare: (botId: string) => Promise<BotMetadata>;
   personalProjectId: () => Promise<string>;
+  /** The bot's live conversation: the newest segment of its chain, as every reader resolves it. */
   mainConversation: (botId: string) => Promise<string | null>;
   create: (botId: string, request: ConversationRequest, options: { makeMain: boolean; userWords: boolean }) => Promise<{ threadId: string }>;
   /** `keepOtherBots` refuses, atomically, a thread another bot holds (bound to it or a background thread under it). */
   setBot: (threadId: string, botId: string, options: { keepOtherBots: boolean }) => Promise<{ threadIds: string[]; from: string | null }>;
-  setMain: (botId: string, threadId: string) => Promise<void>;
+  /** `justBound`: the attach just bound or moved the thread to this bot. */
+  setMain: (botId: string, threadId: string, options?: { justBound?: boolean }) => Promise<void>;
   /** Server-side delegation guard: returns orchestrator bot ID when `threadId` may not start threads directly. */
   delegateForThread?: (threadId: string) => Promise<string | null>;
 }
@@ -148,7 +150,8 @@ export function createThreadCliHandlers(
         : [{ type: "text", text: prompt, mentions: [] }],
     };
     const { threadId } = await access.create(bot.id, request, { makeMain: !options.noMain, userWords: !sender });
-    const main = store.get(bot.id)?.mainThreadId === threadId;
+    // What every reader resolves now (list, segments, the sidebar, bb bots message), not what was asked for.
+    const main = await access.mainConversation(bot.id).catch(() => null) === threadId;
     const projectName = isPersonal ? "Personal" : work.find((project) => project.id === projectId)?.name ?? projectId;
     const hostName = hosts.find((host) => host.id === hostId)?.name ?? hostId;
     const value = { botId: bot.id, threadId, projectId, hostId, workspace: isPersonal ? "personal" : worktree ? "worktree" : "checkout", main, ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), ...(reasoningLevel ? { reasoningLevel } : {}) };
@@ -178,8 +181,8 @@ export function createThreadCliHandlers(
       throw new Error("A thread cannot attach itself, or a thread above it, to a bot. Dhiyaan can do that from the thread header or a terminal.");
     }
     const { threadIds, from } = await access.setBot(threadId, bot.id, { keepOtherBots: !options.force });
-    if (!options.noMain) await access.setMain(bot.id, threadId);
-    const main = store.get(bot.id)?.mainThreadId === threadId;
+    if (!options.noMain) await access.setMain(bot.id, threadId, { justBound: from !== bot.id });
+    const main = await access.mainConversation(bot.id).catch(() => null) === threadId;
     const value = { botId: bot.id, threadId, attached: from !== bot.id, movedFrom: from && from !== bot.id ? from : null, threadIds, main };
     const what = from === bot.id ? `Thread ${threadId} already belongs to ${printable(bot.name)} (${bot.id}).`
       : `Attached thread ${threadId} to ${printable(bot.name)} (${bot.id})${from ? `, moved from ${printable(store.get(from)?.name ?? from)}` : ""}${threadIds.length > 1 ? ` with ${threadIds.length - 1} thread${threadIds.length === 2 ? "" : "s"} below it` : ""}.`;

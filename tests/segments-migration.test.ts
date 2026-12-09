@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BotMetadata, HarnessLink } from "../contract";
 import { buildBotView } from "../lib/bot-view";
-import { mainConversationId, toCompletionThread } from "../lib/completion-server";
 import { backend } from "./backend-fixture";
 
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
@@ -135,7 +134,8 @@ describe("after the cutover, only harness switches add segments", () => {
     host.threads.set("first", makeThreadResponse({ id: "first", projectId: "project", createdAt: since + 10, archivedAt: since + 30 }));
     host.threads.set("switched", makeThreadResponse({ id: "switched", projectId: "project", createdAt: since + 20 }));
     host.threads.set("side", makeThreadResponse({ id: "side", projectId: "project", createdAt: since + 25 }));
-    host.store.bind("first", bot.id);
+    // "first" continued the history, so it is a segment; its switch adds the next one.
+    host.store.recordHarnessSwitch(bot.id, { threadId: "first", sourceThreadId: "history", fromProviderId: "claude-code", providerId: "claude-code", fromModel: "a", model: "a", switchedAt: since + 10, reason: "manual" }, "history");
     host.store.recordHarnessSwitch(bot.id, { threadId: "switched", sourceThreadId: "first", fromProviderId: "claude-code", providerId: "codex", fromModel: "a", model: "b", switchedAt: since + 20, reason: "manual" }, "first");
     host.store.bind("side", bot.id);
     // The sidebar, bb bots and the completion sweep see live threads only; the archived source is not among them.
@@ -144,8 +144,6 @@ describe("after the cutover, only harness switches add segments", () => {
     expect(row.primary?.id).toBe("switched");
     const cli = JSON.parse((await host.harness.behavior.runCli(["list", "--json"])).stdout!) as { bots: { mainThreadId: string }[] };
     expect(cli.bots[0]!.mainThreadId).toBe("switched");
-    const rows = [...host.threads.values()].filter((thread) => !thread.archivedAt).map((thread) => toCompletionThread(thread as never));
-    expect(mainConversationId(rows, host.store.segmentRule())).toBe("switched");
   });
 });
 

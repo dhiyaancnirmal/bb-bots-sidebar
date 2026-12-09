@@ -21,9 +21,9 @@ import { registerHarnessFailover } from "./lib/harness-failover";
 import { createHarnessSwitchServer } from "./lib/harness-switch-server";
 import { botSkillCatalog } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
-import { groupBotConversations, listBotConversations, type KnownThreadMap } from "./lib/bot-conversations";
+import { listBotConversations, type KnownThreadMap } from "./lib/bot-conversations";
 import { validateMemory } from "./lib/memory-limit";
-import { createCompletion, mainConversationId, toCompletionThread } from "./lib/completion-server";
+import { createCompletion } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
 import { createStandInSender } from "./lib/plugin-send";
 import { createRaises } from "./lib/raises-server";
@@ -37,6 +37,8 @@ import { createSpawnGuard } from "./lib/spawn-guard";
 import { toggleThreadList } from "./lib/sidebar-toggle";
 import { createBotDirectorySearcher } from "./lib/bot-directory";
 import { createConversationSegments } from "./lib/segments-server";
+import { isRoutineRunThread } from "./lib/segments";
+import { mapConcurrent } from "./lib/concurrency";
 import { createMessageLanes } from "./lib/message-lanes-server";
 import { userWordsPart } from "./lib/message-lanes";
 import { commandSettings, registerSwitchableProvider, switchableSettings } from "./lib/switchable/provider";
@@ -294,24 +296,24 @@ export default async function plugin(bb: BbPluginApi) {
   // Late-bound: idle-time auto-complete leaves workers on open BB Tasks to the worker board's sweep.
   const completion = createCompletion(bb, store, publish, workflowRuns.busyOwners, () => workerBoard.trackedThreadIds());
   const standInSender = createStandInSender(bb, store.standInSender);
-  /** A bot's conversation: its newest segment. Single shared helper across all schedules and tools. */
+  /**
+   * A bot's conversation: the newest segment of its chain, read with archived segments included, the same
+   * listing `bb bots segments` prints (one source for list, message routing, routines and the board). Null
+   * when the bot has none, or when that segment is archived: nothing is delivered to a closed conversation,
+   * and no older thread stands in for it.
+   */
   async function conversationOf(botId: string): Promise<string | null> {
-    const bot = store.get(botId);
-    if (!bot) return null;
-    const rows = (await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread);
-    return mainConversationId(rows, store.segmentRule());
+    if (!store.get(botId)) return null;
+    const newest = (await segments.forBot(botId)).at(-1);
+    return newest && !newest.archived ? newest.threadId : null;
   }
-  /** Every bot's newest conversation segment resolved in a single threads.list pass. */
+  /** Every bot's live conversation (conversationOf), keyed by bot. */
   async function allBotConversations(): Promise<Map<string, string>> {
-    const grouped = await groupBotConversations(bb, resolveOwner);
-    const rule = store.segmentRule();
     const out = new Map<string, string>();
-    for (const bot of store.list()) {
-      const threads = grouped.get(bot.id);
-      if (!threads?.length) continue;
-      const id = mainConversationId(threads.map(toCompletionThread), rule);
+    await mapConcurrent(store.list(), 6, async (bot) => {
+      const id = await conversationOf(bot.id);
       if (id) out.set(bot.id, id);
-    }
+    });
     return out;
   }
   const workerBoard = createWorkerBoard(bb, {
@@ -698,14 +700,43 @@ export default async function plugin(bb: BbPluginApi) {
     switchHarness: harness.switchHarness,
   });
 
-  /** Make a conversation the bot's main one (main_set, and bb bots thread). */
-  function setMain(botId: string, threadId: string) {
+  /**
+   * Make a thread the bot's conversation: the next segment after its newest one (main_set, `bb bots thread
+   * new|attach`, and the start-up heal). The segment chain is the one record of a bot's conversation, so
+   * this writes a link into it; bots.mainThreadId only keeps the last explicit choice. Runs inside serial(botId).
+   */
+  async function moveConversationUnlocked(botId: string, threadId: string, { justBound = false }: { justBound?: boolean } = {}) {
+    segments.invalidate();
+    const chain = await segments.forBot(botId);
+    const sync = () => { if (store.require(botId).mainThreadId !== threadId) { store.recordMainSegment(botId, threadId, null); publish(); } };
+    // A thread the bot already held is its conversation exactly when the chain ends there.
+    if (!justBound && chain.at(-1)?.threadId === threadId) return sync();
+    // A thread just bound to the bot (attach) follows the chain as it read without it: one older than the bot's
+    // first segment reads as that first segment, so the full chain alone would hide the conversation it continues.
+    const before = justBound ? await segments.forBot(botId, threadId) : chain;
+    const newest = before.at(-1) ?? null;
+    if (justBound && chain.at(-1)?.threadId === threadId && chain.length === before.length + 1) return sync();
+    if (newest && store.harnessLink(threadId, "previous")?.sourceThreadId === newest.threadId) return sync();
+    if (chain.slice(0, -1).some((segment) => segment.threadId === threadId)) throw new Error(`Thread ${threadId} is an earlier segment of this bot's conversation. Continue it in a new thread to make it current again.`);
+    const thread = await bb.sdk.threads.get({ threadId });
+    if (thread.archivedAt !== null || thread.deletedAt !== null) throw new Error("Restore this conversation before making it main");
+    if (thread.parentThreadId && store.owner(thread.parentThreadId) === botId) throw new Error(`Thread ${threadId} runs under another of this bot's threads, so it is the bot's agent, not its conversation. Move it to the top level first.`);
+    if (isRoutineRunThread(thread)) throw new Error(`Thread ${threadId} is a routine run, not a conversation.`);
+    store.recordMainSegment(botId, threadId, newest ? {
+      sourceThreadId: newest.threadId, threadId, fromProviderId: newest.providerId || "unknown", providerId: thread.providerId || newest.providerId || "unknown",
+      fromModel: "", model: "", switchedAt: Date.now(), reason: "manual",
+    } : null);
+    publish();
+    roles.delete(threadId);
+    await refreshRole(threadId);
+    retargetRoutines(botId);
+  }
+  /** Make a conversation the bot's main one (main_set, and bb bots thread attach; `justBound` when attach just bound it). */
+  function setMain(botId: string, threadId: string, options: { justBound?: boolean } = {}) {
     return serial(botId, async () => {
       if (await resolveOwner(threadId) !== botId) throw new Error("Conversation does not belong to this bot");
-      const thread = await bb.sdk.threads.get({ threadId });
-      if (thread.archivedAt !== null) throw new Error("Restore this conversation before making it main");
-      const latest = store.require(botId);
-      const next = store.save({ ...latest, mainThreadId: threadId, updatedAt: nextTimestamp(latest.updatedAt) }); publish(); return present(next);
+      await moveConversationUnlocked(botId, threadId, options);
+      return present(store.require(botId));
     });
   }
   /**
@@ -727,8 +758,10 @@ export default async function plugin(bb: BbPluginApi) {
         store.stageStart(token, botId, request.projectId);
         const thread = await bb.sdk.threads.spawn({ ...request, input: [...request.input, ...(userWords ? [userWordsPart()] : []), { type: "text", text: `[bb-bot-start:${token}]\nThis conversation belongs to bot ${bot.name}. Its identity and memory are embedded at session start and managed by BB on its server (bot_read_state / bot_update_state and the memory_* tools), not files in the working directory.`, mentions: [], visibility: "agent-only" }] });
         store.bind(thread.id, botId);
-        if (makeMain || !store.require(botId).mainThreadId) { const latest = store.require(botId); store.save({ ...latest, mainThreadId: thread.id, updatedAt: nextTimestamp(latest.updatedAt) }); }
-        publish(); return { threadId: thread.id };
+        publish();
+        // The thread exists either way; a refused move leaves the bot's conversation where it was (`main: false`).
+        if (makeMain) await moveConversationUnlocked(botId, thread.id).catch((error) => bb.log.warn(`Could not make ${thread.id} ${bot.name}'s conversation: ${error instanceof Error ? error.message : String(error)}`));
+        return { threadId: thread.id };
       } finally {
         store.cancelStart(token);
       }
@@ -788,11 +821,31 @@ export default async function plugin(bb: BbPluginApi) {
       prepare: (botId) => serial(botId, () => state.prepare(botId)), personalProjectId, mainConversation: conversationOf,
       create: (botId, request, options) => createConversation(botId, request, options),
       setBot: (threadId, botId, options) => setConversationBot(threadId, botId, options),
-      setMain: async (botId, threadId) => { await setMain(botId, threadId); },
+      setMain: async (botId, threadId, options) => { await setMain(botId, threadId, options); },
       delegateForThread: async (threadId) => delegateForBot((await roleOf(threadId))?.botId),
     });
+  /**
+   * BOT-117: before a main move wrote a segment link, `bb bots thread new|attach` and main_set kept the new main
+   * only in bots.mainThreadId, which nothing read, so the bot's conversation stayed on an archived segment or fell
+   * back to an older live thread. At start, link that recorded main in after the newest segment when it is still
+   * the bot's, live, not already a segment, and newer than that segment (or that segment is archived). Once
+   * linked it is the newest segment, so a later start changes nothing.
+   */
+  async function healConversationUnlocked(botId: string) {
+    const recorded = store.get(botId)?.mainThreadId;
+    if (!recorded || store.owner(recorded) !== botId) return;
+    const chain = await segments.forBot(botId);
+    if (chain.some((segment) => segment.threadId === recorded)) return;
+    const thread = await bb.sdk.threads.get({ threadId: recorded }).catch(() => null);
+    if (!thread || thread.archivedAt !== null || thread.deletedAt !== null) return;
+    const newest = chain.at(-1);
+    if (newest && !newest.archived && newest.createdAt >= thread.createdAt) return;
+    await moveConversationUnlocked(botId, recorded);
+    bb.log.info(`${store.get(botId)?.name ?? botId}'s conversation moved to its recorded main thread ${recorded}${newest ? ` after ${newest.threadId}` : ""}.`);
+  }
   // A provider session resumed after a plugin reload may be configured before its next dispatch.
   void Promise.all(store.list().map((bot) => serial(bot.id, async () => {
+    await healConversationUnlocked(bot.id).catch((error) => bb.log.warn(`Could not restore ${bot.name}'s recorded main conversation: ${error instanceof Error ? error.message : String(error)}`));
     const threadIds = new Set([...(await segments.forBot(bot.id)).map((segment) => segment.threadId), ...store.branchThreadIds(bot.id)]);
     for (const threadId of threadIds) await refreshRole(threadId);
   }))).catch((error) => bb.log.warn(`Could not read bot conversations at start: ${error instanceof Error ? error.message : String(error)}`));
