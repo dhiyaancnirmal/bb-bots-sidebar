@@ -497,6 +497,46 @@ describe.each(SHELLS)("under $label", (shell) => {
     }
   });
 
+  it("refuses changes to Dhiyaan's server-synced UI preferences and lets reads and --help through", () => {
+    for (const argv of [
+      ["settings", "ui", "set", "sidebar.navigationProvider", "navigation/tabs"],
+      ["settings", "ui", "reset", "sidebar.navigationProvider"],
+      ["settings", "general", "theme", "dark"],
+      ["settings", "experiment", "x", "on"],
+      ["settings", "replay-onboarding"],
+      ["settings", "keyboard", "set", "thread.new", "mod+n"],
+      ["settings", "keyboard", "hints", "off"],
+      ["settings", "completed-turns", "claude-code", "flat"],
+      ["thread-list", "prefs", "set", "organizationMode", "machine"],
+      ["theme", "set", "my-theme"],
+      ["theme", "reset"],
+      ["theme", "favicon", "set", "red"],
+      ["plugin", "run", "thread-list", "prefs", "reset", "hiddenGroups"],
+    ]) {
+      const result = go(argv);
+      expect(result.status, argv.join(" ")).toBe(2);
+      expect(result.count, argv.join(" ")).toBe(0);
+      expect(result.stderr).toContain("server-synced UI preferences");
+      expect(result.stderr).toContain("bb-sandbox");
+    }
+    for (const argv of [
+      ["settings", "ui", "list", "--json"],
+      ["settings", "ui", "get", "sidebar.navigationProvider"],
+      ["settings", "ui", "set", "--help"],
+      ["settings", "completed-turns", "--json"],
+      ["settings", "completed-turns", "claude-code"],
+      ["settings", "keyboard", "list"],
+      ["thread-list", "prefs", "list", "--json"],
+      ["settings", "show"],
+      ["theme", "show"],
+      ["theme", "list", "--json"],
+    ]) {
+      const result = go(argv);
+      expect(result.status, argv.join(" ")).toBe(0);
+      expect(result.args).toEqual(argv);
+    }
+  });
+
   it("runs the real CLI as itself with BB_CLI_REEXEC=1, so it never re-execs back to the wrapper", () => {
     const direct = go(["thread", "spawn", "--prompt", BRIEF]);
     expect(direct.bbCli).toBe(s.realCli);

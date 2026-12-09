@@ -22,6 +22,13 @@ import { BOTS_THREAD_NEW_VALUE_FLAGS, FORK_VALUE_FLAGS, skillsGuardShell, SPAWN_
 // A launch that names --provider and --model is checked against that provider's model catalog first
 // (lib/model-guard-script.ts): an unknown or superseded model ID is refused.
 //
+// Bots and their workers never change Dhiyaan's server-synced UI preferences: `bb settings ui set|reset`,
+// `bb settings general|experiment|replay-onboarding`, `bb settings keyboard set|reset|hints`,
+// `bb settings completed-turns <provider> <display>`, `bb theme set|reset`, `bb theme favicon set|reset`
+// and `bb thread-list prefs set|reset` are refused.
+// The shared Doji server applies them to his live app at once (2026-12-09: a worker switched his
+// sidebar navigation while testing a plugin). Reads and --help still pass.
+//
 // Only a bot's threads run this script, so a launch reaching it with BB_THREAD_ID unset, empty, or
 // whitespace-only is a bot that took its own thread ID away (`env -u BB_THREAD_ID bb thread spawn ...`),
 // which would skip every check below and start a top-level thread. That launch is refused
@@ -60,7 +67,8 @@ export function spawnGuardScript({ selfDir, pluginId = DEFAULT_PLUGIN_ID }: { se
 # gets --parent-self unless they already name a non-empty parent, ask for help, or ${ALLOW_UNPARENTED_ENV}=1 is set.
 # Its brief must name the worker's skills (a Skills: line). A launch naming --provider and --model is
 # refused when the model is not the newest in the provider's catalog for its family (BB_SPAWN_ALLOW_MODEL=<id>
-# admits one older release). A launch with BB_THREAD_ID unset, empty, or blank is refused. Every other command runs unchanged.
+# admits one older release). A launch with BB_THREAD_ID unset, empty, or blank is refused. Changes to
+# Dhiyaan's server-synced UI preferences are refused. Every other command runs unchanged.
 self_dir=${shellQuote(selfDir)}
 plugin_id=${shellQuote(pluginId)}
 guard_trim() {
@@ -87,6 +95,34 @@ fi
 if [ -z "$real" ]; then
   echo "bb: the Bots Sidebar wrapper could not find the bb CLI (${REAL_CLI_ENV} is unset and no other bb is on PATH)" >&2
   exit 127
+fi
+prefs_cmd=
+case "\${1:-} \${2:-} \${3:-}" in
+  "settings ui set"|"settings ui reset"|"settings keyboard set"|"settings keyboard reset"|"settings keyboard hints"|"thread-list prefs set"|"thread-list prefs reset")
+    prefs_cmd="bb $1 $2 $3" ;;
+  "settings general "*|"settings experiment "*|"settings replay-onboarding "*|"theme set "*|"theme reset "*)
+    prefs_cmd="bb $1 $2" ;;
+  "theme favicon set"|"theme favicon reset")
+    prefs_cmd="bb $1 $2 $3" ;;
+  "settings completed-turns "*)
+    pf_n=0
+    for arg do
+      case $arg in -*) ;; *) pf_n=$((pf_n + 1)) ;; esac
+    done
+    [ "$pf_n" -ge 4 ] && prefs_cmd="bb $1 $2" ;;
+esac
+case "\${1:-} \${2:-} \${3:-} \${4:-} \${5:-}" in
+  "plugin run thread-list prefs set"|"plugin run thread-list prefs reset"|"plugins run thread-list prefs set"|"plugins run thread-list prefs reset")
+    prefs_cmd="bb $1 $2 $3 $4 $5" ;;
+esac
+if [ -n "$prefs_cmd" ]; then
+  for arg do
+    case $arg in -h|--help) prefs_cmd= ;; --) break ;; esac
+  done
+fi
+if [ -n "$prefs_cmd" ]; then
+  echo "bb: refused $prefs_cmd. Bot and worker threads can't change Dhiyaan's server-synced UI preferences: the shared Doji server applies them to his live BB app at once. Test UI settings in the Doji sandbox (bb-sandbox, BOT-124) instead. If he asked for this change, tell your parent thread so he can make it himself." >&2
+  exit 2
 fi
 spawning=
 forking=
