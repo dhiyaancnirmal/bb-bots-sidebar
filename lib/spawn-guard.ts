@@ -4,7 +4,7 @@ import type {
   ExperimentalPluginProviderEnvEntry,
 } from "@get-bb/plugin-sdk";
 import { hostContract, type PrepareSpawnGuardInput, type PrepareSpawnGuardOutput } from "../host-contract";
-import { DELEGATE_WORKERS_ENV, REAL_CLI_ENV } from "./spawn-guard-script";
+import { BOT_AGENT_ENV, DELEGATE_WORKERS_ENV, REAL_CLI_ENV } from "./spawn-guard-script";
 import { SWITCHABLE_PROVIDER_ID } from "./switchable/harnesses";
 
 // Threads a bot starts sit under it. Every bot conversation, and every agent below a bot, runs with
@@ -27,13 +27,14 @@ export const SPAWN_GUARD_PROVIDERS: readonly string[] = [
   "pi", "acp-grok", "acp-opencode", "acp-fx", "acp-hermes-agent", "acp-omp",
 ];
 /** The names the guard contributes. */
-export const SPAWN_GUARD_ENV_NAMES: ReadonlySet<string> = new Set(["BB_CLI", REAL_CLI_ENV, DELEGATE_WORKERS_ENV]);
+export const SPAWN_GUARD_ENV_NAMES: ReadonlySet<string> = new Set(["BB_CLI", REAL_CLI_ENV, DELEGATE_WORKERS_ENV, BOT_AGENT_ENV]);
 const REFRESH_MS = 60_000;
 const HOST_CALL_TIMEOUT_MS = 4_000;
 // BB drops a plugin's whole provider environment (the bot's skill view too) when its resolver takes
 // over 5s, so the guard gives up well before that. A late answer still fills the cache for next turn.
 const DEADLINE_MS = 2_500;
 const REASON = "Bots Sidebar: threads a bot starts sit under it";
+const AGENT_REASON = "Bots Sidebar: a bot's workers change plugins only on the bb-sandbox server (BOT-124)";
 
 export function createSpawnGuard({
   bb,
@@ -50,8 +51,11 @@ export function createSpawnGuard({
   /** A bot's own conversation, a routine run, or an agent below a bot. */
   isBotThread?: (threadId: string) => Promise<boolean>;
   delegateForThread?: (threadId: string) => Promise<string | null>;
-  /** Single lookup returning the thread's bot id (or null), avoiding redundant ancestor walks. */
-  botForThread?: (threadId: string) => Promise<string | null>;
+  /**
+   * Single lookup returning the thread's bot and whether it is the bot itself (conversation, routine)
+   * or an agent below it (or null), avoiding redundant ancestor walks.
+   */
+  botForThread?: (threadId: string) => Promise<{ botId: string; kind: "conversation" | "routine" | "agent" } | null>;
   delegateForBot?: (botId: string) => string | null;
   now?: () => number;
   refreshMs?: number;
@@ -95,9 +99,12 @@ export function createSpawnGuard({
 
   async function resolveUnsafe(threadId: string, hostId: string): Promise<ExperimentalPluginProviderEnvEntry[]> {
     let botId: string | null = null;
+    let agent = false;
     if (botForThread) {
-      botId = await botForThread(threadId);
-      if (!botId) return [];
+      const role = await botForThread(threadId);
+      if (!role) return [];
+      botId = role.botId;
+      agent = role.kind === "agent";
     } else if (!await isBotThread?.(threadId)) {
       return [];
     }
@@ -107,6 +114,7 @@ export function createSpawnGuard({
     if (guard.realCli) entries.push({ name: REAL_CLI_ENV, value: guard.realCli, reason: REASON });
     const delegate = botId && delegateForBot ? delegateForBot(botId) : await delegateForThread?.(threadId);
     if (delegate) entries.push({ name: DELEGATE_WORKERS_ENV, value: delegate, reason: "Bots Sidebar: worker delegation" });
+    if (agent) entries.push({ name: BOT_AGENT_ENV, value: "1", reason: AGENT_REASON });
     return entries;
   }
 

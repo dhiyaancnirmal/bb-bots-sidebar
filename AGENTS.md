@@ -4,7 +4,7 @@ A BB plugin in TypeScript: `server.ts` and `lib/` (backend), `app.tsx` and `comp
 
 ## Safety
 
-- This plugin is Dhiyaan's live sidebar on the Doji server, installed from `main`; its data holds his real bots. Never install, reload or update the plugin on the live server: build and verify on a dev instance and open a PR. The coordinator merges and deploys.
+- This plugin is Dhiyaan's live sidebar on the Doji server, installed from `main`; its data holds his real bots. Never install, reload or update the plugin on the live server: build and verify on the Doji sandbox (`~/.agents/bin/bb-sandbox install-plugin <worktree>`, then a headless `bb browser-automation` session on `bb-sandbox url`) and open a PR. A bot's worker is refused live plugin changes by the `bb` wrapper (lib/spawn-guard-script.ts). The coordinator merges and deploys.
 - Back up the live `data.db`, and the bots' private `state/` folder with it, before deploying a schema or migration change: rolling the code back rewrites MEMORY.md from the database row.
 - Don't touch any other plugin's data.
 - Give the plugin its own id before it is installed anywhere next to Tobi's.

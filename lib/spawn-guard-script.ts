@@ -26,6 +26,12 @@ import { BOTS_THREAD_NEW_VALUE_FLAGS, FORK_VALUE_FLAGS, skillsGuardShell, SPAWN_
 // whitespace-only is a bot that took its own thread ID away (`env -u BB_THREAD_ID bb thread spawn ...`),
 // which would skip every check below and start a top-level thread. That launch is refused
 // (2026-12-07: thr_fasn4697uf did this).
+//
+// A bot's worker (${BOT_AGENT_ENV}=1) may not change plugins on the live server: `bb plugin install|reload|
+// remove|enable|disable|update|dev|...`, a `plugin config <id> set|unset` or a `plugin safe-mode on|off` is
+// refused unless BB_SERVER_URL is the sandbox's (${SANDBOX_URL_ENV}, which bb-sandbox sets). Workers install and
+// verify plugins in the Doji bb-sandbox server instead (BOT-124, 2026-12-09: workers verifying plugin UI drove
+// Dhiyaan's live BB and changed a synced pref). The bot's own conversation keeps live installs and reloads.
 
 /** The env var that carries the host daemon's real `bb` to the script. */
 export const REAL_CLI_ENV = "BB_BOT_REAL_CLI";
@@ -33,6 +39,12 @@ export const REAL_CLI_ENV = "BB_BOT_REAL_CLI";
 export const ALLOW_UNPARENTED_ENV = "BB_ALLOW_UNPARENTED";
 /** Source bots with this value send the brief to the named bot ID. */
 export const DELEGATE_WORKERS_ENV = "BB_BOT_WORKER_DELEGATE";
+/** Set to 1 on an agent below a bot (a worker), never on the bot's own conversation or routines. */
+export const BOT_AGENT_ENV = "BB_BOT_AGENT";
+/** bb-sandbox sets this, with BB_SERVER_URL, to the sandbox server's URL. */
+export const SANDBOX_URL_ENV = "BB_SANDBOX_URL";
+/** `bb plugin <sub>` commands that change what the server runs. */
+export const PLUGIN_MUTATIONS = ["install", "reload", "remove", "uninstall", "enable", "disable", "update", "dev", "cancel-install", "prune"] as const;
 const DEFAULT_PLUGIN_ID = "bots-sidebar";
 
 const SPAWN_NON_PARENT_VALUE_FLAGS = SPAWN_VALUE_FLAGS.filter((flag) => flag !== "--parent-thread");
@@ -143,6 +155,30 @@ guard_delegate=$gt_v
 if [ -n "$guard_delegate" ] && [ -z "$help" ]; then
   if [ -n "$spawning" ] || [ -n "$forking" ] || [ -n "$bots_new" ]; then
     printf 'This bot delegates worker launches. Send the work with bb bots message %s "<brief>".\\n' "$guard_delegate" >&2
+    exit 2
+  fi
+fi
+if [ "\${${BOT_AGENT_ENV}:-}" = 1 ] && { [ "\${1:-}" = plugin ] || [ "\${1:-}" = plugins ]; }; then
+  pg_change=
+  case "\${2:-}" in
+    ${PLUGIN_MUTATIONS.join("|")}) pg_change=1 ;;
+    config) case "\${4:-}" in set|unset) pg_change=1 ;; esac ;;
+    safe-mode) case "\${3:-}" in on|off) pg_change=1 ;; esac ;;
+  esac
+  for arg do
+    case $arg in
+      --) break ;;
+      -h|--help) pg_change= ; break ;;
+    esac
+  done
+  if [ -n "$pg_change" ] && { [ -z "\${${SANDBOX_URL_ENV}:-}" ] || [ "\${BB_SERVER_URL:-}" != "\${${SANDBOX_URL_ENV}:-}" ]; }; then
+    {
+      echo "bb: a bot's worker does not change plugins on the live BB server (bb plugin \${2:-}). Use the sandbox:"
+      echo "  ~/.agents/bin/bb-sandbox install-plugin <path>     # install a checkout or worktree"
+      echo "  ~/.agents/bin/bb-sandbox bb plugin \${2:-} ...      # any plugin command, against the sandbox"
+      echo "  ~/.agents/bin/bb-sandbox url                        # open it with bb browser-automation --backend local --headless on Doji"
+      echo "Live installs and reloads are the coordinator's."
+    } >&2
     exit 2
   fi
 fi
