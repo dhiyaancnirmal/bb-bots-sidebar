@@ -135,9 +135,13 @@ export function createConversationSegments(bb: BbPluginApi, deps: SegmentDeps) {
     return entry.pending;
   }
 
-  /** The bot's segments for the migration listing. Read-only except the one-time native-handoff link backfill. */
-  async function forBot(botId: string) {
-    return (await loadBot(botId)).listing;
+  /**
+   * The bot's segments for the migration listing. Read-only except the one-time native-handoff link backfill.
+   * `without`: the chain as it reads with that thread left out (where a thread being made main must follow).
+   */
+  async function forBot(botId: string, without?: string) {
+    const { threads, listing } = await loadBot(botId);
+    return without ? segmentListing(threads.filter((thread) => thread.id !== without), botId, deps.segmentRule()) : listing;
   }
 
   async function read(threadId: string): Promise<ConversationSegments> {

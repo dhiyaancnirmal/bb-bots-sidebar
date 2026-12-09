@@ -59,16 +59,6 @@ export function ownersByThread(threads: readonly { id: string; parentThreadId: s
   return owners;
 }
 
-/**
- * The bot's one conversation: its newest segment (lib/segments.ts), completed or not.
- * It is the click target, the default `bb bots message` recipient and the protected main.
- * `threads` are one bot's own threads.
- */
-export function mainConversationId<T extends CompletionThread & { createdAt: number }>(threads: readonly T[], rule: SegmentRule = {}): string | null {
-  const ids = new Set(threads.map((thread) => thread.id));
-  return conversationSegments(threads, (id) => ids.has(id) ? "bot" : null, "bot", rule).at(-1)?.id ?? null;
-}
-
 export function createCompletion(bb: BbPluginApi, store: BotStore, publish: () => void, liveWorkflowOwners: () => Promise<ReadonlySet<string>> = async () => new Set(), boardThreads: () => ReadonlySet<string> = () => new Set()) {
   const db = bb.storage.database();
   // thread_completion is created by the bot store's append-only migrations.

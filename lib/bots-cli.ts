@@ -9,10 +9,9 @@ import {
 import { createThreadCliHandlers, type ConversationRequest, type ThreadCliAccess } from "./bots-cli-thread";
 import { createStandInSender, sendFromThread } from "./plugin-send";
 import { sendMode } from "./message-lanes";
-import { listBotConversations, type OwnerResolver } from "./bot-conversations";
+import type { OwnerResolver } from "./bot-conversations";
 import { mapConcurrent } from "./concurrency";
 import type { CompletionRecord } from "./completion";
-import { mainConversationId, toCompletionThread } from "./completion-server";
 import { formatBoard } from "./worker-board";
 import { DIGEST_WINDOW_MS, PASS_MARKER_EXAMPLES } from "./main-digest";
 import type { MainDigest } from "./main-digest-server";
@@ -69,7 +68,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         if (!options) return { exitCode: 0, stdout: USAGE };
         if (options.command === "list") {
           const all = store.list();
-          const [{ activity, firstThreads }, projectRows] = await Promise.all([listActivity(ctx, all), bb.sdk.projects.list()]);
+          const [{ activity, conversations }, projectRows] = await Promise.all([listActivity(ctx, all), bb.sdk.projects.list()]);
           const projects = new Map(projectRows.map((project) => [project.id, project.name]));
           const ownedByBot = new Map<string, string[]>();
           for (const entry of store.projectOwners()) {
@@ -82,7 +81,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
             const owned = new Set(ownedList);
             const project = (id: string) => ({ id, name: projects.get(id) ?? "Unavailable project" });
             return ({
-            id: bot.id, name: bot.name, role: bot.role, mainThreadId: firstThreads.get(bot.id) ?? null,
+            id: bot.id, name: bot.name, role: bot.role, mainThreadId: conversations.get(bot.id)?.threadId ?? null, conversationArchived: conversations.get(bot.id)?.archived ?? false,
             linkedProjectCount: bot.linkedProjectIds.length, ownedProjectCount: ownedList.length,
             hidden: bot.hiddenUntilActivity, visibility: bot.hiddenUntilActivity ? "hidden" : "visible",
             status: activity.get(bot.id) ?? "idle",
@@ -93,7 +92,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
           const value = { bots, total: all.length, nextOffset };
           return { exitCode: 0, stdout: options.json ? JSON.stringify(value) : [
             "BOT ID (MESSAGE TARGET)\tNAME\tSTATUS\tVISIBILITY\tOWNED PROJECTS\tJOINED PROJECTS\tROLE\tCONVERSATION",
-            ...bots.map((bot) => [bot.id, printable(bot.name), bot.status, bot.visibility, bot.ownedProjects.map(p => printable(p.name)).join(", ") || "—", bot.joinedProjects.map(p => printable(p.name)).join(", ") || "—", printable(bot.role), bot.mainThreadId ?? "No conversations"].join("\t")),
+            ...bots.map((bot) => [bot.id, printable(bot.name), bot.status, bot.visibility, bot.ownedProjects.map(p => printable(p.name)).join(", ") || "—", bot.joinedProjects.map(p => printable(p.name)).join(", ") || "—", printable(bot.role), bot.mainThreadId ? `${bot.mainThreadId}${bot.conversationArchived ? " (archived)" : ""}` : "No conversations"].join("\t")),
             ...(nextOffset !== null ? [`More bots: bb bots list --offset ${nextOffset} --limit ${options.limit}`] : []),
             `${bots.length} shown; ${all.length} total.`,
             'Message: bb bots message <bot-id> "Your message"',
@@ -250,17 +249,16 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         let earlier = false;
         let threadId = requestedThread;
         if (bot) {
-          const rows = (await listBotConversations(bb, bot, resolveOwner)).rows.map(toCompletionThread);
-          const current = mainConversationId(rows, store.segmentRule()) ?? undefined;
+          // The bot's conversation is its newest segment, the one `bb bots list` and `bb bots segments` name.
+          const segments = await segmentsForBot(bot.id);
+          const newest = segments.at(-1);
           // A reply address saved before a harness switch names an earlier segment: deliver it to the
           // conversation's current segment instead. Any other --thread is delivered where it points.
-          if (requestedThread && current && requestedThread !== current) {
-            const segments = await segmentsForBot(bot.id);
-            const requestedIndex = segments.findIndex((segment) => segment.threadId === requestedThread);
-            const currentIndex = segments.findIndex((segment) => segment.threadId === current);
-            earlier = requestedIndex >= 0 && requestedIndex < currentIndex;
+          earlier = Boolean(requestedThread && newest && requestedThread !== newest.threadId && segments.some((segment) => segment.threadId === requestedThread));
+          if (newest?.archived && (earlier || !requestedThread)) {
+            throw new Error(`${bot.name}'s conversation ${newest.threadId} is archived. Restore it, start a new one with bb bots thread new ${bot.id}, or make a live thread its conversation with bb bots thread attach ${bot.id} <thread-id>.`);
           }
-          threadId = earlier ? current : requestedThread ?? current;
+          threadId = earlier ? newest!.threadId : requestedThread ?? newest?.threadId;
         }
         if (bot && pauseAccess?.isPaused(bot.id)) throw new Error(`${bot.name} is paused. Resume it from the sidebar (or bb bots resume) to send messages.`);
         if (!threadId) throw new Error("This bot has no visible conversation. Open one in the sidebar first, or choose a bound conversation with --thread.");
@@ -325,7 +323,7 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
     },
   });
   async function listActivity(ctx: PluginCliContext, allBots: readonly BotMetadata[] = store.list()) {
-    const [, threads] = await Promise.all([
+    const [chains, threads] = await Promise.all([
       mapConcurrent(allBots, 6, (bot) => segmentsForBot(bot.id)),
       (async () => {
         const list: Awaited<ReturnType<typeof bb.sdk.threads.list>> = [];
@@ -345,13 +343,11 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
     const byId = new Map(threads.map(thread => [thread.id, thread]));
     const direct = new Map(store.bindings().map(binding => [binding.threadId, binding.botId]));
     const detachedSet = new Set(store.detachedIds());
-    const botRows = new Map<string, typeof threads>();
     for (const thread of threads) {
       if (thread.archivedAt || thread.deletedAt) continue;
       let id: string | null = thread.id;
       let owner: string | undefined;
-      // A subagent (reached through a parent, not a fork source) counts toward its bot's activity, never its conversations.
-      let subagent = false;
+      // A subagent (reached through a parent or a fork source) counts toward its bot's activity.
       const visited = new Set<string>();
       while (id && !visited.has(id)) {
         visited.add(id);
@@ -360,21 +356,21 @@ export function registerBotsCli(bb: BbPluginApi, store: BotStore, resolveOwner: 
         const ancestor = byId.get(id);
         if (!ancestor) { owner = await resolveOwner(id, false, byId) ?? undefined; break; }
         if (ancestor.sourceThreadId) id = ancestor.sourceThreadId;
-        else { id = ancestor.parentThreadId; subagent = true; }
+        else id = ancestor.parentThreadId;
       }
       if (!owner) continue;
-      if (thread.visibility !== "hidden" && !subagent) {
-        const rows = botRows.get(owner) ?? []; rows.push(thread); botRows.set(owner, rows);
-      }
       const runtime = thread.runtime.displayStatus;
       const status: Status = thread.hasPendingInteraction || runtime === "waiting-for-host" ? "waiting"
         : ["active", "pending", "provisioning", "starting", "stopping"].includes(runtime) || Object.values(thread.activity ?? {}).some(count => count > 0) ? "working"
         : runtime === "error" || thread.queuedWork === "failed" ? "error" : "idle";
       if (rank[status] > rank[result.get(owner) ?? "idle"]) result.set(owner, status);
     }
-    const rule = store.segmentRule();
-    const firstThreads = new Map(allBots.map(bot => [bot.id, mainConversationId((botRows.get(bot.id) ?? []).map(toCompletionThread), rule) ?? undefined]));
-    return { activity: result, firstThreads };
+    // The conversation is the newest segment, exactly as `bb bots segments` lists it, archived or not.
+    const conversations = new Map(allBots.flatMap((bot, index) => {
+      const newest = chains[index]!.at(-1);
+      return newest ? [[bot.id, newest] as const] : [];
+    }));
+    return { activity: result, conversations };
   }
   /**
    * Bound child threads whose nearest bound parent is the same bot, excluding forks, harness

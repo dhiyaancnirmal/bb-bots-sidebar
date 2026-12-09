@@ -20,7 +20,15 @@ export function isBotRoot(thread: Pick<SegmentThread, "parentThreadId">, ownerOf
   return !thread.parentThreadId || ownerOf(thread.parentThreadId) !== botId;
 }
 
-const bySegmentOrder = (a: SegmentThread, b: SegmentThread) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+/**
+ * Segments run in the order they joined the conversation: a thread's creation, or the link that made it the next
+ * segment when that came later (an older thread attached as the bot's main with `bb bots thread attach`).
+ */
+const segmentOrder = (links: readonly HarnessLink[] = []) => {
+  const linkedAt = new Map(links.map((link) => [link.threadId, link.switchedAt]));
+  const at = (thread: SegmentThread) => Math.max(thread.createdAt, linkedAt.get(thread.id) ?? 0);
+  return (a: SegmentThread, b: SegmentThread) => at(a) - at(b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+};
 
 /**
  * Which of a bot's top-level threads are its conversation.
@@ -28,8 +36,9 @@ const bySegmentOrder = (a: SegmentThread, b: SegmentThread) => a.createdAt - b.c
  *   so they all become earlier segments. Omitted means every thread is that history (the offline dry run).
  * - `lateJoins`: threads that joined the bot at or after `since` (thread_bound_at). However old, they
  *   are not history: assigning an old chat to a bot with the picker does not put it in the timeline.
- * - `links`: after `since`, only a harness switch out of a segment adds the next segment. A switch
- *   whose source is not in `threads` (archived, for callers that list live threads only) still counts.
+ * - `links`: after `since`, only a link out of a segment adds the next segment: a harness switch, a native
+ *   handoff, or a main move (`bb bots thread new|attach`, main_set). A link whose source is not in `threads`
+ *   (archived, for callers that list live threads only) still counts.
  * - `projectDefaults`: threads bound only because the bot owns their project (thread_project_default).
  *   They are never a segment, not even the bot's first thread (BOT-52).
  * The bot's first thread is otherwise always a segment, so a new bot has a conversation. Any other later
@@ -39,7 +48,7 @@ export type SegmentRule = { links?: readonly HarnessLink[]; since?: number; late
 
 /** The bot's segments, oldest first. `threads` are the bot's own threads. */
 export function conversationSegments<T extends SegmentThread>(threads: readonly T[], ownerOf: (threadId: string) => string | null | undefined, botId: string, rule: SegmentRule = {}): T[] {
-  const roots = threads.filter((thread) => isBotRoot(thread, ownerOf, botId) && !isRoutineRunThread(thread)).sort(bySegmentOrder);
+  const roots = threads.filter((thread) => isBotRoot(thread, ownerOf, botId) && !isRoutineRunThread(thread)).sort(segmentOrder(rule.links));
   if (rule.since === undefined) return roots;
   const since = rule.since;
   const late = new Set(rule.lateJoins ?? []);

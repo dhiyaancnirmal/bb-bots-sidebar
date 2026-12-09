@@ -8,6 +8,8 @@ afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.l
 
 async function setup() {
   const host = await backend(); hosts.push(host);
+  // After the one-conversation-per-bot cutover, as on a live server: a new thread is a segment only when linked.
+  host.store.setState("segments_since", 1);
   const a = await host.create("Atlas"), b = await host.create("Beryl");
   // Each bot has a conversation that is its main one.
   for (const bot of [a, b]) {
@@ -201,7 +203,7 @@ describe("bb bots thread attach", () => {
     expect(await run(["memory", a.id], { threadId: main(b) })).toMatchObject({ exitCode: 1, stderr: expect.stringContaining("only its own bot's memory") });
     // A thread below the caller may be handed on; Dhiyaan's terminal may move any thread.
     expect(await run(["thread", "attach", a.id, "thr_worker", "--force", "--json"], { threadId: main(b) })).toMatchObject({ exitCode: 0 });
-    expect(await run(["thread", "attach", a.id, main(b), "--force", "--json"])).toMatchObject({ exitCode: 0 });
+    expect(await run(["thread", "attach", a.id, main(b), "--force", "--no-main", "--json"])).toMatchObject({ exitCode: 0 });
     expect(host.store.owner(main(b))).toBe(a.id);
   });
 

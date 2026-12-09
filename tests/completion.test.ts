@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DAY_MS, HOUR_MS, decideCompletion, hiddenCompletedIds, isCompleted, normalizeCompletionSettings, type CompletionRecord, type CompletionThread } from "../lib/completion";
-import { mainConversationId, ownersByThread } from "../lib/completion-server";
+import { ownersByThread } from "../lib/completion-server";
+import { conversationSegments } from "../lib/segments";
 
 const now = 100 * DAY_MS;
 const settings = { autoComplete: true, autoCompleteAfterHours: 24, autoArchive: false, autoArchiveAfterDays: 7 };
@@ -65,8 +66,9 @@ describe("completion visibility", () => {
 
   it("makes the newest segment main, completed or not, and never a child thread", () => {
     const threads = [row("old", 1, { createdAt: now - 30 * HOUR_MS }), row("newest", 48, { createdAt: now - 10 * HOUR_MS }), row("child", 0, { parentThreadId: "old", createdAt: now })];
-    expect(mainConversationId(threads)).toBe("newest");
-    expect(mainConversationId([])).toBeNull();
+    const main = (rows: typeof threads) => conversationSegments(rows, (id) => rows.some((thread) => thread.id === id) ? "bot" : null, "bot").at(-1)?.id ?? null;
+    expect(main(threads)).toBe("newest");
+    expect(main([])).toBeNull();
   });
 
   it("inherits ownership through the parent chain", () => {

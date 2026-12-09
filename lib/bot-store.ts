@@ -387,6 +387,25 @@ export function createBotStore(bb: BbPluginApi) {
       }).immediate();
     },
     /**
+     * Make a bound thread the bot's conversation (main_set, `bb bots thread new|attach`): the segment after
+     * `link.sourceThreadId`, the conversation's newest one, or its first segment when `link` is null. A link
+     * either end already has can only lead outside the conversation (a deleted, unbound or moved thread), so it
+     * is replaced. The thread stops being a project default, which is never a segment.
+     */
+    recordMainSegment(botId: string, threadId: string, link: HarnessLink | null) {
+      db.transaction(() => {
+        if (owner(threadId) !== botId) throw new Error("Conversation does not belong to this bot");
+        stmt("DELETE FROM thread_project_default WHERE thread_id = ?").run(threadId);
+        if (link) {
+          db.prepare("DELETE FROM harness_switches WHERE source_thread_id = ? OR thread_id = ?").run(link.sourceThreadId, threadId);
+          db.prepare("INSERT INTO harness_switches (thread_id, source_thread_id, from_provider_id, provider_id, from_model, model, switched_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(threadId, link.sourceThreadId, link.fromProviderId, link.providerId, link.fromModel, link.model, link.switchedAt, link.reason ?? "manual");
+        }
+        const bot = get(botId)!;
+        save({ ...bot, mainThreadId: threadId, updatedAt: nextTimestamp(bot.updatedAt) });
+      }).immediate();
+    },
+    /**
      * Deletes a bot and only the plugin's own records about it. Its conversations
      * lose their binding (they become unassigned chats); BB threads, projects and
      * histories are never touched. One transaction, so a failure changes nothing.
