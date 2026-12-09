@@ -508,6 +508,9 @@ describe.each(SHELLS)("under $label", (shell) => {
       ["settings", "keyboard", "hints", "off"],
       ["settings", "completed-turns", "claude-code", "flat"],
       ["thread-list", "prefs", "set", "organizationMode", "machine"],
+      ["theme", "set", "my-theme"],
+      ["theme", "reset"],
+      ["theme", "favicon", "set", "red"],
       ["plugin", "run", "thread-list", "prefs", "reset", "hiddenGroups"],
     ]) {
       const result = go(argv);
@@ -525,6 +528,8 @@ describe.each(SHELLS)("under $label", (shell) => {
       ["settings", "keyboard", "list"],
       ["thread-list", "prefs", "list", "--json"],
       ["settings", "show"],
+      ["theme", "show"],
+      ["theme", "list", "--json"],
     ]) {
       const result = go(argv);
       expect(result.status, argv.join(" ")).toBe(0);

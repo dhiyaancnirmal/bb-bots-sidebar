@@ -24,7 +24,8 @@ import { BOTS_THREAD_NEW_VALUE_FLAGS, FORK_VALUE_FLAGS, skillsGuardShell, SPAWN_
 //
 // Bots and their workers never change Dhiyaan's server-synced UI preferences: `bb settings ui set|reset`,
 // `bb settings general|experiment|replay-onboarding`, `bb settings keyboard set|reset|hints`,
-// `bb settings completed-turns <provider> <display>` and `bb thread-list prefs set|reset` are refused.
+// `bb settings completed-turns <provider> <display>`, `bb theme set|reset`, `bb theme favicon set|reset`
+// and `bb thread-list prefs set|reset` are refused.
 // The shared Doji server applies them to his live app at once (2026-12-09: a worker switched his
 // sidebar navigation while testing a plugin). Reads and --help still pass.
 //
@@ -99,8 +100,10 @@ prefs_cmd=
 case "\${1:-} \${2:-} \${3:-}" in
   "settings ui set"|"settings ui reset"|"settings keyboard set"|"settings keyboard reset"|"settings keyboard hints"|"thread-list prefs set"|"thread-list prefs reset")
     prefs_cmd="bb $1 $2 $3" ;;
-  "settings general "*|"settings experiment "*|"settings replay-onboarding "*)
+  "settings general "*|"settings experiment "*|"settings replay-onboarding "*|"theme set "*|"theme reset "*)
     prefs_cmd="bb $1 $2" ;;
+  "theme favicon set"|"theme favicon reset")
+    prefs_cmd="bb $1 $2 $3" ;;
   "settings completed-turns "*)
     pf_n=0
     for arg do
