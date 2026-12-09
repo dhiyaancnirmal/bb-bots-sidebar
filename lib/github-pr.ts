@@ -68,6 +68,12 @@ export function githubRepo(remoteUrl: string | null | undefined): string | null 
   return match ? `${match[1]}/${match[2]}` : null;
 }
 
+/** "owner/repo" and number from a GitHub pull request URL, or null. */
+export function githubPullRequestRef(url: string | null | undefined): { repo: string; number: number } | null {
+  const match = url?.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/);
+  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[3]) } : null;
+}
+
 /** Read one PR with gh: "missing" when GitHub has no such PR, null when gh is missing, signed out or fails. */
 export function readGithubPullRequest(repo: string, number: number): Promise<GithubPullRequest | "missing" | null> {
   return new Promise((resolve) => {

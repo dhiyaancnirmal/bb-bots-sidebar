@@ -4,7 +4,7 @@ import { errorText, safeJsonParse, toJsonValue } from "./boundary";
 import { sdkThreadBusy } from "./completion-server";
 import { sendFromThread } from "./plugin-send";
 import { sendMode } from "./message-lanes";
-import { githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
+import { githubPullRequestRef, githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
 import { mapConcurrent } from "./concurrency";
 import { readRow, readRows as readRowsFromStmt } from "./sql-store";
 import {
@@ -656,9 +656,20 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     board: async (now = Date.now()) => (await plan(now, { countTicks: false })).rows,
     plan,
     stored: readRows,
-    /** One task's pull requests as the board reads them now (a bot's `done` is refused while one is open). */
-    taskPullRequests: async (taskKey: string) => (await plan(Date.now(), { countTicks: false, taskKey, withArchived: true })).rows
-      .filter((row) => row.prState !== null).map((row) => ({ number: row.prNumber, state: row.prState! })),
+    /**
+     * One task's pull requests as the board reads them now (a bot's `done` is refused while one is open).
+     * BB's PR row refreshes by running gh in the worker's workspace, so once a worker removes its
+     * worktree after merging, the row stays at its last "open". An open or draft PR is re-read from
+     * GitHub by its URL; when that read fails, the board's state stands.
+     */
+    taskPullRequests: async (taskKey: string) => Promise.all((await plan(Date.now(), { countTicks: false, taskKey, withArchived: true })).rows
+      .filter((row) => row.prState !== null).map(async (row) => {
+        const cached = { number: row.prNumber, state: row.prState! };
+        const ref = cached.state === "open" || cached.state === "draft" ? githubPullRequestRef(row.prUrl) : null;
+        if (!ref) return cached;
+        const read = await readGithubPullRequest(ref.repo, ref.number).catch(() => null);
+        return read && read !== "missing" ? { number: read.facts.number, state: read.facts.state } : cached;
+      })),
     /** Whether any agent the board tracks is running a turn or background work now (a question alone is not running). */
     agentsRunning: async () => {
       const ids = [...new Set(readRows().filter((row) => row.closedAt === null).map((row) => row.threadId))];

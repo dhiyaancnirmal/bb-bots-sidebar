@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend } from "./backend-fixture";
 import { REVIEW_BATCH_CONTEXT } from "../lib/raises";
+import { readGithubPullRequest } from "../lib/github-pr";
 
 vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof import("../lib/github-pr")>(), readGithubPullRequest: vi.fn(async () => null) }));
 
@@ -143,6 +144,20 @@ describe("marking a task done", () => {
     const agent = host.threads.get("agent-712")!;
     host.threads.set(agent.id, { ...agent, archivedAt: Date.now() });
     await expect(done(lead.id)).rejects.toThrow(/#1192 for this task is still open/);
+  });
+
+  it("re-reads an open pull request on GitHub, so a merge the board's frozen row missed still counts (BOT-116)", async () => {
+    const { host, lead, done } = await setup();
+    // The worker merged and removed its worktree: BB's PR row stays "open" and the worker is archived.
+    const agent = host.threads.get("agent-712")!;
+    host.threads.set(agent.id, { ...agent, archivedAt: Date.now() });
+    let github: "open" | "merged" = "open";
+    vi.mocked(readGithubPullRequest).mockImplementation(async (repo, number) => repo === "o/r" && number === 1192
+      ? { facts: { number, url: "https://github.com/o/r/pull/1192", state: github, checks: "passing", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", review: "none" }, mergedAt: github === "merged" ? Date.now() : null, lastCommitAt: null }
+      : null);
+    await expect(done(lead.id)).rejects.toThrow(/#1192 for this task is still open/);
+    github = "merged";
+    expect(await done(lead.id)).toMatchObject({ marked: "done", taskKey: "GRAIL-712" });
   });
 });
 
