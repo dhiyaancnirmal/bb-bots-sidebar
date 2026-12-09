@@ -71,6 +71,20 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     // The plugin may have reloaded by then; a stale handle throws synchronously.
     setTimeout(() => { try { void bb.sdk.threads.archive({ threadId }).catch((error) => bb.log.warn(`Could not archive refused routine run ${threadId}: ${errorText(error)}`)); } catch { /* reloaded */ } }, 0);
   };
+  /**
+   * Delete a refused check-back's automation after the dispatch hook returns: the automations plugin is
+   * mid-send for it, so its RPC is never awaited from inside that send. A failed delete is harmless — the
+   * row is already cancelled, so the automation is refused if it fires again.
+   */
+  const deleteAutomationLater = (row: CheckBackRow, why: string) => {
+    setTimeout(() => {
+      try {
+        void bridge.delete({ projectId: row.projectId, automationId: row.automationId }).catch((error) => {
+          if (!notFound(error)) bb.log.warn(`Could not delete check-back ${row.id} refused on a ${why} conversation: ${errorText(error)}`);
+        });
+      } catch { /* reloaded */ }
+    }, 0);
+  };
   type DispatchOutcome = {
     run: RoutineRunContext | null;
     decision: MessageDispatchHookDecision | null;
@@ -188,7 +202,7 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
         for (const id of ids) reverted = records.checkBacks.setStatus(id, "pending", ["firing"]) || reverted;
         if (reverted) publish();
       };
-      const handleStale = async (staleQueuedIds: readonly string[], live: readonly CheckBackRow[]): Promise<DispatchOutcome> => {
+      const handleStale = async (staleQueuedIds: readonly string[], live: readonly CheckBackRow[], message = "This check-back was cancelled."): Promise<DispatchOutcome> => {
         let allDeleted = true;
         for (const queuedMessageId of staleQueuedIds) {
           if (!(await deleteQueuedRow(ctx.thread.id, queuedMessageId, "stale admission"))) allDeleted = false;
@@ -203,7 +217,7 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
             reconcileQueue: survivingIds,
           };
         }
-        return reject("This check-back was cancelled.");
+        return reject(message);
       };
       const checkHolds = (live: readonly CheckBackRow[]): DispatchOutcome | null => {
         for (const entry of live) {
@@ -222,6 +236,19 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
         return null;
       };
 
+      // A follow-up never runs on a conversation that was archived or deleted (the archive raced the
+      // trigger, or the automation outlived the archive): cancel it here, then drop it as stale.
+      if (ctx.thread.archivedAt !== null || ctx.thread.deletedAt !== null) {
+        const closed = ctx.thread.deletedAt !== null ? "deleted" : "archived";
+        for (const target of targets) {
+          const latest = records.checkBacks.get(target.row.id);
+          if (!latest || !records.checkBacks.setStatus(latest.id, "cancelled", ["pending", "firing"])) continue;
+          deleteAutomationLater(latest, closed);
+        }
+        publish();
+        const closedNow = partition();
+        return handleStale(closedNow.staleQueuedIds, closedNow.live, `This conversation is ${closed}; its check-back was cancelled.`);
+      }
       const initial = partition();
       if (initial.staleQueuedIds.length > 0 || initial.hasStaleInline) {
         return handleStale(initial.staleQueuedIds, initial.live);
@@ -614,34 +641,103 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
 
   const checkBackView = (row: CheckBackRow): CheckBackView => ({ id: row.id, botId: row.botId, threadId: row.threadId, messageId: row.messageId, dueAt: row.dueAt, note: row.note, status: row.status, finishedAt: row.finishedAt });
   const listCheckBacks = (threadId: string) => ({ checkBacks: records.checkBacks.forThread(threadId).map(checkBackView) });
-  async function cancelCheckBack(id: string) {
-    const row = records.checkBacks.get(id);
-    if (!row) throw new Error("This check-back no longer exists.");
-    return serial(`check-back:${row.botId}`, async () => {
-      const latest = records.checkBacks.get(id);
-      if (!latest) throw new Error("This check-back no longer exists.");
-      if (latest.status === "firing") {
-        // Core/plugin waits can queue a check-back after our dispatch hook proceeded; if its row is
-        // still sitting un-claimed in the queue before message.queued reverts it, it is not running yet.
-        const queued = await listQueuedCheckBacks(latest.threadId, latest.automationId);
-        const waitingInQueue = queued !== null && queued.length > 0 && queued.every((entry) => entry.state !== "claimed");
-        if (!waitingInQueue) throw new Error("This check-back is running now.");
-      } else if (latest.status === "cancelled") {
-        // Idempotent retry: clean up any queued/failed_exhausted row left behind by a prior transient error.
-        await removeQueuedCheckBack(latest.threadId, latest.automationId, "cancel retry");
-        return checkBackView(latest);
-      } else if (latest.status !== "pending") {
-        return checkBackView(latest);
+  type CancelOutcome = "cancelled" | "kept" | "running" | "unchanged" | "missing";
+  /**
+   * Cancel one check-back. The caller holds `check-back:<botId>`, the lock admission takes too.
+   * `untilDeleted` (a closed conversation): the row stays pending until BB deletes its automation, so the
+   * sweep retries a failed delete instead of leaving it armed; admission refuses it meanwhile.
+   */
+  async function cancelHeld(id: string, why: string, { untilDeleted = false } = {}): Promise<{ outcome: CancelOutcome; view: CheckBackView | null }> {
+    const latest = records.checkBacks.get(id);
+    if (!latest) return { outcome: "missing", view: null };
+    if (latest.status === "firing") {
+      // Core/plugin waits can queue a check-back after our dispatch hook proceeded; if its row is
+      // still sitting un-claimed in the queue before message.queued reverts it, it is not running yet.
+      const queued = await listQueuedCheckBacks(latest.threadId, latest.automationId);
+      const waitingInQueue = queued !== null && queued.length > 0 && queued.every((entry) => entry.state !== "claimed");
+      if (!waitingInQueue) return { outcome: "running", view: checkBackView(latest) };
+    } else if (latest.status === "cancelled") {
+      // Idempotent retry: clean up any queued/failed_exhausted row left behind by a prior transient error.
+      await removeQueuedCheckBack(latest.threadId, latest.automationId, `${why} retry`);
+      return { outcome: "unchanged", view: checkBackView(latest) };
+    } else if (latest.status !== "pending") {
+      return { outcome: "unchanged", view: checkBackView(latest) };
+    }
+    if (untilDeleted) {
+      try { await bridge.delete({ projectId: latest.projectId, automationId: latest.automationId }); } catch (error) {
+        if (!notFound(error)) {
+          bb.log.warn(`Could not delete check-back ${id} on a ${why}: ${error instanceof AutomationsUnavailableError ? error.reason : errorText(error)}. The sweep retries; it is refused if it fires.`);
+          return { outcome: "kept", view: checkBackView(latest) };
+        }
       }
+      records.checkBacks.setStatus(id, "cancelled", [latest.status]);
+      publish();
+    } else {
       // Cancelled first, so a dispatch BB already claimed is refused even if the deletes below fail.
       records.checkBacks.setStatus(id, "cancelled", [latest.status]);
       publish();
       try { await bridge.delete({ projectId: latest.projectId, automationId: latest.automationId }); } catch (error) {
         if (!notFound(error)) bb.log.warn(`Could not delete cancelled check-back ${id}: ${errorText(error)}. It is refused if it fires.`);
       }
-      await removeQueuedCheckBack(latest.threadId, latest.automationId, "cancel");
-      return checkBackView(records.checkBacks.get(id) ?? { ...latest, status: "cancelled", finishedAt: Date.now() });
+    }
+    await removeQueuedCheckBack(latest.threadId, latest.automationId, why);
+    return { outcome: "cancelled", view: checkBackView(records.checkBacks.get(id) ?? { ...latest, status: "cancelled", finishedAt: Date.now() }) };
+  }
+  async function cancelCheckBack(id: string) {
+    const row = records.checkBacks.get(id);
+    if (!row) throw new Error("This check-back no longer exists.");
+    return serial(`check-back:${row.botId}`, async () => {
+      const { outcome, view: result } = await cancelHeld(id, "cancel");
+      if (outcome === "missing" || !result) throw new Error("This check-back no longer exists.");
+      if (outcome === "running") throw new Error("This check-back is running now.");
+      return result;
     });
+  }
+
+  /**
+   * An archived or deleted conversation keeps no follow-ups: cancel every open check-back on it, whichever
+   * bot scheduled it, each under its bot's lock. A firing one that is really running is left to
+   * `experimental_thread.settled` (BB settles the turn as archived/deleted); a deleted bot's are left to
+   * cleanupOrphans. One failure never stops the rest.
+   */
+  async function cancelForClosedThread(threadId: string, why: "archived" | "deleted") {
+    let cancelled = 0;
+    for (const row of records.checkBacks.forThread(threadId)) {
+      if ((row.status !== "pending" && row.status !== "firing") || !store.get(row.botId)) continue;
+      try {
+        const { outcome } = await serial(`check-back:${row.botId}`, () => cancelHeld(row.id, `${why} conversation`, { untilDeleted: true }));
+        if (outcome === "cancelled") cancelled++;
+      } catch (error) {
+        bb.log.warn(`Could not cancel check-back ${row.id} on ${why} thread ${threadId}: ${errorText(error)}`);
+      }
+    }
+    return cancelled;
+  }
+
+  /**
+   * Self-heal check-backs left pending on a conversation that was archived or deleted while this plugin
+   * missed the event (it was off, or the cancel failed). Only a confirmed answer counts: BB returns the
+   * thread with archivedAt/deletedAt set, or a 404. Any other lookup error leaves the check-back alone.
+   */
+  async function cancelOnClosedThreads() {
+    const threadIds = [...new Set(records.checkBacks.pendingAll().map((row) => row.threadId))];
+    if (!threadIds.length) return 0;
+    const closed = await mapConcurrent(threadIds, 6, async (threadId): Promise<"archived" | "deleted" | null> => {
+      try {
+        const thread = await bb.sdk.threads.get({ threadId });
+        return thread.deletedAt !== null ? "deleted" : thread.archivedAt !== null ? "archived" : null;
+      } catch (error) {
+        if (isNotFound(error)) return "deleted";
+        bb.log.warn(`Could not check whether ${threadId} is archived; its check-backs stay pending: ${errorText(error)}`);
+        return null;
+      }
+    });
+    let cancelled = 0;
+    for (let i = 0; i < threadIds.length; i++) {
+      const why = closed[i];
+      if (why) cancelled += await cancelForClosedThread(threadIds[i]!, why);
+    }
+    return cancelled;
   }
 
   /**
@@ -664,11 +760,16 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     return { deleted: targets.length - failed.length, failed };
   }
 
-  /** Delete the schedules of deleted bots that BB could not delete at the time. Runs at start and every 10 minutes. */
+  /**
+   * Delete the schedules of deleted bots that BB could not delete at the time, then cancel check-backs
+   * left pending on archived or deleted conversations. Runs at start and every 10 minutes.
+   */
   async function cleanupOrphans() {
     const routines = records.routines.orphans();
     const checkBacks = records.checkBacks.orphans();
-    if (!routines.length && !checkBacks.length) return 0;
+    const pending = records.checkBacks.pendingAll().length > 0;
+    if (!routines.length && !checkBacks.length && !pending) return 0;
+    // Deletes would fail with Automations off; everything here waits for the next sweep instead.
     if (!(await bridge.availability(true)).available) return 0;
     let removed = 0;
     for (const row of routines) {
@@ -679,7 +780,7 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
       try { await bridge.delete({ projectId: row.projectId, automationId: row.automationId }); } catch (error) { if (!notFound(error)) continue; }
       records.checkBacks.delete(row.id); removed++;
     }
-    return removed;
+    return removed + await cancelOnClosedThreads();
   }
 
   /** The periodic sweep: orphans first, then holds and conversation routines that drifted. */
@@ -719,7 +820,7 @@ export function createRoutines(bb: Pick<BbPluginApi, "sdk" | "log" | "pluginId">
     isPaused, routinesHeld, pauseState, assertNotPaused, setPause, afterSectionChange, reconcile, stopActiveThreads, enforceHold, warnings,
     onDispatch, onMessageQueued, onSettled, routineNoUpdate, checkBack,
     listRoutines, createRoutine, updateRoutine, setRoutineQuiet, deleteRoutine, setRoutineEnabled, runNow, runs, retargetMain,
-    listCheckBacks, cancelCheckBack, forgetBot, cleanupOrphans, sweep, routineThreadBot,
+    listCheckBacks, cancelCheckBack, cancelForClosedThread, forgetBot, cleanupOrphans, sweep, routineThreadBot,
   };
 }
 export type Routines = ReturnType<typeof createRoutines>;
