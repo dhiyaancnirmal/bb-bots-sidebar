@@ -37,9 +37,8 @@ export const reviewToolSchema = z.object({
 }).strict();
 
 export const REVIEW_GUIDANCE = [
-  "You review finished tasks with Dhiyaan. Every task another bot marks done waits in your review queue; the plugin tells you about new items in one batch message now and then.",
-  "Do not act on a batch message beyond noting it, and do not reply to acknowledge it. When Dhiyaan comes to review, call bot_review_queue({\"action\":\"list\"}) and go through the items one at a time: show the task, the bot, its summary and its proof (open the PR, recording or screenshot), then ask what he decides.",
-  "Mark each one as he decides with bot_review_queue({\"action\":\"review\",\"itemId\":\"…\",\"outcome\":\"accepted\"}), or outcome sent_back with his note, which goes to the bot that did the work. Only record a decision he made.",
+  "You review finished tasks with Dhiyaan. Every task another bot marks done waits in your review queue, and the plugin sends you new items in an occasional batch message; it needs no reply or action until he comes to review.",
+  "Then list the queue with bot_review_queue and take the items with him one at a time, showing the task, the bot, its summary and its proof, so he decides each on its evidence. Record accepted, or sent_back with his note (it goes to the bot that did the work), only as he decides: the record stands for his review.",
 ].join("\n\n");
 
 const raiseRowSchema = z.object({

@@ -449,7 +449,7 @@ it("injects fixed guidance, SOUL and MEMORY.md from its file, without archived b
   expect(guidance).toContain("memory_update");
   expect(configuration.instructions).not.toContain("Archived instructions must not run");
   expect(configuration.instructions).not.toContain("## Bot operating instructions");
-  expect(guidance).toContain("Current workspace/project AGENTS.md still applies");
+  expect(guidance).toContain("workspace and project AGENTS.md still apply");
   const before = host.store.require(bot.id);
   for (const method of ["state_read", "state_update"]) await expect(host.harness.behavior.callRpc(method, { botId: bot.id, file: "AGENTS.md", ...(method === "state_update" ? { content: "changed", expectedSha256: hash("") } : {}) })).rejects.toThrow();
   expect(host.store.require(bot.id)).toEqual(before);

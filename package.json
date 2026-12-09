@@ -16,7 +16,8 @@
     "typecheck:library": "npm --prefix library run typecheck",
     "smoke:harnesses": "vitest run --config vitest.smoke.config.ts",
     "semguard": "semguard check --no-server --no-cache",
-    "semguard:fixtures": "vitest run --config vitest.semguard.config.ts"
+    "semguard:fixtures": "vitest run --config vitest.semguard.config.ts",
+    "measure:prompts": "vitest run --config vitest.measure.config.ts --silent=false"
   },
   "engines": {
     "bb": ">=0.51.0",
