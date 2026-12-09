@@ -31,8 +31,10 @@
     "tests",
     "smoke",
     "semguard",
+    "scripts/prompt-sizes.measure.ts",
     "vitest.smoke.config.ts",
     "vitest.semguard.config.ts",
+    "vitest.measure.config.ts",
     "vitest.config.ts"
   ]
 }
