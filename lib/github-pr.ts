@@ -83,3 +83,19 @@ export function readGithubPullRequest(repo: string, number: number): Promise<Git
     });
   });
 }
+
+/**
+ * Every PR GitHub has for a head branch, newest first: [] when it has none, null when gh is missing,
+ * signed out or fails.
+ */
+export function readGithubPullRequestsForBranch(repo: string, branch: string): Promise<GithubPullRequest[] | null> {
+  return new Promise((resolve) => {
+    execFile("gh", ["pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "10", "--json", GH_FIELDS], { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve(null);
+      try {
+        const raw: unknown = JSON.parse(stdout);
+        resolve(Array.isArray(raw) ? raw.map(githubPullRequestFacts).filter((read): read is GithubPullRequest => read !== null) : null);
+      } catch { resolve(null); }
+    });
+  });
+}

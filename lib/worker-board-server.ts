@@ -4,7 +4,7 @@ import { errorText, safeJsonParse, toJsonValue } from "./boundary";
 import { sdkThreadBusy } from "./completion-server";
 import { sendFromThread } from "./plugin-send";
 import { sendMode } from "./message-lanes";
-import { githubPullRequestRef, githubRepo, readGithubPullRequest, type GithubPullRequest } from "./github-pr";
+import { githubPullRequestRef, githubRepo, readGithubPullRequest, readGithubPullRequestsForBranch, type GithubPullRequest } from "./github-pr";
 import { mapConcurrent } from "./concurrency";
 import { readRow, readRows as readRowsFromStmt } from "./sql-store";
 import {
@@ -232,6 +232,24 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
     if (reported) return reported;
     const botId = await ctx.ownerOf(thread.id) ?? deps.projectOwner(thread.projectId);
     return ctx.live(botId ? await ctx.botConversation(botId) : null, thread.id);
+  }
+
+  /**
+   * A task's PR read from GitHub by its worker's branch. BB's PR lookup runs gh in the worker's
+   * workspace, so once a worker removes its worktree after merging, the lookup is unreadable and has
+   * no PR number left to re-read. An open or draft PR wins over a merged one; null when the branch
+   * has no PR, is the default branch, or gh can't tell.
+   */
+  async function branchPullRequest(environmentId: string | null): Promise<{ number: number; state: GithubPullRequest["facts"]["state"] } | null> {
+    if (!environmentId) return null;
+    const environment = await bb.sdk.environments.get({ environmentId }).catch(() => null);
+    const branch = environment?.branchName;
+    if (!environment || !branch || branch === environment.defaultBranch) return null;
+    const repo = await projectRepo(environment.projectId, new Map());
+    const reads = repo ? await readGithubPullRequestsForBranch(repo, branch) : null;
+    if (!reads?.length) return null;
+    const pick = reads.find((read) => read.facts.state === "open" || read.facts.state === "draft") ?? reads.find((read) => read.facts.state === "merged") ?? reads[0]!;
+    return { number: pick.facts.number, state: pick.facts.state };
   }
 
   async function projectRepo(projectId: string, cache: Map<string, Promise<string | null>>) {
@@ -660,11 +678,13 @@ export function createWorkerBoard(bb: BbPluginApi, deps: WorkerBoardDeps) {
      * One task's pull requests as the board reads them now (a bot's `done` is refused while one is open).
      * BB's PR row refreshes by running gh in the worker's workspace, so once a worker removes its
      * worktree after merging, the row stays at its last "open". An open or draft PR is re-read from
-     * GitHub by its URL; when that read fails, the board's state stands.
+     * GitHub by its URL, and an unreadable one by its worker's branch; when that read fails, the
+     * board's state stands.
      */
     taskPullRequests: async (taskKey: string) => Promise.all((await plan(Date.now(), { countTicks: false, taskKey, withArchived: true })).rows
       .filter((row) => row.prState !== null).map(async (row) => {
         const cached = { number: row.prNumber, state: row.prState! };
+        if (cached.state === "unknown") return (await branchPullRequest(row.environmentId)) ?? cached;
         const ref = cached.state === "open" || cached.state === "draft" ? githubPullRequestRef(row.prUrl) : null;
         if (!ref) return cached;
         const read = await readGithubPullRequest(ref.repo, ref.number).catch(() => null);

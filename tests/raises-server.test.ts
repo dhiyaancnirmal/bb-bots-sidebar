@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeMessageDispatchHookContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { backend } from "./backend-fixture";
 import { REVIEW_BATCH_CONTEXT } from "../lib/raises";
-import { readGithubPullRequest } from "../lib/github-pr";
+import { readGithubPullRequest, readGithubPullRequestsForBranch } from "../lib/github-pr";
 
-vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof import("../lib/github-pr")>(), readGithubPullRequest: vi.fn(async () => null) }));
+vi.mock("../lib/github-pr", async (original) => ({ ...await original<typeof import("../lib/github-pr")>(), readGithubPullRequest: vi.fn(async () => null), readGithubPullRequestsForBranch: vi.fn(async () => null) }));
 
 const HOUR = 60 * 60 * 1000;
 const hosts: Awaited<ReturnType<typeof backend>>[] = [];
-afterEach(async () => { vi.mocked(readGithubPullRequest).mockReset(); await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
+afterEach(async () => { vi.mocked(readGithubPullRequest).mockReset(); vi.mocked(readGithubPullRequestsForBranch).mockReset(); await Promise.all(hosts.splice(0).map((host) => host.harness.lifecycle.dispose())); });
 
 type Sent = { threadId: string; mode: string; senderThreadId?: string; visible: string; agentOnly: string };
 
@@ -157,6 +157,19 @@ describe("marking a task done", () => {
       : null);
     await expect(done(lead.id)).rejects.toThrow(/#1192 for this task is still open/);
     github = "merged";
+    expect(await done(lead.id)).toMatchObject({ marked: "done", taskKey: "GRAIL-712" });
+  });
+  it("reads an unreadable pull request by its worker's branch, so a removed worktree does not block done (BOT-116)", async () => {
+    const { host, setPr, done, lead } = await setup();
+    // The worker merged and removed its worktree: BB's PR lookup can no longer read the workspace.
+    setPr("unknown");
+    host.harness.inspection.sdk.stub("environments.get", async () => ({ id: "env-712", projectId: "project", branchName: "bb/gifting", defaultBranch: "main" }) as never);
+    host.harness.inspection.sdk.stub("projects.get", async () => ({ id: "project", gitRemoteUrl: "git@github.com:o/r.git" }) as never);
+    const pr = (state: "open" | "merged") => ({ facts: { number: 1192, url: "https://github.com/o/r/pull/1192", state, checks: "passing" as const, mergeable: "MERGEABLE" as const, mergeStateStatus: "CLEAN", review: "none" as const }, mergedAt: null, lastCommitAt: null });
+    await expect(done(lead.id)).rejects.toThrow(/cannot read the state/);
+    vi.mocked(readGithubPullRequestsForBranch).mockImplementation(async (repo, branch) => repo === "o/r" && branch === "bb/gifting" ? [pr("merged"), pr("open")] : null);
+    await expect(done(lead.id)).rejects.toThrow(/#1192 for this task is still open/);
+    vi.mocked(readGithubPullRequestsForBranch).mockImplementation(async (repo, branch) => repo === "o/r" && branch === "bb/gifting" ? [pr("merged")] : null);
     expect(await done(lead.id)).toMatchObject({ marked: "done", taskKey: "GRAIL-712" });
   });
 });
