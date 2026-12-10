@@ -6,6 +6,7 @@ import { launchPresetSchema } from "./lib/launch-preset";
 import { BOT_DIRECTORY_MAX_LIMIT } from "./lib/bot-directory";
 import { MEMORY_FILE_MAX_BYTES, MEMORY_MAX_CHARS, MEMORY_MAX_LINES, MEMORY_LIMIT_ERROR, SOUL_MAX_CHARS } from "./lib/memory-limit";
 import { parseFavoriteKey } from "./lib/switchable/rail";
+import { approvalListsSchema, approvalsViewSchema } from "./lib/approvals";
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const noControl = (value: string) => value.trim().length > 0 && !CONTROL_CHARS.test(value);
@@ -419,6 +420,9 @@ export const rpcContract = defineRpcContract({
   state_read: { input: z.object({ botId: id, file: stateFileSchema }).strict(), output: stateOutput },
   state_update: { input: stateUpdateSchema.safeExtend({ botId: id }), output: stateOutput },
   state_apply: { input: z.object({ botId: id, change: stateMutationSchema }).strict(), output: stateMutationResultSchema },
+  // A bot's approvals list (lib/approvals.ts). Set replaces both lists; a loosening edit needs a reason.
+  bot_approvals_get: { input: z.object({ botId: id }).strict(), output: approvalsViewSchema },
+  bot_approvals_set: { input: z.object({ botId: id, ...approvalListsSchema.shape, expectedRevision: z.number().int().nonnegative(), by: z.string().trim().min(1).max(160), reason: z.string().max(300).nullish() }).strict(), output: approvalsViewSchema },
   routines_list: { input: z.object({ botId: id }).strict(), output: z.object({ ...availabilitySchema, routines: z.array(routineViewSchema), mainThreadId: id.nullable(), defaults: routineExecutionSchema.nullable() }).strict() },
   routine_create: { input: z.object(routineFields).strict(), output: routineViewSchema },
   routine_update: { input: z.object({ ...routineFields, automationId: id, expectedRevision: z.number().finite() }).strict(), output: routineViewSchema },

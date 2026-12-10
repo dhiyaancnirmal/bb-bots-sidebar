@@ -23,6 +23,7 @@ import { botSkillCatalog } from "./lib/bot-skills";
 import { registerBotMentions } from "./lib/bot-mentions";
 import { listBotConversations, type KnownThreadMap } from "./lib/bot-conversations";
 import { validateMemory } from "./lib/memory-limit";
+import { applyApprovals } from "./lib/approvals";
 import { createCompletion } from "./lib/completion-server";
 import { createWorkerBoard } from "./lib/worker-board-server";
 import { createStandInSender } from "./lib/plugin-send";
@@ -928,6 +929,22 @@ export default async function plugin(bb: BbPluginApi) {
       publish();
       if (members.length) await routines.afterSectionChange(members.map((bot) => bot.id), pausedBefore).catch((error) => bb.log.warn(`Resume after deleting a section failed: ${error instanceof Error ? error.message : String(error)}`));
       return { ok: true } as const;
+    }),
+    bot_approvals_get: ({ botId }) => {
+      store.require(botId);
+      return { botId, ...store.approvals(botId) };
+    },
+    bot_approvals_set: ({ botId, ask, alone, expectedRevision, by, reason }) => serial(botId, async () => {
+      store.require(botId);
+      const current = store.approvals(botId);
+      if (current.revision !== expectedRevision) throw new Error("This approvals list changed since you opened it. Reload it and make your edit again.");
+      const next = applyApprovals(current, { ask, alone }, by, reason ?? null, Date.now());
+      if ("error" in next) throw new Error(next.error);
+      if (next !== current) {
+        store.setApprovals(botId, next);
+        publish();
+      }
+      return { botId, ...next };
     }),
     bot_delete: ({ botId }) => serial("registry", () => serial(botId, async () => {
       store.require(botId);

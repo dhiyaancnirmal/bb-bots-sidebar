@@ -81,7 +81,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
 
   const botAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"], threadId: string) => {
     const memory = state.memory.forPrompt(bot);
-    const extras = { threadNote: state.memory.threadNote(bot.id, threadId), recentWork: recentWork(bot, threadId, memory) };
+    const extras = { approvals: store.approvals(bot.id), threadNote: state.memory.threadNote(bot.id, threadId), recentWork: recentWork(bot, threadId, memory) };
     const delegate = delegateForBot(bot.id);
     const instructions = botInstructions(bot, botProjectContext(bot, project, store), memory, extras);
     const handoff = delegate ? `\n\nSend all worker briefs to your orchestrator with bb bots message ${delegate} "<brief>". The orchestrator launches and supervises workers for you.` : "";
@@ -97,7 +97,7 @@ export function registerAgentRuntime(bb: BbPluginApi, deps: AgentRuntimeDeps) {
   const routineAgentConfiguration = (bot: BotMetadata, project: PluginAgentConfigurationContext["project"]) => ({
     tools: ["bot_read_skill", "bot_read_state", "memory_read", "memory_search", "routine_no_update"],
     skills: ["bots-sidebar"],
-    instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot))}\n\n${ROUTINE_GUIDANCE}`,
+    instructions: `${botInstructions(bot, botProjectContext(bot, project, store), state.memory.forPrompt(bot), { approvals: store.approvals(bot.id) })}\n\n${ROUTINE_GUIDANCE}`,
   });
 
   bb.agents.configure((ctx) => {
