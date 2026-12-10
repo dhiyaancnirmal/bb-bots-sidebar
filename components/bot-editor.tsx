@@ -4,6 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { usePortalScopeProps } from "../lib/portal-scope";
 import { strictSettingsRecordSchema, type BotAvatar, type BotMetadata, type BotSection, type HarnessSelection, type PauseState, type ProjectOwner } from "../contract";
 import { RoutinesPanel } from "./routines-panel";
+import { ApprovalsPanel } from "./approvals-panel";
 import { botPauseActions, EMPTY_PAUSE, pauseReason, type PauseAction } from "../lib/pause-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,7 +31,7 @@ type ProjectRole = "none" | "member" | "owner";
 function canonicalSettingsText(text: string) {
   try { return JSON.stringify(JSON.parse(text)); } catch { return `invalid:${text}`; }
 }
-export type EditorTab = "setup" | "skills" | "context" | "projects" | "routines";
+export type EditorTab = "setup" | "skills" | "context" | "projects" | "approvals" | "routines";
 export type EditorTarget =
   | { kind: "create" }
   | { kind: "edit"; metadata: BotMetadata; projectOwners: ProjectOwner[]; tab?: EditorTab };
@@ -88,7 +89,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
   const tabsId = useId();
   const sectionLabelId = useId();
   const contextDocumentLabelId = useId();
-  const tabs = [{ id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }, ...(editing ? [{ id: "routines", label: "Routines" }] as const : [])] as const;
+  const tabs = [{ id: "setup", label: "Bot" }, { id: "skills", label: "Skills" }, { id: "context", label: "Context" }, { id: "projects", label: `Projects${linkedProjectIds.length ? ` · ${linkedProjectIds.length}` : ""}` }, ...(editing ? [{ id: "approvals", label: "Approvals" }, { id: "routines", label: "Routines" }] as const : [])] as const;
   const savedSectionId = editing ? target.metadata.sectionId : null;
   const pausedBy = botId ? pauseReason(pause, botId, savedSectionId) : null;
   const routinesPaused = pausedBy ? "bot" as const : botId && pause.holds.some((hold) => hold.kind === "routines" && hold.targetId === botId) ? "routines" as const : null;
@@ -260,6 +261,7 @@ export function BotEditor({ target, hosts, sections, projects, bots, projectOwne
               {stateFile === "MEMORY.md" && memory.length > MEMORY_MAX_CHARS ? <p role="status" className="obf-error">Memory exceeds {MEMORY_MAX_CHARS.toLocaleString("en-US")} characters. Shorten it before saving a memory change. Existing text is kept.</p> : null}
               <p className="obf-hint">Private to this bot. Saved together with the bot; don’t store credentials here.</p>
             </div> : null}
+            {tab === "approvals" && editing ? <div className="obf-tab-motion" data-motion=""><ApprovalsPanel bot={target.metadata} /></div> : null}
             {tab === "routines" && editing ? <div className="obf-tab-motion" data-motion=""><RoutinesPanel bot={target.metadata} hostId={hostId} projects={projects} routinesPaused={routinesPaused}
               onResumeRoutines={() => void runPause({ key: "routines", label: "Resume routines", scope: "routines", targetId: target.metadata.id, paused: false })} /></div> : null}
             <div hidden={tab !== "projects"} className="obf-tab-motion" data-motion=""><BotProjectsPanel projects={projects} owners={owners} botNames={botNames} botId={botId} botName={name} hostId={hostId} hosts={hosts} linkedProjectIds={linkedProjectIds} ownedProjectIds={ownedProjectIds} onRoleChange={setProjectRole} onBusyChange={setProjectPending} onDraftChange={setProjectDraft} onCreateProject={onCreateProject} onBrowseProjects={onBrowseProjects} /></div>

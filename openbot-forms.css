@@ -920,6 +920,21 @@
 .obf-routine-history-status { color: var(--obf-text-secondary); font-weight: 500; }
 .obf-routine-history li[data-status="failed"] .obf-routine-history-status { color: var(--obf-danger-text, light-dark(#c0141d, #ff8f98)); }
 .obf-routine-history-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The bot editor's Approvals tab (components/approvals-panel.tsx): two short lists styled like the routine list. */
+.obf-approvals { display: grid; gap: 16px; }
+.obf-approvals-list { display: grid; gap: 8px; }
+.obf-approvals-list > .obf-label { display: flex; align-items: center; justify-content: space-between; margin: 0; }
+.obf-approvals-list ul { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--obf-border); border-radius: 12px; }
+.obf-approval { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 8px 6px 14px; }
+.obf-approval + .obf-approval { border-top: 1px solid var(--obf-border); }
+.obf-approval-text { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; color: var(--obf-text-primary); font-size: 14px; line-height: 20px; }
+.obf-approval-actions { display: flex; flex: none; gap: 2px; }
+.obf-approval-actions .obf-button { height: 28px; padding: 0 8px; color: var(--obf-text-secondary); font-size: 13px; }
+.obf-approvals-history { font-size: 13px; line-height: 18px; }
+.obf-approvals-history summary { cursor: pointer; }
+.obf-approvals-history ol { display: grid; gap: 4px; margin: 8px 0 0; border-radius: 8px; padding: 8px 10px; background: var(--obf-hover); list-style: none; color: var(--obf-text-secondary); overflow-wrap: anywhere; }
+.obf-approval-when { color: var(--obf-text-muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) { .obf-approval { flex-wrap: wrap; } .obf-approval-actions { margin-left: auto; } }
 .obf-routine-dialog { max-width: 560px; }
 /* The routine dialog borrows the editor's field styles but is a centered modal, not the editor's side sheet. */
 @media (min-width: 768px) {

@@ -4,6 +4,7 @@ import { MEMORY_MAX_CHARS, MEMORY_MAX_LINES, THREAD_NOTE_MAX_CHARS } from "./mem
 import { fitRecentWorkBrief, RECENT_WORK_MAX_CHARS } from "./recent-work";
 import type { PromptMemory } from "./memory/bot-memory";
 import { TOPIC_INDEX_MAX_CHARS } from "./memory/topics";
+import { approvalsBlock, type ApprovalLists } from "./approvals";
 
 // BB appends static tool instructions only when the bot's tools are selected. At most 4096 characters.
 export const BOT_GUIDANCE = [
@@ -51,12 +52,14 @@ const THREAD_NOTE_HEADING = "\n\n## This conversation's note (memory/threads/<th
 
 /** What only some sessions get: the conversation's own note, and the recent-work brief (lib/recent-work.ts). */
 export interface SessionExtras {
+  /** The approvals list Dhiyaan set in the Bots UI (lib/approvals.ts); every session of the bot gets it. */
+  approvals?: ApprovalLists | null;
   threadNote?: string;
   recentWork?: string;
 }
 
 /**
- * The bot's session-start block: identity, project relationship, SOUL.md, then its memory, then this conversation's
+ * The bot's session-start block: identity, project relationship, SOUL.md, its approvals list, then its memory, then this conversation's
  * note and the recent-work brief. The parts that change most often come last, so an unchanged prefix stays in the
  * provider's prompt cache. Fixed caps keep the largest of each within DYNAMIC_MAX_CHARS
  * (tests/bot-instructions.test.ts), so nothing is cut silently; the final excerpt is only a guard.
@@ -67,8 +70,10 @@ export function botInstructions(bot: BotMetadata, project: BotProjectContext | u
   const projectHeading = "\n\n## Project relationship\n";
   const projectBlock = project ? excerpt(`${projectHeading}${projectContextInstructions(project)}`, projectHeading.length + PROJECT_BLOCK_MAX) : "";
   const soul = `\n\n## Identity (SOUL.md)\n${bot.soul}`;
+  const approvals = approvalsBlock(extras.approvals);
+  const approvalsSection = approvals ? `\n\n${approvals}` : "";
   const note = extras.threadNote?.trim() ? `${THREAD_NOTE_HEADING}${extras.threadNote.slice(0, THREAD_NOTE_MAX_CHARS)}` : "";
-  const body = `${identity}${projectBlock}${scopedSkills}${soul}${memorySection(memory)}${note}`;
+  const body = `${identity}${projectBlock}${scopedSkills}${soul}${approvalsSection}${memorySection(memory)}${note}`;
   // The brief goes last and only whole entries of it: what does not fit is dropped, never cut mid-line.
   const fitted = extras.recentWork ? fitRecentWorkBrief(extras.recentWork, Math.min(RECENT_WORK_MAX_CHARS, DYNAMIC_MAX_CHARS - body.length - 2)) : "";
   return excerpt(`${body}${fitted ? `\n\n${fitted}` : ""}`, DYNAMIC_MAX_CHARS);

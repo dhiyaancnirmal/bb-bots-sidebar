@@ -7,6 +7,7 @@ import type { MemoryActor, MemoryJournalEntry } from "./memory/journal";
 import { createRoutineStore } from "./routine-store";
 import { safeJsonParse } from "./boundary";
 import { createStatementCache } from "./sql-store";
+import { APPROVALS_KEY_PREFIX, EMPTY_APPROVALS, storedApprovalsSchema, type StoredApprovals } from "./approvals";
 
 const dataRowSchema = z.object({ data: z.string() });
 const botWithPrefsRowSchema = z.object({
@@ -322,6 +323,15 @@ export function createBotStore(bb: BbPluginApi) {
     },
     recordBranch(threadId: string, botId: string, sourceThreadId: string) { setState(`${BRANCH_KEY}${threadId}`, { botId, sourceThreadId, at: Date.now() }); },
     forgetBranch(threadId: string) { db.prepare("DELETE FROM bot_state WHERE key = ?").run(`${BRANCH_KEY}${threadId}`); },
+    /** The bot's approvals list (lib/approvals.ts), in bot_state so old code ignores it. A torn value reads as none. */
+    approvals(botId: string): StoredApprovals {
+      const parsed = storedApprovalsSchema.safeParse(state(`${APPROVALS_KEY_PREFIX}${botId}`));
+      return parsed.success ? parsed.data : { ...EMPTY_APPROVALS };
+    },
+    setApprovals(botId: string, value: StoredApprovals) {
+      if (!get(botId)) throw new Error("Bot no longer exists");
+      setState(`${APPROVALS_KEY_PREFIX}${botId}`, storedApprovalsSchema.parse(value));
+    },
     /** Pinned bot ids, first pinned first; ids of deleted bots are dropped. */
     pins: () => {
       const current = pins();
@@ -420,7 +430,7 @@ export function createBotStore(bb: BbPluginApi) {
         db.prepare("DELETE FROM bot_project_owners WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM bot_starts WHERE bot_id = ?").run(id);
         db.prepare("DELETE FROM memory_journal WHERE bot_id = ?").run(id);
-        for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`, `memory-files:${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
+        for (const key of [`legacy-state:${id}`, `legacy-record:${id}`, `private-state-warning:${id}`, `memory-files:${id}`, `${APPROVALS_KEY_PREFIX}${id}`]) db.prepare("DELETE FROM bot_state WHERE key = ?").run(key);
         // The legacy importer must not bring back a bot the user deleted.
         const snapshot = parsedState("legacy-snapshot", legacySnapshotSchema);
         if (snapshot && bot.legacyProjectId && !snapshot.done.includes(bot.legacyProjectId)) setState("legacy-snapshot", { ...snapshot, done: [...snapshot.done, bot.legacyProjectId] });
