@@ -73,7 +73,7 @@ export function ApprovalsPanel({ bot }: { bot: BotMetadata }) {
       </ul> : <p className="obf-hint">{kind === "ask" ? "No checks: it asks you about nothing." : "Nothing listed yet."}</p>}
       <div className="obf-inline-row">
         <Input id={ids[kind]} aria-label={kind === "ask" ? "New check" : "New thing it does alone"} value={drafts[kind]} maxLength={APPROVAL_ITEM_MAX_CHARS} disabled={busy || full}
-          placeholder={full ? "List is full" : kind === "ask" ? "Spends money" : "Merges its own PRs after checks pass"}
+          placeholder={full ? "List is full" : kind === "ask" ? "Add a check, e.g. Emails a customer" : "Add, e.g. Merges docs PRs after checks pass"}
           onChange={(event) => setDrafts((current) => ({ ...current, [kind]: event.target.value }))}
           onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); void add(kind); } }} />
         <Button type="button" size="sm" variant="outline" disabled={busy || full || !drafts[kind].trim()} onClick={() => void add(kind)}>Add</Button>
